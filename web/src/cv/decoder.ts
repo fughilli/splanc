@@ -175,6 +175,15 @@ export interface CodeDecoder {
   cycleStartServerMs(cycleIndex: number): number;
   /** Track samples older than this (server ms) are no longer needed. */
   pruneCutoffServerMs(): number | null;
+  /** Camera -> display latency (ms) once the decoder has locked it, else null. */
+  readonly latencyMs?: number | null;
+  /**
+   * Start already locked on a latency measured by the decoder this one
+   * replaces (a configure rebuilds the pipeline; the latency is the camera's,
+   * not the code's). Decodes then emit from the first confirmed cycle instead
+   * of first re-aligning and re-collecting phase votes.
+   */
+  seedLatency?(latencyMs: number): void;
 }
 
 interface GlobalSample {

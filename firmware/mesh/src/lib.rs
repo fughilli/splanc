@@ -26,6 +26,9 @@
 //!   states and the show epoch; [`interp`]: members interpolate live updates on their own
 //!   render clock.
 //! - [`topo`]: each member's room pose and radio neighbours, gossiped for the app's mesh map.
+//! - [`discovery`] (docs/design/mesh-discovery-invite.md): the BLE presence beacon and the
+//!   Wi-Fi presence hello every lamp sends, who scans and who never does (the control-link
+//!   rule), the scan schedule and the rotating nonces invites must name.
 //! - [`stack`]: one device's mesh, all of the above around a [`Node`], with capacity classes
 //!   and the custodian store hook.
 //!
@@ -35,9 +38,14 @@
 
 pub mod admin;
 pub mod backhaul;
+pub mod ble_leg;
 pub mod blob;
+pub mod camp;
 pub mod codec;
 pub mod crypto;
+pub mod devlog;
+pub mod discovery;
+pub mod nearby;
 pub mod envelope;
 pub mod gateway;
 pub mod groups;
@@ -46,8 +54,12 @@ pub mod guest;
 #[cfg(any(test, feature = "host"))]
 pub mod host_keys;
 pub mod interp;
+pub mod invite;
 pub mod ip_leg;
+pub mod late;
 pub mod link;
+pub mod live;
+pub mod look;
 #[cfg(any(test, feature = "loopback", feature = "host"))]
 pub mod loopback;
 pub mod membership;
@@ -59,10 +71,13 @@ pub mod ranging;
 pub mod rekey;
 pub mod replay;
 pub mod security;
+pub mod sort;
+pub mod topic;
 pub mod stack;
 pub mod timesync;
 pub mod wallclock;
 pub mod topo;
+pub mod txpower;
 pub mod wifi_p2p;
 
 pub use backhaul::{Backhaul, BackhaulId, Busy, NodeId, RxMeta, TxClass, TxStamp};

@@ -7,7 +7,7 @@
  * hardware-dependent states a headless browser can't reach for real, so the
  * user-guide capturer (`docs/capture_user_guide.py`) can screenshot them:
  *
- *   device     — a connected controller ("Living Room") with a plausible RTT,
+ *   device     — a connected controller ("Living Room") with a plausible round trip,
  *                so the device sheet shows real connection status + latency.
  *   bluetooth  — a Web Bluetooth seam so the add-device BLE button appears
  *                (instead of the "not available in this browser" note).
@@ -33,28 +33,56 @@
  *   meshsim    — (with `device`) simulated closed-mesh fixtures (demo/meshSim.ts):
  *                Living Room, Kitchen, Porch Arch and Stair Rail on mesh firmware, in
  *                no mesh, so "Create a mesh" (#/mesh/new) runs end to end.
+ *   meshjoinlow — with `meshsim`: Porch Arch has too many LEDs to join with room to spare,
+ *                so "Create a mesh" stops on it and offers "Join anyway" with what may happen.
  *   meshadmin  — `meshsim` with Living Room, Kitchen and Porch Arch already in a mesh
  *                this app created, and Stair Rail asking to join (Admit, remove, block).
  *   meshall    — `meshadmin` without the joiner and with "Control the whole mesh" on: an
  *                effect change reports each member's answer (mesh M6 effect sharing).
+ *   meshnearby — `meshadmin` without the joiner: Stair Rail and two unnamed fixtures are in
+ *                no mesh nearby, so the Mesh section lists them with a Join button each
+ *                (docs/design/mesh-discovery-invite.md; one can't join until power-cycled).
+ *   meshrecheck — (with `meshnearby`) one of them was not heard lately enough to invite it,
+ *                and the first invite to Stair Rail comes too late: it is checked again.
+ *   mesholdkey — `meshadmin` without the joiner: the connected lamp was off while the mesh
+ *                changed its key and is alone on the old one; after a minute the Mesh section
+ *                says so and offers to remove it. `meshrejoin`: it is still asking to get in.
+ *   meshp4     — (with `meshall`) the connected lamp is an ESP32-P4 on firmware that can't
+ *                be the mesh's gateway (no "mesh_gw"): the Mesh section says so instead of
+ *                offering "Control the whole mesh".
  *   meshjoinbridge — `meshadmin` without the joiner, plus a paired Splanc bridge in no mesh
  *                (simulated `mesh` live query): "Add bridge to mesh" (#/mesh/bridge/<id>,
  *                desk D-629) runs end to end. `meshjoinbridge-noradio`: its software has no
  *                mesh radio; `meshjoinbridge-deaf`: no fixture ever hears it.
+ *   meshleds   — (with `device`) a mesh-variant lamp in no mesh with 1024 LEDs configured: too
+ *                little memory to listen for a mesh (MeshState.listen), so the Mesh section
+ *                and Device information say so and what to do.
+ *   safestart  — (with `device`) a lamp that kept crashing with its saved settings and started
+ *                with safe ones (Welcome.safe_start): why, what is off, the way to the setting.
+ *   trackeroff — (with `device`) a P4 lamp without memory for its tracker (feature "tracker_off").
+ *   chipdue    — (with `device`) a P4 lamp about to update its Wi-Fi chip by itself; `chipstale`:
+ *                it couldn't; `chipusb`: only USB can. With `meshall,meshp4`, the mesh hint too.
+ *   meshlow    — (with `device`) a mesh-variant lamp of 1024 LEDs that was in a mesh before an
+ *                update: it rejoined, short of memory (MeshState.listen state 7), so the Mesh
+ *                section and Device information say so and what to do.
  *   discovered — fixtures heard on the network (net/discovery.ts): two new ones
  *                ("Porch Arch", "Stair Rail") and a known "Kitchen" at a new
  *                address, so the lists show "On this network".
  *   stale      — a known "Bedroom" that was looked for and not found (a fixture
  *                moved to another Wi-Fi), so its row shows what to do about it.
+ *   chipupdate — a known "Bedroom" that is away while it updates its Wi-Fi chip.
  *   newfixture — (with `device`) the controller answers the new-fixture flow's
  *                hardware reads/writes: two outputs (GPIO 20, 21), nothing
  *                counted, GRB, and accepts rename / probe / config nudges.
+ *   ledroom    — (with `device`) a controller that started with fewer LEDs than configured
+ *                (1024 + 1024 stored, room for 1650), for Hardware Setup's notice.
  *   bridge-<variant> — a scripted Splanc bridge for "Set up a bridge" (#698,
  *                #/bridge/setup): fresh, moved, browser, slow, joining, wrongpw,
  *                unreachable, relayblocked, notbridge, handoff (demo/bridgeSetupDemo.ts).
  *   bridgelive — Live via bridge (#/bridge, paired: seed splanc.bridge.v1) against a
  *                scripted bridge: fixtures connected / seen / unreachable / unknown,
- *                sends to the unreachable ones fail (demo/bridgeLiveDemo.ts).
+ *                sends to the unreachable ones fail (demo/bridgeLiveDemo.ts). Also the
+ *                bridge in Devices; `bridgelive-lan` (on the same Wi-Fi), `-old`, `-off`, `-reset`.
  *   nousb      — no Web Serial / WebUSB (an iPhone-like browser), so "Flash a
  *                new device" shows the plug-into-a-laptop pictogram.
  *   groups     — the "Resting Deer" sample gets nested LED groups and opens on its
@@ -62,10 +90,25 @@
  *   groups-device — `groups` (with `device`): the controller stores LED groups and
  *                holds this map with different ones (the "Device has different
  *                groups" banner).
- *   play / play-revert / play-nomap / play-off — Halloween play mode: a
- *                connected "SpookySplanc1" in kiosk mode (countdown 1:42) with a
- *                stored map; `play-revert` fires an idle revert after 5 s;
- *                `play-nomap` has no stored map; `play-off` is not connected.
+ *   loops / loops-group — (with `device`) the controller keeps schedules, loops and
+ *                an effect store (demo/loopDemo.ts): a 19:00–23:30 "Evening" loop block,
+ *                the loop playing, 11 of 16 effects stored. `loops-group`: also a mesh
+ *                gateway with whole-mesh control on (writes go through mesh_send).
+ *                `kiosk` with either: kiosk v2 (guest code + QR setup sheet);
+ *                `kiosk-down` (group): one member misses the group kiosk write.
+ *   scenes     — (with `device`) `loops-group`, plus scenes (demo/sceneDemo.ts): the lamp
+ *                keeps "mesh_scenes", its mesh has four lamps in two lamp sets, and this
+ *                phone holds three scenes, for the library's Scenes list, the scene editor
+ *                and Show Mode's Scenes list (`#/effects?kind=scenes`, `#/show?list=scenes`).
+ *   devlog     — (with `device`) the controller speaks "device_log": the device sheet's
+ *                "Device log" reads a canned log, closes and incidents, and its Events
+ *                hold a lost connection the lamp explained plus its incidents
+ *                (demo/deviceLogDemo.ts).
+ *   missed     — (with `device`) the lamp's Events hold a schedule rule, a loop and a scene
+ *                it missed while it was off (demo/missedDemo.ts).
+ *   kiosk-visitor[-connect|-ios|-desktop|-busy|-refused|-nopass|-make] — the
+ *                kiosk visitor screen (`#/kiosk`) on a simulated kiosk v2 fixture;
+ *                see demo/kioskVisitorDemo.ts.
  *
  * These are genuine seams into the real stores/clients — no production path
  * calls them. Each scenario is independent so a shot can combine them
@@ -78,8 +121,15 @@ import { LedMapperClient, ServerErrorReply } from "../net/client";
 import { BRIDGE_FIRMWARE } from "../net/mesh";
 import { decodeMappingBundle, encodeMappingBundle } from "../net/proto";
 import { mapStore } from "../store/mapStore";
+import type { CompileRequest } from "../effects/editor/compilerMessages";
 import { setupBridgeSetupDemo } from "./bridgeSetupDemo";
 import { setupBridgeLiveDemo } from "./bridgeLiveDemo";
+import { setupLoopDemo } from "./loopDemo";
+import { setupSceneDemo } from "./sceneDemo";
+import { setupKioskVisitorDemo } from "./kioskVisitorDemo";
+import { setupDeviceLogDemo } from "./deviceLogDemo";
+import { setupMissedDemo } from "./missedDemo";
+import { setupStorageDemo } from "./storageDemo";
 
 /** Canvas that also exposes captureStream (not in the base DOM lib types). */
 type CaptureCanvas = HTMLCanvasElement & { captureStream(fps?: number): MediaStream };
@@ -103,36 +153,58 @@ export function initDemoMode(scenarios: Set<string>): void {
     const c = appState.client as unknown as Record<string, unknown>;
     c["getSensors"] = async () => ({ type: "sensor_state", status: "SENSOR_STATUS_ABSENT" });
   }
+  if (scenarios.has("loops") || scenarios.has("loops-group") || scenarios.has("scenes")) {
+    setupLoopDemo(scenarios.has("loops-group") || scenarios.has("scenes"), scenarios.has("kiosk"), scenarios.has("kiosk-down"));
+  }
+  if (scenarios.has("scenes")) setupSceneDemo();
+  if (scenarios.has("devlog")) setupDeviceLogDemo();
+  if (scenarios.has("missed")) setupMissedDemo();
+  const storage = [...scenarios].find((s) => s.startsWith("storage-"));
+  if (storage) setupStorageDemo(storage.slice("storage-".length));
   if (scenarios.has("bluetooth")) setupWebBluetooth();
   if (scenarios.has("camera")) setupFakeCamera();
   if (scenarios.has("effect")) setupEffectEditor();
   if (scenarios.has("flash")) setupFlashDemo();
   if (scenarios.has("imu")) setupImuDemo();
   if (scenarios.has("mesh") || scenarios.has("meshtopo") || scenarios.has("meshbridge")) setupMeshDemo(scenarios.has("meshtopo"), scenarios.has("meshbridge"));
+  if (scenarios.has("meshleds")) setupMeshTooManyLeds();
+  if (scenarios.has("safestart")) setupSafeStart();
+  if (scenarios.has("trackeroff")) setupTrackerOff();
+  if (scenarios.has("chipdue")) setupOldWifiChip("fe_update");
+  if (scenarios.has("chipstale")) setupOldWifiChip("fe_stale");
+  if (scenarios.has("chipusb")) setupOldWifiChip("fe_stale", "fe_usb");
+  if (scenarios.has("meshlow")) setupMeshMemberLowMemory();
   if (scenarios.has("discovered")) void setupDiscovered();
   if (scenarios.has("stale")) void setupStale();
+  if (scenarios.has("chipupdate")) void setupChipUpdate();
   if (scenarios.has("nousb")) setupNoUsb();
   if (scenarios.has("newfixture")) setupNewFixture();
-  if (scenarios.has("bridgelive")) setupBridgeLiveDemo();
+  if (scenarios.has("ledroom")) setupNewFixture([1024, 1024], 1650);
+  const live = [...scenarios].find((s) => s === "bridgelive" || s.startsWith("bridgelive-"));
+  if (live) setupBridgeLiveDemo(live.slice("bridgelive-".length));
   if (scenarios.has("groups") || scenarios.has("groups-device")) {
     const withDevice = scenarios.has("groups-device");
     void import("./groupsDemo").then((m) => m.setupGroupsDemo(withDevice));
   }
   const bridge = [...scenarios].find((s) => s.startsWith("bridge-"));
   if (bridge) setupBridgeSetupDemo(bridge.slice("bridge-".length));
-  const play = [...scenarios].find((s) => s === "play" || s.startsWith("play-"));
-  if (play) void setupPlayDemo(play);
+  const visitor = [...scenarios].find((s) => s === "kiosk-visitor" || s.startsWith("kiosk-visitor-"));
+  if (visitor) {
+    if (visitor === "kiosk-visitor-make") stubPresetCompiler();
+    setupKioskVisitorDemo(visitor);
+  }
   // Last: it wraps the (possibly fxstub'd) effect upload for whole-mesh control.
   const joinBridge = [...scenarios].find((s) => s === "meshjoinbridge" || s.startsWith("meshjoinbridge-"));
-  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || joinBridge) {
-    const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || !!joinBridge;
+  const away = scenarios.has("mesholdkey") ? "oldkey" : scenarios.has("meshrejoin") ? "joining" : null;
+  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || away || joinBridge) {
+    const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!away || !!joinBridge;
     const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge }));
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), away, bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), recheck: scenarios.has("meshrecheck"), lowMemory: scenarios.has("meshjoinlow") }));
   }
 }
 
 /** The compiler wasm isn't served by the static screenshot server: answer the
- * play screen's compiles with the scalar uniforms declared in the source (enough
+ * kiosk visitor's "Make your own" compiles with the scalar uniforms declared in the source (enough
  * for the tiles' sliders). */
 function stubPresetCompiler(): void {
   const Orig = globalThis.Worker;
@@ -167,9 +239,14 @@ function stubPresetCompiler(): void {
     if (!String(url).includes("compile-worker")) return new Orig(url, opts);
     const w = {
       onmessage: null as ((ev: { data: unknown }) => void) | null,
-      postMessage(req: { id: number; kind?: string; src: string }) {
+      postMessage(req: CompileRequest) {
         if (req.kind === "warm") return;
-        setTimeout(() => w.onmessage?.({ data: { id: req.id, kind: "compile", result: compile(req.src) } }), 20);
+        setTimeout(() => {
+          const data = req.kind === "disassemble"
+            ? { id: req.id, kind: "disassemble", text: "; Demo compiler uses placeholder bytecode." }
+            : { id: req.id, kind: "compile", result: compile(req.src) };
+          w.onmessage?.({ data });
+        }, 20);
       },
       terminate() {},
       addEventListener() {},
@@ -177,53 +254,6 @@ function stubPresetCompiler(): void {
     };
     return w as unknown as Worker;
   } as unknown as typeof Worker;
-}
-
-/** Halloween play mode with a kiosk-mode fixture (see the header). */
-async function setupPlayDemo(kind: string): Promise<void> {
-  setupWebBluetooth();
-  if (kind === "play-off") return;
-  const dev = deviceStore.upsert("ble:demo-spooky-1", "SpookySplanc1");
-  deviceStore.setActive(dev.id);
-  const client = new LedMapperClient(dev.wssUrl);
-  Object.defineProperty(client, "isConnected", { configurable: true, get: () => true });
-  appState.setDemoConnection(client, { state: "connected", text: "connected", certUrl: null, error: null });
-  setupDeviceMap(kind === "play-nomap" ? "none" : "saved");
-  const kiosk = {
-    enabled: true,
-    idleTimeoutS: 120,
-    idleRemainingS: 102,
-    attractActive: false,
-    hasAttract: true,
-    attractName: "boo-haunted-glow",
-    attractBrightness: 0.6,
-    ownerUnlocked: false,
-    hasSecret: true,
-    event: "KIOSK_EVENT_NONE",
-  };
-  const welcome = {
-    type: "welcome",
-    sessionId: "demo",
-    deviceName: "SpookySplanc1",
-    mac: "AA:BB:CC:00:0B:01",
-    features: ["effects", "stored_map", "decks", "kiosk", "uniform_commit"],
-    codeParams: { ledCount: 64 },
-    kiosk,
-  };
-  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
-  const c = client as unknown as Record<string, unknown>;
-  c["submitEffect"] = async (effectId: string) => ({ type: "result_ready", id: effectId });
-  c["setUniforms"] = () => true;
-  c["getKioskStatus"] = async () => ({ type: "kiosk_status", ...kiosk });
-  stubPresetCompiler();
-  const { kioskStore } = await import("../halloween/kioskStore");
-  const { normalizeKioskStatus } = await import("../net/kiosk");
-  kioskStore.start();
-  kioskStore.apply(normalizeKioskStatus(kiosk)!);
-  if (kind === "play-revert") {
-    const reverted = { ...kiosk, idleRemainingS: 0, attractActive: true, event: "KIOSK_EVENT_REVERTED" };
-    setTimeout(() => kioskStore.apply(normalizeKioskStatus(reverted)!), 5000);
-  }
 }
 
 /** The Calibrate-IMU screen without hardware (sensor-core.md §7.3): stub the
@@ -275,15 +305,13 @@ function setupFlashDemo(): void {
   });
 }
 
-/** Inject a connected controller with a fixed RTT. The device sheet renders the
- * active client's `clock.rttMs` as "connected · N ms RTT" (deviceSheet.ts). */
+/** Inject a connected controller with a fixed round trip. */
 function setupConnectedDevice(): void {
   const dev = deviceStore.upsert("wss://living-room.local:8443/ws", "Living Room");
   deviceStore.setActive(dev.id);
   const client = new LedMapperClient(dev.wssUrl);
   client.clock.update({ offsetMs: 0, rttMs: 24 });
-  // The device sheet only shows the RTT when the active client reports connected
-  // (connectedMeta in deviceSheet.ts). There's no real socket here, so force it.
+  // (connectedMeta in deviceSheet.ts asks the client itself.) There's no real socket here, so force it.
   Object.defineProperty(client, "isConnected", { configurable: true, get: () => true });
   appState.setDemoConnection(client, {
     state: "connected",
@@ -365,6 +393,76 @@ function setupMeshDemo(more = false, bridge = false): void {
   c["getMeshTopology"] = async () => {
     c["meshState_"] = topology;
     return topology;
+  };
+}
+
+/** `safestart`: the welcome of a lamp in a safe start (net/safeStart.ts). */
+function setupSafeStart(): void {
+  const client = appState.client;
+  if (!client) return;
+  const welcome = {
+    ...client.welcome,
+    safeStart: { reason: "CRASH_LOOP", off: ["leds", "led_pins", "effect"], failedStarts: 3 },
+  };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+}
+
+/** `trackeroff`: a P4 lamp that left its tracker off (net/trackerOff.ts). */
+function setupTrackerOff(): void {
+  const client = appState.client;
+  if (!client) return;
+  const base = client.welcome;
+  const welcome = { ...base, features: [...(base?.features ?? []), "tracker_off"] };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+}
+
+/** A P4 lamp whose Wi-Fi chip runs older firmware (net/frontEnd.ts); `state`: what it says about that. */
+function setupOldWifiChip(...state: string[]): void {
+  const client = appState.client;
+  if (!client) return;
+  const base = client.welcome;
+  const welcome = { ...base, features: [...(base?.features ?? []), "ota_inapp", "fe:e360d973", ...state] };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+}
+
+/** `meshlow`: a lamp of 1024 LEDs in a mesh before the update, rejoined short of memory
+ * (the numbers measured on a C6 at 1024 LEDs: 19,768 B left after the block). */
+function setupMeshMemberLowMemory(): void {
+  const client = appState.client;
+  if (!client) return;
+  const state = {
+    on: true,
+    member: true,
+    node: 0x3a41,
+    meshId: 5,
+    adminKey: false,
+    sync: 2,
+    members: [{ node: 0x7c02, rssi: -48, sync: 2, fps: 60 }],
+    listen: { state: 7, free: 19768, needs: 24576, tooManyLeds: true, leds: 1024, maxLeds: 900 },
+  };
+  const base = client.welcome;
+  const welcome = { ...base, features: [...(base?.features ?? []), "mesh"] };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+  const c = client as unknown as Record<string, unknown>;
+  c["getMesh"] = async () => {
+    c["meshState_"] = state;
+    return state;
+  };
+}
+
+/** `meshleds`: a mesh-variant lamp in no mesh that never has room to listen for one
+ * (1024 LEDs; the numbers measured on a C6 at 1024 LEDs). */
+function setupMeshTooManyLeds(): void {
+  const client = appState.client;
+  if (!client) return;
+  const state = { on: false, listen: { state: 3, free: 76736, needs: 97760, tooManyLeds: true, leds: 1024, maxLeds: 500 } };
+  const base = client.welcome;
+  const welcome = { ...base, features: [...(base?.features ?? []), "mesh"] };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+  const c = client as unknown as Record<string, unknown>;
+  c["getMesh"] = async () => {
+    c["meshState_"] = state;
+    return state;
   };
 }
 
@@ -572,6 +670,18 @@ async function setupStale(): Promise<void> {
   deviceProber.noteUnreachable(dev.id);
 }
 
+/** A known lamp that is away while it updates its Wi-Fi chip (net/chipUpdate.ts). */
+async function setupChipUpdate(): Promise<void> {
+  const { deviceProber } = await import("../net/deviceProber");
+  const { chipUpdates } = await import("../net/chipUpdate");
+  const mac = "AA:BB:CC:99:00:78";
+  const dev = deviceStore.upsert("wss://192.168.1.78/ws", "Bedroom");
+  deviceStore.applyWelcome(dev.id, { mac, deviceName: "Bedroom" });
+  chipUpdates.seen({ mac, features: ["fe_update"] });
+  chipUpdates.lost(mac);
+  deviceProber.noteUnreachable(dev.id);
+}
+
 /** A browser without Web Serial or WebUSB (iPhone/iPad, Safari, Firefox). */
 function setupNoUsb(): void {
   for (const k of ["serial", "usb"]) {
@@ -585,16 +695,16 @@ function setupNoUsb(): void {
 }
 
 /** The new-fixture flow's device calls (see the scenario list above). */
-function setupNewFixture(): void {
+function setupNewFixture(counts: [number, number] = [0, 0], ledCapacity = 0): void {
   const client = appState.client;
   if (!client) return;
   const c = client as unknown as Record<string, unknown>;
   const channels = [
-    { channel: 0, gpio: 20, ledType: "ws2812", colorOrder: "GRB", ledCount: 0 },
-    { channel: 1, gpio: 21, ledType: "ws2812", colorOrder: "GRB", ledCount: 0 },
+    { channel: 0, gpio: 20, ledType: "ws2812", colorOrder: "GRB", ledCount: counts[0] },
+    { channel: 1, gpio: 21, ledType: "ws2812", colorOrder: "GRB", ledCount: counts[1] },
   ];
-  const board = { maxLeds: 2048, maxLedsPerChannel: 1024 };
-  const state = () => ({ type: "hardware_config_state", channels: channels.map((x) => ({ ...x })), board });
+  const board = { maxLeds: ledCapacity || 2048, maxLedsPerChannel: 1024, gpioPins: [], ledModes: [] };
+  const state = () => ({ type: "hardware_config_state", channels: channels.map((x) => ({ ...x })), board, ledCapacity });
   c["getHardwareConfig"] = async () => state();
   c["setHardwareConfig"] = async (cfg: { channel?: number; ledCount?: number; colorOrder?: string }) => {
     const ch = channels.find((x) => x.channel === (cfg.channel ?? 0));

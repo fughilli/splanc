@@ -72,6 +72,16 @@ pings a session that has been silent for 15 s (a live client answers; a dead one
 reclaimed by the no-ACK gate), reclaims a served one-shot GET whose FIN never arrived
 after 8 s, and a DHCP NAK or 8 unanswered REQUESTs fall back to DISCOVER.
 
+A frozen phone app is neither live nor dead: its kernel still ACKs, so the no-ACK gate never
+fires. Two rules keep such a client from holding the slot (`session_takeover.h`):
+
+- After a WebSocket goodbye the lamp waits 2.5 s for the client to hang up, then resets the
+  connection itself.
+- A lit mapping or test pattern, a debugger pause or a video stream keeps newcomers out only
+  while its client is there: three unanswered pings (48 s), or 30 min without a message, and
+  the session counts as idle. It is handed over only when another client asks; the pattern
+  then ends and the effect plays again. Uploads and firmware updates are never handed over.
+
 `//pi/hitl/harness:heavy_effect_reachability` (a Swirl-like effect sized to ~93% of the
 40 ms floor period, hitl-rig-1):
 

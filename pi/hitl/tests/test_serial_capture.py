@@ -11,11 +11,14 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
 
+import dut_console
 import hitl_client
+import serial
 import serial_capture as sc
 
 PY = f"PY={shlex.quote(sys.executable)}; "
@@ -30,6 +33,8 @@ class NeedsPortTests(unittest.TestCase):
             "python3 /tmp/led_freeze_probe.py",
             'esptool.py --port "$HITL_ESP_PORT" write_flash 0x0 a.bin',
             "python3 /tmp/hitl-ios/ios_serial_diag.py --monitor-only",
+            "python3 -c 's = serial.Serial(os.environ[\"HITL_TTY\"], 115200); s.read(4096)'",
+            "python3 -c 'p = os.environ.get(\"HITL_TTY\"); open(p).readline()'",
         ):
             self.assertTrue(sc.needs_port(cmd), cmd)
 
@@ -38,6 +43,8 @@ class NeedsPortTests(unittest.TestCase):
             "PYTHONPATH=/tmp python3 /tmp/hitl_improv.py provision --ssid x",
             "python3 /tmp/wss_stream.py 10.42.0.5 443 0 24 24 1 3 30 10",
             "cat /tmp/x.json",
+            # writes only: the recorder stays on and reads the answer
+            'python3 -c \'s = serial.Serial(os.environ["HITL_TTY"], 115200); s.write(b"x")\'',
         ):
             self.assertFalse(sc.needs_port(cmd), cmd)
 
@@ -66,6 +73,21 @@ class WrapTests(unittest.TestCase):
         )
 
 
+def _logged(path: str, text: str, timeout: float, send=lambda: None) -> bool:
+    """`text` is in the capture's log; `send` is called before each look."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        send()
+        time.sleep(0.05)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if text in f.read():
+                    return True
+        except FileNotFoundError:
+            pass
+    return False
+
+
 class LoggerTests(unittest.TestCase):
     """The shipped REMOTE_LOGGER, end to end, on a pty."""
 
@@ -83,12 +105,16 @@ class LoggerTests(unittest.TestCase):
                 [sys.executable, path, "start", d], env=env, capture_output=True, text=True
             )
             self.assertIn("serial-capture: " + os.ttyname(slave), start.stdout)
-            time.sleep(0.5)
+            # pyserial's open() flushes pending input after it has the tty open, so what is
+            # written before that is lost, and nothing outside shows when it is done. Send a
+            # line until one is in the log: from then on nothing gets lost.
+            log = os.path.join(d, "dut0.log")
+            self.assertTrue(_logged(log, "[probe]", 30, lambda: os.write(master, b"[probe]\r\n")))
             os.write(
                 master,
                 b'[boot] reset_reason=USB (11)\r\n[ble] advertising "HITL Test 1"\r\npartial',
             )
-            time.sleep(1.2)  # > the 0.5s partial-line flush
+            self.assertTrue(_logged(log, "partial", 30))  # written after 0.5 s without more
             dump = subprocess.run(
                 [sys.executable, path, "dump", d], env=env, capture_output=True, text=True
             ).stdout
@@ -134,6 +160,46 @@ class AdapterSerialTests(unittest.TestCase):
             os.environ, {"HITL_ESP_PORT": "/dev/cu.x", "HITL_ADAPTER_SERIAL": "AA"}, clear=True
         ):
             self.assertEqual(ns["ports"](), [(0, "/dev/cu.x")])
+
+
+class OrphanReapTests(unittest.TestCase):
+    """A Mac rig shares one /tmp across reservations: a logger left behind by a
+    reservation that never fetched (cancelled CI) must not keep the next one's port."""
+
+    def _ns(self):
+        ns: dict = {}
+        exec(compile(sc.REMOTE_LOGGER, "logger.py", "exec"), ns)
+        return ns
+
+    def test_reaps_a_logger_on_our_port_only(self) -> None:
+        ns = self._ns()
+        with tempfile.TemporaryDirectory() as root:
+            mine = os.path.join(root, "hitl-serial-new")
+            same = os.path.join(root, "hitl-serial-old")
+            other = os.path.join(root, "hitl-serial-busy")
+            procs = []
+            for d, port in ((same, "/dev/cu.a"), (other, "/dev/cu.b")):
+                os.makedirs(d)
+                p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+                procs.append(p)
+                with open(os.path.join(d, "pid"), "w") as f:
+                    f.write(str(p.pid))
+                with open(os.path.join(d, "ports"), "w") as f:
+                    f.write(port + "\n")
+                with open(os.path.join(d, "dut0.log"), "w") as f:
+                    f.write("")
+            os.makedirs(mine)
+            try:
+                reaped = ns["reap_orphans"](mine, {"/dev/cu.a"})
+                self.assertEqual(reaped, [same])
+                self.assertIsNotNone(procs[0].wait(timeout=5))
+                self.assertIsNone(procs[1].poll())  # another unit's port: left alone
+                with open(os.path.join(same, "dut0.log")) as f:
+                    self.assertIn("reaped", f.read())
+            finally:
+                for p in procs:
+                    p.kill()
+                    p.wait()
 
 
 class HelperTests(unittest.TestCase):
@@ -193,6 +259,85 @@ class ReservationWiringTests(unittest.TestCase):
         inner = base64.b64decode(b64).decode()
         self.assertIn("logger.py stop", inner)
         self.assertIn("hitl-flash /tmp/b.tar --monitor", inner)
+
+
+class ConsoleTests(unittest.TestCase):
+    """Reservation.console against a stand-in lamp: the shipped recorder on a pty."""
+
+    def setUp(self) -> None:
+        self.master, self.slave = pty.openpty()
+        self.dir = tempfile.mkdtemp()
+        tty = os.ttyname(self.slave)
+        # Only pyserial: run_python's python3 can be another version than this one.
+        pyserial = os.path.dirname(os.path.dirname(serial.__file__))
+        self.env = dict(os.environ, HITL_TTY=tty, PYTHONPATH=pyserial)
+        py = mock.patch.object(sc, "PY_SELECT", PY)  # the python with pyserial, as on a rig
+        py.start()
+        self.addCleanup(py.stop)
+        self.sh(sc.install_cmd(self.dir))
+        self.addCleanup(self.sh, sc.fetch_cmd(self.dir))
+        r = self.res = hitl_client.Reservation(server="http://rig:8087")
+        r.id, r._serial_on, r._serial_dir = "abc123", True, lambda: self.dir
+        r.ssh = lambda cmd, capture=False, timeout=None, _raw=False: self.sh(cmd)
+
+    def sh(self, cmd: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["sh", "-c", cmd], env=self.env, capture_output=True, text=True)
+
+    def lamp(self, answer: bytes, before: bytes = b"") -> list[bytes]:
+        """Print `before`, then answer the first command line with `answer`."""
+        got: list[bytes] = []
+        if before:
+            os.write(self.master, before)
+            time.sleep(0.5)
+
+        def run() -> None:
+            buf = b""
+            while b"\n" not in buf.lstrip(b"\n"):
+                buf += os.read(self.master, 256)
+            got.append(buf.strip())
+            os.write(self.master, answer)
+
+        threading.Thread(target=run, daemon=True).start()
+        return got
+
+    def test_the_lamps_own_line_is_the_answer(self) -> None:
+        got = self.lamp(b"[fx] frame\n[ram] console: holding for 5 s\n")
+        a = self.res.console("RAM HOLD 512 5", r"console: holding")
+        self.assertIn("[ram] console: holding for 5 s", a.line)
+        self.assertEqual(got, [b"RAM HOLD 512 5"])
+        os.write(self.master, b"[ram] hold over\n")
+        self.assertIn("hold over", self.res.console_wait("hold over", a.since, 5))
+
+    def test_an_older_line_is_no_answer(self) -> None:
+        self.lamp(b"[fx] frame\n", before=b"[ram] console: holding for 5 s\n")
+        with self.assertRaisesRegex(dut_console.NoAnswer, r"(?s)no line matching.*\[fx\] frame"):
+            self.res.console("RAM HOLD 512 5", r"console: holding", timeout=1.5)
+
+    def test_a_silent_board_names_the_usual_cause(self) -> None:
+        self.lamp(b"")
+        with self.assertRaisesRegex(dut_console.NoAnswer, "was the board flashed"):
+            self.res.console("RAM HOLD 512 5", r"console: holding", timeout=1.5)
+
+    def test_a_paused_recorder_is_an_error_not_silence(self) -> None:
+        self.sh(sc.PY_SELECT + sc._logger("stop", self.dir, "paused"))
+        with self.assertRaisesRegex(dut_console.NoAnswer, "isn't running"):
+            self.res.console("x", "y", timeout=1)
+
+    def test_no_recording_at_all_is_an_error(self) -> None:
+        self.res._serial_on = False
+        with self.assertRaises(dut_console.NoAnswer):
+            self.res.console("x", "y", timeout=1)
+
+    def test_a_port_that_cannot_be_written_is_an_error(self) -> None:
+        self.env["HITL_TTY"] = self.dir  # a directory
+        with self.assertRaisesRegex(dut_console.NoAnswer, "was not written"):
+            self.res.console("x", "y", timeout=1)
+
+    def test_a_failing_script_shows_its_traceback(self) -> None:
+        self.res.SERIALIZE_LOCK_DIR = "/nonexistent"
+        self.assertEqual(self.res.run_python("print('ok')", 20), "ok\n")
+        with self.assertRaisesRegex(RuntimeError, r"(?s)Traceback.*ZeroDivisionError"):
+            self.res.run_python("print('ok')\n1 / 0", 20)
 
 
 if __name__ == "__main__":

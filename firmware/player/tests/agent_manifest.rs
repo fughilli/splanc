@@ -50,6 +50,50 @@ fn welcome_carries_features_and_fxb_format() {
     assert_eq!(w.r#fw_version.as_str(), "1.2.0");
 }
 
+/// The player's own greeting never carries the lamp's address, even when asked: Bluetooth, the
+/// mesh and a link to a front end send it as it is. The Wi-Fi transport adds it
+/// (player_app/welcome_address.h).
+#[test]
+fn the_players_own_welcome_never_carries_the_address() {
+    let mut p = player();
+    let ask = pb::Hello { r#want_address: true, ..Default::default() };
+    let Some(SMsg::Welcome(w)) = wire(&mut p, CMsg::Hello(ask)) else {
+        panic!("welcome");
+    };
+    assert_eq!(w.r#address, 0);
+    assert_eq!(w.r#mac.as_str(), "AA:BB:CC:DD:EE:FF");
+}
+
+/// The uptime at the reply and why the device last restarted: the app tells the owner
+/// "this lamp restarted N min ago because it crashed" after a dropped connection.
+#[test]
+fn welcome_carries_uptime_and_last_reset() {
+    let mut p = player();
+    let Some(SMsg::Welcome(w)) = wire(&mut p, CMsg::Hello(pb::Hello::default())) else {
+        panic!("welcome");
+    };
+    assert_eq!(w.r#uptime_s, 0);
+    assert_eq!(w.r#last_reset, pb::LastReset(0), "unknown until the firmware says");
+    p.set_last_reset(3);
+    let req = pb::ClientMessage {
+        r#msg: Some(CMsg::Hello(pb::Hello::default())),
+    };
+    let mut enc = PbEncoder::new(micropb::heapless::Vec::<u8, 1024>::new());
+    req.encode(&mut enc).expect("request encodes");
+    let Some(reply) = p.handle_frame(&enc.into_writer(), 125_400, 125_401) else {
+        panic!("reply");
+    };
+    let mut buf = vec![0u8; 16 * 1024];
+    let n = p.encode_reply(&reply, &mut buf).expect("reply fits");
+    let mut back = pb::ServerMessage::default();
+    back.decode(&mut PbDecoder::new(&buf[..n]), n).expect("reply decodes");
+    let Some(SMsg::Welcome(w)) = back.r#msg else {
+        panic!("welcome");
+    };
+    assert_eq!(w.r#uptime_s, 125);
+    assert_eq!(w.r#last_reset, pb::LastReset(3));
+}
+
 /// The firmware's run-time feature (its flash, PR-41) follows the static ones, in the
 /// welcome and the manifest.
 #[test]
@@ -65,6 +109,51 @@ fn a_run_time_feature_follows_the_static_ones() {
     let m = manifest(&p, &ManifestExtras::default());
     let mf = m["protocol"]["features"].as_array().unwrap();
     assert_eq!(mf.last().unwrap(), "flash_464016_suspend_on");
+}
+
+/// A safe start's message, as safe_start.cpp encodes it, reaches the app in every welcome; a
+/// normal start has none.
+#[test]
+fn welcome_says_what_a_safe_start_left_off() {
+    let mut p = player();
+    let welcome = |p: &mut Player| match wire(p, CMsg::Hello(pb::Hello::default())) {
+        Some(SMsg::Welcome(w)) => w,
+        _ => panic!("welcome"),
+    };
+    assert!(welcome(&mut p).safe_start().is_none());
+    p.set_safe_start(b"\x08\x02\x18\x03\x12\x04leds\x12\x06effect");
+    let w = welcome(&mut p);
+    let s = w.safe_start().expect("safe_start");
+    assert_eq!((s.r#reason, s.r#failed_starts), (pb::SafeStart_::Reason::CrashLoop, 3));
+    assert_eq!(s.r#off.iter().map(|x| x.as_str()).collect::<Vec<_>>(), ["leds", "effect"]);
+    assert_eq!(w.r#features.len(), FEATURES.len(), "the rest of the welcome is unharmed");
+}
+
+/// Several run-time features (a P4 whose C6 front end is the mesh gateway: "mesh" and
+/// "mesh_gw") go comma-separated, and each is its own feature.
+#[test]
+fn run_time_features_split_on_commas() {
+    let mut p = player();
+    p.set_extra_feature("mesh,mesh_gw");
+    let Some(SMsg::Welcome(w)) = wire(&mut p, CMsg::Hello(pb::Hello::default())) else {
+        panic!("welcome");
+    };
+    let feats: Vec<&str> = w.r#features.iter().map(|f| f.as_str()).collect();
+    assert_eq!(&feats[FEATURES.len()..], &["mesh", "mesh_gw"]);
+    let mf = manifest(&p, &ManifestExtras::default());
+    let mf: Vec<&str> = mf["protocol"]["features"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(&mf[FEATURES.len()..], &["mesh", "mesh_gw"]);
+    // Back to one, then none.
+    p.set_extra_feature("mesh");
+    let Some(SMsg::Welcome(w)) = wire(&mut p, CMsg::Hello(pb::Hello::default())) else {
+        panic!("welcome");
+    };
+    assert_eq!(w.r#features.len(), FEATURES.len() + 1);
+    p.set_extra_feature("");
+    let Some(SMsg::Welcome(w)) = wire(&mut p, CMsg::Hello(pb::Hello::default())) else {
+        panic!("welcome");
+    };
+    assert_eq!(w.r#features.len(), FEATURES.len());
 }
 
 #[test]

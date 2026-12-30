@@ -39,12 +39,71 @@ struct Delivered {
 // C6's HELLO). True when the P4 reports the link up.
 bool boot();
 
+// The P4's internal DMA heap is used up: allocations from it fail.
+void set_p4_out_of_dma(bool out);
+// boot(), with the P4 out of internal DMA memory from its first allocation on.
+bool boot_p4_out_of_dma();
+
+// The C6 runs a front-end image other than the one the P4 carries, and the P4's reflash
+// of it fails (a board whose C6 can't be put into its downloader, an older front end).
+// Set it before boot().
+void set_c6_runs_other_image(bool other);
+
+// The C6's board: how the P4 can get at it to update an older front end (no LK_FE_DFU).
+// Default: no way in.
+struct C6Board {
+  bool flasher_layout = false;  // our layout (the flasher in factory), as c6migrate leaves it
+  bool strap_hook = false;      // the front end takes the SDIO D2 strap into the flasher
+  bool io9_wire = false;        // the bodge: the C6's ROM downloader through IO9
+  bool huge_app = false;        // 1.18/1.19's layout (Arduino huge_app, no flasher)
+};
+void set_c6_board(const C6Board &b);
+// The next write through the ROM is cut by a power loss: the C6 is left with no front end.
+void cut_power_in_next_rom_write();
+// Whether the C6 runs the front end the P4 carries now.
+bool c6_runs_carried_image();
+// What the P4 did to the C6.
+struct C6Updates {
+  int straps = 0;            // SDIO D2 strap resets
+  int flasher_installs = 0;  // front ends written through the flasher
+  int rom_tries = 0;         // ROM-path attempts (c6_flash_huge_app)
+  int rom_writes = 0;        // front ends written into huge_app's app0 through the ROM
+};
+const C6Updates &c6_updates();
+// The P4's NVS ("c6dfu"): read a key (false: unset), or set one before boot().
+bool nvs_has(const char *key, uint32_t *v = nullptr);
+void nvs_put(const char *key, uint32_t v);
+
 // Run both loops for `ms` simulated milliseconds.
 void run_ms(int ms);
 
 // The P4 stops reading the link for `ms` from now (a busy loop task: a flash erase, a
 // starved core). Its bus side keeps what the C6 queued; the C6's send slots stay taken.
 void p4_stall_ms(int ms);
+// The same, but the P4's other tasks keep sending (LOG frames every 50 ms), so the front end
+// still counts it as up (frontend_p4_up) and forwards to it: a slow dispatch.
+void p4_busy_ms(int ms);
+
+// The stand-in player takes `ms` of the P4's loop for every message it dispatches (its loop
+// blocks: nothing else of the P4 runs meanwhile). 0, the default: instant.
+void p4_dispatch_ms(int ms);
+// The stand-in player refuses messages of exactly `len` bytes the way the real one refuses an
+// upload window it can't take: lm_link_dispatch < 0, and link_transport answers the session
+// with LK_OP_RESET in place of a REPLY. 0, the default: refuses none.
+void p4_refuse_len(size_t len);
+// The C6's loop blocks for `ms` from now: it neither reads nor sends, but its SDIO slave
+// still answers the bus (no SDIO errors on the P4's side).
+void c6_stall_ms(int ms);
+// The C6 restarts: off the bus for `ms` (the P4's SDIO calls fail), then its slave is up
+// again with its counters from 0 (the bus model: sim.cc). The front end's own state is
+// kept; what was queued on the bus is gone.
+void c6_restart_ms(int ms);
+// How often the P4 reset its C6 (c6_reset_normal), and P4 -> C6 packets lost to a link
+// whose two ends' counters disagree.
+int c6_resets();
+// SDMMC aligned DMA buffers allocated by card init and not freed (one while the link is open).
+int card_buffers();
+uint32_t lost_to_c6();
 
 // The current virtual time, in microseconds.
 int64_t now_us();
@@ -60,6 +119,25 @@ std::vector<uint8_t> reply_for(size_t len);
 // taking one of its send slots: for the P4's reassembly in situations the current C6
 // firmware no longer produces (an older front end, a frame lost on the bus).
 void inject_to_p4(const lk_header &h, const uint8_t *payload);
+
+// What the C6 sent to its wss sessions (netstack_ws_send_to): pushes, and late replies.
+struct WsSend {
+  uint16_t session;
+  std::vector<uint8_t> bytes;
+};
+const std::vector<WsSend> &ws_sends();
+void clear_ws_sends();
+
+// The telemetry record the stand-in player puts in the P4's HEARTBEAT (lm_link_telemetry).
+std::vector<uint8_t> p4_telemetry();
+
+// The incident records either chip's link code took (lm_incident_capture), oldest first.
+struct Incident {
+  uint8_t kind;  // lm_incident::Kind
+  std::string tag;
+  int32_t arg;
+};
+const std::vector<Incident> &incidents();
 
 // C6 send slots in use right now (queued, not yet read by the P4).
 int c6_slots_busy();

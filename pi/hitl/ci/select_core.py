@@ -86,7 +86,7 @@ def load_rules(text: str) -> list[Rule]:
         doc = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise RulesError(f"overrides: {e}") from e
-    unknown_top = set(doc) - {"rule"}
+    unknown_top = set(doc) - {"rule", "soak", "gated", "scheduled"}
     if unknown_top:
         raise RulesError(f"overrides: unknown top-level keys {sorted(unknown_top)}")
     rules, seen = [], set()
@@ -151,6 +151,126 @@ class Stage:
 # Registered narrowing stages, run in order on the Bazel-impacted set. Empty today;
 # phase 2 (requirements traceability, coverage) plugs in here.
 STAGES: list[Stage] = []
+
+
+# ---------------------------------------------------------------------------
+# Soak gating (owner decision 2026-12-17): the long single-DUT soak tests are ~22% of
+# the suite's board time and its critical path. On a PR / merge train they gate only
+# a diff that touches the DUT image they flash (firmware/ and everything Bazel builds
+# into it) or the soak's own files. push and workflow_dispatch run the full suite
+# (force_all skips every stage), so periodic main runs keep them.
+
+
+@dataclasses.dataclass(frozen=True)
+class Soak:
+    why: str
+    image: tuple[str, ...]  # globs: the DUT image's inputs (reviewed superset)
+    tests: Mapping[str, tuple[str, ...]]  # soak label -> its own files (globs)
+
+
+def load_soak(text: str) -> Soak | None:
+    """The [soak] table of overrides.toml (None when absent)."""
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise RulesError(f"overrides: {e}") from e
+    t = doc.get("soak")
+    if t is None:
+        return None
+    extra = set(t) - {"why", "image", "tests"}
+    if extra:
+        raise RulesError(f"overrides [soak]: unknown keys {sorted(extra)}")
+    why, image, tests = t.get("why"), t.get("image"), t.get("tests")
+    if not why or not image or not tests:
+        raise RulesError("overrides [soak]: why, image and tests are required")
+    if any(not k.startswith("//") for k in tests):
+        raise RulesError("overrides [soak]: tests must be absolute labels")
+    return Soak(why, tuple(image), {k: tuple(v) for k, v in tests.items()})
+
+
+def soak_stage(soak: Soak, image_files: Iterable[str] | None) -> Stage:
+    """Drop the soak tests unless the diff touches the DUT image or the soak itself.
+
+    image_files: the main-repo source/BUILD files Bazel builds into the image(s) the
+    soaks flash, at the head revision (None = the query failed => keep them all).
+    soak.image globs are added to it, so a deleted image file, MODULE.bazel and
+    patches still count.
+    """
+    img = frozenset(image_files) if image_files is not None else None
+    img_rx = [glob_to_regex(p) for p in soak.image]
+
+    def narrow(cands: frozenset, ctx: Context):
+        soaks = [t for t in soak.tests if t in cands]
+        if not soaks:
+            return Drop({})
+        if img is None:
+            return Unknown("the DUT image's source list is unavailable: soaks kept")
+        files = list(ctx.changed_files)
+        hits = [f for f in files if f in img or any(r.match(f) for r in img_rx)]
+        if hits:
+            return Unknown(f"the diff touches the DUT image ({', '.join(hits[:3])}): soaks kept")
+        drop = {}
+        for t in soaks:
+            own = [glob_to_regex(p) for p in soak.tests[t]]
+            if any(r.match(f) for f in files for r in own):
+                continue  # the soak's own code changed: it runs
+            drop[t] = f"{soak.why}; this diff touches neither the DUT image nor the test"
+        return Drop(drop)
+
+    return Stage("soak", narrow)
+
+
+# ---------------------------------------------------------------------------
+# Path gating: a test that only a narrow part of the tree can break (and that costs board
+# time) runs on a PR / merge train only if the diff touches one of its paths. push and
+# workflow_dispatch run the full suite (force_all skips every stage), so the periodic main
+# runs keep it. Narrower than the soak gating (the whole DUT image).
+
+
+@dataclasses.dataclass(frozen=True)
+class Gated:
+    why: str
+    tests: Mapping[str, tuple[str, ...]]  # label -> the paths (globs) that can affect it
+
+
+def load_gated(text: str) -> Gated | None:
+    """The [gated] table of overrides.toml (None when absent)."""
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise RulesError(f"overrides: {e}") from e
+    t = doc.get("gated")
+    if t is None:
+        return None
+    extra = set(t) - {"why", "tests"}
+    if extra:
+        raise RulesError(f"overrides [gated]: unknown keys {sorted(extra)}")
+    why, tests = t.get("why"), t.get("tests")
+    if not why or not tests:
+        raise RulesError("overrides [gated]: why and tests are required")
+    if any(not k.startswith("//") for k in tests):
+        raise RulesError("overrides [gated]: tests must be absolute labels")
+    if any(not v for v in tests.values()):
+        raise RulesError("overrides [gated]: every test needs at least one path")
+    return Gated(why, {k: tuple(v) for k, v in tests.items()})
+
+
+def gated_stage(gated: Gated) -> Stage:
+    """Drop each gated test unless the diff touches one of its paths."""
+
+    def narrow(cands: frozenset, ctx: Context):
+        files = list(ctx.changed_files)
+        drop = {}
+        for t, paths in gated.tests.items():
+            if t not in cands:
+                continue
+            rx = [glob_to_regex(p) for p in paths]
+            if any(r.match(f) for f in files for r in rx):
+                continue
+            drop[t] = f"{gated.why}; this diff touches none of its paths"
+        return Drop(drop)
+
+    return Stage("gated", narrow)
 
 
 # ---------------------------------------------------------------------------
@@ -327,6 +447,62 @@ def select(
         fail_safe=fail_safe or None,
         tests=tests,
         stages=stage_log,
+    )
+
+
+def quarantined_tests(text: str) -> set[str]:
+    """The labels pi/hitl/ci/quarantine.toml lists (verdict_core validates the file)."""
+    return {str(q.get("test", "")) for q in tomllib.loads(text).get("quarantine", [])} - {""}
+
+
+def skip_quarantined(sel: Selection, quarantined: set[str]) -> Selection:
+    """Drop the quarantined pool tests from `sel` (owner decision: PR, push and merge-queue
+    runs skip them; the scheduled workflow_dispatch runs on main, or one forced with the
+    `quarantined` input, still run and report them). Each dropped test stays in `tests`
+    with the reason."""
+    return _skip(
+        sel,
+        quarantined,
+        "quarantine",
+        "quarantined (pi/hitl/ci/quarantine.toml): runs only in the scheduled runs",
+    )
+
+
+def scheduled_only_tests(text: str) -> set[str]:
+    """overrides.toml [scheduled] tests: they need what only the scheduled runs on main get
+    (a repository secret, e.g. the bridge test key, D-967), so every other run skips
+    them. Unlike a quarantined test they GATE where they run."""
+    sch = tomllib.loads(text).get("scheduled", {})
+    return {str(t) for t in sch.get("tests", [])} - {""}
+
+
+def skip_scheduled_only(sel: Selection, tests: set[str]) -> Selection:
+    """Drop the [scheduled] tests from `sel`: every run but the scheduled ones on main."""
+    return _skip(
+        sel,
+        tests,
+        "scheduled-only",
+        "needs a secret only the scheduled runs on main get (overrides.toml [scheduled])",
+    )
+
+
+def _skip(sel: Selection, names: set[str], stage: str, why: str) -> Selection:
+    skipped = sorted(t for t in sel.pool if t in names)
+    if not skipped:
+        return sel
+    ev = {"stage": stage, "why": why}
+    pool = [t for t in sel.pool if t not in names]
+    tests = dict(sel.tests)
+    for t in skipped:
+        tests[t] = {"lane": "pool", "kept": False, "why": [ev]}
+    n_pool = sum(1 for v in tests.values() if v["lane"] == "pool")
+    mode = ALL if pool and len(pool) == n_pool else (SOME if pool else NONE)
+    return dataclasses.replace(
+        sel,
+        mode=mode,
+        pool=pool,
+        tests=tests,
+        stages=sel.stages + [{"stage": stage, "skipped": skipped}],
     )
 
 

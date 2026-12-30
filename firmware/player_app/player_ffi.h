@@ -26,6 +26,10 @@ void lm_player_init(uint32_t default_led_count);
 // persisted and answered reboot_required; lm_take_reboot_request() then reads
 // true — restart once the reply has gone out.
 void lm_set_led_limits(uint32_t capacity, uint32_t max_leds);
+// After lm_set_led_limits: the longest channel the transmit buffer sends in parallel with
+// the other (0 = no limit). Two channels configured past it are answered reboot_required
+// too, like a count past `capacity`.
+void lm_set_led_parallel(uint32_t leds);
 bool lm_take_reboot_request(void);
 
 // Set the player's hardware identity (factory MAC + current display name),
@@ -41,9 +45,15 @@ void lm_player_set_identity(const uint8_t *mac, size_t mac_len,
 // LM_GIT_DIRTY / LM_VERSION).
 void lm_player_set_build_info(const uint8_t *commit, size_t commit_len, bool dirty,
                               const uint8_t *version, size_t version_len);
+// Why the device last restarted (proto LastReset: 1 power-on, 2 software, 3 crash,
+// 4 watchdog, 5 brownout, 6 external, 7 deep sleep), echoed in welcome.last_reset.
+void lm_player_set_last_reset(uint32_t reason);
 // A run-time feature appended to welcome.features and the agent manifest (the flash:
 // "flash_<jedec>_suspend_on|off").
 void lm_player_set_extra_feature(const uint8_t *f, size_t len);
+// This start left saved settings off (safe_start.cpp): an encoded SafeStart, served in every
+// welcome. `msg` stays where it is.
+void lm_player_set_safe_start(const uint8_t *msg, size_t len);
 // Render the agent discovery manifest (GET /.well-known/splanc.json, schema
 // "splanc-agent/1") into out (cap bytes); returns its length, or -2 when it
 // doesn't fit. cert_sha256: the TLS certificate's SHA-256, lowercase hex.
@@ -55,6 +65,15 @@ int32_t lm_agent_manifest(uint8_t *out, size_t cap, const uint8_t *cert_sha256,
 // Publish the per-device TLS identity: state "generating" | "ready", the cert's
 // SHA-256 (lowercase hex, empty while generating) and whether it is persisted in
 // flash. Read by get_tls_info, the manifest's tls block and the mDNS TXT "tls" key.
+// littlefs usage (bytes) for get_storage: in use, the filesystem's size, and the space a
+// saved effect must leave free (ffi.rs FS_USAGE).
+void lm_set_fs_usage(uint32_t used, uint32_t total, uint32_t reserve);
+// The storage didn't mount at boot and was left untouched (fs_mount.h): saves are refused with
+// "storage_unavailable" (_reply encodes that error), and reset_storage is accepted (_take_reset
+// is true once per accepted request; the caller formats and restarts).
+void lm_set_storage_lost(bool lost);
+bool lm_take_storage_reset(void);
+int32_t lm_storage_unavailable_reply(uint8_t *out, size_t cap);
 void lm_set_tls_info(const uint8_t *state, size_t state_len, const uint8_t *sha,
                      size_t sha_len, bool persisted);
 // mDNS (_splanc._tcp, firmware/mdns): answer one UDP:5353 datagram from src_port.
@@ -66,6 +85,9 @@ int32_t lm_mdns_respond(const uint8_t *query, size_t qlen, uint16_t src_port,
 // An unsolicited mDNS announcement of every record (send to 224.0.0.251:5353);
 // returns its length or <0.
 int32_t lm_mdns_announce(const uint8_t *ip, uint8_t *out, size_t cap);
+// After a rename: a goodbye (TTL 0) for the name the last announcement carried (send to
+// 224.0.0.251:5353, then announce); 0 when there is nothing to withdraw, <0 on error.
+int32_t lm_mdns_goodbye(const uint8_t *ip, uint8_t *out, size_t cap);
 // Room pose (set_fixture_pose): change generation (poll after each message) and
 // whether the last change asked to be persisted (commit, unset = true).
 uint32_t lm_fixture_pose_gen(void);
@@ -96,17 +118,29 @@ int64_t lm_clock_observe(int64_t now_ms);
 // at its start, under the player mutex. Bits: 1 = applied, 2 = brightness changed
 // (re-run poll_brightness).
 uint32_t lm_sched_apply(int64_t now_ms);
+// The render task's sleep `sleep_ms` capped at the next scheduled change (a staged effect
+// load or the apply queue) after `now_ms` (millis): an idle lamp wakes for it on time.
+uint32_t lm_sched_wake_ms(int64_t now_ms, uint32_t sleep_ms);
 // Mesh M6 (docs/design/mesh-m6.md): a shared effect's submit_effect frame, loaded by the
 // render task (inside lm_sched_apply, bit 4) at the first frame at/after apply_at_ms. All
 // under the player mutex. lm_fx_stage: 1 staged (*replaced: an earlier staged frame handed
 // back), 0 its time has passed (dispatch it now), -1 refused. lm_fx_staged_take: the applied
-// frame (1 loaded, 2 refused; 0 none yet). lm_fx_stage_cancel: the staged frame, forgotten.
-int32_t lm_fx_stage(const uint8_t *frame, size_t len, uint32_t apply_at_ms, int64_t now_ms, const uint8_t **replaced);
+// frame (1 loaded, 2 refused, 3 superseded by a newer direct load onto its deck: not loaded;
+// 0 none yet). lm_fx_stage_cancel: the staged frame, forgotten.
+int32_t lm_fx_stage(const uint8_t *frame, size_t len, uint32_t apply_at_ms, int64_t now_ms, int64_t since_us,
+                    const uint8_t **replaced);
+// The user's last choice per deck (#1939, ffi.rs): did one arrive after since_us (esp_timer)?
+// lm_fx_loads_not_user brackets a dispatch that is the mesh's own (a share's, a catch-up's).
+bool lm_fx_user_chose_since(uint32_t deck, int64_t since_us);
+void lm_fx_loads_not_user(bool on);
 uint32_t lm_fx_staged_take(const uint8_t **frame, size_t *len, uint32_t *deck);
 const uint8_t *lm_fx_stage_cancel(void);
 // lm_sched_apply bit 8: the staged frame is due; load it with lm_fx_staged_apply (bits back)
 // on a deep stack (mesh_glue's tick stack: a load does not fit the render task's).
 uint32_t lm_fx_staged_apply(void);
+// The last start-values outcome (set_uniforms{effect_id}) as one "[fx] start values ..." line
+// (NUL-terminated) into out, once; 0 when none. Loop task, under the player mutex.
+size_t lm_fx_values_line(uint8_t *out, size_t cap);
 // A direct upload held for its start ("fx_hold", D-680): submit_effect{hold} is copied by
 // the transport (lm_fx_is_hold) and held (lm_fx_hold: reply into out; *kept = 1 keep the
 // copy, *replaced = an earlier held copy to free); a set_effect naming it makes it due and
@@ -146,6 +180,7 @@ int32_t lm_take_control_ack(uint8_t *out, size_t out_cap);
 // FX decks (docs/design/uniform-keypoints.md): the deck the effect arm just
 // handled targeted (0 = A, 1 = B). Only deck A's frames are persisted.
 uint32_t lm_fx_last_deck(void);
+bool lm_fx_a_is_black(void);
 // Uniform keypoints. The fx layer owns the record format; the app hands it a
 // littlefs store at boot. `name` is a short file name ("kp_<effect>.<n>"), not
 // NUL-terminated. read: bytes read into buf (cap), -1 when missing. write: an
@@ -163,6 +198,9 @@ int32_t lm_kp_commit_frame(uint8_t *out, size_t cap);
 // those files before it takes the mutex (PR-41).
 uint32_t lm_kp_key(const uint8_t *frame, size_t len);
 uint32_t lm_fxs_header_cap(void);
+// The mesh code for an error reply to a relayed store ("mesh_store"): 0xb030 store_full,
+// 0xb031 store_no_space, 0xb032 no_store, else 1.
+uint32_t lm_fxs_mesh_code(const uint8_t *reply, uint32_t len);
 // The effect store (effect_store.rs, docs/design/effect-store.md): one record per
 // stored effect, file "fxs.<n>" under the FS base. read / remove as the keypoint
 // hooks; write stores a ++ b as one atomic (power-loss-safe) file and returns 0, -2 when
@@ -176,11 +214,27 @@ bool lm_fxs_last_was_store(void);
 // After a submit_groups that answered result_ready: whether groups are stored (false:
 // it was a clear). lm_groups_forget: the frame could not be persisted, so drop them.
 bool lm_groups_stored(void);
+// The last map upload was the stored map again (same map_id, led_count and positions): it
+// kept the LED groups, topology and group modules, so their files stay (#1453).
+bool lm_map_kept_fixture(void);
 void lm_groups_forget(void);
 uint32_t lm_groups_hash(void);
 // Implemented by the app (main.cpp): `cap` bytes from byte `file_off` of the stored
 // submit_groups frame into `out`; the bytes read, < 0 on an error.
 int32_t lm_groups_read(uint32_t file_off, uint8_t *out, size_t cap);
+
+// get_stored_map out of the stored files (map.pb / topo.pb / groups.pb), for a map with
+// more LEDs than this start's capacity too. Called OUTSIDE the player lock, on the loop
+// task. Returns the encoded reply, LM_STORED_RESIDENT (answer with lm_player_handle under
+// the lock instead), or -2 if `out` is too small. It reads the files through these two
+// hooks (main.cpp): which 0 = map.pb, 1 = topo.pb.
+#define LM_STORED_RESIDENT (-10)
+int32_t lm_stored_map_file(const uint8_t *frame, size_t len, uint8_t *out, size_t out_cap);
+// Safe start (the stored map is not loaded): get_stored_map serves map.pb / topo.pb as they are,
+// checked against each other. fs_begin_and_restore, before the loop.
+void lm_stored_files_only(bool on);
+int32_t lm_stored_size(uint32_t which);
+int32_t lm_stored_read(uint32_t which, uint32_t off, uint8_t *out, size_t cap);
 // Group modules (feature "fx_link", ffi.rs gm.rs). After a submit_module that answered
 // result_ready: write req[*off .. *off + *len] as /lfs/gm/<*hash>.fxm and delete the module
 // *evict (0 = none); false when there is nothing to write.
@@ -257,6 +311,8 @@ void lm_set_board_caps(const uint8_t *data, size_t len);
 // GPIOs another output owns (the enabled Ethernet's pins, netout_busy_pins):
 // set_hardware_config refuses them as LED data pins. Replaces the previous set.
 void lm_set_reserved_gpios(const int32_t *pins, size_t n);
+// GPIOs no LED strip may ever have on this chip (never_pins.h). `pins` is kept, not copied.
+void lm_set_never_gpios(const int32_t *pins, size_t n);
 uint32_t lm_hw_config_gen(void);
 int32_t lm_hw_config_commit(void);
 int32_t lm_hw_gpio(uint32_t channel);
@@ -286,6 +342,7 @@ typedef struct {
   uint32_t payload_len;
   uint32_t kind;  // 0 = MAP (submit_map), 1 = TOPOLOGY (submit_topology)
   uint8_t last;
+  uint32_t total;  // the whole frame's length (first window; 0 = an older app didn't send it)
 } LmUploadChunk;
 
 // Parse a ClientMessage{upload_chunk} frame into *out. Returns: 1 = parsed an
@@ -301,6 +358,20 @@ int32_t lm_parse_upload_chunk(const uint8_t *data, size_t len,
 // window so the client paces one small TLS record per send.
 int32_t lm_encode_chunk_ack(uint32_t upload_id, uint32_t seq, uint8_t *out,
                             size_t out_cap);
+
+// Encode ServerMessage{error{effect_too_large}} into out (cap bytes), returning its
+// length (-2 if it doesn't fit): the answer to an effect upload that outgrew the
+// player's buffer mid-way, so the client never waits on a dropped window.
+int32_t lm_encode_effect_too_large(uint8_t *out, size_t out_cap);
+// An effect upload the player has no room to take in right now (upload_busy).
+int32_t lm_encode_upload_busy(uint8_t *out, size_t out_cap);
+
+// ServerMessage{error{too_large}}: the answer to a request whose reply doesn't fit the reply
+// buffer (-2 from lm_player_handle and the other handlers).
+int32_t lm_encode_reply_too_large(uint8_t *out, size_t out_cap);
+// The buffer lm_player_handle needs to answer this get_effect_uniforms (without the uniforms'
+// descriptions); 0 = nothing to describe. Under the player lock.
+size_t lm_effect_uniforms_need(const uint8_t *data, size_t len);
 
 // Refill callback for lm_decode_upload_stream: write up to `cap` bytes at `buf`
 // from the caller's source (a LittleFS read of the reassembled upload) and
@@ -463,6 +534,41 @@ bool lm_fx_update(float time_s, float dt_s, uint32_t frame, uint32_t led_count);
 // the crossfade (at an endpoint only that deck shades). False when no deck
 // produced a colour (nothing loaded, or a bounded-execution guard cancelled it).
 bool lm_fx_shade(uint32_t idx, float x, float y, float z, uint8_t rgb[3]);
+#if CONFIG_IDF_TARGET_ESP32P4
+// The P4's batched shade (docs/design/p4-pie-simd.md): LEDs idx0..idx0+n (n <= 16)
+// at xyz[3*j..], colours to rgb[3*j..]; returns the mask of LEDs that produced a
+// colour (bit j, same meaning as lm_fx_shade's return). Bit-exact with lm_fx_shade.
+// Bits 16-20 = LEDs at the end not shaded: it ends after the first one the step limit stopped.
+// Bit 31 = there was one, on some deck (the other deck may still have given it a colour).
+uint32_t lm_fx_shade_batch(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb);
+// Lane executor switch: on = 1/0, < 0 report only; status line to out.
+size_t lm_fx_lanes(int32_t on, char *out, size_t cap);
+// EXPERIMENTAL PPA crossfade (SetCrossfade.ppa_blend; NOT bit-exact): this frame's
+// foreground (deck B) alpha 0..255, or -1 when the frame isn't a PPA crossfade.
+int32_t lm_fx_xfade_ppa_alpha(void);
+// Shade a batch on deck A into rgb_a and deck B into rgb_b, unblended. Returns bit j
+// = deck A produced LED j, bit 16 + j = deck B did.
+uint32_t lm_fx_shade_batch_decks(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb_a, uint8_t *rgb_b);
+// The CPU crossfade of one LED (the PPA path's fallback).
+void lm_fx_xfade_cpu(const uint8_t *a, const uint8_t *b, uint8_t *out);
+// TEST IMAGES ONLY (LM_FXDG): a synthetic n-LED map; deck B + crossfade setup.
+uint32_t lm_fxdg_map(uint32_t n);
+bool lm_fxdg_deck_b(const uint8_t *fxb, size_t len, float pos, bool ppa);
+// Dual-core frames (docs/design/p4-dual-core.md). After lm_fx_update, on the
+// render task: 1 = this frame's shade may be split across both HP cores, then
+// each core shades its LEDs with lm_fx_smp_batch(core, ...) (lm_fx_shade_batch's
+// contract, per core) until the render task has joined the worker; 0 = shade on
+// this core alone as before (an effect whose shade() writes shared state, perf
+// FULL, lanes or smp off).
+uint32_t lm_fx_smp_begin(void);
+uint32_t lm_fx_smp_batch(uint32_t core, uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb);
+// Memory for the scalar fallback's VM copies (PSRAM), bound once before the render task
+// starts; unbound, lm_fx_smp_begin always says 0.
+size_t lm_fx_smp_bytes(void);
+bool lm_fx_smp_bind(uint8_t *mem, size_t len);
+// Second-core switch: on = 1/0, < 0 report only; status line to out.
+size_t lm_fx_smp(int32_t on, char *out, size_t cap);
+#endif
 // Copy deck A's uniform manifest into out (cap bytes). Returns the
 // length written, -1 when no effect is loaded, -2 when it doesn't fit cap.
 int32_t lm_fx_manifest(uint8_t *out, size_t cap);
@@ -553,6 +659,10 @@ uint32_t lm_fx_xf_frame(uint32_t cpu_us, uint32_t lookahead_ms);
 bool lm_fps_held(void);
 // The rate the effect runs at now (the rung, or what it achieves while lagging).
 uint32_t lm_fps_current_fps(void);
+uint32_t lm_fx_render_gen(void);
+// The autoscaler's view for the render telemetry (telemetry.h): rung, measured rate (0 none
+// yet), lagging 0/1, resets since boot (effect reloads). Under the player_mutex; NULLs skipped.
+void lm_fps_telemetry(uint32_t *rung, uint32_t *achieved, uint32_t *lagging, uint32_t *resets);
 // Per-frame overrun budget in CPU cycles for the current rung (cpu_hz / fps).
 uint32_t lm_fps_budget_cycles(void);
 // Whether the lag state changed since last reported (read + update); *lagging
@@ -628,6 +738,11 @@ void lm_map_replaced(void);
 void lm_capture_profile_seed(const uint8_t *p, size_t len);
 uint32_t lm_capture_profile_gen(void);
 size_t lm_capture_profile_get(uint8_t *out, size_t cap);
+// How this lamp publishes its topics on the mesh (set_topic{publish}: rate, scope, prefix;
+// uniform_pool.rs): the record to store when the generation moves, and back at boot.
+uint32_t lm_topic_pub_gen(void);
+size_t lm_topic_pub_record(uint8_t *out, size_t cap);
+bool lm_topic_pub_restore(const uint8_t *p, size_t n);
 // Install bus callbacks without probing (the driver VM's lazy bus).
 void lm_sensor_set_ops(const LmI2cOps *ops);
 
@@ -642,10 +757,31 @@ typedef struct {
   // 2 pull-down -> applied).
   int32_t (*gpio_read)(uint8_t pin);
   bool (*gpio_mode)(uint8_t pin, uint8_t mode);
+  // The driver lock (take = true / give = false), held by the driver task across
+  // lm_drv_poll and by submit/remove/state around the driver slot.
+  void (*lock)(bool take);
+  // A driver was loaded (driver lock held): start the driver task if needed.
+  void (*started)(void);
+  // The driver UART (uart_* intrinsics; fx_compiler UART_DEV's registers): write
+  // -> the register write's result; read -> a byte / count, or -1. NULL: no UART.
+  bool (*uart_write)(uint8_t reg, uint8_t val);
+  int32_t (*uart_read)(uint8_t reg);
+  // i2c_present(addr): an address-only probe on the sensor bus (true = ACK). NULL: none.
+  bool (*probe)(uint8_t addr);
 } LmDrvHost;
 void lm_drv_set_host(const LmDrvHost *host);
-// Run the loaded driver's poll() if due (loop task, player mutex held).
-void lm_drv_poll(uint64_t now_us);
+// lm_drv_poll's answer when no driver is loaded (the driver task then exits).
+#define LM_DRV_NONE 0xFFFFFFFFu
+// Run the loaded driver's poll() if due and stage its exports (driver task, driver
+// lock held; never the player mutex). Returns us until the next poll is due.
+uint32_t lm_drv_poll(uint64_t now_us);
+// Publish the staged exports into the uniform pool (player mutex held; never blocks).
+void lm_drv_publish(void);
+// Feed the driver's queued feed_imu samples to the fusion (loop task, player mutex held).
+void lm_drv_ingest(void);
+// Bench (LM_SENSOR_SIM): the driver polls' cycle breakdown since the last call,
+// {lm_drv_poll, run_poll, bus calls incl. the wire, staging, polls}; resets it.
+void lm_drv_prof_take(uint32_t out[5]);
 
 // -- FX debugger (fxdbg.rs, docs/design/fx-debugger.md) --------------------------
 // Boot: the output stage snapshots read back (the `leds` frame buffer of `cap`
@@ -661,6 +797,9 @@ bool lm_fxdbg_paused(void);
 // Whether the open session is doing something a takeover must not cut (#444): mapping,
 // an FX-debugger pause, or a video stream in the last 2 s. Under the player mutex.
 bool lm_session_busy(int64_t now_ms);
+// The session was handed to another client: end its mapping / test pattern and debugger
+// pause, so the effect plays again. True if there was one. Under the player mutex.
+bool lm_session_handover(void);
 // Loop task: lapse a pause whose client went away (no session open).
 void lm_fxdbg_poll(uint32_t now_ms, bool session_open);
 
@@ -670,7 +809,12 @@ void lm_fxdbg_poll(uint32_t now_ms, bool session_open);
 bool lm_power_seed(const uint8_t *rec, size_t len, int32_t last_on, bool on_stored, bool off_stored);
 // Render task, frame start, player mutex held: bit 1 = render, bit 2 = settled.
 uint32_t lm_power_frame(uint32_t now_ms, uint16_t *level_q8);
+// The last lm_power_frame's output scale in Q16 (65536 = full, 0 = off).
+uint32_t lm_power_level_q16(void);
 bool lm_power_poll_trigger(uint32_t now_ms);
+void lm_power_claim_tap(bool on);
+bool lm_power_take_claimed_tap();
+bool lm_power_has_trigger();
 uint32_t lm_power_take_load(void);
 void lm_power_set_loading(bool on);
 void lm_power_effect_loaded(uint32_t now_ms);
@@ -691,7 +835,7 @@ int32_t lm_power_console(const uint8_t *line, size_t len, uint32_t now_ms, uint8
 // -- Wall clock (clock_ffi.rs, docs/design/wall-clock.md) ----------------------
 // Loop task only. The carry buffer is LM_CLOCK_CARRY_BYTES of RTC no-init RAM.
 #define LM_CLOCK_CARRY_BYTES 28
-#define LM_CLOCK_TZ_RECORD_MAX 130
+#define LM_CLOCK_TZ_RECORD_MAX 140
 #define LM_CLOCK_TICK_TZ_CHANGED 1u
 #define LM_CLOCK_TICK_STATUS 2u
 // Boot: the NVS zone record (null = none) and, after a SOFT reset, the carried time.
@@ -777,6 +921,74 @@ size_t lm_sched_loc_record(uint8_t *out);
 // A schedule brightness ramp is running (no per-step log / push).
 bool lm_sched_ramping(void);
 
+// -- Scenes (scene_ffi.rs, docs/design/mesh-messaging.md §4) --------------------------
+// The mesh's stored scenes live in /lfs/scenes.pb (<= LM_SCENE_FILE_CAP bytes); main.cpp
+// reads and writes it on the loop task and hands it in under the player mutex.
+#define LM_SCENE_FILE_CAP 1565  // scenes.rs FILE_CAP
+// Boot: the scenes file (this member's own entries, the scene shown last). False: the file
+// holds scenes and there was no room for their state (heap, scene_ffi.rs SceneState).
+bool lm_scene_boot(const uint8_t *file, size_t len);
+// A store or cue (or the boot) found no room for the scene state since the last call: its
+// size in bytes (0: none).
+uint32_t lm_scene_take_no_room(void);
+// This member's mesh node and lamp sets (mesh groups).
+void lm_scene_set_member(uint16_t node, const uint8_t *groups, size_t n);
+// cue_scene / store_scene / get_scenes with the current file: the reply into out; a changed
+// file into new_file with *new_len (SIZE_MAX = unchanged). Returns the reply length.
+int32_t lm_scene_handle(const uint8_t *frame, size_t len, const uint8_t *file, size_t file_len, uint8_t *new_file,
+                        size_t new_cap, size_t *new_len, int64_t now_ms, uint8_t *out, size_t cap);
+// A gateway's catch-up for the cued scene (state-blob frames), 0 when none is cued.
+uint32_t lm_scene_catch_up(uint8_t *out, size_t cap);
+// The "[scene] cue ..." line, NUL-terminated. Returns its length.
+size_t lm_scene_status_line(uint8_t *out, size_t cap);
+
+// -- Loop mode (loop_ffi.rs, docs/design/loop-mode.md) ----------------------------
+// Each loop is a file /lfs/loop.<slot> (<= LM_LOOP_FILE_CAP); set_loop pages assemble in
+// /lfs/loop.tmp (slot LM_LOOP_SLOT_TMP); the run record is /lfs/loop_run.pb. Loop task,
+// under the player mutex; main.cpp does every file read / write with the mutex released.
+#define LM_LOOP_FILE_CAP 4096
+#define LM_LOOP_MAX 4
+#define LM_LOOP_SLOT_TMP 4
+#define LM_LOOP_RECORD_LEN 16
+#define LM_LOOP_TICK_NEED_FILE 1u
+#define LM_LOOP_TICK_LOG 2u
+#define LM_LOOP_TICK_RECORD 4u
+#define LM_LOOP_TICK_PUSH 8u
+// Boot: index the loop file of slot (null = none); then the run record (null = none).
+void lm_loop_boot_slot(uint32_t slot, const uint8_t *body, size_t len);
+bool lm_loop_boot_run(const uint8_t *rec, size_t len);
+// Every loop pass (plans at 4 Hz). Returns LM_LOOP_TICK_* bits.
+uint32_t lm_loop_tick(int64_t now_ms, bool wss_open, bool ble_connected);
+// TICK_NEED_FILE: the loop file to read (-1 = none), then lm_loop_start (a pending start)
+// and lm_loop_resolve: > 0 = a stored effect id to read (lm_sched_effect_slot) and hand to
+// lm_loop_load; that returns a keypoint recall frame length (> 0: prefetch its keypoint,
+// then lm_loop_finish with it) or -1 (skipped). lm_loop_finish queues the boundary.
+int32_t lm_loop_file_slot(void);
+void lm_loop_start(const uint8_t *file, size_t len, int64_t now_ms);
+int32_t lm_loop_resolve(const uint8_t *file, size_t len, uint8_t *id_out, size_t id_cap);
+int32_t lm_loop_load(const uint8_t *rec, size_t len, const uint8_t *file, size_t flen, uint8_t *kp_out,
+                     size_t kp_cap);
+void lm_loop_finish(const uint8_t *file, size_t flen, const uint8_t *kp, size_t kp_len);
+// TICK_RECORD: the run record (0 = remove the file).
+size_t lm_loop_run_record(uint8_t *out);
+// The loop arms (150-153): the file to read for it (-1 none), then the handler. The reply
+// goes to out; *new_len != SIZE_MAX = write new_file to *write_slot; *remove_mask bit n =
+// remove loop.<n> (bit LM_LOOP_SLOT_TMP = loop.tmp). Returns the reply length.
+int32_t lm_loop_file_for(const uint8_t *frame, size_t len);
+int32_t lm_loop_handle(const uint8_t *frame, size_t len, const uint8_t *file, size_t flen, uint8_t *new_file,
+                       size_t new_cap, size_t *new_len, int32_t *write_slot, uint32_t *remove_mask,
+                       int64_t now_ms, uint8_t *out, size_t cap);
+// The answer instead when there is no heap for either buffer (error "no_memory").
+int32_t lm_loop_no_memory(uint8_t *out, size_t cap);
+// TICK_PUSH: the loop_state push (0 = none) for the subscribed connections.
+int32_t lm_loop_build_push(int64_t now_ms, uint8_t *out, size_t cap);
+bool lm_loop_subscribed(uint32_t src);
+// One waiting "[loop] ..." line, NUL-terminated (0 = none).
+size_t lm_loop_status_line(uint8_t *out, size_t cap);
+// The kiosk's idle revert: true = a loop run took the lamp back (skip the attract replay).
+bool lm_loop_kiosk_revert(void);
+bool lm_loop_active(void);
+
 // -- Kiosk mode (kiosk_ffi.rs, docs/design/kiosk-mode.md) ----------------------
 // Loop task only (the gate + handler run under the player mutex, the pollers after).
 #define LM_KIOSK_SRC_INTERNAL 0
@@ -785,9 +997,21 @@ bool lm_sched_ramping(void);
 // The P4 player's second and third front-end link sessions (link_transport.cpp).
 #define LM_KIOSK_SRC_LINK2 3
 #define LM_KIOSK_SRC_LINK3 4
-#define LM_KIOSK_RECORD_LEN 112
+// A kiosk visitor's play relayed over the mesh by the gateway lamp (D-720).
+#define LM_KIOSK_SRC_MESH_VISITOR 5
+// The /lfs/kiosk.cfg record (v2; a v1 record is LM_KIOSK_RECORD_LEN_V1 bytes and still reads).
+#define LM_KIOSK_RECORD_LEN 172
+#define LM_KIOSK_RECORD_LEN_V1 112
 #define LM_KIOSK_TICK_REVERT 1u
 #define LM_KIOSK_TICK_PUSH 2u
+// D-719: release the BLE central (an idle visitor gives way to the next phone).
+#define LM_KIOSK_TICK_DROP_BLE 4u
+// The return to the show is fading: lm_kiosk_wipe_poll (under the player mutex).
+#define LM_KIOSK_TICK_WIPE 8u
+// lm_kiosk_revert_target.
+#define LM_KIOSK_REVERT_NONE 0u
+#define LM_KIOSK_REVERT_LOOP 1u
+#define LM_KIOSK_REVERT_ATTRACT 2u
 // The gate, before ANY handler: 0 = handle it, >0 = the kiosk_locked error reply's
 // length (written to out; send it instead), -1 = bad args.
 int32_t lm_kiosk_gate(uint8_t src, const uint8_t *data, size_t len, uint32_t now_ms,
@@ -818,6 +1042,28 @@ uint32_t lm_kiosk_tick_conns(uint32_t now_ms, uint32_t open_mask);
 bool lm_kiosk_unlocked(uint8_t src);
 // Connection `src` ended: its unlock ends now (the P4's front-end session reset).
 void lm_kiosk_drop(uint8_t src);
+// The return is due: the device ms it starts on (a visitor's "Back to the show" frame, else
+// now); *relay = relay it to the mesh group a visitor played (lm_mesh_visitor_return first).
+int64_t lm_kiosk_revert_due(int64_t now_ms, bool *relay);
+// Where it goes (LM_KIOSK_REVERT_*), and the group it goes to (-1: this lamp only).
+uint32_t lm_kiosk_revert_target(void);
+int32_t lm_kiosk_return_group(void);
+// Under the player mutex: fade to the running loop's entry / to the attract snapshot's frames
+// (read by the caller outside the mutex) from device ms at_ms. False: cut instead.
+bool lm_kiosk_revert_loop(int64_t at_ms);
+bool lm_kiosk_revert_attract(const uint8_t *fx, size_t fx_len, const uint8_t *un, size_t un_len, int64_t at_ms);
+// Under the player mutex, on LM_KIOSK_TICK_WIPE: unload faded-out visitor effects (deck bits).
+uint32_t lm_kiosk_wipe_poll(uint32_t now_ms);
+uint32_t lm_kiosk_scratch_mask(void);
+// The BLE advertisement's kiosk marker (0 = none; bit0 on, bit1 pass required, bit2 busy,
+// bit3 visitors control the mesh group; main.cpp clears it while the fixture is in no mesh).
+#define LM_KIOSK_ADV_MESH 8
+uint8_t lm_kiosk_adv_flags(void);
+// The guest pass's entropy source (esp_fill_random), before the loop starts.
+void lm_kiosk_set_rng(void (*f)(uint8_t *, size_t));
+// The mesh's relayed control: a gateway admin session's (ungated) or a visitor's (D-720).
+void lm_kiosk_internal(void);
+bool lm_kiosk_take_mesh_visitor(void);
 void lm_kiosk_reverted(uint32_t now_ms);
 int32_t lm_kiosk_build_push(uint8_t src, uint32_t now_ms, uint8_t *out, size_t cap);
 void lm_kiosk_push_done(void);

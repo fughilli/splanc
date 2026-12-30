@@ -20,7 +20,18 @@
 //! An offer is taken when its current uncertainty is lower than that of the
 //! clock's sample (rank breaks ties), or when the clock's sample has gone stale. A taken offer
 //! steps the clock when the correction is over `step_threshold_us` (or the clock
-//! was invalid) and slews it otherwise.
+//! was invalid) and slews it otherwise. One exception: while the clock still
+//! runs on its first sample (no later offer taken, at most
+//! `first_step_window_us` old), an offer from the same source that is at least
+//! twice as certain steps it too, so a coarse first SNTP sample (a slow round
+//! trip at boot) is not slewed out for minutes. A time carried over a restart is
+//! as coarse (nobody knows how long the restart took): the first offer from any
+//! source that is twice as certain steps it, however late it comes. Every other
+//! correction under the threshold is slewed.
+//!
+//! The mesh is one source with one word at a time: an offer from it that
+//! contradicts the time held from it (further off than both errors allow)
+//! replaces it, however large its error. The user set the clock on another lamp.
 
 use crate::carry::CarryRecord;
 use crate::civil::DateTime;
@@ -164,6 +175,10 @@ impl Offer {
 pub struct Config {
     /// Corrections larger than this step the clock; smaller ones slew, µs.
     pub step_threshold_us: i64,
+    /// While the first sample is at most this old and no other offer was
+    /// taken since, an offer from its source at least twice as certain steps
+    /// the clock, µs.
+    pub first_step_window_us: i64,
     /// Fastest slew, ppm (500 ppm: 1 s takes ~33 min).
     pub max_slew_ppm: u32,
     /// An offer that disagrees with a fresh, better-ranked source by more than
@@ -189,6 +204,7 @@ pub struct Config {
 impl Config {
     pub const DEFAULT: Config = Config {
         step_threshold_us: 1_000_000,
+        first_step_window_us: 60_000_000,
         max_slew_ppm: 500,
         sanity_window_us: 60_000_000,
         // 2026-01-01T00:00:00Z: nothing earlier is plausible for this firmware.
@@ -399,13 +415,25 @@ impl WallClock {
                 let new_unc = offer.uncertainty_us(now_mono_us).max(self.cfg.floor_err_us);
                 let better = new_unc < cur_unc
                     || (new_unc == cur_unc && offer.source.rank() < cur.source.rank());
-                if fresh && !better {
+                let replaced = offer.source == Source::Mesh
+                    && cur.source == Source::Mesh
+                    && delta.saturating_abs() > new_unc.saturating_add(cur_unc);
+                if fresh && !better && !replaced {
                     return Err(Reject::NotBetter {
                         offer_err_us: new_unc,
                         current_err_us: cur_unc,
                     });
                 }
-                if delta.saturating_abs() > self.cfg.step_threshold_us {
+                // The clock still runs on its first sample, and this one from the
+                // same source is clearly better: correct it now, not over minutes.
+                // What a restart carried over counts as such for any source.
+                let coarse = cur.source == Source::Carry
+                    || offer.source == cur.source
+                        && now_mono_us.saturating_sub(cur.at_mono_us) <= self.cfg.first_step_window_us;
+                let first_fix = self.gen == 1
+                    && coarse
+                    && new_unc.saturating_mul(2) <= cur_unc;
+                if delta.saturating_abs() > self.cfg.step_threshold_us || (first_fix && delta != 0) {
                     self.slew_r0_us = 0;
                     Applied::Step { delta_us: delta }
                 } else {

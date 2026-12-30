@@ -1013,6 +1013,10 @@ export interface FakeDomHandle {
   intersect(el: FakeElement, isIntersecting: boolean, ratio?: number): number;
   /** Deliver a ResizeObserver entry for `el` (also updates el.rect). */
   resize(el: FakeElement, width: number, height: number): number;
+  /** After changing `window.mediaMatcher` (a resize, a foldable unfolding):
+   * fire the `change` listeners of every matchMedia list whose answer flipped.
+   * Returns how many listeners ran. */
+  mediaChanged(): number;
   /** Restore the globals that installFakeDom replaced. */
   uninstall(): void;
 }
@@ -1118,6 +1122,11 @@ export function installFakeDom(opts: { mediaMatcher?: MediaMatcher; innerWidth?:
       }
     };
 
+  const mediaLists: {
+    query: string;
+    last: boolean;
+    listeners: Set<(e: { matches: boolean; media: string }) => void>;
+  }[] = [];
   const winApi: Record<string, unknown> = {
     document: doc,
     requestAnimationFrame: (cb: (t: number) => void) => {
@@ -1126,15 +1135,32 @@ export function installFakeDom(opts: { mediaMatcher?: MediaMatcher; innerWidth?:
       return id;
     },
     cancelAnimationFrame: (id: number) => void raf.delete(id),
-    matchMedia: (query: string) => ({
-      media: query,
-      matches: win.mediaMatcher(query),
-      onchange: null,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-    }),
+    matchMedia: (query: string) => {
+      // `matches` is live (read through mediaMatcher); change listeners fire from
+      // mediaChanged() when this query's answer flipped since the last delivery.
+      const listeners = new Set<(e: { matches: boolean; media: string }) => void>();
+      const mql = {
+        media: query,
+        get matches() {
+          return win.mediaMatcher(query);
+        },
+        onchange: null,
+        addEventListener(type: string, fn: (e: { matches: boolean; media: string }) => void) {
+          if (type === "change") listeners.add(fn);
+        },
+        removeEventListener(type: string, fn: (e: { matches: boolean; media: string }) => void) {
+          if (type === "change") listeners.delete(fn);
+        },
+        addListener(fn: (e: { matches: boolean; media: string }) => void) {
+          listeners.add(fn);
+        },
+        removeListener(fn: (e: { matches: boolean; media: string }) => void) {
+          listeners.delete(fn);
+        },
+      };
+      mediaLists.push({ query, last: win.mediaMatcher(query), listeners });
+      return mql;
+    },
     getComputedStyle: (el: FakeElement) => el.style,
     // Timers delegate at call time so node:test's mock.timers keeps working.
     setTimeout: (...a: Parameters<typeof setTimeout>) => setTimeout(...a),
@@ -1227,6 +1253,19 @@ export function installFakeDom(opts: { mediaMatcher?: MediaMatcher; innerWidth?:
     resize(el, width, height) {
       el.rect = { ...el.rect, width, height };
       return deliver("resize", el, { contentRect: { x: 0, y: 0, width, height } });
+    },
+    mediaChanged() {
+      let n = 0;
+      for (const list of mediaLists) {
+        const matches = win.mediaMatcher(list.query);
+        if (matches === list.last) continue;
+        list.last = matches;
+        for (const fn of [...list.listeners]) {
+          fn({ matches, media: list.query });
+          n++;
+        }
+      }
+      return n;
     },
     uninstall() {
       for (const [k, d] of saved) {

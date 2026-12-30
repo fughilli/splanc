@@ -201,6 +201,8 @@ fn ethernet_state_encodes() {
         mac: [1, 2, 3, 4, 5, 6],
         tx_frames: 12345,
         tx_errors: 2,
+        ddp_rx_frames: 777,
+        ddp_rx_bytes: 5_000_000_000,
     };
     let mut buf = [0u8; 2048];
     let n = wire::encode_ethernet_state(&cfg, &outputs, &st, "phy_not_found", &mut buf).unwrap();
@@ -223,6 +225,7 @@ fn ethernet_state_encodes() {
     assert_eq!(&s.r#mac[..], &[1, 2, 3, 4, 5, 6]);
     assert_eq!(s.r#error.as_str(), "phy_not_found");
     assert_eq!((s.r#tx_frames, s.r#tx_errors), (12345, 2));
+    assert_eq!((s.r#ddp_rx_frames, s.r#ddp_rx_bytes), (777, 5_000_000_000));
 }
 
 #[test]

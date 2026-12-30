@@ -1,0 +1,74 @@
+"""ESP32-C5 bring-up for the 5 GHz mesh backhaul (docs/design/mesh-5ghz.md).
+
+Phase 1: the esp32c5 build target (patches/embedded-esp32c5.patch: platform, cc toolchain,
+prebuilt IDF v5.5.4 SDK, bootloader) and `c5raw`, a two-board raw 802.11 link test on fixed
+non-DFS 5 GHz channels. Plain ESP-IDF (`app_main`, no Arduino core) plus Rust for
+riscv32imac (the mesh backhaul's frame codec, `//firmware/netstack` `p2p`).
+
+    bazel build -c opt //firmware/c5mesh:c5raw_flashbundle
+    # or flash by hand: bootloader @0x2000, partitions @0x8000, boot_app0 @0xe000, app @0x10000
+"""
+
+load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@embedded//rules:flash.bzl", "esptool_flash")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_rust//rust:defs.bzl", "rust_static_library")
+load("//tools:flash_bundle.bzl", "flash_bundle")
+
+_C5 = select({
+    "@embedded//platforms:is_esp32c5": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+rust_static_library(
+    name = "c5raw_ffi",
+    srcs = ["c5raw_ffi.rs"],
+    crate_name = "c5raw_ffi",
+    edition = "2021",
+    target_compatible_with = _C5,
+    deps = ["//firmware/netstack"],
+)
+
+cc_binary(
+    name = "c5raw",
+    srcs = ["c5raw.c"],
+    # flags/c_flags of the C5 SDK (the toolchain sets -march and -Os)
+    copts = [
+        "-std=gnu17",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-fstrict-volatile-bitfields",
+        "-fno-jump-tables",
+        "-fno-tree-switch-conversion",
+        "-Wno-old-style-declaration",
+    ],
+    tags = ["manual"],
+    target_compatible_with = _C5,
+    deps = [
+        ":c5raw_ffi",
+        "@embedded//libs/board:esp32c5_sdk",
+    ],
+)
+
+firmware_binary(
+    name = "c5raw_esp32c5",
+    binary = ":c5raw",
+    board = "esp32c5",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "flash_c5raw",
+    app = ":c5raw_esp32c5",
+    bootloader = "@embedded//libs/board:esp32c5_bootloader_bin",
+    bootloader_offset = "0x2000",
+    chip = "esp32c5",
+    tags = ["manual"],
+)
+
+flash_bundle(
+    name = "c5raw_flashbundle",
+    flash = ":flash_c5raw",
+    tags = ["manual"],
+)

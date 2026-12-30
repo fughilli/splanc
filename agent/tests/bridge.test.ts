@@ -391,9 +391,13 @@ describe("mcp", () => {
       "get_wifi_policy",
       "list_decks",
       "list_keypoints",
+      "list_loops",
       "list_players",
+      "list_scenes",
       "list_schedules",
+      "list_stored_effects",
       "list_textures",
+      "list_topics",
       "list_uniforms",
       "plot_fixture",
       "preview_effect",
@@ -406,7 +410,7 @@ describe("mcp", () => {
       "time_sync_status",
     ]);
     const destructive = tools.filter((t) => t.annotations!.destructiveHint).map((t) => t.name);
-    for (const d of ["forget_player", "delete_keypoint", "rollback_effect", "set_device_name", "trust_player", "delete_effect", "update_effect", "set_wifi_policy", "set_schedule", "delete_schedule"]) {
+    for (const d of ["forget_player", "delete_keypoint", "rollback_effect", "set_device_name", "trust_player", "delete_effect", "update_effect", "set_wifi_policy", "set_schedule", "delete_schedule", "set_loop", "delete_loop"]) {
       assert.ok(destructive.includes(d), d);
     }
     // Scene changes on request are undone by rollback_effect: not destructive, so hosts

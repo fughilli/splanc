@@ -48,6 +48,10 @@ import power_core as core
 # toggles) and the other cold-boots (USB drops) as soon as the pin is reconfigured.
 TOUCH_GPIO = 2
 TRANSITION_MS = 1500
+# The most heap binding the TTP223 touch driver may take: its driver slot (the VM and
+# the program) and the driver task's stack. Measured 10,192 B on rig-1 (2026-12-21;
+# main before the fix: 15,184 B, a 4 KiB program buffer and the I2C controller).
+DRIVER_HEAP_BUDGET = 11 * 1024
 
 SHOW = """uniform float speed : 0.0 .. 4.0 = 1.0;
 vec3 shade(Led led) {
@@ -210,6 +214,20 @@ async def fps(c: Conn) -> tuple[float | None, int]:
     return (float(cur) if cur else None), frames
 
 
+async def heap(c: Conn) -> dict:
+    """The lamp's heap now (perf BASIC): free, the minimum since boot, the largest block."""
+    await c.call({"type": "set_perf", "mode": "BASIC", "interval_ms": 0}, "perf_report")
+    await c.drain()
+    r = await c.call({"type": "get_perf_report"}, "perf_report")
+    await c.call({"type": "set_perf", "mode": "OFF"}, "perf_report")
+    await c.drain()
+    return {
+        "free": int(r.get("heapFree") or 0),
+        "min_free": int(r.get("heapMinFree") or 0),
+        "largest": int(r.get("heapLargestFree") or 0),
+    }
+
+
 async def phase_main(
     run: core.Run, url: str, fx: dict, leds: int, reboot: Callable[[], str] | None
 ) -> str | None:
@@ -303,8 +321,20 @@ async def phase_main(
 
         P = "trigger"
         drv = compile_src(fx["fx_compile"], fx["touch_src"])
+        h0 = await heap(c)
         r = await c.call({"type": "submit_driver", "fxb": _b64(drv), "poll_interval_ms": 10}, None)
         run.check(P, "driver_loaded", r.get("type") == "driver_state", str(r))
+        await asyncio.sleep(1.0)  # the driver task is up and polling
+        h1 = await heap(c)
+        cost = h0["free"] - h1["free"]
+        _log(
+            f"[power] heap: before the touch driver {h0}, bound {h1}: costs {cost} B "
+            f"({len(drv)} B program, {r.get('heapBytes')} B slot)"
+        )
+        budget = fx["driver_heap_budget"]
+        if budget:
+            # A touch-bound lamp keeps the heap TLS, BLE provisioning and OTA need.
+            run.check(P, "driver_heap_cost", cost <= budget, f"{cost} B > {budget} B")
         st = await c.call(
             {
                 "type": "set_power_config",
@@ -386,6 +416,7 @@ def run(args) -> int:
         "bloom": compile_src(args.fx_compile, BLOOM),
         "touch_src": touch_driver_src(touch, TOUCH_GPIO),
         "fx_compile": args.fx_compile,
+        "driver_heap_budget": args.driver_heap_budget,
     }
     if args.device_ws:
         r_ = core.Run()
@@ -491,6 +522,12 @@ def main() -> int:
         or "firmware/sensor/drivers/ttp223_touch.fx",
     )
     ap.add_argument("--leds", type=int, default=30)
+    ap.add_argument(
+        "--driver-heap-budget",
+        type=int,
+        default=DRIVER_HEAP_BUDGET,
+        help="most heap bytes binding the touch driver may take (0: report only)",
+    )
     return run(ap.parse_args())
 
 

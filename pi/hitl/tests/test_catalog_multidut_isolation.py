@@ -39,6 +39,7 @@ _CATALOG_NAMES = (
     "catalog-sdr.json",
     "catalog-phone.json",
     "catalog-mac.json",
+    "catalog-mac-2.json",
     "catalog-meshbench.json",
 )
 
@@ -84,6 +85,7 @@ _CO_DEPLOYED = (
     ("amd-rig", ("catalog-sdr.json", "catalog-phone.json")),
     ("hitl-rig", ("catalog.json",)),
     ("mac", ("catalog-mac.json",)),
+    ("hitl-rig-mac-2", ("catalog-mac-2.json",)),
     ("mesh-rig", ("catalog-meshbench.json",)),  # docs/design/mesh-hitl-rig.md, own host
 )
 
@@ -98,16 +100,20 @@ def _norm(s):
 
 
 def _physical_ids(component):
-    """What a component physically IS: board serials (by-id symlink + adapter env),
-    phone serials/UDIDs, and the host side of every device node it mounts."""
+    """What a component physically IS: board serials (by-id symlink, adapter env,
+    match_serial pin), phone serials/UDIDs, and the host side of every device node it
+    mounts (a by-path node is a USB port). Env the daemon fills at reservation time
+    ({usb_serial}) names no board in the catalog, so it is no identity here."""
     ids = set()
     for dev in component.get("devices") or []:
-        host = dev.split(":/", 1)[0] if ":/" in dev else dev
+        host = dev.rsplit(":/", 1)[0] if ":/" in dev else dev
         m = _BYID_RE.search(host)
         ids.add(f"board:{_norm(m.group(1))}" if m else f"node:{host}")
     for key, val in (component.get("env") or {}).items():
-        if _IDENTITY_ENV_RE.match(key):
+        if _IDENTITY_ENV_RE.match(key) and "{" not in val:
             ids.add(f"board:{_norm(val)}" if key.startswith("HITL_ADAPTER") else f"device:{val}")
+    if component.get("match_serial"):
+        ids.add(f"board:{_norm(component['match_serial'])}")
     return ids
 
 
@@ -155,28 +161,43 @@ def _all_units():
 def test_no_physical_device_is_shared_between_two_units_on_one_host():
     """Across every catalog served from one host, no two units reach the same
     physical device (by serial / UDID / host device node, not component name), so
-    concurrent reservations of different units never drive the same hardware."""
+    concurrent reservations of different units never drive the same hardware.
+
+    The ONE allowed overlap: two units of the SAME catalog naming the SAME component
+    (e.g. a C6 that is both its own pool unit and half of a phone unit). One daemon
+    serves that catalog and its engine locks a component held by any unit (hitl-reserve
+    #20), so those units are never granted at once. Different daemons (catalogs) on
+    one host share no lock, and two DIFFERENT components claiming one board defeat
+    the lock, so both stay forbidden."""
     cats = _load_catalogs()
     checked = False
     for host, names in _CO_DEPLOYED:
-        units = []  # (label, physical ids)
+        units = []  # (catalog, label, {component name: its ids})
         for cat_name in names:
             cat = cats.get(cat_name)
             if cat is None:
                 continue
             comps = {c["name"]: c for c in cat.get("components", [])}
             for unit in cat.get("units", []):
-                ids = set()
+                by_comp = {}
                 for comp_name in unit.get("components", []):
-                    ids.add(f"component:{cat_name}:{comp_name}")  # same name, same catalog
-                    ids |= _physical_ids(comps.get(comp_name, {}))
-                units.append((f"{cat_name}:{unit['name']}", ids))
+                    by_comp[comp_name] = {f"component:{cat_name}:{comp_name}"} | _physical_ids(
+                        comps.get(comp_name, {})
+                    )
+                units.append((cat_name, f"{cat_name}:{unit['name']}", by_comp))
         for i in range(len(units)):
             for j in range(i + 1, len(units)):
                 checked = True
-                shared = units[i][1] & units[j][1]
+                (cat_i, label_i, comps_i), (cat_j, label_j, comps_j) = units[i], units[j]
+                ids_i = set().union(*comps_i.values()) if comps_i else set()
+                ids_j = set().union(*comps_j.values()) if comps_j else set()
+                shared = ids_i & ids_j
+                if cat_i == cat_j:
+                    # Same component in both units: engine-locked, so allowed.
+                    for name in comps_i.keys() & comps_j.keys():
+                        shared -= comps_i[name]
                 assert not shared, (
-                    f"{host}: units {units[i][0]} and {units[j][0]} share "
+                    f"{host}: units {label_i} and {label_j} share "
                     f"{sorted(shared)} — concurrent reservations collide"
                 )
     if not checked:
@@ -241,3 +262,51 @@ def test_caps_only_requests_still_reach_an_everyday_unit():
             _unit_serves(u, "", caps) is True
         ), f"{cat_name}:{unit['name']} is not pin_only yet a caps-only request is refused"
         assert Reservation(require_caps=caps)._unit_matches(u) is True
+
+
+def test_physical_ids_port_keyed_and_serial_pinned():
+    """A port-keyed board is its USB port (the by-path node) and its daemon-filled
+    {usb_serial} env names nothing; a match_serial pin names the board itself."""
+    port = "/dev/serial/by-path/pci-0000:76:00.4-usb-0:1:1.0"
+    keyed = {"devices": [port + ":/dev/ttyACM0"], "env": {"HITL_ADAPTER_SERIAL": "{usb_serial}"}}
+    assert _physical_ids(keyed) == {f"node:{port}"}
+    pinned = dict(keyed, match_serial="7C:0C:5F:CB:7D:9C")
+    assert _physical_ids(pinned) == {f"node:{port}", "board:7c0c5fcb7d9c"}
+    # Two port-keyed boards on different ports never collide on the placeholder.
+    other = {
+        "devices": ["/dev/serial/by-path/pci-0000:75:00.3-usb-0:3:1.0:/dev/ttyACM0"],
+        "env": {"HITL_ADAPTER_SERIAL": "{usb_serial}"},
+    }
+    assert not (_physical_ids(keyed) & _physical_ids(other))
+
+
+def test_amd_rig_c6_boards_are_keyed_by_usb_port():
+    """Owner rule (2026-12-21): identify boards by USB port; serial only as an explicit
+    match_serial pin. amd-rig's C6 components name a /dev/serial/by-path port and take
+    HITL_ADAPTER_SERIAL[_N] from the attached board ({usb_serial})."""
+    cats = _load_catalogs()
+    seen = 0
+    for name in ("catalog-sdr.json", "catalog-phone.json"):
+        for comp in cats.get(name, {}).get("components", []):
+            if not str(comp.get("type", "")).startswith("esp32c6"):
+                continue
+            seen += 1
+            devs = comp.get("devices") or []
+            assert devs and all(d.startswith("/dev/serial/by-path/") for d in devs), (
+                name,
+                comp["name"],
+                devs,
+            )
+            serial_env = {
+                k: v
+                for k, v in (comp.get("env") or {}).items()
+                if k.startswith("HITL_ADAPTER_SERIAL")
+            }
+            assert serial_env and all(v == "{usb_serial}" for v in serial_env.values()), (
+                name,
+                comp["name"],
+            )
+            assert "HITL_DUT_BLE_NAME" not in (
+                comp.get("env") or {}
+            ), "derived from the serial (dut_ble_name.py)"
+    assert seen == 4  # c6-0, c6-1 (SDR bench), c6-a, c6-b

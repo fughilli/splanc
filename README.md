@@ -23,19 +23,23 @@
     alt="Built with Bazel" /></a>
 </p>
 
-**Map every LED in an addressable-LED installation in 3D — with just a phone —
-then design light effects that flow across the real geometry and play them live
-on the controller.**
+**Splanc links separate light sculptures, so what you build becomes part of
+something bigger than one piece.**
 
-Mount your LEDs however you like (a sculpture, a ceiling, a sign, a tree), walk
-around the lit fixture with your phone, and splanc recovers the `(x, y, z)`
-position of every LED. Then you author effects in a browser editor and stream
-them to the device, where they run across the fixture's true 3D shape instead of
-a guessed layout.
+Each piece runs on its own small controller, usually an ESP32-C6 board.
+Controllers in the same mesh talk to each other directly by radio. Connect your
+phone to one of them, and a new effect or a brightness change reaches every
+piece and lands on the same frame.
 
-No ARCore, no LiDAR, no depth sensor — capture runs in any modern phone browser
-(rear camera + motion sensors), and a visual-inertial solver estimates the
-camera path and the LED positions together.
+**Each piece looks good alone, too.** Mount the LEDs however you like (a
+sculpture, a ceiling, a sign, a tree) and walk around it with your phone.
+Splanc finds the 3D position of every LED using only the camera and motion
+sensors. You write effects in the browser, and they run across the real shape.
+
+**Pieces know where they are.** Use your phone to locate fixed installations in
+a room. For pieces that move, real-time localization can come from Vive
+trackers, or from our own ranging over 2.4 GHz or UWB combined with IMUs (in
+development).
 
 <p align="center">
   <a href="https://youtu.be/JQkMB3vFYJg">
@@ -56,15 +60,18 @@ install: **<https://splanc.io/app>**.
    WS2812/NeoPixel strip with its data on **GPIO20** (a second strip on
    GPIO14), and a 5 V supply for the strip with a common ground.
 2. **Flash it.** Open the app in Chrome or Edge on a computer (or Chrome on
-   Android; the iPhone app can't set up new hardware), tap **Flash new device
-   (USB)**, then **Connect a board & flash**. No toolchain needed.
-3. **Put it on Wi-Fi.** **Add device (Bluetooth)**: enter your Wi-Fi, pick the
-   board, and accept its certificate once. From firmware 1.10.0 it remembers
-   the network across reboots and updates.
-4. **Map it.** **Maps ▸ + New**, then walk slowly around the lit fixture with
+   Android; the iPhone app can't set up new hardware), tap **Flash a new
+   device**, then **Connect a board & flash**. No toolchain needed.
+3. **Put it on Wi-Fi.** **Connect a fixture ▸ Set up a new fixture**: enter
+   your Wi-Fi, pick the board, and accept its certificate once. From firmware
+   1.10.0 it remembers the network across reboots and updates.
+4. **Map it.** **Maps ▸ New map**, then walk slowly around the lit fixture with
    your phone until the live preview converges. You get a 3D map of every LED.
 5. **Play.** Pick or write an effect, perform in Show mode, bind MIDI knobs, or
    hand the lights to your AI agent (below).
+6. **Link a second piece.** In **Devices**, tap the first one, then **Open
+   device details** and **Create a mesh**, and pick the others. Turn on **Control
+   the whole mesh**, and they change together.
 
 ## Ask an AI agent
 

@@ -76,6 +76,10 @@ pub const OPEN_ADMIT_GAP_US: i64 = 250_000;
 /// lets it go (the mesh closed, or refuses it) and listens again, skipping that mesh for as
 /// long again.
 pub const DISCOVER_GIVE_UP_US: i64 = 30_000_000;
+/// A provisioned device joins its mesh over Wi-Fi for at most this long before its BLE leg
+/// may scan for a parent (design §7.2): the search, a few join retries and the key reply.
+/// A join that heard no mesh on Wi-Fi by the end of the search has failed already.
+pub const WIFI_JOIN_US: i64 = 20_000_000;
 
 pub const SITE_SECRET_LEN: usize = 32;
 /// Locked mode's allow-list: up to 64 device-key hashes (§7.2).
@@ -175,6 +179,8 @@ pub enum ProvisionSource {
     App = 1,
     /// Learned by discovery: an open mesh's advert, then its join (§7.3a).
     Discovered = 2,
+    /// Invited by the mesh (docs/design/mesh-discovery-invite.md §6): accepted a signed invite.
+    Invited = 3,
 }
 
 impl ProvisionSource {
@@ -182,6 +188,7 @@ impl ProvisionSource {
         match v {
             1 => ProvisionSource::App,
             2 => ProvisionSource::Discovered,
+            3 => ProvisionSource::Invited,
             _ => ProvisionSource::Factory,
         }
     }
@@ -220,6 +227,14 @@ pub fn join_proof(site_secret: &[u8; SITE_SECRET_LEN], mesh_id: u32, advert_nonc
     let mut p = [0u8; 16];
     p.copy_from_slice(&h[..16]);
     p
+}
+
+fn note_changed(changed: bool) -> Note {
+    if changed {
+        Note::StateChanged
+    } else {
+        Note::None
+    }
 }
 
 /// Locked mode's allow-list.
@@ -293,6 +308,9 @@ pub struct MeshState {
     /// The mesh owner's public key (§7.4, M7b: learned at join, trust on first use).
     pub owner_key: Option<PublicKey>,
     pub source: ProvisionSource,
+    /// Mesh-only ("camp", design §18): never associate with an AP; the radio sits on
+    /// `channel`. Set for an invited lamp; persisted (flags bit 4).
+    pub camp: bool,
 }
 
 /// Bytes of [`MeshState::encode`].
@@ -329,7 +347,8 @@ impl MeshState {
         let flags = (self.site_secret.is_some() as u8)
             | ((self.admin_key.is_some() as u8) << 1)
             | ((self.pairwise.is_some() as u8) << 2)
-            | ((self.owner_key.is_some() as u8) << 3);
+            | ((self.owner_key.is_some() as u8) << 3)
+            | ((self.camp as u8) << 4);
         let (pw_peer, pw_key) = self.pairwise.unwrap_or((0, [0; 16]));
         let mut w = msg::W::new(b);
         w.u8(STATE_VERSION).u32(self.mesh_id).u8(self.channel).u8(self.mode as u8).u32(self.generation).u8(self.epoch);
@@ -390,6 +409,7 @@ impl MeshState {
             allow,
             owner_key: (flags & 8 != 0).then_some(owner),
             source,
+            camp: flags & 16 != 0,
         })
     }
 }
@@ -467,6 +487,9 @@ pub struct MembershipStats {
     /// Discovery: open meshes latched onto, and given up on.
     pub discovered: u32,
     pub discover_gave_up: u32,
+    /// Adverts that named a newer epoch than ours the first time (a rotation, or one damaged on
+    /// the air: it takes a second to act on).
+    pub newer_once: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -490,6 +513,11 @@ struct MyRequest {
     sent_us: i64,
 }
 
+/// How long after a first advert at a newer epoch a second one (any sender) still confirms it
+/// (`Membership::newer`): members advertise every second, so a real new epoch is confirmed in
+/// about one; two damaged adverts landing on the same epoch this close together are not seen.
+const NEWER_WINDOW_S: u16 = 10;
+
 /// One device's membership.
 pub struct Membership {
     pub me: NodeId,
@@ -506,6 +534,11 @@ pub struct Membership {
     rx_ok: u32,
     rx_bad: u32,
     key_suspect: bool,
+    /// A newer epoch than ours heard in adverts: (that epoch, adverts at it, the first one's
+    /// time in s, wrapping). Adverts are plain frames and the radio hands up damaged ones
+    /// (#1793): one damaged epoch byte must not demote a keyed member, so a newer epoch counts
+    /// from its second advert within NEWER_WINDOW_S (members advertise every second).
+    newer: (u8, u8, u16),
     admitted: [Option<(KeyHash, i64)>; ADMITTED],
     /// Pending joins a gateway lists for the app ("New fixture nearby: admit?").
     pub gateway_pending: [Option<PendingJoin>; GATEWAY_PENDING],
@@ -522,6 +555,8 @@ pub struct Membership {
     last_open_admit_us: Option<i64>,
     /// The open mesh discovery gave up on, for the stack to report ([`Membership::take_lost`]).
     lost: Option<u32>,
+    /// When the current search for the mesh began (provisioned or restored, not a member yet).
+    join_since_us: Option<i64>,
 }
 
 impl Membership {
@@ -541,6 +576,7 @@ impl Membership {
             rx_ok: 0,
             rx_bad: 0,
             key_suspect: false,
+            newer: (0, 0, 0),
             admitted: [None; ADMITTED],
             gateway_pending: [None; GATEWAY_PENDING],
             #[cfg(feature = "open_mode")]
@@ -551,6 +587,7 @@ impl Membership {
             skip: None,
             last_open_admit_us: None,
             lost: None,
+            join_since_us: None,
         }
     }
 
@@ -625,6 +662,8 @@ impl Membership {
             allow: AllowList::default(),
             owner_key: None,
             source,
+            // An invited lamp never needs the router (§18): it camps on the mesh channel.
+            camp: source == ProvisionSource::Invited,
         });
         self.best = None;
         self.request = None;
@@ -636,7 +675,20 @@ impl Membership {
         } else {
             Phase::Searching { until_us: now_us + SEARCH_US }
         };
+        self.join_since_us = Some(now_us);
         Note::KeysChanged
+    }
+
+    /// Turn mesh-only mode on or off (design §18: the admin's `set_camp`, or new Wi-Fi
+    /// credentials on the lamp). Returns whether it changed (the caller persists).
+    pub fn set_camp(&mut self, on: bool) -> bool {
+        match self.state.as_mut() {
+            Some(s) if s.camp != on => {
+                s.camp = on;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Leave the mesh (the app's `mesh_admin.leave`, or the admin's `Eject`, mesh M7): forget
@@ -651,6 +703,20 @@ impl Membership {
         self.gateway_pending = [None; GATEWAY_PENDING];
         self.discovered_us = None;
         (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
+        self.join_since_us = None;
+    }
+
+    /// One more advert at `epoch` (newer than ours): true from its second within
+    /// NEWER_WINDOW_S of the first.
+    fn newer_twice(&mut self, now_us: i64, epoch: u8) -> bool {
+        let now_s = (now_us / 1_000_000) as u16;
+        if self.newer.1 > 0 && self.newer.0 == epoch && now_s.wrapping_sub(self.newer.2) <= NEWER_WINDOW_S {
+            self.newer.1 = self.newer.1.saturating_add(1);
+        } else {
+            self.newer = (epoch, 1, now_s);
+            self.stats.newer_once += 1;
+        }
+        self.newer.1 >= 2
     }
 
     /// Restore persisted state at boot (as if provisioned; searching first).
@@ -659,6 +725,22 @@ impl Membership {
         self.discovered_us = None;
         (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
         self.phase = Phase::Searching { until_us: now_us + SEARCH_US };
+        self.join_since_us = Some(now_us);
+    }
+
+    /// Whether this device is still joining its mesh over Wi-Fi (design §7.2): searching,
+    /// or joining a mesh it heard on the air, for less than [`WIFI_JOIN_US`]. Its BLE leg
+    /// does not scan for a parent meanwhile: the scan takes the shared radio (and BLE
+    /// controller heap) from the join. A search that heard no mesh on Wi-Fi has failed:
+    /// the BLE leg may look for a parent at once.
+    pub fn joining_over_wifi(&self, now_us: i64) -> bool {
+        let Some(t) = self.join_since_us else { return false };
+        now_us - t < WIFI_JOIN_US
+            && match self.phase {
+                Phase::Searching { .. } => true,
+                Phase::Joining => self.best.is_some(),
+                Phase::Unprovisioned | Phase::Member => false,
+            }
     }
 
     /// The advert this member sends with each beacon (a fresh join nonce each time).
@@ -774,6 +856,12 @@ impl Membership {
             Some(&msg::T_ADVERT) => {
                 let Some(a) = Advert::decode(body) else { return self.malformed() };
                 self.stats.adverts_heard += 1;
+                // A member takes a newer epoch from its second advert (`newer`): one advert
+                // damaged on the air must not send it to ask for a key that does not exist.
+                // Searching or joining, there is no membership to lose: the first counts.
+                if self.phase == Phase::Member && a.epoch > s.epoch && !self.newer_twice(now_us, a.epoch) {
+                    return (None, Note::None);
+                }
                 // Keep the newest epoch's advert, and the latest nonce from that sender.
                 if self.best.is_none_or(|b| a.epoch >= b.advert.epoch) {
                     self.best = Some(HeardAdvert { from: h.src, advert: a });
@@ -839,6 +927,7 @@ impl Membership {
             allow: AllowList::default(),
             owner_key: None,
             source: ProvisionSource::Discovered,
+            camp: false,
         });
         self.best = Some(HeardAdvert { from: h.src, advert: a });
         self.request = None;
@@ -988,14 +1077,21 @@ impl Membership {
     }
 
     /// An authenticated admin command (the `MEMBERSHIP` port, tag checked by the router).
+    /// [`Note::StateChanged`] (the transport then writes the state to flash) only if something
+    /// that is stored changed: a gateway repeats an invite about 12 times.
     pub fn on_command(&mut self, now_us: i64, c: &Command) -> Note {
         let Some(s) = self.state.as_mut() else { return Note::None };
+        let allowed = s.allow.n;
         match *c {
-            Command::Admit { node: _, key_hash } => {
+            Command::Admit { node: _, key_hash } | Command::Invite(crate::invite::InviteCmd { key_hash, .. }) => {
                 if s.mode == Mode::Locked {
                     s.allow.add(key_hash);
                 }
-                let slot = self.admitted.iter().position(|a| a.is_none_or(|(_, until)| now_us >= until)).unwrap_or(0);
+                // The same lamp's own slot (a repeated command must not push others out), else
+                // a free one, else the one that ends first.
+                let slot = (self.admitted.iter().position(|a| a.is_some_and(|(k, _)| k == key_hash)))
+                    .or_else(|| (0..ADMITTED).min_by_key(|&i| self.admitted[i].map_or(i64::MIN, |(_, until)| until)))
+                    .unwrap_or(0);
                 self.admitted[slot] = Some((key_hash, now_us + ADMITTED_US));
                 self.gateway_pending.iter_mut().for_each(|p| {
                     if p.is_some_and(|p| p.key_hash == key_hash) {
@@ -1008,14 +1104,15 @@ impl Membership {
                         *p = None;
                     }
                 });
-                Note::StateChanged
+                note_changed(s.allow.n != allowed)
             }
             Command::AssignGroups { node, groups } => {
                 if node != self.me {
                     return Note::None;
                 }
+                let changed = s.groups != groups;
                 s.groups = groups;
-                Note::StateChanged
+                note_changed(changed)
             }
             Command::SetMode { mode, generation } => {
                 if generation <= s.generation {
@@ -1035,7 +1132,7 @@ impl Membership {
                 for h in &hashes[..n as usize] {
                     s.allow.add(*h);
                 }
-                Note::StateChanged
+                note_changed(s.allow.n != allowed)
             }
             // The stack acts on an eject for this device (it knows its own key).
             Command::Eject { .. } => Note::None,
@@ -1214,6 +1311,8 @@ mod tests {
         let mut s = d.m.state.unwrap();
         s.allow.add([7; 8]);
         s.pairwise = Some((9, [3; 16]));
+        assert!(!s.camp, "an app-provisioned lamp does not camp");
+        s.camp = true;
         let b = s.encode();
         assert_eq!(MeshState::decode(&b), Some(s));
         let mut bad = b;
@@ -1238,6 +1337,39 @@ mod tests {
         assert!(b.m.is_member(), "same epoch: no join exchange needed");
         assert_eq!(a.m.state.unwrap().mesh_key, b.m.state.unwrap().mesh_key);
         assert_eq!(a.m.state.unwrap().epoch, EPOCH_FIRST);
+    }
+
+    /// An invited lamp joins over Wi-Fi first (design §7.2): while it searches, and while it
+    /// joins a mesh it heard on the air, its BLE leg must not scan for a parent (HITL
+    /// touch-r1: the parent scan took the radio and the BLE controller's heap from the join).
+    /// A search that heard no mesh, or a join past WIFI_JOIN_US, lets the BLE leg look.
+    #[test]
+    fn the_ble_parent_scan_waits_for_the_wifi_join() {
+        let mut a = Dev::new(1);
+        a.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        assert_eq!(a.poll(SEARCH_US), None);
+        assert!(a.m.is_member());
+        assert!(!a.m.joining_over_wifi(SEARCH_US), "a member is not joining");
+        // Heard the mesh on Wi-Fi: joining over Wi-Fi until WIFI_JOIN_US.
+        let mut c = Dev::new(3);
+        c.m.provision(&creds(false), ProvisionSource::Invited, 0);
+        assert!(c.m.joining_over_wifi(1_000_000), "searching");
+        let adv = a.advert();
+        c.hear(2_000_000, 1, &adv);
+        let _ = c.poll(SEARCH_US);
+        assert_eq!(c.m.phase(), Phase::Joining);
+        assert!(c.m.joining_over_wifi(SEARCH_US + 1), "joining a mesh heard on Wi-Fi");
+        assert!(c.m.joining_over_wifi(WIFI_JOIN_US - 1));
+        assert!(!c.m.joining_over_wifi(WIFI_JOIN_US), "timed out: BLE may look");
+        // Heard nothing on Wi-Fi: the join failed at the end of the search.
+        let mut d = Dev::new(4);
+        d.m.provision(&creds(false), ProvisionSource::Invited, 0);
+        let _ = d.poll(SEARCH_US);
+        assert_eq!(d.m.phase(), Phase::Joining);
+        assert!(!d.m.joining_over_wifi(SEARCH_US + 1), "no mesh on Wi-Fi: BLE may look at once");
+        // Left: not joining.
+        c.m.leave();
+        assert!(!c.m.joining_over_wifi(SEARCH_US + 2));
     }
 
     /// The mesh has rotated to epoch 2; a newcomer with the site secret proves it and gets
@@ -1298,7 +1430,7 @@ mod tests {
             assert_eq!(m.poll(SEARCH_US + 4), None, "once per 10 s");
             // The gateway lists it; the admin admits; the joiner's next request is accepted.
             assert_eq!(m.m.on_pending(&pj), Note::Pending(pj));
-            assert_eq!(m.m.on_command(SEARCH_US + 5, &Command::Admit { node: pj.node, key_hash: pj.key_hash }), Note::StateChanged);
+            assert_eq!(m.m.on_command(SEARCH_US + 5, &Command::Admit { node: pj.node, key_hash: pj.key_hash }), Note::None, "nothing to store");
             assert!(m.m.gateway_pending.iter().all(|p| p.is_none()));
             let adv = m.advert();
             j.hear(SEARCH_US + 6, 1, &adv);
@@ -1309,6 +1441,25 @@ mod tests {
             assert_eq!(j.hear(t + 2, 1, &acc).1, Note::KeysChanged);
             assert_eq!(j.m.state.unwrap().mesh_key, m.m.state.unwrap().mesh_key);
         }
+    }
+
+    /// The gateway repeats an invite until its lamp joins: one admission, however often it is
+    /// said. More lamps than there is room for push out the one that ends first.
+    #[test]
+    fn a_repeated_admission_keeps_the_others() {
+        let mut m = Dev::new(1);
+        m.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        let mut admit = |t: i64, k: u8| m.m.on_command(t, &Command::Admit { node: k as NodeId, key_hash: [k; 8] });
+        admit(1, 1);
+        for t in 2..20 {
+            admit(t, 2);
+        }
+        for (t, k) in [(20, 3), (21, 4), (22, 5)] {
+            admit(t, k);
+        }
+        let mut left: Vec<u8> = m.m.admitted.iter().flatten().map(|(k, _)| k[0]).collect();
+        left.sort();
+        assert_eq!(left, [2, 3, 4, 5]);
     }
 
     /// Locked: a valid site-secret proof is not enough; the allow-list is.
@@ -1391,11 +1542,46 @@ mod tests {
         b.m.provision(&Credentials { mesh_key: Some((4, [4; 16])), ..creds(true) }, ProvisionSource::App, 0);
         let adv = b.advert();
         a.hear(SEARCH_US + 1, 2, &adv);
+        assert_eq!(a.m.phase(), Phase::Member, "one advert at a newer epoch: not yet (#1793)");
+        let adv = b.advert();
+        a.hear(SEARCH_US + 1, 2, &adv);
         assert_eq!(a.m.phase(), Phase::Joining);
         let req = a.poll(SEARCH_US + 2).expect("asks at once (no request yet)");
         let acc = b.hear(SEARCH_US + 3, 1, &req).0.unwrap();
         a.hear(SEARCH_US + 4, 2, &acc);
         assert_eq!((a.m.state.unwrap().epoch, a.m.is_member()), (4, true));
+    }
+
+    /// A member's neighbour's advert damaged on the air into a newer epoch (#1793): the member
+    /// stays a member, keeps its best advert, and a later real advert at its own epoch changes
+    /// nothing; a second damaged one at another epoch does not add up with the first.
+    #[test]
+    fn one_damaged_advert_does_not_demote_a_member() {
+        let mut a = Dev::new(1);
+        a.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        a.poll(SEARCH_US);
+        assert!(a.m.is_member());
+        let epoch = a.m.state.unwrap().epoch;
+        let mut b = Dev::new(2);
+        b.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        b.poll(SEARCH_US);
+        assert!(b.m.is_member());
+        let mut adv = b.advert();
+        assert_eq!(adv[1], epoch, "the advert's epoch byte");
+        adv[1] = epoch ^ 0x40;
+        a.hear(SEARCH_US + 1, 2, &adv);
+        assert_eq!(a.m.phase(), Phase::Member);
+        assert_eq!(a.m.stats.newer_once, 1);
+        a.hear(SEARCH_US + 2, 2, &b.advert());
+        assert_eq!(a.m.phase(), Phase::Member);
+        let mut adv = b.advert();
+        adv[1] = epoch ^ 0x10;
+        a.hear(SEARCH_US + 3, 2, &adv);
+        assert_eq!((a.m.phase(), a.m.stats.newer_once), (Phase::Member, 2));
+        assert!(a.poll(SEARCH_US + 4).is_none(), "no join request");
+        // The same damaged epoch again, but long after: a first again, not a second.
+        a.hear(SEARCH_US + 3 + (NEWER_WINDOW_S as i64 + 1) * 1_000_000, 2, &adv);
+        assert_eq!((a.m.phase(), a.m.stats.newer_once), (Phase::Member, 3));
     }
 
     /// An open mesh's member (epoch 3, an admin key, a site secret it never hands out).
@@ -1554,6 +1740,31 @@ mod tests {
         let (o, note) = m.hear(SEARCH_US + 1, 3, &req);
         assert_eq!(o, None);
         assert!(matches!(note, Note::Pending(_)));
+    }
+
+    /// A gateway repeats its commands. Each copy wrote the 820 B of mesh.bin again (HITL: 160
+    /// times in 10 minutes of invites): only one that changes what is stored may.
+    #[test]
+    fn a_repeated_command_is_not_stored_again() {
+        let mut d = Dev::new(5);
+        d.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        let lamp = |b: u8| Command::Admit { node: 7, key_hash: [b; 8] };
+        let stored = d.m.state.unwrap().encode();
+        for k in 0..12 {
+            assert_eq!(d.m.on_command(k, &lamp(1)), Note::None);
+        }
+        assert!(d.m.admitted.iter().flatten().any(|(k, _)| *k == [1; 8]), "admitted all the same");
+        assert!(d.m.state.unwrap().encode() == stored, "nothing to store");
+        let groups = Command::AssignGroups { node: 5, groups: Groups::from_slice(&[1, 2]) };
+        assert_eq!((d.m.on_command(20, &groups), d.m.on_command(21, &groups)), (Note::StateChanged, Note::None));
+        // Locked: a lamp let in is on the stored list, once.
+        let g = d.m.state.unwrap().generation;
+        d.m.on_command(22, &Command::SetMode { mode: Mode::Locked, generation: g + 1 });
+        assert_eq!((d.m.on_command(23, &lamp(1)), d.m.on_command(24, &lamp(1))), (Note::StateChanged, Note::None));
+        let mut hashes = [[0u8; 8]; Command::ALLOW_BATCH];
+        (hashes[0], hashes[1]) = ([1; 8], [2; 8]);
+        let list = Command::AllowListAdd { hashes, n: 2 };
+        assert_eq!((d.m.on_command(25, &list), d.m.on_command(26, &list)), (Note::StateChanged, Note::None));
     }
 
     #[test]

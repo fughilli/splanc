@@ -16,6 +16,7 @@
  * recalibrates or re-maps a fixture (see FORBIDDEN_TYPES in session.ts).
  */
 
+import { cueScene, libraryBook, listScenes, memoryBook, saveScene, setLampSet } from "./meshScenes";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -33,9 +34,21 @@ import type { Pose } from "./config";
 import { lintWarnings, renderPng, preview, type CompileOutcome } from "./fxhost";
 import { CONTROL_DEADLINE_MS, Hub, SCHEDULE_OPEN_MS, shape, type EachOptions, type PlayerResult, type Selector } from "./hub";
 import { localBugOptions, registerFileBug, type BugFilingOptions } from "./bugs";
-import { meshRelay, meshView, type BridgeMesh } from "./bridge/mesh";
+import { MESH_SEND_TYPES, meshRelay, meshTopics, meshView, setTopicMessage, TOPIC_NAME_RE, type BridgeMesh } from "./bridge/mesh";
 import { DEPLOY_LIBRARY_SHAPE, registerLibraryTools } from "./libraryLocal";
+import { agentPathOf, withCompileTelemetry, type CompileTelemetry } from "./compileTelemetry";
 import { progress, withCancel, withProgress, type ProgressSink } from "./progress";
+import { readFileSync } from "node:fs";
+import {
+  flashImage,
+  flasherSource,
+  peripheralById,
+  peripheralsAtAddress,
+  peripheralsForUsb,
+  searchPeripherals,
+  PERIPHERALS,
+  type PeripheralRegistryEntry,
+} from "../../web/src/hardware/peripheralRegistry";
 import { IDENTITY, bbox, normQuat, placeFixtures, summarizeRoom, yaw, type Quat, type Vec3 } from "./room";
 import {
   DeckRoomError,
@@ -49,11 +62,12 @@ import {
   type MeshRollback,
   type TextureSource,
 } from "./session";
-import { groupByMesh, memberOutcome, type MeshPlan } from "./meshDeploy";
+import { deployDriverToNodes, deployEffectToNodes, groupByMesh, memberOutcome, type MeshPlan } from "./meshDeploy";
 import { MESH_DIRECT_FALLBACK, type MeshResultInfo } from "../../web/src/net/mesh";
 import { MeshSendRefused } from "../../web/src/net/client";
 import type { UniformValueFlat } from "../../web/src/net/proto";
 import { ruleFromInput, type RuleInput } from "./wallSchedule";
+import { loopRules, sharedAnchor, type LoopInput, type LoopRuleInput } from "./loops";
 import type { ScheduleRule } from "../../web/src/net/schedule";
 import { buildScene, renderScene, type ColorBy, type SceneFixture } from "./fixtureplot";
 import { suggestGroups, suggestInput, SUGGEST_KINDS, type SuggestKind } from "../../web/src/geom/groupSuggest";
@@ -74,6 +88,12 @@ import {
   type Scheduled,
   type SchedulePlan,
 } from "./schedule";
+
+/** Mesh members by node id (get_mesh), reached through a gateway: deploy_effect's. */
+const MESH_NODES_SHAPE = {
+  nodes: z.array(z.number().int().min(1).max(0xfffe)).min(1).max(9).optional(),
+  gateway: z.string().optional(),
+};
 
 export const VERSION = "0.2.0";
 
@@ -132,15 +152,30 @@ interface CallExtra {
  * them (a progressToken), a log message (hosts that show server logs), and the
  * optional echo (the stdio server's stderr).
  */
+/** A text progress bar for progress messages: `[########............]`. */
+function progressBar(fraction: number, width = 20): string {
+  const n = Math.round(Math.min(1, Math.max(0, fraction)) * width);
+  return `[${"#".repeat(n)}${".".repeat(width - n)}]`;
+}
+
 function callSink(server: McpServer, extra: CallExtra | undefined, echo?: ProgressSink): ProgressSink {
   const token = extra?._meta?.progressToken;
-  let n = 0;
-  return (message) => {
+  // MCP progress must increase with every notification. A message without a fraction
+  // steps it by one; one with a fraction maps 0..1 onto 0..PROGRESS_TOTAL (with a total,
+  // so a client can draw a bar) and is only sent as progress when that moved forward.
+  const PROGRESS_TOTAL = 1000;
+  let last = 0;
+  return (message, fraction) => {
     echo?.(message);
     if (token !== undefined && extra?.sendNotification) {
-      extra
-        .sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++n, message } })
-        .catch(() => undefined);
+      let params: { progressToken: string | number; progress: number; total?: number; message: string } | null;
+      if (fraction === undefined) {
+        params = { progressToken: token, progress: ++last, message };
+      } else {
+        const p = Math.round(Math.min(1, Math.max(0, fraction)) * PROGRESS_TOTAL);
+        params = p > last ? { progressToken: token, progress: (last = p), total: PROGRESS_TOTAL, message } : null;
+      }
+      if (params) extra.sendNotification({ method: "notifications/progress", params }).catch(() => undefined);
     }
     if (server.isConnected()) {
       server.server.sendLoggingMessage({ level: "info", logger: "splanc", data: message }).catch(() => undefined);
@@ -234,6 +269,10 @@ export interface ServerOptions {
   bugs?: BugFilingOptions;
   /** The Pi bridge's own mesh membership (bridge/mesh.ts), when it runs pimesh. */
   mesh?: BridgeMesh | null;
+  /** Compile failures after agent edits, reported to the feedback ingest
+   * (compileTelemetry.ts). None by default: the CLI entry points pass one, so a
+   * test or an embedding never sends anything it didn't ask for. */
+  compileTelemetry?: CompileTelemetry | null;
 }
 
 /** Compile warnings tagged with their kind ("correctness": fix these; "perf":
@@ -256,6 +295,15 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
   withAnnotations(server);
   const journal = new ToolJournal();
   withJournal(server, journal);
+  if (opts.compileTelemetry) {
+    withCompileTelemetry(server, opts.compileTelemetry, () => {
+      const c = server.server.getClientVersion();
+      return {
+        path: agentPathOf(c?.name ?? null, opts.bugs?.surface),
+        provider: c ? `${c.name}${c.version ? ` ${c.version}` : ""}`.slice(0, 60) : null,
+      };
+    });
+  }
   if (library) registerLibraryTools(server, library);
   registerFileBug(server, hub, opts.root ?? "", opts.bugs ?? localBugOptions(), {
     journal,
@@ -540,22 +588,86 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "The Splanc mesh, as a meshed fixture on this network reports it (the gateway: `gateway` names one, else " +
         "the first connected member): its members (kind fixture or bridge), each one's radio neighbours with RSSI " +
         "(dBm), unicast delivery (tx_ok_pct) and ranges where measured, hops, time sync, and fixtures waiting to " +
-        "be admitted. On a Pi bridge it also gives the bridge's own membership (`bridge`). Read-only.",
+        "be admitted. On a Pi bridge it also gives the bridge's own membership (`bridge`). With telemetry: true, " +
+        "each fixture's health as its firmware reports it (read one after the other through the gateway, behind " +
+        "its controls, so it takes about a second per fixture): mesh time against its peers (sync, offset_us and " +
+        "err_us, steps), what loaded its effect and when (load_source, load_age_s), its measured frame rate, late " +
+        "frames, loop stalls and effect reloads, and its last reset (reset, boot_count, incident). A P4 lamp " +
+        "reports its C6 and its P4. Every member also gives its firmware word and room pose (where set), and, " +
+        "unless details: false (firmware with mesh_topics; a few pages per fixture through the gateway, so " +
+        "about a second each), its name, version, LED count, capabilities (imu, driver, decks, topics, mesh, " +
+        "p4), the programs it runs (deck_a / deck_b effect ids, the driver's name and hash) and its topics " +
+        "(published, subscribed, heard; list_topics has the detail); gateway_info is the gateway's own. Use a " +
+        "member's `node` in deploy_effect / deploy_driver / publish_topic `nodes` to reach a lamp that only the " +
+        "mesh can reach. Read-only.",
+      inputSchema: { gateway: z.string().optional(), telemetry: z.boolean().optional(), details: z.boolean().optional() },
+    },
+    ({ gateway, telemetry, details }) =>
+      guard(async () => ok(await meshView(hub, opts.mesh ?? null, gateway, { telemetry: !!telemetry, details: details ?? true }))),
+  );
+  server.registerTool(
+    "list_topics",
+    {
+      description:
+        "The mesh's topics (docs: a driver's `export ... : topic \"name\"` publishes one; an effect's `uniform ... : " +
+        "topic \"name\"` follows it): per topic its publishers (node, name, rate_hz, scope), its subscribers (which " +
+        "member's deck A/B effect binds it, who set the value last and how long ago; none yet = the effect's " +
+        "default) and where it is heard (from whom, rate_hz, lost packets, latency_p50_ms); and each publishing " +
+        "member's settings (hz, scope, prefix, sent). Read one member after the other through the gateway " +
+        "(firmware with mesh_topics), about a second each. Read-only.",
       inputSchema: { gateway: z.string().optional() },
     },
-    ({ gateway }) => guard(async () => ok(await meshView(hub, opts.mesh ?? null, gateway))),
+    ({ gateway }) => guard(async () => ok(await meshTopics(hub, gateway))),
+  );
+  server.registerTool(
+    "publish_topic",
+    {
+      description:
+        "Topics on mesh members (firmware with mesh_topics), through the gateway. values sets topic `name` on the " +
+        "targeted members as if a publisher had sent it (subscribed effects follow it at once; it is never " +
+        "re-published from there, and a real publisher's next value replaces it): a cue for every lamp whose effect " +
+        "follows the topic. hz / scope / prefix change how the targeted members publish their own topics (a " +
+        "driver's exports and the IMU): hz 0 stops it (1..50 packets a second while values change), scope " +
+        "neighbours (one hop) or mesh (flooded), prefix (at most 11 bytes; keep it to 4 so all seven IMU topics " +
+        "fit one packet) goes before each name, e.g. \"rock/\" makes imu/quat rock/imu/quat; the three go together, " +
+        "one not given goes back to its default (20 Hz, neighbours, no prefix). nodes (get_mesh " +
+        "node ids) narrows it: only those members, the gateway included only if its own node is named; without " +
+        "nodes, every member and the gateway. Returns each member's answer.",
+      inputSchema: {
+        name: z.string().regex(TOPIC_NAME_RE).optional(),
+        values: z.array(z.number()).min(1).max(16).optional(),
+        hz: z.number().int().min(0).max(50).optional(),
+        scope: z.enum(["neighbours", "mesh"]).optional(),
+        prefix: z.string().max(11).optional(),
+        nodes: z.array(z.number().int().min(1).max(0xfffe)).max(8).optional(),
+        gateway: z.string().optional(),
+        lead_ms: z.number().int().min(0).max(10_000).optional(),
+      },
+    },
+    ({ name, values, hz, scope, prefix, nodes, gateway, lead_ms }) =>
+      guard(async () =>
+        ok(
+          await meshRelay(hub, opts.mesh ?? null, setTopicMessage({ name, values, hz, scope, prefix }), {
+            ...(gateway ? { gateway } : {}),
+            ...(nodes ? { nodes, onlyNodes: true } : {}),
+            ...(lead_ms !== undefined ? { leadMs: lead_ms } : {}),
+          }),
+        ),
+      ),
   );
   server.registerTool(
     "mesh_send",
     {
       description:
         "Send one change to every mesh member at once through a meshed fixture (the gateway), scheduled on the " +
-        "mesh's show clock so they apply it on the same frame: `message` is a ClientMessage of type set_brightness " +
-        "{brightness 0..1}, set_effect {effectId}, set_uniforms {values, commit?}, set_crossfade {position 0..1} or " +
-        "blend_keypoints, with camelCase fields. `deck` (A or B) picks the FX deck for set_effect, set_uniforms and " +
+        "mesh's show clock so they apply it on the same frame: `message` is a ClientMessage, with camelCase fields, " +
+        "of a type every member relays: " + MESH_SEND_TYPES.join(", ") + " (e.g. set_brightness {brightness 0..1}, " +
+        "set_effect {effectId}, set_uniforms {values, commit?}, set_crossfade {position 0..1}; set_topic is easier " +
+        "with publish_topic, schedules with set_schedule). `deck` (A or B) picks the FX deck for set_effect, set_uniforms and " +
         "blend_keypoints, so an effect cued on deck B of every member (crossfade_to does that) can be selected, tuned " +
         "and crossfaded to. A message with applyAtMs (ms on the shared time base) lands then and lead_ms is not " +
-        "added. `nodes` (mesh node ids) or `group` narrows it. Returns each member's answer. On a mesh with an admin " +
+        "added. `nodes` (mesh node ids) or `group` narrows which members apply it (the gateway always does too). " +
+        "Returns each member's answer. On a mesh with an admin " +
         "key this needs the bridge's delegation from the app. deploy_effect and crossfade_to already go through the " +
         "gateway for meshed lamps.",
       inputSchema: {
@@ -578,6 +690,88 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
           }),
         ),
       ),
+  );
+
+  // -- scenes (docs/design/mesh-messaging.md §4; agent/src/meshScenes.ts) ---------------
+  const book = library ? libraryBook(library) : memoryBook();
+  const meshNodes = z.array(z.number().int().min(1).max(0xfffe)).max(8);
+  server.registerTool(
+    "set_lamp_set",
+    {
+      description:
+        "Name a set of mesh lamps (a lamp set: what a scene entry targets), by their get_mesh node ids, through " +
+        "the gateway; giving an existing name changes its members, nodes: [] removes it. A lamp can be in up to " +
+        "8 lamp sets; each member is told its sets (they are kept on the lamp, so a scene picks the right entry " +
+        "offline too). Returns each member's answer.",
+      inputSchema: { name: z.string().min(1).max(32), nodes: meshNodes, gateway: z.string().optional() },
+    },
+    ({ name, nodes, gateway }) =>
+      guard(async () => ok(await setLampSet(hub, opts.mesh ?? null, book, { name, nodes, ...(gateway ? { gateway } : {}) }))),
+  );
+  server.registerTool(
+    "save_scene",
+    {
+      description:
+        "Save a scene on every lamp of a mesh (firmware with mesh_scenes): a list of up to 6 entries, each saying " +
+        "what one lamp set (set_lamp_set), or named members (nodes), or everyone else (neither) shows: a library " +
+        "effect (library_id), a program (source), or an effect id already stored on every lamp; transition_ms is " +
+        "the crossfade to it (default 1500), brightness 0..1 optional. A lamp shows the first entry that names it " +
+        "(node, then its lamp sets, then an entry with neither), so put specific entries first; a lamp no entry " +
+        "names keeps what it shows. Each effect is stored on every member and the gateway, then the scene; the " +
+        "same name replaces that scene. A lamp keeps 8 scenes. Then cue_scene shows it. Returns each member's " +
+        "answer and which nodes each entry reaches.",
+      inputSchema: {
+        name: z.string().min(1).max(24),
+        id: z.string().max(24).optional().describe("default: from the name"),
+        description: z.string().max(400).optional(),
+        transition_ms: z.number().int().min(0).max(600_000).optional().describe("default for every entry"),
+        entries: z
+          .array(
+            z.object({
+              lamp_set: z.string().optional(),
+              nodes: meshNodes.optional(),
+              library_id: z.string().optional(),
+              source: z.string().optional(),
+              effect_id: z.string().max(24).optional(),
+              name: z.string().max(24).optional().describe("the effect's name on the lamps"),
+              transition_ms: z.number().int().min(0).max(600_000).optional(),
+              brightness: z.number().min(0).max(1).optional(),
+            }),
+          )
+          .min(1)
+          .max(6),
+        gateway: z.string().optional(),
+      },
+    },
+    (a) => guard(async () => ok(await saveScene(hub, opts.mesh ?? null, library, book, a))),
+  );
+  server.registerTool(
+    "list_scenes",
+    {
+      description:
+        "The mesh's scenes as the gateway keeps them (each entry: its lamp set, nodes or everyone else, effect, " +
+        "transition), which one is cued and the gateway's entry of it, the lamp sets with their members, and " +
+        "scenes the library has that the lamps don't. Read-only.",
+      inputSchema: { gateway: z.string().optional() },
+    },
+    ({ gateway }) => guard(async () => ok(await listScenes(hub, opts.mesh ?? null, book, gateway ? { gateway } : {}))),
+  );
+  server.registerTool(
+    "cue_scene",
+    {
+      description:
+        "Cue a saved scene on every lamp of the mesh at once: each one crossfades to its own entry (its " +
+        "transition, or transition_ms for all) from the same instant, in_ms from now (default 1500, so every " +
+        "member has it in time). The gateway keeps the scene cued: a lamp that joins later, or comes back, " +
+        "shows its entry too; a manual effect change on a lamp ends the scene there. Returns each member's answer.",
+      inputSchema: {
+        id: z.string().min(1).max(24),
+        in_ms: z.number().int().min(0).max(60_000).optional(),
+        transition_ms: z.number().int().min(0).max(600_000).optional(),
+        gateway: z.string().optional(),
+      },
+    },
+    (a) => guard(async () => ok(await cueScene(hub, opts.mesh ?? null, a))),
   );
 
   // -- the wall clock (docs/design/wall-clock.md; the "wall_clock" feature) --------------
@@ -671,6 +865,23 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         type: z.literal("trigger"),
         name: z.string().min(1).max(64).describe("fires the running effect's `uniform trigger <name>`"),
       }),
+      z.object({
+        type: z.literal("scene"),
+        scene_id: z
+          .string()
+          .min(1)
+          .max(24)
+          .describe("cue a scene saved on the lamps (save_scene / list_scenes): each lamp shows its own entry"),
+      }),
+      z.object({
+        type: z.literal("loop"),
+        loop_id: z.number().int().min(1).max(255).describe("a loop stored on the lamp (list_loops)"),
+        until: z
+          .string()
+          .optional()
+          .describe('"HH:MM": also stop the loop then (a second rule in the same time block); omit to keep playing'),
+        power: z.boolean().optional().describe("turn the lamp on at the start (and off at until)"),
+      }),
     ])
     .describe("What the rule does");
   const scheduleRule = z.object({
@@ -715,7 +926,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       description:
         "Add or change schedule rules on lamps: at a time of day or sunrise/sunset (+ offset), on chosen days, " +
         "turn on/off, ramp brightness, crossfade to an effect stored on the lamp (an effect rule with library_id or " +
-          "source stores that effect first), or fire an effect trigger. The lamp keeps and " +
+          "source stores that effect first), fire an effect trigger, or cue a saved scene (firmware with " +
+          "mesh_scenes; give every lamp of the mesh the rule, each shows its own entry). The lamp keeps and " +
         "runs them itself (no bridge needed), in its own time zone; up to 24 per lamp. A rule without id is added. " +
         "Changing an existing rule (its id) or replace: true (drop all rules first) changes the user's schedule: " +
         "ask the user first, then pass overwrite: true. Sunrise/sunset rules need the lamp's location, which only " +
@@ -732,8 +944,13 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         // Effect rules may bring their effect (library_id / source): stored on each lamp first.
         const stores: { effectId: string; name: string; source: string }[] = [];
         const inputs: RuleInput[] = [];
+        const loops: LoopRuleInput[] = [];
         for (const r of rules) {
           const a = r.action;
+          if (a.type === "loop") {
+            loops.push(r as LoopRuleInput);
+            continue;
+          }
           if (a.type !== "effect") {
             inputs.push(r as RuleInput);
             continue;
@@ -757,6 +974,9 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         let parsed: ScheduleRule[];
         try {
           parsed = inputs.map((r) => ruleFromInput(r));
+          // A loop rule with `until` is two rules in one time block; each lamp picks a free
+          // block id (-1 until then).
+          for (const l of loops) parsed.push(...loopRules(l, -1));
         } catch (e) {
           throw new ToolError(e instanceof Error ? e.message : String(e));
         }
@@ -802,6 +1022,150 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       ),
   );
 
+  // -- the effect store and loops (docs/design/loop-mode.md) ------------------------------
+  server.registerTool(
+    "list_stored_effects",
+    {
+      description:
+        "List the effects stored on lamps (the effect store: what schedules and loops can play, kept across " +
+        "reboots): id, name, size, uniform names, and how many of the lamp's slots are free.",
+      inputSchema: { players },
+    },
+    ({ players: sel }) => guard(async () => ok(await fan(sel, (s) => s.listStoredEffectsView()))),
+  );
+  server.registerTool(
+    "list_loops",
+    {
+      description:
+        "List lamps' loops: playlists of stored effects the lamp plays by itself, each effect for a set time with a " +
+        "crossfade between them. Shows each loop's entries, the loop playing now and where in it, and entries whose " +
+        "effect is missing from the lamp's store.",
+      inputSchema: { players },
+    },
+    ({ players: sel }) => guard(async () => ok(await fan(sel, (s) => s.listLoops()))),
+  );
+  const loopEntry = z.object({
+    effect_id: z.string().min(1).max(64).optional().describe("an effect stored on the lamp (list_stored_effects)"),
+    library_id: z.string().optional().describe("or: store this library effect on the lamp first (search_effects)"),
+    source: z.string().optional().describe("or: effect source to compile and store on the lamp first"),
+    duration_s: z.number().int().min(10).max(86_400).describe("how long it plays, seconds (10 s .. 24 h)"),
+    crossfade_s: z.number().min(0).max(600).optional().describe("its incoming fade (default: the loop's)"),
+    keypoint: z.string().max(32).optional().describe("a saved look of the effect to recall when it starts"),
+    brightness: z.number().min(0).max(1).optional().describe("0..1 while it plays (default: leave it)"),
+    scene_id: z
+      .string()
+      .min(1)
+      .max(24)
+      .optional()
+      .describe("or: a scene saved on the lamps (save_scene); each lamp of the mesh plays its own entry"),
+  });
+  server.registerTool(
+    "set_loop",
+    {
+      description:
+        "Add or change a loop on lamps: up to 16 stored effects played in turn (or shuffled), each for duration_s, " +
+        "crossfading between them; up to 4 loops per lamp. Entries name a stored effect (effect_id) or bring one " +
+        "(library_id / source: stored first), or name a saved scene (scene_id; each lamp plays its own entry). A loop without id is added. Changing an existing loop (its id) changes " +
+        "the user's playlist: ask the user first, then pass overwrite: true. Play it with play_loop or a schedule " +
+        "(set_schedule, action loop).",
+      inputSchema: {
+        id: z.number().int().min(1).max(255).optional().describe("an existing loop's id to change it; omit to add"),
+        name: z.string().max(24).optional(),
+        entries: z.array(loopEntry).min(1).max(16),
+        crossfade_s: z.number().min(0).max(600).optional().describe("the fade between entries (default 5)"),
+        shuffle: z.boolean().optional(),
+        overwrite: z.boolean().optional().describe("the user agreed to change the existing loop"),
+        players,
+      },
+    },
+    ({ id, name, entries, crossfade_s, shuffle, overwrite, players: sel }) =>
+      guard(async () => {
+        const stores: { effectId: string; name: string; source: string }[] = [];
+        const ids: string[] = [];
+        for (const e of entries) {
+          if (e.scene_id) {
+            ids.push("");
+            continue;
+          }
+          let { effect_id, source } = e;
+          let label = effect_id ?? "";
+          if (e.library_id) {
+            if (!library) throw new ToolError("library_id needs the effects library (search_effects); pass source");
+            const d = await library.forDeploy(e.library_id, effect_id);
+            source ??= d.entry.source;
+            effect_id = d.effectId;
+            label = d.entry.name || d.effectId;
+          }
+          if (source !== undefined) {
+            effect_id ??= slugEffectId("", "loop");
+            if (!stores.some((x) => x.effectId === effect_id)) {
+              stores.push({ effectId: effect_id, name: label || effect_id, source });
+            }
+          }
+          if (!effect_id) throw new ToolError("each entry needs effect_id (stored on the lamp), library_id or source");
+          ids.push(effect_id);
+        }
+        const input: LoopInput = {
+          id,
+          name,
+          entries: entries.map((e, i) => ({ ...e, effect_id: ids[i] })),
+          crossfade_s,
+          shuffle,
+        };
+        return ok(
+          await fan(sel, (s) => s.setLoop(input, { ids, stores, ...(overwrite !== undefined ? { overwrite } : {}) })),
+        );
+      }),
+  );
+  server.registerTool(
+    "delete_loop",
+    {
+      description:
+        "Delete a loop (id from list_loops) on lamps; a schedule rule naming it then does nothing. This removes the " +
+        "user's playlist: ask the user first, then call with confirmed: true (without it, the tool only says what " +
+        "would be deleted). The stored effects stay.",
+      inputSchema: {
+        id: z.number().int().min(1).max(255),
+        confirmed: z.boolean().optional().describe("the user agreed to the deletion"),
+        players,
+      },
+    },
+    ({ id, confirmed, players: sel }) =>
+      guard(async () =>
+        ok(await fan(sel, (s) => s.deleteLoop({ id, ...(confirmed !== undefined ? { confirmed } : {}) }))),
+      ),
+  );
+  server.registerTool(
+    "play_loop",
+    {
+      description:
+        "Start a loop on lamps now (action play, loop_id from list_loops), or stop / skip to the next entry / pause " +
+        "/ resume the running one. Played on several lamps, they all start from one shared moment, so they show " +
+        "the same entry together. Changing the effect by hand pauses a loop for 15 min; resume ends that.",
+      inputSchema: {
+        action: z.enum(["play", "stop", "skip", "pause", "resume"]).optional().describe("default play"),
+        loop_id: z.number().int().min(1).max(255).optional(),
+        crossfade_s: z.number().min(0).max(600).optional().describe("the fade into the loop (default: the loop's)"),
+        players,
+      },
+    },
+    ({ action, loop_id, crossfade_s, players: sel }) =>
+      guard(async () => {
+        const act = action ?? "play";
+        // One anchor for every lamp (D-712: a loop's position is a function of time since it).
+        const anchorUnixMs = act === "play" ? sharedAnchor() : undefined;
+        return ok(
+          await fan(sel, (s) =>
+            s.playLoop(act, {
+              ...(loop_id !== undefined ? { loopId: loop_id } : {}),
+              ...(anchorUnixMs !== undefined ? { anchorUnixMs } : {}),
+              ...(crossfade_s !== undefined ? { crossfadeMs: Math.round(crossfade_s * 1000) } : {}),
+            }),
+          ),
+        );
+      }),
+  );
+
   // -- device control ------------------------------------------------------------------
   server.registerTool(
     "set_brightness",
@@ -827,7 +1191,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "Update players' firmware over Wi-Fi to a signed Splanc release (version: X.Y.Z or \"latest\", the " +
         "default). Each player checks the signature, installs the image with its updater and must come back " +
         "healthy, else it rolls itself back. Canary-first: one player updates alone; the rest follow only if it " +
-        "came back healthy. Takes ~1-2 minutes per player and restarts them (lights pause). Ask the user first. " +
+        "came back healthy. Takes ~1-2 minutes per player and restarts them (lights pause). Ask the user first, and tell them " +
+        "to keep the lamps switched on until it is done. A lamp that isn't on its Wi-Fi is refused (needs_wifi). " +
         "allow_downgrade installs an older version. A player on the old flash layout needs a one-time USB update " +
         "from the Splanc app first. A Splanc MAX (Raspberry Pi) downloads its own system image from the release " +
         "(it needs internet), boots it once and keeps it only if healthy: allow ~5-15 minutes.",
@@ -1379,16 +1744,42 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "(all int; reads return -1 on a bus error) and publishes `export float|vecN name;` values. Every export " +
         "drives any effect uniform of the same name, live. One driver at a time (replaces the previous). feed_imu " +
         "routes an MPU-6050 driver's imu_raw_accel / imu_raw_gyro into the on-device fusion (A/B vs the native " +
-        "driver; needs a reboot to go back).",
+        "driver; needs a reboot to go back). Each poll interrupts the running effect, so poll as slowly as the " +
+        "data allows. Your choice for a sensor with a FIFO: read a batch per poll (i2c_prefetch of the FIFO " +
+        "register; for feed_imu also export imu_raw_*_1/_2 and imu_fifo = (count, period s)). Measured on an " +
+        "MPU-6050: 2 samples per 20 ms poll held 35 fps where 10 ms polls often fell to 30 and cost ~1 point " +
+        "less frame time, but samples reach the fusion +5 ms later on average (+10 ms worst) and it updates at " +
+        "50 Hz, not 100. Default interval_ms 10. `export float spin : topic \"rock/spin\";` also publishes the export " +
+        "to the mesh (subscribers: an effect's `uniform float spin : topic \"rock/spin\";`), paced by the member's " +
+        "publish settings (publish_topic; by default 20 Hz while it changes, one hop). name (a library id) is what get_mesh shows " +
+        "for it. nodes (get_mesh node ids) loads it on those mesh members instead of `players`, through the " +
+        "gateway (firmware with mesh_topics; the gateway's own node loads it directly): members the bridge has no " +
+        "connection to included.",
       inputSchema: {
         source: z.string().min(1),
         interval_ms: z.number().int().min(5).max(10000).optional(),
         feed_imu: z.boolean().optional(),
+        name: z.string().min(1).max(32).optional(),
+        nodes: z.array(z.number().int().min(1).max(0xfffe)).min(1).max(9).optional(),
+        gateway: z.string().optional(),
         players,
       },
     },
-    ({ source, interval_ms, feed_imu, players: sel }) =>
-      guard(async () => ok(await fan(sel, (s) => s.deployDriver(source, interval_ms ?? 10, feed_imu ?? false)))),
+    ({ source, interval_ms, feed_imu, name, nodes, gateway, players: sel }) =>
+      guard(async () =>
+        ok(
+          nodes
+            ? await deployDriverToNodes(hub, opts.mesh ?? null, {
+                source,
+                intervalMs: interval_ms ?? 10,
+                feedImu: feed_imu ?? false,
+                ...(name ? { name } : {}),
+                nodes,
+                ...(gateway ? { gateway } : {}),
+              })
+            : await fan(sel, (s) => s.deployDriver(source, interval_ms ?? 10, feed_imu ?? false, name)),
+        ),
+      ),
   );
   server.registerTool(
     "driver_state",
@@ -1405,6 +1796,227 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       inputSchema: { players },
     },
     ({ players: sel }) => guard(async () => ok(await fan(sel, (s) => s.removeDriver()))),
+  );
+
+  // -- the peripheral registry (peripherals/README.md) ---------------------------------
+  const entryView = (e: PeripheralRegistryEntry, withSource: boolean) => {
+    const m = e.manifest;
+    return {
+      id: m.id,
+      name: m.name,
+      vendor: m.vendor,
+      summary: m.summary,
+      bus: m.bus,
+      connector: m.connector,
+      status: m.status,
+      ...(m.i2c
+        ? {
+            i2c: {
+              addresses: m.i2c.addresses.map((a) => `0x${a.toString(16)}`),
+              default_address: `0x${m.i2c.default_address.toString(16)}`,
+              address_note: m.i2c.address_note,
+              pullups: m.i2c.pullups,
+              identify: m.i2c.identify,
+            },
+          }
+        : {}),
+      ...(m.usb ? { usb: m.usb } : {}),
+      driver: {
+        poll_interval_ms: m.driver.poll_interval_ms,
+        settings: m.driver.config,
+        exports: m.driver.exports,
+        ...(withSource ? { source: e.driverSource } : {}),
+      },
+      ...(m.firmware
+        ? {
+            firmware: {
+              mcu: m.firmware.mcu,
+              version: m.firmware.version,
+              build: m.firmware.bazel_target,
+              flash: m.firmware.flash,
+            },
+          }
+        : {}),
+      repo_path: e.path,
+    };
+  };
+  server.registerTool(
+    "find_peripheral",
+    {
+      description:
+        "Look up the splanc peripheral registry (known Qwiic/I2C and USB modules, each with a reference driver) " +
+        "BEFORE writing a driver for someone's module. Search by I2C address (from scan_i2c), USB vid/pid, id, or " +
+        "free text; with `players` and no other filter, scan those players' buses and check each candidate's ID " +
+        "register. A hit is deployed with deploy_peripheral_driver. No hit: write a driver (deploy_driver) and, once " +
+        "it works, offer the user to propose it as a registry entry (peripherals/CONTRIBUTING.md in the splanc repo).",
+      inputSchema: {
+        i2c_address: z.number().int().min(0).max(127).optional(),
+        usb_vid: z.number().int().optional(),
+        usb_pid: z.number().int().optional(),
+        id: z.string().optional(),
+        query: z.string().optional(),
+        include_source: z.boolean().optional(),
+        players: players.optional(),
+      },
+    },
+    ({ i2c_address, usb_vid, usb_pid, id, query, include_source, players: sel }) =>
+      guard(async () => {
+        const src = include_source === true;
+        if (id !== undefined) {
+          const e = peripheralById(id);
+          if (!e) throw new ToolError(`no registry entry ${id} (known: ${PERIPHERALS.map((p) => p.manifest.id).join(", ")})`);
+          return ok(entryView(e, src));
+        }
+        if (i2c_address !== undefined) return ok(peripheralsAtAddress(i2c_address).map((e) => entryView(e, src)));
+        if (usb_vid !== undefined && usb_pid !== undefined) {
+          return ok(peripheralsForUsb(usb_vid, usb_pid).map((e) => entryView(e, src)));
+        }
+        if (query !== undefined) return ok(searchPeripherals(query).map((e) => entryView(e, src)));
+        if (sel !== undefined) return ok(await fan(sel, (s) => s.identifyPeripherals()));
+        return ok(PERIPHERALS.map((e) => entryView(e, false)));
+      }),
+  );
+  server.registerTool(
+    "deploy_peripheral_driver",
+    {
+      description:
+        "Deploy a registry module's reference driver (find_peripheral) on the player, at the module's I2C address " +
+        "(its default when omitted; e.g. a splanc.touch with jumpers soldered sits at 0x31-0x3F). `settings` " +
+        "overrides the driver's other cfg_* values by name. Replaces any running driver.",
+      inputSchema: {
+        id: z.string().min(1),
+        i2c_address: z.number().int().min(8).max(119).optional(),
+        settings: z.record(z.string(), z.number().int()).optional(),
+        interval_ms: z.number().int().min(5).max(10000).optional(),
+        players,
+      },
+    },
+    ({ id, i2c_address, settings, interval_ms, players: sel }) =>
+      guard(async () => {
+        const e = peripheralById(id);
+        if (!e) throw new ToolError(`no registry entry ${id}`);
+        return ok(await fan(sel, (s) => s.deployPeripheralDriver(e, i2c_address, settings ?? {}, interval_ms)));
+      }),
+  );
+  server.registerTool(
+    "update_peripheral",
+    {
+      description:
+        "Update a registry module's firmware over its own I2C/Qwiic connection, no probe (entries with " +
+        "firmware.dfu, e.g. splanc.touch with its bootloader, installed once at end-of-line by flash_peripheral). " +
+        "`image_path` is the APP image (firmware.dfu's build target: raw .bin linked at app_start, or Intel HEX). " +
+        "`i2c_address` is the module's address (default: the entry's default). Chained modules update one at a " +
+        "time, in place. Replaces any running driver (redeploy it afterwards). A failed or cut update leaves the " +
+        "module in its bootloader at the same address: just run it again.",
+      inputSchema: {
+        id: z.string().min(1),
+        image_path: z.string().min(1),
+        i2c_address: z.number().int().min(8).max(119).optional(),
+        players,
+      },
+    },
+    ({ id, image_path, i2c_address, players: sel }) =>
+      guard(async () => {
+        const e = peripheralById(id);
+        if (!e) throw new ToolError(`no registry entry ${id}`);
+        const dfu = e.manifest.firmware?.dfu;
+        const updater = dfu ? flasherSource(dfu.method) : undefined;
+        if (!dfu || !updater) throw new ToolError(`${id} has no firmware update over I2C`);
+        const addr = i2c_address ?? e.manifest.i2c?.default_address;
+        if (addr === undefined) throw new ToolError(`${id}: give i2c_address`);
+        let file: Uint8Array;
+        try {
+          file = new Uint8Array(readFileSync(image_path));
+        } catch (err) {
+          throw new ToolError(`can't read ${image_path}: ${(err as Error).message}`);
+        }
+        let image: Uint8Array;
+        try {
+          // HEX carries addresses: take the app section. A .bin is the app as linked.
+          const isHex = new TextDecoder().decode(file.subarray(0, 16)).trimStart().startsWith(":");
+          image = isHex ? flashImage(file, 16 * 1024).subarray(dfu.app_start) : file;
+          if (image.length === 0 || image.length > 16 * 1024 - dfu.app_start) throw new Error("not an app image for this module");
+        } catch (err) {
+          throw new ToolError(`${image_path}: ${(err as Error).message}`);
+        }
+        return ok(
+          await fan(sel, (s) =>
+            s.updatePeripheral(e, updater, image, addr, (f, phase) =>
+              progress(`${id}: ${progressBar(f)} ${Math.round(f * 100)}% ${phase}`, f),
+            ),
+          ),
+        );
+      }),
+  );
+  server.registerTool(
+    "set_peripheral_address",
+    {
+      description:
+        "Give a registry module a new I2C address without soldering (modules whose entry has i2c.commissioning, " +
+        "e.g. splanc.touch firmware 1.1+), so several can share one Qwiic chain. Commission ONE AT A TIME: with " +
+        "only the new module at `from` (e.g. 0x30, where a fresh splanc.touch sits), move it to a free `to`, then " +
+        "plug in the next. Two modules at the same address answer as one and would both move. The address is " +
+        "saved in the module. Omit `to` to send it back to its jumper-selected address. Checks `to` is free and the " +
+        "part's ID before, and the new address after; replaces any running driver (redeploy it afterwards).",
+      inputSchema: {
+        id: z.string().min(1),
+        from: z.number().int().min(8).max(119),
+        to: z.number().int().min(8).max(119).optional(),
+        players,
+      },
+    },
+    ({ id, from, to, players: sel }) =>
+      guard(async () => {
+        const e = peripheralById(id);
+        if (!e) throw new ToolError(`no registry entry ${id}`);
+        return ok(await fan(sel, (s) => s.setPeripheralAddress(e, from, to)));
+      }),
+  );
+  server.registerTool(
+    "flash_peripheral",
+    {
+      description:
+        "Program a registry module's own MCU (e.g. splanc.touch's ATtiny1616) FROM THE LAMP over UPDI, with no " +
+        "programmer: the lamp runs a UPDI flasher driver that writes `image_path` (Intel HEX or raw .bin, built by " +
+        "the entry's firmware.build Bazel target) and verifies it. Before calling, have the user wire the module's " +
+        "UPDI pad to `tx_pin` (a free header GPIO; on the ESP32-P4 dev kit e.g. 22) and its 3V3 and GND to the " +
+        "lamp's, with the module NOT also on the I2C bus. One player at a time. Replaces any running driver; takes " +
+        "seconds. Needs firmware with feature `driver_blob`.",
+      inputSchema: {
+        id: z.string().min(1),
+        image_path: z.string().min(1),
+        tx_pin: z.number().int().min(0).max(63),
+        rx_pin: z.number().int().min(0).max(63).optional(),
+        players,
+      },
+    },
+    ({ id, image_path, tx_pin, rx_pin, players: sel }) =>
+      guard(async () => {
+        const e = peripheralById(id);
+        if (!e) throw new ToolError(`no registry entry ${id}`);
+        const method = e.manifest.firmware?.flash?.method;
+        const flasher = method ? flasherSource(method) : undefined;
+        if (!flasher) throw new ToolError(`${id} has no firmware this agent can flash`);
+        let file: Uint8Array;
+        try {
+          file = new Uint8Array(readFileSync(image_path));
+        } catch (err) {
+          throw new ToolError(`can't read ${image_path}: ${(err as Error).message}`);
+        }
+        let image: Uint8Array;
+        try {
+          image = flashImage(file, 16 * 1024);
+        } catch (err) {
+          throw new ToolError(`${image_path}: ${(err as Error).message}`);
+        }
+        return ok(
+          await fan(sel, (s) =>
+            s.flashPeripheral(e, flasher, image, tx_pin, rx_pin, (f, phase) =>
+              progress(`${id}: ${progressBar(f)} ${Math.round(f * 100)}% ${phase}`, f),
+            ),
+          ),
+        );
+      }),
   );
 
   /** The source's lints as a tool-result note ("" when clean): deploy_effect
@@ -1528,7 +2140,9 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "scheduled frame of their shared clock (`start` in the result says who was scheduled, timed from the hub, " +
         "started on arrival on older firmware, or failed; the rest still start together). An effect with state " +
         "then keeps running on FX deck B (no JIT) until the next deploy; each result's deck and note say so. force " +
-        "is accepted and ignored (kept for older callers). The previous effect is remembered for rollback_effect." +
+        "is accepted and ignored (kept for older callers). The previous effect is remembered for rollback_effect. " +
+        "nodes (get_mesh node ids) deploys to those mesh members instead of `players`, through the gateway " +
+        "(compiled once by it; they switch together; members the bridge has no connection to included)." +
         (library
           ? " Pass library_id to deploy a library entry (search_effects) instead of source. Successful deploys " +
             "are kept in the effects library: give name, description and tags."
@@ -1541,6 +2155,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
             activate: z.boolean().optional(),
             force: z.boolean().optional(),
             players,
+            ...MESH_NODES_SHAPE,
           }
         : {
             effect_id: z.string().min(1).max(32),
@@ -1548,6 +2163,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
             activate: z.boolean().optional(),
             force: z.boolean().optional(),
             players,
+            ...MESH_NODES_SHAPE,
           },
     },
     (args: {
@@ -1560,6 +2176,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       activate?: boolean | undefined;
       force?: boolean | undefined;
       players?: string | string[] | undefined;
+      nodes?: number[] | undefined;
+      gateway?: string | undefined;
     }) =>
       guard(async () => {
         let { effect_id, source } = args;
@@ -1570,7 +2188,17 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         }
         if (!source) throw new ToolError("pass `source` (or `library_id`, a library entry from search_effects)");
         effect_id ??= slugEffectId(args.name ?? "", "effect");
-        const out = await deploy(effect_id, source, args.activate, args.force, args.players);
+        const out = args.nodes
+          ? ok(
+              await deployEffectToNodes(hub, opts.mesh ?? null, {
+                effectId: effect_id,
+                source,
+                activate: args.activate ?? true,
+                nodes: args.nodes,
+                ...(args.gateway ? { gateway: args.gateway } : {}),
+              }),
+            )
+          : await deploy(effect_id, source, args.activate, args.force, args.players);
         // Lints ride last (after the library note), for an agent that skipped compile_effect.
         const lint = await lintNote(source);
         const withLint = <T extends { content: unknown[] }>(r: T): T =>
@@ -1724,6 +2352,14 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         seconds: z.number().min(0).max(600).optional().describe("Fade length, s (default 5)"),
         curve: z.enum(["linear", "ease", "ease_in", "ease_out"]).optional().describe("Default ease (smoothstep)"),
         color_mode: z.enum(["rgb", "hsv"]).optional().describe("Blend colour space (default rgb)"),
+        ppa_blend: z
+          .boolean()
+          .optional()
+          .describe(
+            "EXPERIMENTAL, ESP32-P4 lamps only (default off): blend an rgb fade on the P4's 2-D accelerator, cheaper " +
+              "than the CPU but NOT bit-exact (mid-fade colours differ by up to 2/255 from the preview and other lamps). " +
+              "Other lamps ignore it.",
+          ),
         uniforms: z.record(z.string(), uniformValue).optional().describe("Start values for the incoming effect"),
         force: z.boolean().optional(),
         lead_ms: leadMs,
@@ -2246,6 +2882,7 @@ interface CrossfadeArgs {
   seconds?: number | undefined;
   curve?: Curve | undefined;
   color_mode?: "rgb" | "hsv" | undefined;
+  ppa_blend?: boolean | undefined;
   uniforms?: Record<string, unknown> | undefined;
   force?: boolean | undefined;
   lead_ms?: number | undefined;
@@ -2348,7 +2985,14 @@ async function crossfadeTo(hub: Hub, a: CrossfadeArgs, mesh: BridgeMesh | null =
         const cue = cueOf.get(p.id)!;
         const at = sched?.bySession.get(s);
         const g = groupOf.get(p.id);
-        const fo = { curve: a.curve ?? "ease", t0, ...(at ? { at } : {}), from: cue.from, ...(mode !== undefined ? { mode } : {}) };
+        const fo = {
+          curve: a.curve ?? "ease",
+          t0,
+          ...(at ? { at } : {}),
+          from: cue.from,
+          ...(mode !== undefined ? { mode } : {}),
+          ...(a.ppa_blend ? { ppaBlend: true } : {}),
+        };
         const f = g
           ? await s.meshFadeCrossfade(cue.to, cue.from === cue.to ? 0 : seconds, g.targets, { ...fo, glide: g.glide })
           : await s.fadeCrossfade(cue.to, cue.from === cue.to ? 0 : seconds, fo);

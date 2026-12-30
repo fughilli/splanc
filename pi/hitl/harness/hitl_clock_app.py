@@ -29,11 +29,11 @@ import argparse
 import asyncio
 import json
 import os
-import shlex
 import sys
 import time
 
 import clock_app_core as core
+import dut_console
 import hitl_ws
 from hitl_effect_store import _b64, _rlocation, compile_src, connect, hello, line_map
 
@@ -105,6 +105,8 @@ async def drive(url: str, fx: bytes, leds: int, phases: dict, rep: core.Report, 
             # SNTP off (persisted in NVS, so it holds across the soft reset): the rig AP
             # has internet, and an SNTP round ~9 s after boot would otherwise supersede
             # the carry-over before the harness reconnects. Switched back on at the end.
+            # On first: that ends a time or zone an earlier test picked (MANUAL), which holds.
+            await c.call({"type": "set_clock_config", "ntp_enabled": True}, "clock_state")
             st = await c.call({"type": "set_clock_config", "ntp_enabled": False}, "clock_state")
             _log(f"[clk] sntp off -> {_get(st, 'lastSet', 'last_set', '')}")
         await c.call(line_map(leds), "result_ready")
@@ -222,11 +224,7 @@ def run(args) -> int:
 
         def restart() -> str:
             # The USB console: a soft reset (esp_restart) with a fresh carry record.
-            cmd = (
-                "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-                "timeout 8 cat /dev/ttyACM0 & sleep 2; "
-                f"printf '%s\\n' {shlex.quote('CLOCK RESTART')} > /dev/ttyACM0; wait"
-            )
+            cmd = dut_console.window_cmd(8, "CLOCK RESTART", lead=2)
             p = r.ssh_serialized(cmd, capture=True, timeout=60)
             out = (p.stdout or "") + (p.stderr or "")
             _log("[clk] console:\n" + out[-1200:])

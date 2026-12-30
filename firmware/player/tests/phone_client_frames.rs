@@ -93,13 +93,20 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::GetKeypoint(_)
         | CMsg::BlendKeypoints(_)
         | CMsg::GetTlsInfo(_)
+        | CMsg::GetStorage(_)
+        | CMsg::ResetStorage(_)
         | CMsg::SetFps(_)
         | CMsg::GetSensors(_)
         | CMsg::CalibrateSensors(_)
         | CMsg::ScanI2C(_)
         | CMsg::SubmitDriver(_)
+        | CMsg::SetTopic(_)
+        | CMsg::StoreScene(_)
+        | CMsg::CueScene(_)
+        | CMsg::GetScenes(_)
         | CMsg::RemoveDriver(_)
         | CMsg::GetDriverState(_)
+        | CMsg::DriverBlob(_)
         | CMsg::SetSensorMount(_)
         | CMsg::SetCaptureProfile(_)
         | CMsg::GetCaptureProfile(_)
@@ -132,6 +139,12 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::SetSchedule(_)
         | CMsg::DeleteSchedule(_)
         | CMsg::GetSchedule(_)
+        | CMsg::SetLoop(_)
+        | CMsg::DeleteLoop(_)
+        | CMsg::GetLoops(_)
+        | CMsg::LoopControl(_)
+        | CMsg::KioskVisitorHello(_)
+        | CMsg::GetDeviceLog(_)
         | CMsg::OtaBegin(_)
         | CMsg::OtaChunk(_)
         | CMsg::OtaFinish(_)
@@ -209,6 +222,8 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::GetKeypoint(_) => "get_keypoint",
         CMsg::BlendKeypoints(_) => "blend_keypoints",
         CMsg::GetTlsInfo(_) => "get_tls_info",
+        CMsg::GetStorage(_) => "get_storage",
+        CMsg::ResetStorage(_) => "reset_storage",
         CMsg::SetFps(_) => "set_fps",
         CMsg::GetSensors(_) => "get_sensors",
         CMsg::CalibrateSensors(_) => "calibrate_sensors",
@@ -216,6 +231,7 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::SubmitDriver(_) => "submit_driver",
         CMsg::RemoveDriver(_) => "remove_driver",
         CMsg::GetDriverState(_) => "get_driver_state",
+        CMsg::DriverBlob(_) => "driver_blob",
         CMsg::SetSensorMount(_) => "set_sensor_mount",
         CMsg::SetCaptureProfile(_) => "set_capture_profile",
         CMsg::GetCaptureProfile(_) => "get_capture_profile",
@@ -246,6 +262,16 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::SetSchedule(_) => "set_schedule",
         CMsg::DeleteSchedule(_) => "delete_schedule",
         CMsg::GetSchedule(_) => "get_schedule",
+        CMsg::SetLoop(_) => "set_loop",
+        CMsg::DeleteLoop(_) => "delete_loop",
+        CMsg::GetLoops(_) => "get_loops",
+        CMsg::LoopControl(_) => "loop_control",
+        CMsg::KioskVisitorHello(_) => "kiosk_visitor_hello",
+        CMsg::GetDeviceLog(_) => "get_device_log",
+        CMsg::SetTopic(_) => "set_topic",
+        CMsg::StoreScene(_) => "store_scene",
+        CMsg::CueScene(_) => "cue_scene",
+        CMsg::GetScenes(_) => "get_scenes",
         CMsg::OtaBegin(_) => "ota_begin",
         CMsg::OtaChunk(_) => "ota_chunk",
         CMsg::OtaFinish(_) => "ota_finish",

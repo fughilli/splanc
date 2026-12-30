@@ -1,0 +1,221 @@
+/// splanc-touch: a Qwiic capacitive touch button. An ATtiny1616 measures a
+/// copper electrode on the back face (which sits against the cover, up to
+/// 6 mm plywood) with its peripheral touch controller, and is an I2C slave on
+/// the Qwiic bus. Its firmware provides the latched touch status, the
+/// sensitivity registers and the address. See plans/touch-sensor.html.
+
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.GEOM: @STD::Import {
+    .org     &= "atopile"
+    .project &= "geometry"
+}
+
+.C507118: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C507118"
+}
+
+.C160404: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C160404"
+}
+
+.C1525: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C1525"
+}
+
+.SJ: @STD::Import { .uri &= "../parts/solder_jumper/main.ato" }
+
+.C4190: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C4190"
+}
+
+.App: @type {
+    /// Two layers: no inner planes between the electrode and the parts.
+    .outline:     GEOM::RectangularBoardShape {
+        .x             &= 25mm
+        .y             &= 25mm
+        .corner_radius &= 2mm
+    }
+    .jlc_stackup: ELEC::JLC::PCB::JLC02161H_Core
+    @trait(.jlc, .pcb): ELEC::JLC::PCB::FR4_Process
+    @trait(.pcb): ELEC::PCB::is_pcb { .stackup :=: jlc_stackup.stackup }
+    .jlc.mask.color     &= "BLACK"
+    .jlc.finish.finish  &= "ENIG"
+    .jlc.vias.min_drill &= 0.3mm
+    .jlc.vias.covering  &= "TENTED"
+    .rules:       ELEC::DesignRules::StandardDesignRules
+
+    /// Indoors, 0 to 40 degC (stated by the user), in a separate dry enclosure.
+    .environment: ELEC::PCB::Placement::Environment {
+        .ambient &= 0degC..40degC
+        .airflow &= ELEC::PCB::Placement::Airflow.STILL
+    }
+
+    .gnd:       ELEC::Electrical
+    .p3v3:      ELEC::Electrical  # Qwiic 3.3 V
+    .sda:       ELEC::Electrical
+    .scl:       ELEC::Electrical
+    .electrode: ELEC::Electrical  # back-face copper, drawn in the layout
+
+    /// The only supply on the board: the Qwiic 3.3 V rail from the host.
+    /// 3.0 V to 3.6 V is an assumed host tolerance, not a Qwiic-specified one.
+    .rail: ELEC::V2::Power::Bus { .voltage &= 3.0V..3.6V }
+    .rail.interface.vcc ~ .p3v3
+    .rail.interface.gnd ~ .gnd
+
+    /// Qwiic in and out, wired in parallel: 1 GND, 2 3V3, 3 SDA, 4 SCL
+    /// (pins 5 and 6 are the solder tabs). No pull-ups here: the host has them.
+    .qwiic: [2]C160404::JST_SM04B_SRSS_TB_LF_SN
+    @for(.qwiic, {
+        .obj.'1' ~ gnd
+        .obj.'2' ~ p3v3
+        .obj.'3' ~ sda
+        .obj.'4' ~ scl
+        .obj.'5' ~ gnd
+        .obj.'6' ~ gnd
+    })
+
+    /// ATtiny1616 VQFN-20, pin functions from its datasheet Table 5-1 (page 17):
+    /// 4 VDD, 3 GND, 5 PA4 (PTC X0/Y0), 13 PB1 (TWI SDA), 14 PB0 (TWI SCL),
+    /// 19 PA0 (UPDI), 21 exposed pad. Address-jumper pins are listed below.
+    .mcu:  C507118::Microchip_Tech_ATTINY1616_MNR
+    .mcu.'4'  ~ .p3v3
+    .mcu.'3'  ~ .gnd
+    .mcu.'21' ~ .gnd
+    .mcu.'5'  ~ .electrode
+    .mcu.'13' ~ .sda
+    .mcu.'14' ~ .scl
+    .mcu.'19' ~ .updi
+    .updi: ELEC::Electrical
+
+    /// Voltage bounds for the IPC spacing check: every signal and MCU pin, used or not,
+    /// lies between the rail's two sides (ATtiny1616 pins are I/O on VDD).
+    .pin_bound: [20]ELEC::ElectricLogic
+    @for(.pin_bound, {
+        .obj.reference.hv ~ p3v3
+        .obj.reference.lv ~ gnd
+    })
+    .pin_bound[0].line  ~ .updi
+    .pin_bound[1].line  ~ .addr0
+    .pin_bound[2].line  ~ .addr1
+    .pin_bound[3].line  ~ .electrode
+    .pin_bound[4].line  ~ .mcu.'6'
+    .pin_bound[5].line  ~ .mcu.'7'
+    .pin_bound[6].line  ~ .mcu.'8'
+    .pin_bound[7].line  ~ .mcu.'9'
+    .pin_bound[8].line  ~ .mcu.'10'
+    .pin_bound[9].line  ~ .mcu.'11'
+    .pin_bound[10].line ~ .mcu.'12'
+    .pin_bound[11].line ~ .mcu.'15'
+    .pin_bound[12].line ~ .mcu.'16'
+    .pin_bound[13].line ~ .mcu.'17'
+    .pin_bound[14].line ~ .mcu.'18'
+    .pin_bound[15].line ~ .mcu.'20'
+    .pin_bound[16].line ~ .sda
+    .pin_bound[17].line ~ .scl
+    .pin_bound[18].line ~ .mcu.'1'
+    .pin_bound[19].line ~ .mcu.'2'
+    .addr0:     ELEC::Electrical
+    .addr1:     ELEC::Electrical
+    .addr2:     ELEC::Electrical
+    .addr3:     ELEC::Electrical
+
+    .vdd_dec: C1525::Samsung_Electro_Mechanics_CL05B104KO5NNNC  # 100 nF 16 V X7R 0402
+    .vdd_dec.'1' ~ .p3v3
+    .vdd_dec.'2' ~ .gnd
+
+    /// I2C pull-ups, 2.2 kohm (the SparkFun Qwiic board convention), on by
+    /// default. Both resistors take 3.3 V only through a copper bridge drawn
+    /// in the layout between the two pads of chevron solder jumper PU; cutting it turns the
+    /// pull-ups off and a solder blob turns them back on. The resistors are
+    /// 0603 so that the single-layer routing can pass a track between pads. Both pads are on
+    /// P3V3 in the netlist, so the layout must keep the bridge the only path.
+    .sda_pu:    C4190::UNI_ROYAL_0603WAF2201T5E
+    .scl_pu:    C4190::UNI_ROYAL_0603WAF2201T5E
+    .sda_pu.'1'    ~ .p3v3
+    .sda_pu.'2'    ~ .sda
+    .scl_pu.'1'    ~ .p3v3
+    .scl_pu.'2'    ~ .scl
+    .pu_jumper: SJ::SolderJumper
+    .pu_jumper.'1' ~ .p3v3
+    .pu_jumper.'2' ~ .p3v3
+
+    /// Address jumpers A3..A0, normally open, in one row in bit order (A3 on
+    /// the left) so the silkscreen "0b011XXXX" lines up with them. A solder
+    /// blob pulls the pin low, which the firmware counts as bit = 1; it reads
+    /// them at start-up with internal pull-ups. Address = 0x30 + A3..A0, so
+    /// 0x30 to 0x3F (16 modules). All four bridge to ground.
+    .mcu.'18'           ~ .addr0  # PC3
+    .mcu.'20'           ~ .addr1  # PA1
+    .mcu.'1'            ~ .addr2  # PA2
+    .mcu.'2'            ~ .addr3  # PA3
+    .addr_jumper: [4]SJ::SolderJumper
+    .addr_jumper[0].'1' ~ .addr0
+    .addr_jumper[1].'1' ~ .addr1
+    .addr_jumper[2].'1' ~ .addr2
+    .addr_jumper[3].'1' ~ .addr3
+    .addr_jumper[0].'2' ~ .gnd
+    .addr_jumper[1].'2' ~ .gnd
+    .addr_jumper[2].'2' ~ .gnd
+    .addr_jumper[3].'2' ~ .gnd
+    @trait(_, .addr2): ELEC::has_net_name_suggestion {
+        .name  &= "ADDR2"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .addr3): ELEC::has_net_name_suggestion {
+        .name  &= "ADDR3"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+
+    /// Programming pads: UPDI, 3.3 V, ground.
+    .prog: [3]ELEC::TestPoint
+    .prog[0].contact ~ .updi
+    .prog[1].contact ~ .p3v3
+    .prog[2].contact ~ .gnd
+
+    @for(.prog, {
+        .obj.pad_size  &= 1.5mm
+        .obj.pad_shape &= ELEC::TestPoint::PadShape.CIRCLE
+        .obj.pad_type  &= ELEC::TestPoint::PadType.SMD
+    })
+
+    @trait(_, .gnd):       ELEC::has_net_name_suggestion {
+        .name  &= "GND"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .p3v3):      ELEC::has_net_name_suggestion {
+        .name  &= "P3V3"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .sda):       ELEC::has_net_name_suggestion {
+        .name  &= "SDA"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .scl):       ELEC::has_net_name_suggestion {
+        .name  &= "SCL"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .addr0):     ELEC::has_net_name_suggestion {
+        .name  &= "ADDR0"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .addr1):     ELEC::has_net_name_suggestion {
+        .name  &= "ADDR1"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .updi):      ELEC::has_net_name_suggestion {
+        .name  &= "UPDI"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+    @trait(_, .electrode): ELEC::has_net_name_suggestion {
+        .name  &= "ELECTRODE"
+        .level &= ELEC::has_net_name_suggestion::Level.SUGGESTED
+    }
+}

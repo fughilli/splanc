@@ -1,0 +1,18 @@
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+# Finds private data (addresses, network names, fingerprints, keys) in commits before
+# they are public: a pre-push hook blocks, CI warns. Stdlib only; the test drives real
+# git in scratch repositories.
+py_library(
+    name = "privacy_check",
+    srcs = ["privacy_check.py"],
+    data = ["allowlist.txt"],
+    imports = ["."],
+)
+
+py_test(
+    name = "privacy_check_test",
+    size = "small",
+    srcs = ["privacy_check_test.py"],
+    deps = [":privacy_check"],
+)

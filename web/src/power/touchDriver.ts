@@ -121,13 +121,53 @@ ${arm}
  * agent's host compiler can be used). */
 export type DriverCompile = (source: string) => Promise<{ ok: boolean; bytecode: Uint8Array; error?: string }>;
 
-/** What a touch setup needs from the connected lamp. */
+/** What a touch setup needs from the connected lamp. `getDriverState`, when there, tells
+ * whether a sensor was already running (a refused setup stops it: see DriverSetupError). */
 export interface TouchSetupClient {
   submitDriver(fxb: Uint8Array, pollIntervalMs?: number): Promise<{ running: boolean }>;
   setPowerConfig(cfg: { toggleTrigger?: string }): Promise<{ toggleTrigger: string }>;
+  getDriverState?(): Promise<{ running: boolean }>;
 }
 
-/** Compile + submit the touch driver, then bind its trigger to power. */
+/** A sensor setup that didn't work, said in plain words for the person setting it up
+ * (D-966: no codes, buffers or heap). `message` says what happened and what to do; the
+ * screens show it next to a "Try again" button. `detail` keeps the lamp's own answer for
+ * the app log. */
+export class DriverSetupError extends Error {
+  constructor(
+    message: string,
+    readonly detail: unknown,
+  ) {
+    super(message);
+    this.name = "DriverSetupError";
+  }
+}
+
+const TRY_AGAIN = "Try again in a moment.";
+
+/** The plain-words message for a failed sensor setup. `wasRunning`: a sensor was running
+ * before. The lamp stops it before it starts the new one, so a refusal leaves it off until
+ * a setup works or the lamp restarts (it then starts the one it had). */
+export function driverSetupMessage(e: unknown, wasRunning: boolean): string {
+  const name = e instanceof Error ? e.name : "";
+  const code = (e as { code?: unknown } | null)?.code;
+  const off = wasRunning ? " Until then the sensor you had is off; it comes back when the lamp restarts." : "";
+  if (name === "RequestTimeoutError") {
+    return `The lamp didn't answer in time. Check that it's on and connected, then try again.${off}`;
+  }
+  if (code === "no_memory") return `The lamp couldn't start the sensor. Restart the lamp, then try again.${off}`;
+  if (code === "unsupported" || code === "not_a_driver" || code === "bad_fxb" || code === "driver_too_large") {
+    return `This lamp's firmware can't run this sensor. Update the lamp from its device sheet, then try again.${off}`;
+  }
+  if (code === "no_bus") return `The sensor's pin is in use by something else on the lamp. Pick another pin and try again.${off}`;
+  if (e instanceof Error && /not connected|disconnected|closed/i.test(e.message)) {
+    return "The lamp disconnected. Reconnect it, then try again.";
+  }
+  return `The lamp couldn't start the sensor. ${TRY_AGAIN}${off}`;
+}
+
+/** Compile + submit the touch driver, then bind its trigger to power. Fails with a
+ * {@link DriverSetupError}. */
 export async function setUpTouch(
   client: TouchSetupClient,
   compile: DriverCompile,
@@ -135,14 +175,38 @@ export async function setUpTouch(
 ): Promise<{ trigger: string }> {
   const src = touchDriverSource(cfg);
   const r = await compile(src);
-  if (!r.ok) throw new Error(r.error ? `driver doesn't compile: ${r.error}` : "driver doesn't compile");
-  const st = await client.submitDriver(r.bytecode, TOUCH_POLL_MS);
-  if (!st.running) throw new Error("the lamp didn't start the driver");
+  if (!r.ok) {
+    throw new DriverSetupError(
+      "The app couldn't prepare the sensor program. Reload the app, then try again.",
+      new Error(r.error ? `driver doesn't compile: ${r.error}` : "driver doesn't compile"),
+    );
+  }
+  let wasRunning = false;
+  try {
+    wasRunning = client.getDriverState ? (await client.getDriverState()).running : false;
+  } catch {
+    /* an older lamp, or no answer: the submit below says what's wrong */
+  }
+  let st: { running: boolean };
+  try {
+    st = await client.submitDriver(r.bytecode, TOUCH_POLL_MS);
+  } catch (e) {
+    throw new DriverSetupError(driverSetupMessage(e, wasRunning), e);
+  }
+  if (!st.running) {
+    throw new DriverSetupError(`The lamp took the sensor but didn't start it. ${TRY_AGAIN}`, new Error("the lamp didn't start the driver"));
+  }
   const trigger = triggerName(cfg.exportName);
-  await client.setPowerConfig({ toggleTrigger: trigger });
+  try {
+    await client.setPowerConfig({ toggleTrigger: trigger });
+  } catch (e) {
+    throw new DriverSetupError(
+      `The sensor is running, but the lamp didn't link it to its power. ${TRY_AGAIN}`,
+      e,
+    );
+  }
   return { trigger };
 }
-
 /** The trigger export's count in a driver_state (a trigger exports its fire count). */
 export function triggerExportCount(exports: Array<{ name: string; value: number[] }>, name: string): number | null {
   const e = exports.find((x) => x.name === name);

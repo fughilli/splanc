@@ -332,6 +332,7 @@ pub(crate) unsafe fn exchange(
 ) -> Option<Result<Applied, Reject>> {
     let r = (*addr_of_mut!(PENDING_OFFER))
         .take()
+        .filter(|o| !super::clock_ffi::picked_holds(clock, o, now_us))
         .map(|o| clock.offer(o, now_us));
     let i = info();
     if i.chip.is_none() {

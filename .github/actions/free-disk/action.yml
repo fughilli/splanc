@@ -1,0 +1,51 @@
+name: Free runner disk space
+description: >-
+  Frees ~30 GB on an ubuntu-latest runner by deleting preinstalled SDKs we never use
+  (Android, CodeQL, GHC, the hosted toolcache, .NET, Swift, Julia, ...). `mode: start`
+  deletes them in the BACKGROUND and returns at once, so the Nix install, cache restores
+  and Bazel setup that follow overlap with it; `mode: wait` (right before the first
+  disk-hungry step) blocks until the deletion is done and prints `df`. It replaces
+  justinthelaw/maximize-github-runner-space, which ran ~3.2 min p50 in the foreground on
+  every heavy job, on the critical path (pi/hitl/observability/ciperf). No apt purges:
+  they are the slow part and free little.
+inputs:
+  mode:
+    description: start | wait
+    required: true
+  timeout-min:
+    description: (wait) give up after this many minutes; the build then runs on what is free
+    required: false
+    default: '10'
+runs:
+  using: composite
+  steps:
+    - name: Start the deletion in the background
+      if: inputs.mode == 'start'
+      shell: bash
+      run: |
+        df -h / | tail -1
+        rm -f "$RUNNER_TEMP/free-disk.done"
+        dirs="/usr/local/lib/android /opt/hostedtoolcache /usr/local/.ghcup /opt/ghc \
+          /usr/share/dotnet /usr/share/swift /usr/local/julia* /usr/share/miniconda \
+          /home/linuxbrew /usr/local/share/vcpkg /usr/local/share/powershell \
+          /usr/local/share/chromium /usr/share/az_* /opt/az /opt/microsoft \
+          /usr/lib/google-cloud-sdk"
+        # setsid + nohup: the deletion outlives this step (the runner reaps it at job end).
+        setsid nohup sudo bash -c "rm -rf $dirs; touch '$RUNNER_TEMP/free-disk.done'" \
+          > "$RUNNER_TEMP/free-disk.log" 2>&1 < /dev/null &
+        echo "freeing disk in the background (pid $!)"
+    - name: Wait for the deletion
+      if: inputs.mode == 'wait'
+      shell: bash
+      env:
+        TIMEOUT_MIN: ${{ inputs.timeout-min }}
+      run: |
+        start=$(date +%s)
+        if timeout "$(( TIMEOUT_MIN * 60 ))" bash -c \
+            "until [ -e '$RUNNER_TEMP/free-disk.done' ]; do sleep 2; done"; then
+          echo "disk freed; waited $(( $(date +%s) - start ))s here"
+        else
+          echo "::warning title=free-disk::deletion still running after ${TIMEOUT_MIN} min; continuing"
+        fi
+        tail -5 "$RUNNER_TEMP/free-disk.log" 2>/dev/null || true
+        df -h / | tail -1

@@ -94,6 +94,14 @@ enum {
   // (the mesh runs on the front end: MESH LEAVE is the physical-access recovery) and
   // "WIFI …". Payload: op, then the line's bytes (no newline).
   LK_OP_CONSOLE = 9,  // 6-8 are taken by #645 (TIME, TIMEBASE, STAGED)
+  // P4 -> front end: restart into the C6 flasher app now (docs/design/c6-sdio-dfu.md §2):
+  // the front end erases otadata, so the bootloader boots the factory slot (the flasher),
+  // which the P4 then drives with LK_OP_FLASH. No payload. Only sent to a front end whose
+  // HELLO has LK_FE_DFU.
+  LK_OP_DFU = 10,
+  // The flasher protocol, both ways (firmware/c6dfu/c6dfu_proto.h): payload[1] is the
+  // command (| 0x80 in replies).
+  LK_OP_FLASH = 11,
 };
 enum { LK_TIME_PING_LEN = 9, LK_TIME_PONG_LEN = 17, LK_STAGED_LEN = 6 };
 
@@ -105,6 +113,16 @@ enum {
 };
 enum {
   LK_FE_MESH = 1 << 0,  // the front end runs the mesh layer (mesh_ffi): the P4's Welcome says "mesh"
+  // ...and is the mesh gateway (the app's mesh_send): the Welcome says "mesh_gw". Bit 1 is
+  // on the wire since firmware 1.19.2 (release/1.19.2): never reuse it.
+  LK_FE_MESH_GW = 1 << 1,
+  // Not the front end: the C6 flasher app (c6-sdio-dfu.md §3), which answers LK_OP_FLASH
+  // and nothing else. Its HELLO's SHA is the flasher's own.
+  LK_FE_FLASHER = 1 << 2,
+  // It obeys LK_OP_DFU, and checks the SDIO D2 strap at boot (c6-sdio-dfu.md). Bit 3, not 1:
+  // a 1.19.2 front end sends bit 1 as LK_FE_MESH_GW, and a P4 reading that as DFU-capable
+  // would mark the C6 as on the flasher layout and command a restart it never obeys.
+  LK_FE_DFU = 1 << 3,
 };
 
 // The P4's HEARTBEAT body (P4 -> front end; empty from older P4 images): the player status a
@@ -126,6 +144,10 @@ typedef struct {
   bool has_ext;
 } lk_status;
 enum { LK_STATUS_LEN = 16, LK_STATUS_EXT_LEN = 36 };
+// Since #1424 a HEARTBEAT may go on past the extension, about once a second: the P4's member
+// telemetry record (firmware/player_app/telemetry_record.h), a layout byte then the record
+// (LK_TM_MAX bytes at most; a longer layout is cut there). Older front ends ignore it.
+enum { LK_TM_OFF = LK_STATUS_EXT_LEN, LK_TM_MAX = 116 };
 enum {
   // Kiosk mode is on (docs/design/kiosk-mode.md): the front end refuses the mesh arms it
   // answers itself on a session the owner has not unlocked, as a C6 player's kiosk gate.

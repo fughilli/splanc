@@ -14,6 +14,10 @@ wss client).
                provisioned by the app), joined; the browser-signed grant unlocks a
                (`[mesh] unlock ... -> ok`), b and c sync the session
   control      "Control the whole mesh" on
+  catch_up     (--catch-up-only, then it ends) b leaves the air; meanwhile a schedule rule is
+               switched off and another deleted for the whole mesh, and a third is changed on
+               both sides. Back again, b gets the first two by itself over the mesh; for the
+               third its Events ask, and one tap sends it
   topology     Mesh ▸ "Show the mesh map": the three fixtures, their radio links, b and c
                at the room poses the setup gave them (RAM only), a placed from its links;
                the "Hops" colouring; a fixture's sheet opened by tapping it on the map
@@ -24,6 +28,8 @@ wss client).
                committed and lands on one frame on every DUT
   brightness   Color correction ▸ Output level: every DUT applies it on one frame
   eject        member c ▸ Remove from mesh; c leaves
+  behind       (--behind-only, then it ends) a leaves the air, the app pushes an effect through
+               b and goes back to a: within minutes a shows it too, b and c untouched
   readd        "Add a fixture to this mesh" ▸ c: provisioned again, joins, catches up
   reboot       b resets (DUT only): it rejoins and catches up
   reload       the page reloads: the app unlocks its new connection by itself
@@ -54,10 +60,14 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from hitl_mesh_apply_at_skew import TimeDut
+import phase_timer
+from hitl_mesh_apply_at_skew import TimeDut, _hello
+from hitl_mesh_apply_at_skew import _rpc as _ask
+from hitl_mesh_apply_at_skew import lease_all
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_app_e2e_core import (
@@ -79,6 +89,8 @@ from mesh_smoke_core import is_reset
 from provision import ble_advertising
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# Going back to a after the member step: a user taps a and connects (a few seconds).
+BACK_TO_A_S = 20.0
 LABELS = "abc"
 DESKTOP = {"width": 1280, "height": 800}
 PHONE = {"width": 390, "height": 844}
@@ -116,8 +128,8 @@ def _chromium(p):
 
 
 # The effect editor's regions, each checked on its own (editor_scenarios.py): the pane
-# strips, and the floating toolbar.
-EDITOR_REGIONS = (".fxlayout-edgetabs, .fxlayout-tabs, .fxpane-head", ".fxedit-drawer")
+# strips and the shared workspace header.
+EDITOR_REGIONS = (".fxlayout-edgetabs, .fxlayout-tabs, .fxpane-head", ".shell--workspace .app-bar")
 
 
 # Room poses for the mesh map (the topology step): b and c on one bench, a without one.
@@ -193,10 +205,19 @@ class App:
         self.console.write(f"{time.strftime('%H:%M:%S')} {s}\n")
         self.console.flush()
 
+    # The desktop details panel (a card's details on desktop). The app re-hosts it
+    # as a bottom sheet below 600 px and back, so a viewport flip keeps it open.
+    _PANEL_OPEN_JS = (
+        "() => !!document.querySelector('.desktop-details-selection > .desktop-detail-panel')"
+    )
+
     def shot(self, name: str) -> None:
-        """`NN-name-{desktop,phone}.png`, each checked by the layout guard."""
+        """`NN-name-{desktop,phone}.png`, each checked by the layout guard. The
+        viewport flip must leave an open details panel open, so the journey's
+        next click still finds its target."""
         self.n += 1
         base = f"{self.n:02d}-{name}"
+        panel_before = self.page.evaluate(self._PANEL_OPEN_JS)
         for vname, vp in (("desktop", DESKTOP), ("phone", PHONE)):
             self.page.set_viewport_size(vp)
             self.page.wait_for_timeout(500)
@@ -205,6 +226,11 @@ class App:
                     "() => { document.querySelectorAll('[data-e2e-top]').forEach(e =>"
                     " e.removeAttribute('data-e2e-top'));"
                     " const c = document.querySelectorAll('.k-confirm, .k-sheet');"
+                    # On desktop a card's details sit in the details column, not a sheet.
+                    " const p = document.querySelector("
+                    "'.desktop-details-selection > .desktop-detail-panel');"
+                    " if (!c.length && p) { p.setAttribute('data-e2e-top', '1');"
+                    " return '[data-e2e-top]'; }"
                     # The effect editor is checked per region, as its layout-guard scenarios
                     # do (tools/ui_layout/editor_scenarios.py): its dense docks sit on their
                     # panes' content by design; the strips and the toolbar are what can cram.
@@ -222,6 +248,11 @@ class App:
             self.lg.shoot(self.page, self.shots / f"{base}-{vname}.png", vp)
         self.page.set_viewport_size(DESKTOP)
         self.page.wait_for_timeout(300)
+        if panel_before and not self.page.evaluate(self._PANEL_OPEN_JS):
+            # Fail here, naming the cause, rather than as a later click timeout.
+            raise RuntimeError(
+                f"shot {base}: the desktop/phone viewport flip closed the open details panel"
+            )
         _log(f"shot {base}")
 
     def click(self, sel: str, timeout: float = 10_000) -> None:
@@ -254,7 +285,9 @@ class App:
 
     def close_sheets(self) -> None:
         for _ in range(4):
-            close = self.page.locator(".k-sheet .k-sheet-head button[title='Close']")
+            close = self.page.locator(
+                ":is(.k-sheet, .desktop-detail-panel) .k-sheet-head button[title='Close']"
+            )
             if close.count() == 0:
                 return
             try:
@@ -265,13 +298,11 @@ class App:
 
     def open_device_sheet(self) -> None:
         self.close_sheets()
-        if not self.visible(".tab:has-text('Device')"):
-            self.go("#/maps")  # full-screen screens (the editor) hide the tab bar
-        self.click(".tab:has-text('Device')")
-        # Devices ▸ the connected fixture's ⋮ (Options): its detail sheet, Mesh section.
-        row = ".device-row:has(.device-dot[data-state='connected'])"
+        self.go("#/devices")
+        row = ".screen--devices-lib button.device-row:has(.device-dot[data-state='connected'])"
         self.wait(row, 20_000)
-        self.click(f"{row} button[title='Options'], {row} button[aria-label='Options']")
+        self.click(row)
+        self.page.get_by_role("button", name="Open device details", exact=True).click()
         self.wait(".mesh-section:not([hidden])", 20_000)
         self.page.locator(".mesh-section").first.scroll_into_view_if_needed(timeout=3000)
         self.page.wait_for_timeout(800)
@@ -296,6 +327,188 @@ class App:
             "  text: (r.querySelector('.mesh-member-detail')||{}).textContent || '',"
             "  ok: !r.classList.contains('mesh-last-row--bad') })) }; }"
         ) or {"line": "", "rows": []}
+
+
+class CatchUpDone(Exception):
+    """--catch-up-only: the steps end here."""
+
+
+def rules_of(url: str, send: tuple[dict, ...] = ()) -> dict[int, dict]:
+    """The schedule of the lamp at `url` after sending it `send`, over a connection of its own
+    (in a thread: the browser's loop runs in this one)."""
+
+    async def talk() -> dict[int, dict]:
+        async with await _hello(url) as sock:
+            for m in send:
+                await _ask(sock, m, ("schedule_state",))
+            sc = await _ask(sock, {"type": "get_schedule"}, ("schedule_state",))
+        return {int(x["id"]): x for x in sc.get("rules", [])}
+
+    with ThreadPoolExecutor(1) as pool:
+        return pool.submit(asyncio.run, talk()).result(timeout=60)
+
+
+# Seeded on every lamp before the app connects; twelve hours from the run they never fire.
+CATCH_UP_RULES = {8: "changed", 9: "deleted", 10: "both"}
+
+
+def catch_up_rule(rid: int, label: str) -> dict:
+    minute = (time.gmtime().tm_hour * 60 + 720 + rid) % 1440
+    rule = {"id": rid, "label": label, "minute_of_day": minute, "days_mask": 127}
+    return rule | {"power": {"on": True}}
+
+
+def catch_up(app: App, a, b, b_name: str, timeout: float, s: dict) -> None:
+    """A lamp that was off gets the schedule changes it missed (web/src/store/meshCatchUp.ts)."""
+    page = app.page
+
+    def ok_sheet() -> str:
+        app.wait(":text('Not every fixture took it'), :text('Saved on every fixture')", 20_000)
+        said = app.text(".k-sheet")
+        app.click(".k-sheet button:has-text('OK')")
+        page.wait_for_timeout(800)
+        return said
+
+    def switch_off(name: str) -> None:
+        app.go("#/device/schedule")
+        app.wait(f".sc-rule:has-text('{name}')", 20_000)
+        page.locator(f".sc-rule:has-text('{name}') [role=switch]").first.click()
+
+    def events_of_b() -> str:
+        app.close_sheets()
+        app.go("#/devices")
+        app.click(f".screen--devices-lib button.device-row:has-text('{b_name}')")
+        page.get_by_role("button", name="Open device details", exact=True).click()
+        page.locator("text=/^Events$/").first.click(timeout=8000)
+        page.wait_for_timeout(1500)
+        return app.text(".dev-events")
+
+    m0 = a.mark()
+    app.go("#/device/schedule")
+    app.wait(".sc-rule:has-text('changed')", 20_000)
+    page.wait_for_timeout(4000)  # the app reads the rules' fingerprints
+    b.cmd("MESH OFF", "ok", 8.0)
+    rules_of(b.url, ({"type": "set_schedule", "rules": [catch_up_rule(10, "both, on b")]},))
+    s["said"] = []
+    for name in ("changed", "both"):
+        switch_off(name)
+        s["said"].append(ok_sheet())
+    page.locator(".sc-rule-open:has-text('deleted')").first.click()
+    app.click("button:has-text('Delete this rule')")
+    page.locator(".k-confirm button:has-text('Delete')").last.click()
+    s["said"].append(ok_sheet())
+    s["events_off"] = events_of_b()
+    app.shot("missed-while-off")
+    s["b_before"] = rules_of(b.url)
+    b.cmd("MESH ON", "ok", 8.0)
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        page.wait_for_timeout(5000)
+        got = rules_of(b.url)
+        if 9 not in got and got.get(8, {}).get("disabled"):
+            break
+    s["after_s"] = round(time.monotonic() - t0, 1)
+    s["b_after"] = got
+    page.wait_for_timeout(5000)
+    s["events_back"] = events_of_b()
+    app.shot("missed-asks")
+    kept = got.get(10, {}).get("label") == "both, on b"
+    app.click(".dev-events button:has-text('Send to this lamp')")
+    app.wait(".k-toast:has-text('lamp')", 20_000)
+    s["toast"] = page.locator(".k-toast:has-text('lamp')").all_inner_texts()
+    page.wait_for_timeout(8000)
+    s["events_end"] = app.text(".dev-events")
+    s["b_end"] = got = rules_of(b.url)
+    lost = [t for t in a.since(m0) if "taken over" in t or "[wss] closed" in t]
+    s["a_connection_lost"] = lost
+    checks = {
+        "changed and deleted while off": 9 in s["b_before"]
+        and not s["b_before"][8].get("disabled"),
+        "caught up": 9 not in s["b_after"] and bool(s["b_after"].get(8, {}).get("disabled")),
+        "own version kept until asked": kept,
+        "asked": "different version" in s["events_back"],
+        "sent on the tap": got.get(10, {}).get("label") == "both" and bool(got[10].get("disabled")),
+        "caught-up entries gone": "changed" not in s["events_back"]
+        and "deleted" not in s["events_back"],
+        "said on the tap": any("Sent to this lamp" in x for x in s["toast"]),
+        "entries gone": "Didn't get" not in s["events_end"] and "May still" not in s["events_end"],
+        "the first lamp stayed connected": not lost,
+    }
+    s["checks"] = checks
+    s["ok"] = all(checks.values())
+    if not s["ok"]:
+        s["fail"] = "; ".join(k for k, v in checks.items() if not v)
+
+
+def behind(app: App, duts, label, push, restart, timeout: float, s: dict) -> None:
+    """The connected lamp missed the group's change: the app has a lamp that shows it pass it
+    on (web/src/store/meshNewerLook.ts). b restarts in between: a lamp that keeps
+    the grant of an app connected to it earlier passes the change on without the app."""
+    a, b, c = duts
+    page = app.page
+
+    def connect(x: str) -> None:
+        app.close_sheets()
+        app.go("#/devices")
+        row = f".screen--devices-lib button.device-row:has-text('{label(x)}')"
+        app.click(row)
+        page.locator(":is(.k-sheet, .desktop-detail-panel) button").filter(
+            has_text=re.compile("^(Connect|Try to connect)$")
+        ).first.click(timeout=15_000)
+        app.wait(f"{row}:has(.device-dot[data-state='connected'])", 60_000)
+        page.wait_for_timeout(8000)  # unlocked, "Control the whole mesh" back on
+
+    def applied(d, since: int) -> list[str]:
+        return [t for t in d.since(since) if "[mesh] fx applied" in t or "scene apply" in t]
+
+    s["first"], s["second"] = {}, {}
+    push(s["first"], "behind-first")
+    a.cmd("MESH OFF", "ok", 8.0)
+    connect("b")
+    ma = a.mark()
+    push(s["second"], "behind-second", [b, c])
+    connect("a")
+    s["a_missed_it"] = not applied(a, ma)
+    restart(b)
+    a.cmd("MESH ON", "ok", 8.0)
+    page.wait_for_timeout(20_000)  # a hears the mesh again
+    marks = {d.label: d.mark() for d in duts}
+    page.reload(wait_until="load")
+    s["unlock"] = a.wait_raw(r"\[mesh\] unlock conn=.* -> ok", 40.0, marks["a"])
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout and not applied(a, marks["a"]):
+        page.wait_for_timeout(2000)
+    s["after_s"] = round(time.monotonic() - t0, 1)
+    s["passed_on_by"] = {
+        d.label: [
+            x for x in d.since(marks[d.label]) if "[mesh] unlock conn" in x or "gw catch-up" in x
+        ]
+        for d in (b, c)
+    }
+    page.wait_for_timeout(15_000)
+    s["a"] = applied(a, marks["a"])
+    s["others"] = {d.label: applied(d, marks[d.label]) for d in (b, c)}
+    app.close_sheets()
+    app.go("#/devices")
+    s["still_on_a"] = app.visible(
+        f".screen--devices-lib button.device-row:has-text('{label('a')}')"
+        ":has(.device-dot[data-state='connected'])"
+    )
+    app.shot("behind-corrected")
+    checks = {
+        "both changes landed": all(s["first"]["got"].values()) and all(s["second"]["got"].values()),
+        "a missed the second": s["a_missed_it"],
+        "a got it": bool(s["a"]),
+        "through a second connection of the app": any(
+            "-> ok" in x for v in s["passed_on_by"].values() for x in v
+        ),
+        "the others weren't touched": not any(s["others"].values()),
+        "the app is still on a": s["still_on_a"],
+    }
+    s["checks"] = checks
+    s["ok"] = all(checks.values())
+    if not s["ok"]:
+        s["fail"] = "; ".join(k for k, v in checks.items() if not v)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -343,6 +556,7 @@ def run(args: argparse.Namespace) -> int:
                 except Exception:  # noqa: BLE001
                     pass
         s["seconds"] = round(time.monotonic() - t0, 1)
+        phase_timer.record(f"step/{name}", t0, time.monotonic())  # never cut, unlike the JSON
         for d in duts:
             ls = d.since(marks[d.label])
             s.setdefault("resets", {})[d.label] = sum(1 for t in ls if is_reset(t))
@@ -442,13 +656,20 @@ def run(args: argparse.Namespace) -> int:
         fwd: dict[str, ExitStack] = {}
         ports: dict[str, int] = {}
 
-        def lease(d: TimeDut, since: int) -> None:
-            d.ip = _wait_lease(d, since, args.lease_timeout)
+        def lease(d: TimeDut, since: int, ip: str | None = None) -> None:
+            d.ip = ip or _wait_lease(d, since, args.lease_timeout)
             if d.label in fwd:
                 fwd.pop(d.label).close()
             es = ExitStack()
-            # Keep the app's saved address across a re-lease: same local port when free.
-            port = es.enter_context(d.res.forward(d.ip, 443))
+            # Keep the app's saved address across a re-lease: the same local port when it is
+            # free (the member step connects to b at its saved address after b's reboot).
+            prev = ports.get(d.label)
+            try:
+                port = es.enter_context(d.res.forward(d.ip, 443, local_port=prev))
+            except Exception:  # noqa: BLE001 - that port is taken: a fresh one
+                if prev is None:
+                    raise
+                port = es.enter_context(d.res.forward(d.ip, 443))
             fwd[d.label] = es
             stack.callback(es.close)
             ports[d.label] = port
@@ -464,14 +685,23 @@ def run(args: argparse.Namespace) -> int:
                     d.proc.kill()
             d.proc = None
 
-        for d in duts:
-            m = d.mark()
-            d.send(f"PROV {ssid} {psk}", secret=True)
-            lease(d, m)
+        t_prov = time.monotonic()
+        lease_all(
+            duts,
+            lambda d: d.send(f"PROV {ssid} {psk}", secret=True),
+            lambda d, m: _wait_lease(d, m, args.lease_timeout),
+            lease,
+        )
+        phase_timer.record("setup/lease", t_prov, time.monotonic())
+        t_fx = time.monotonic()
         for d in duts:
             asyncio.run(_load_effect(d.url, tint, args.leds))
+            if args.catch_up_only:
+                seed_rules = [catch_up_rule(i, n) for i, n in CATCH_UP_RULES.items()]
+                rules_of(d.url, ({"type": "set_schedule", "rules": seed_rules},))
             asyncio.run(_set_pose(d.url, POSES.get(d.label)))
         time.sleep(args.settle)  # the harness's own connections closed; slots re-listening
+        phase_timer.record("setup/effect", t_fx, time.monotonic())
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
 
         def app_url(d: TimeDut) -> str:
@@ -515,7 +745,7 @@ def run(args: argparse.Namespace) -> int:
         browser = _chromium(pw)
         stack.callback(browser.close)
         ctx = browser.new_context(viewport=DESKTOP, device_scale_factor=2, ignore_https_errors=True)
-        ctx.add_init_script(lg.seed_js(seed, "light"))
+        ctx.add_init_script(lg.seed_js(seed, args.theme))
         # Diagnostics: who opens each wss (the stack, in the browser console log).
         ctx.add_init_script(
             "(() => { const W = window.WebSocket; window.WebSocket = new Proxy(W, {"
@@ -588,7 +818,7 @@ def run(args: argparse.Namespace) -> int:
                 seen = []
                 while time.monotonic() < end:
                     st_ = page.evaluate(
-                        "() => { const p = document.querySelector('.k-pill');"
+                        "() => { const p = document.querySelector('.desktop-connection.k-pill');"
                         " return p ? p.dataset.state + ' ' + p.textContent : ''; }"
                     )
                     if not seen or seen[-1] != st_:
@@ -597,10 +827,10 @@ def run(args: argparse.Namespace) -> int:
                         break
                     page.wait_for_timeout(500)
                 s["pill_states"] = seen
-                s["pill"] = app.text(".k-pill")
+                s["pill"] = app.text(".desktop-connection.k-pill")
                 app.shot("connected")
-                app.click(".tab:has-text('Device')")
-                app.wait(".device-row", 20_000)
+                app.go("#/devices")
+                app.wait(".screen--devices-lib button.device-row", 20_000)
                 page.wait_for_timeout(1500)
                 app.shot("devices")
                 app.open_device_sheet()
@@ -682,6 +912,11 @@ def run(args: argparse.Namespace) -> int:
                 s["ok"] = s["switch"] == "true"
 
             need("control")
+            if args.catch_up_only:
+                with step("catch_up") as s:
+                    catch_up(app, a, b, label("b"), args.catch_up_timeout, s)
+                raise CatchUpDone
+
             with step("topology") as s:
                 app.open_device_sheet()
                 app.click(".mesh-section button:has-text('Show the mesh map')")
@@ -739,10 +974,10 @@ def run(args: argparse.Namespace) -> int:
 
             st: dict = {}
 
-            def push_effect(s: dict, name: str) -> None:
+            def push_effect(s: dict, name: str, who=None) -> None:
                 app.close_sheets()
                 app.go("#/effects")
-                app.click("[aria-label='New effect']")
+                app.click("[aria-label='New effect']:visible")
                 app.wait("textarea.fxedit-code", 20_000)
                 page.locator("textarea.fxedit-code").first.fill(effect_src)
                 # Compiled: the uniforms pane lists the effect's sliders (scoped: the editor's clock
@@ -756,7 +991,7 @@ def run(args: argparse.Namespace) -> int:
                 app.click(".k-actiontile:has-text('Push')")
                 got = {
                     d.label: wait_line(d, r"\[mesh\] fx applied", marks[d.label], 20.0)
-                    for d in duts
+                    for d in who or duts
                 }
                 s["all_ms"] = round((time.monotonic() - t0) * 1000)
                 page.wait_for_timeout(1500)
@@ -765,6 +1000,23 @@ def run(args: argparse.Namespace) -> int:
                 s["frame"] = fx_same_frame(mesh_lines(marks), args.max_skew_us)
                 s["got"] = {k: bool(v) for k, v in got.items()}
                 s["scenes"] = {d.label: scenes(d.since(marks[d.label])) for d in (b, c)}
+
+            def restart(d: TimeDut) -> None:
+                stop_bridge(d)
+                pr = d.res.ssh("hitl-monitor --reset --seconds 20", capture=True, timeout=120)
+                with open(os.path.join(args.out, f"restart-{d.label}.log"), "w") as f:
+                    f.write((pr.stdout or "") + (pr.stderr or ""))
+                m0 = d.mark()
+                d.start(args.bridge_seconds)
+                d.send(f"PROV {ssid} {psk}", secret=True)
+                lease(d, m0)
+                if info(d).get("phase") != "member":
+                    raise RuntimeError(f"{d.label} is not back in the mesh")
+
+            if args.behind_only:
+                with step("behind") as s:
+                    behind(app, duts, label, push_effect, restart, args.behind_timeout, s)
+                raise CatchUpDone
 
             with step("effect") as s:
                 push_effect(s, "effect")
@@ -973,6 +1225,162 @@ def run(args: argparse.Namespace) -> int:
                     s["ok"] = False
                     s["fail"] = (s.get("fail") or "") + f" phase {s['phase']}"
 
+            # UN-5 (field, 2026-12-23: "once in a mesh it wouldn't let me connect to them
+            # individually"): from the app connected to a, reach member b on its own. What a
+            # user sees first (the Devices list, the Mesh section's member sheet), then b's own
+            # Connect, b's Firmware entry, and back to a. The mesh keeps playing throughout.
+            with step("member") as s:
+                summary = ":is(.k-sheet, .desktop-detail-panel) .connection-sheet-actions"
+                b_row = f".screen--devices-lib button.device-row:has-text('{label('b')}')"
+
+                def exact_button(sel: str, text: str):
+                    """The visible buttons under `sel` whose whole label is `text`. Not
+                    `button:text-is(...)`: that matches nothing for this app's buttons (an
+                    icon plus a label span), so a click on it was never made."""
+                    pat = re.compile(rf"^\s*{re.escape(text)}\s*$")
+                    return page.locator(f"{sel} button >> visible=true").filter(has_text=pat)
+
+                def buttons(sel: str) -> list[str]:
+                    return page.evaluate(
+                        "(s) => [...document.querySelectorAll(s)].map(b => b.textContent.trim())",
+                        sel,
+                    )
+
+                def devices_with_b() -> None:
+                    app.close_sheets()
+                    app.go("#/devices")
+                    app.wait(".screen--devices-lib button.device-row", 20_000)
+                    page.wait_for_timeout(1500)
+                    if not app.visible(b_row):
+                        app.click(".device-mesh-group .device-collapse-head")
+                        page.wait_for_timeout(1000)
+
+                app.close_sheets()
+                app.go("#/devices")
+                app.wait(".screen--devices-lib button.device-row", 20_000)
+                page.wait_for_timeout(2500)
+                s["b_row_visible"] = app.visible(b_row)
+                s["group_head"] = app.text(".device-mesh-group .device-collapse-head")
+                app.shot("member-devices")
+                # The Mesh section lists b too: its sheet's actions.
+                app.open_device_sheet()
+                app.click(f".mesh-section button.mesh-member:has-text('{label('b')}')")
+                app.wait(".k-sheet .mesh-sheet")
+                page.wait_for_timeout(800)
+                s["mesh_sheet_buttons"] = buttons(".k-sheet .mesh-sheet button")
+                app.shot("member-mesh-sheet")
+                mb = b.mark()
+                t0 = time.monotonic()
+                connected_b = False
+                s["summary_buttons"], s["summary_status"] = [], ""
+                via_sheet = f"Connect to {label('b')}" in s["mesh_sheet_buttons"]
+                s["via"] = "mesh sheet" if via_sheet else "devices"
+                clicked = False
+                if via_sheet:
+                    app.click(f".k-sheet .mesh-sheet button:has-text('Connect to {label('b')}')")
+                    clicked = True
+                else:
+                    # b's own row in Devices: its summary, Connect.
+                    devices_with_b()
+                    app.shot("member-devices-open")
+                    app.click(b_row)
+                    page.wait_for_timeout(2500)
+                    s["summary_buttons"] = buttons(f"{summary} button")
+                    s["summary_status"] = app.text(
+                        ":is(.k-sheet, .desktop-detail-panel) .sheet-status"
+                    )
+                    app.shot("member-summary")
+                    if any(x == "Connect" for x in s["summary_buttons"]):
+                        exact_button(summary, "Connect").first.click()
+                        clicked = True
+                if clicked:
+                    end = time.monotonic() + args.connect_timeout
+                    while time.monotonic() < end:
+                        st_ = page.evaluate(
+                            "() => { const p = document.querySelector('.desktop-connection.k-pill');"
+                            " return [p ? p.dataset.state : '',"
+                            " localStorage.getItem('ledmapper.activeDevice')]; }"
+                        )
+                        if st_[0] == "connected" and st_[1] == dev_ids["b"]:
+                            connected_b = True
+                            break
+                        page.wait_for_timeout(500)
+                s["connect_s"] = round(time.monotonic() - t0, 1) if connected_b else None
+                s["b_unlock"] = (
+                    wait_line(b, r"\[mesh\] unlock conn=.* -> ", mb, 30.0) if connected_b else None
+                )
+                s["b_firmware_row"] = False
+                if connected_b:
+                    app.close_sheets()
+                    app.open_device_sheet()
+                    s["b_section"] = app.text(".mesh-section")[:400]
+                    s["b_firmware_row"] = app.visible(
+                        ":is(.k-sheet, .desktop-detail-panel) :is(button, [role=button]):has-text('Firmware')"
+                    )
+                    app.shot("member-b-detail")
+                s["phase"] = {d.label: info(d).get("phase") for d in duts}
+                # Back to a (the steps after this one drive the mesh through a).
+                # What a user does to go back: a's row, its summary, connect. Recorded (and
+                # gated): this used to wait out --connect-timeout silently when it never
+                # switched, and the later steps then ran through b.
+                devices_with_b()
+                app.click(f".screen--devices-lib button.device-row:has-text('{label('a')}')")
+                page.wait_for_timeout(1500)
+                back: dict = {
+                    "buttons": buttons(f"{summary} button"),
+                    "status": app.text(":is(.k-sheet, .desktop-detail-panel) .sheet-status"),
+                    "clicked": None,
+                }
+                app.shot("member-back-to-a")
+                t_back = time.monotonic()
+                # Exact labels ("Disconnect" contains "Connect": a connected a offers that).
+                # (The old `button:text-is('Connect')` matched nothing, so it never clicked.)
+                for lbl in ("Connect", "Try to connect"):
+                    btn = exact_button(summary, lbl)
+                    if btn.count():
+                        btn.first.click()
+                        back["clicked"] = lbl
+                        break
+                back["seconds"] = None
+                end = time.monotonic() + BACK_TO_A_S
+                while time.monotonic() < end:
+                    st_ = page.evaluate(
+                        "() => { const p = document.querySelector('.desktop-connection.k-pill');"
+                        " return [p ? p.dataset.state : '',"
+                        " localStorage.getItem('ledmapper.activeDevice')]; }"
+                    )
+                    back["pill"], back["active"] = st_[0], st_[1]
+                    if st_[0] == "connected" and st_[1] == dev_ids["a"]:
+                        back["seconds"] = round(time.monotonic() - t_back, 1)
+                        break
+                    page.wait_for_timeout(500)
+                back["active_is"] = next(
+                    (k for k, v in dev_ids.items() if v == back.get("active")), back.get("active")
+                )
+                app.shot("member-back-to-a-after")
+                s["back_to_a"] = back
+                app.close_sheets()
+                fails = []
+                if back["seconds"] is None:
+                    fails.append(
+                        f"did not get back to a within {BACK_TO_A_S:.0f}s (clicked"
+                        f" {back['clicked']!r}; a's summary {back['buttons']}, {back['status']!r};"
+                        f" pill {back.get('pill')!r}, active {back['active_is']!r})"
+                    )
+                if not connected_b:
+                    fails.append(
+                        f"no direct connection to b (via {s['via']}; mesh sheet {s['mesh_sheet_buttons']},"
+                        f" summary {s['summary_buttons']}, {s['summary_status']!r})"
+                    )
+                elif not (s["b_unlock"] or "").endswith("ok"):
+                    fails.append(f"b's own mesh session: {s['b_unlock']!r}")
+                if connected_b and not s["b_firmware_row"]:
+                    fails.append("b's details have no Firmware row")
+                if any(v != "member" for v in s["phase"].values()):
+                    fails.append(f"phase {s['phase']}")
+                s["fail"] = "; ".join(fails) or None
+                s["ok"] = not fails
+
             # D-442: the admin secret goes to another phone as a backup text. This phone
             # shows it ("Back up this mesh"); a second browser, with the same fixtures but no
             # mesh of its own, sees the mesh as another phone's, pastes the backup ("Use a
@@ -999,14 +1407,14 @@ def run(args: argparse.Namespace) -> int:
                 ctx2 = browser.new_context(
                     viewport=DESKTOP, device_scale_factor=2, ignore_https_errors=True
                 )
-                ctx2.add_init_script(lg.seed_js(seed, "light"))
+                ctx2.add_init_script(lg.seed_js(seed, args.theme))
                 page2 = ctx2.new_page()
                 app2 = App(page2, shots, args.out, lg, "browser-console-phone2.log")
                 app2.n = app.n
                 app2.layout = app.layout  # one layout report for both phones
                 ui[0] = app2
                 page2.goto(f"{origin}/index.html#/maps", wait_until="load", timeout=30_000)
-                page2.locator(".k-pill[data-state='connected']").first.wait_for(
+                page2.locator(".desktop-connection.k-pill[data-state='connected']").wait_for(
                     state="visible", timeout=args.connect_timeout * 1000
                 )
                 app2.open_device_sheet()
@@ -1046,6 +1454,8 @@ def run(args: argparse.Namespace) -> int:
                     s["fail"] = (
                         f"unlock line {line!r}; admin={admin}; section {s['section'][:300]!r}"
                     )
+        except CatchUpDone:
+            pass
         except RuntimeError as e:
             record.setdefault("errors", {})["run"] = str(e)
         finally:
@@ -1134,6 +1544,12 @@ def main() -> int:
         default=10.0,
         help="an ejected fixture must leave the Mesh section list within this",
     )
+    ap.add_argument(
+        "--catch-up-only", action="store_true", help="connect, create, control, catch_up"
+    )
+    ap.add_argument("--behind-only", action="store_true", help="connect, create, control, behind")
+    ap.add_argument("--behind-timeout", type=float, default=420.0)
+    ap.add_argument("--catch-up-timeout", type=float, default=150.0)
     ap.add_argument("--catchup-timeout", type=float, default=60.0)
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--settle", type=float, default=4.0)
@@ -1145,6 +1561,9 @@ def main() -> int:
     ap.add_argument("--strict-late", action="store_true", help="any late frame outside boot fails")
     ap.add_argument("--strict-layout", action="store_true", help="a layout violation fails")
     ap.add_argument("--shots", default=None, help="screenshot dir (default <out>/shots)")
+    ap.add_argument(
+        "--theme", choices=("light", "dark"), default="light", help="the app's theme for the shots"
+    )
     ap.add_argument(
         "--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", "/tmp/mesh_app_e2e")
     )

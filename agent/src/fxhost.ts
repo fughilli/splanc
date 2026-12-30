@@ -25,6 +25,7 @@ import {
 import type { ReplayVm } from "../../web/src/fx/fxDebug";
 import { parseFxbTextures, type FxbTexture } from "../../web/src/net/fxbTextures";
 import type { MappingBundle } from "../../web/src/net/proto";
+import { noteCompile } from "./compileTelemetry";
 import { encodePng } from "./png";
 import { coerce, type ManifestUniform, type UniformInput } from "./uniforms";
 
@@ -126,6 +127,8 @@ export interface CompileOutcome {
 /** Compile effect source with the host compiler matching this bundle's firmware. */
 export async function compile(source: string, tc?: Toolchain, limits?: FxLimits): Promise<CompileOutcome> {
   const r: FxCompiled = await withToolchain(tc, () => compileScript(source, limits ? { limits } : {}));
+  // Compile failures after agent edits (compileTelemetry.ts): counted per tool call.
+  noteCompile(source, r.ok, r.diagnostics, tc?.version ?? "host");
   return {
     ok: r.ok,
     diagnostics: r.ok ? r.diagnostics : [...r.diagnostics, ...(await newerFeatureHint(source, tc))],

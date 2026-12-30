@@ -39,6 +39,14 @@ Everything a consumer needs is here: the splash motion at both rates. What
 follows the splash (where the mark goes, the wordmark, any reveal) belongs to
 each consumer; the bridge's boot animation below is one.
 
+## The web app's startup splash
+
+`web/src/ui/app/splash.ts` plays the `titleFrames` at their own times, one saved
+sample per frame, centred and in the app's accent colour, rests briefly on the
+finished mark, then the app takes over (`splashTimeline.ts`). Vite bundles this
+JSON as a lazy chunk (no copy), and `web/tests/splashMotion.test.ts` pins its
+hash. Reduced motion shows the final frame.
+
 ## Export the original vector frames
 
 From the repository root, with Python's standard library:

@@ -18,6 +18,7 @@ typedef int esp_err_t;
 #define ESP_FAIL -1
 #define ESP_ERR_NO_MEM 0x101
 #define ESP_ERR_INVALID_ARG 0x102
+#define ESP_ERR_NOT_FOUND 0x105
 #define ESP_ERR_TIMEOUT 0x107
 #define ESP_ERR_NOT_FINISHED 0x10c
 
@@ -29,7 +30,13 @@ int64_t esp_timer_get_time(void);
 #define MALLOC_CAP_8BIT (1 << 2)
 #define MALLOC_CAP_INTERNAL (1 << 11)
 #define MALLOC_CAP_SPIRAM (1 << 10)
-inline void *heap_caps_malloc(size_t n, uint32_t) { return malloc(n); }
+extern bool g_no_dma_heap;  // sim.cc: internal DMA allocations fail
+inline void *heap_caps_malloc(size_t n, uint32_t caps) {
+  return (caps & MALLOC_CAP_DMA) && g_no_dma_heap ? nullptr : malloc(n);
+}
+void heap_caps_free(void *p);  // sim.cc: counts the card's aligned buffers
+inline size_t heap_caps_get_free_size(uint32_t) { return 0; }
+inline size_t heap_caps_get_largest_free_block(uint32_t) { return 0; }
 
 // -- FreeRTOS (one thread: mutexes always succeed; a delay runs the other chip) --------
 typedef uint32_t TickType_t;
@@ -50,6 +57,10 @@ inline SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *m) {
 }
 inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return pdTRUE; }
 inline BaseType_t xSemaphoreGive(SemaphoreHandle_t) { return pdTRUE; }
+typedef int portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define taskENTER_CRITICAL(mux) ((void)(mux))
+#define taskEXIT_CRITICAL(mux) ((void)(mux))
 void vTaskDelay(TickType_t ticks);  // P4 side only (sdio_open, netstack_setup)
 
 // -- app description (the C6's HELLO carries its ELF SHA-256) ------------------------
@@ -89,8 +100,9 @@ struct sdmmc_host_t {
   int slot;
   int max_freq_khz;
   uint32_t flags;
+  void *dma_aligned_buffer;  // sdmmc_card_init allocates it (ALLOC_ALIGNED_BUF); IDF never frees it
 };
-#define SDMMC_HOST_DEFAULT() (sdmmc_host_t{0, SDMMC_FREQ_DEFAULT, 0})
+#define SDMMC_HOST_DEFAULT() (sdmmc_host_t{0, SDMMC_FREQ_DEFAULT, 0, nullptr})
 struct sdmmc_slot_config_t {
   gpio_num_t clk, cmd, d0, d1, d2, d3, d4, d5, d6, d7;
   int width;
@@ -98,12 +110,16 @@ struct sdmmc_slot_config_t {
 };
 #define SDMMC_SLOT_CONFIG_DEFAULT() (sdmmc_slot_config_t{})
 struct sdmmc_card_t {
-  int unused;
+  sdmmc_host_t host;  // a copy of the host config, as in IDF
 };
 esp_err_t sdmmc_host_init(void);
 esp_err_t sdmmc_host_init_slot(int slot, const sdmmc_slot_config_t *cfg);
 esp_err_t sdmmc_host_deinit(void);
 esp_err_t sdmmc_card_init(const sdmmc_host_t *host, sdmmc_card_t *card);
+#define SD_IO_CCCR_FN_ENABLE 0x02
+#define SD_IO_CCCR_FN_READY 0x03
+esp_err_t sdmmc_io_read_byte(sdmmc_card_t *card, uint32_t function, uint32_t reg, uint8_t *out_byte);
+esp_err_t sdmmc_io_write_byte(sdmmc_card_t *card, uint32_t function, uint32_t reg, uint8_t in_byte, uint8_t *out_byte);
 
 struct essl_dev_t;
 typedef essl_dev_t *essl_handle_t;

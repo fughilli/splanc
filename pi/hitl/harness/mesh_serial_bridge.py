@@ -5,9 +5,11 @@ the container's monotonic ms ("<ms> <line>"), or with --abs the host's CLOCK_MON
 µs (shared by every reservation container on a rig, so lines from several DUTs compare;
 reads return at the first byte, so the stamp is the line's arrival, not a buffer flush).
 Opens the port WITHOUT resetting the C6 (RTS dropped before DTR, as serial_capture.py
-does), so a DUT keeps its link and its running effect. Exits on stdin EOF or after --seconds.
+does), so a DUT keeps its link and its running effect. Exits on stdin EOF or after --seconds;
+with --eof-rc N a stdin EOF exits N, so a rig-side restart loop can tell "our end closed"
+from "the port went away" and stop (hitl_safe_start.Console).
 
-    python3 mesh_serial_bridge.py [--port /dev/ttyACM0] [--seconds 900]
+    python3 mesh_serial_bridge.py [--port /dev/ttyACM0] [--seconds 900] [--eof-rc 3]
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ def main() -> int:
     ap.add_argument("--port", default="/dev/ttyACM0")
     ap.add_argument("--seconds", type=float, default=900.0)
     ap.add_argument("--abs", action="store_true", help="host-monotonic µs stamps")
+    ap.add_argument("--eof-rc", type=int, default=0, help="exit status after stdin EOF")
     a = ap.parse_args()
     # Linux cdc-acm raises DTR+RTS together on open, which leaves the C6 running; then drop
     # RTS FIRST, then DTR (serial_capture.py): the other order passes through EN low = reset.
@@ -69,10 +72,15 @@ def main() -> int:
     th.start()
     print("0 #bridge up", flush=True)
 
+    eof = threading.Event()
+
     def writer() -> None:
+        first = b"\n"  # finishes characters already waiting there (dut_console.py)
         for line in sys.stdin:
-            s.write(line.rstrip("\n").encode() + b"\n")
+            s.write(first + line.rstrip("\n").encode() + b"\n")
+            first = b""
             s.flush()
+        eof.set()
         stop.set()
 
     threading.Thread(target=writer, daemon=True).start()
@@ -80,8 +88,11 @@ def main() -> int:
         time.sleep(0.2)
     stop.set()
     s.close()
-    print(f"{int((time.monotonic() - t0) * 1000)} #bridge down", flush=True)
-    return 0
+    try:
+        print(f"{int((time.monotonic() - t0) * 1000)} #bridge down", flush=True)
+    except BrokenPipeError:  # our end is gone: nobody to tell
+        pass
+    return a.eof_rc if eof.is_set() else 0
 
 
 if __name__ == "__main__":

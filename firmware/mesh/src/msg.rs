@@ -255,6 +255,9 @@ pub enum Command {
     /// the mesh off so the fixture can be connected to directly). Not a removal: the others
     /// keep their keys (a removal is a rotation, §7.6).
     Eject { node: NodeId, key_hash: KeyHash },
+    /// The admin invites a nearby lamp (docs/design/mesh-discovery-invite.md §6): an admit of
+    /// its key hash, which members that hear the lamp also deliver to it.
+    Invite(crate::invite::InviteCmd),
 }
 
 impl Command {
@@ -265,6 +268,11 @@ impl Command {
         match self {
             Command::Admit { node, key_hash } => w.u8(T_ADMIT).u16(*node).put(key_hash),
             Command::Eject { node, key_hash } => w.u8(T_EJECT).u16(*node).put(key_hash),
+            Command::Invite(c) => {
+                w.u8(crate::invite::T_INVITE_CMD);
+                c.write(&mut w);
+                &mut w
+            }
             Command::AssignGroups { node, groups } => w.u8(T_ASSIGN_GROUPS).u16(*node).u8(groups.len() as u8).put(groups.as_slice()),
             Command::SetMode { mode, generation } => w.u8(T_SET_MODE).u8(*mode as u8).u32(*generation),
             Command::AllowListAdd { hashes, n } => {
@@ -283,6 +291,7 @@ impl Command {
         let c = match r.u8()? {
             T_ADMIT => Command::Admit { node: r.u16()?, key_hash: r.arr()? },
             T_EJECT => Command::Eject { node: r.u16()?, key_hash: r.arr()? },
+            crate::invite::T_INVITE_CMD => Command::Invite(crate::invite::InviteCmd::read(&mut r)?),
             T_ASSIGN_GROUPS => {
                 let node = r.u16()?;
                 let n = r.u8()? as usize;
@@ -382,6 +391,8 @@ mod tests {
         rt(PendingJoin { node: 9, mac: [0; 6], key_hash: [1; 8], firmware: 3, heard_by: 2 }, PendingJoin::LEN, PendingJoin::encode, PendingJoin::decode);
         rt(Command::Admit { node: 7, key_hash: [3; 8] }, 11, Command::encode, Command::decode);
         rt(Command::Eject { node: 7, key_hash: [3; 8] }, 11, Command::encode, Command::decode);
+        let inv = crate::invite::InviteCmd { target: 7, key_hash: [3; 8], nonce: 9, not_after: 10, sig: [5; 64] };
+        rt(Command::Invite(inv), crate::invite::InviteCmd::LEN, Command::encode, Command::decode);
         rt(Command::AssignGroups { node: 7, groups: Groups::from_slice(&[1, 2, 9]) }, 7, Command::encode, Command::decode);
         rt(Command::SetMode { mode: Mode::Open, generation: 4 }, 6, Command::encode, Command::decode);
         let mut hashes = [[0u8; 8]; Command::ALLOW_BATCH];

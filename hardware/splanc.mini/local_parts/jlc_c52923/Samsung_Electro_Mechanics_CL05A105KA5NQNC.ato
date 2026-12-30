@@ -1,0 +1,76 @@
+.ELEC: @STD::Import { .org &= "atopile"; .project &= "electronics" }
+
+.PARTS := .ELEC::PARTS
+
+.Samsung_Electro_Mechanics_CL05A105KA5NQNC: @type {
+    /// 1uF 25V X5R ±10% 0402 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS
+    .inner: ELEC::Stuff::Capacitor
+    @export(.inner)
+
+    # This trait marks this file as auto-generated
+    # If you want to manually change it, remove the trait
+    @trait(_): PARTS::is_auto_generated {
+        .system &= "ato_part"
+        .source &= "easyeda:C52923"
+        .date &= "2026-09-10T16:20:35.299735028Z"
+        .checksum &= "264c6a7377fd96281351dad7842698fe9ae748895f6b5ee5d637cd8d549278cb"
+    }
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05A105KA5NQNC/Samsung_Electro_Mechanics_CL05A105KA5NQNC.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05A105KA5NQNC/Samsung_Electro_Mechanics_CL05A105KA5NQNC.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "Samsung_Electro_Mechanics_CL05A105KA5NQNC.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "Samsung Electro-Mechanics"
+        .partnumber &= "CL05A105KA5NQNC"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider &= "lcsc"
+        .catalog_part_number &= "C52923"
+        .manufacturer &= "Samsung Electro-Mechanics"
+        .partno &= "CL05A105KA5NQNC"
+    }
+    @trait(_): PARTS::has_designator_prefix {
+        .prefix &= "C"
+    }
+    @trait(_): PARTS::has_package {
+        .name &= "0402"
+    }
+    @trait(_): PARTS::has_tags {
+        .tags &= "Capacitors,X5R"
+    }
+
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+    .unnamed[0] ~ .'1'
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+    .unnamed[1] ~ .'2'
+
+    .capacitance &= 1uF +/- 10%
+    .max_voltage &= 25V
+    .temperature_coefficient &= "X5R"
+}

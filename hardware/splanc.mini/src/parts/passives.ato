@@ -1,0 +1,351 @@
+/// Two-terminal wrappers over the exact passives the v1 Splanc Mini design
+/// pre-picked (same LCSC numbers), each exposing p1 (pad 1) and p2 (pad 2)
+/// as the v1 `passives.ato` did. Values/ratings come from the picked parts.
+
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.C1525: @STD::Import { .uri &= "parts/jlc_c1525/Samsung_Electro_Mechanics_CL05B104KO5NNNC.ato" }
+
+.C52923: @STD::Import { .uri &= "parts/jlc_c52923/Samsung_Electro_Mechanics_CL05A105KA5NQNC.ato" }
+
+.C19702: @STD::Import { .uri &= "parts/jlc_c19702/Samsung_Electro_Mechanics_CL10A106KP8NNNC.ato" }
+
+.C15850: @STD::Import { .uri &= "parts/jlc_c15850/Samsung_Electro_Mechanics_CL21A106KAYNNNE.ato" }
+
+.C98190: @STD::Import { .uri &= "parts/jlc_c98190/Samsung_Electro_Mechanics_CL21A226MOQNNNE.ato" }
+
+.C69335: @STD::Import { .uri &= "parts/jlc_c69335/Samsung_Electro_Mechanics_CL10A475KA8NQNC.ato" }
+
+.C15195: @STD::Import { .uri &= "parts/jlc_c15195/Samsung_Electro_Mechanics_CL05B103KB5NNNC.ato" }
+
+.C307434: @STD::Import { .uri &= "parts/jlc_c307434/Samsung_Electro_Mechanics_CL05B473KO5NNNC.ato" }
+
+.C1591: @STD::Import { .uri &= "parts/jlc_c1591/Samsung_Electro_Mechanics_CL10B104KB8NNNC.ato" }
+
+.C13533: @STD::Import { .uri &= "parts/jlc_c13533/Samsung_Electro_Mechanics_CL05C331JB5NNNC.ato" }
+
+.C28323: @STD::Import { .uri &= "parts/jlc_c28323/Samsung_Electro_Mechanics_CL21B105KBFNNNE.ato" }
+
+.C89632: @STD::Import { .uri &= "parts/jlc_c89632/Samsung_Electro_Mechanics_CL31B106KBHNNNE.ato" }
+
+.C845018: @STD::Import { .uri &= "parts/jlc_c845018/Vishay_Intertech_IHLP2525CZER1R0M01.ato" }
+
+.C41556732: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C41556732"
+}
+
+.C138002: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C138002"
+}
+
+.C138066: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C138066"
+}
+
+.C4109: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C4109"
+}
+
+.C25905: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C25905"
+}
+
+.C25804: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C25804"
+}
+
+.C25741: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C25741"
+}
+
+.C11463: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C11463"
+}
+
+.C26980: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C26980"
+}
+
+.C26979: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C26979"
+}
+
+.C25874: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C25874"
+}
+
+.C346480: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C346480"
+}
+
+.C201276: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C201276"
+}
+
+.C845006: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C845006"
+}
+
+.C26957: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C26957"
+}
+
+.C26972: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C26972"
+}
+
+.C127697: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C247602"
+}
+
+.C84104: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C84104"
+}
+
+# -- Capacitors ---------------------------------------------------------------
+.C100n: @type {
+    /// 100 nF 16 V X7R 0402 (Samsung CL05B104KO5NNNC, C1525).
+    .part: C1525::Samsung_Electro_Mechanics_CL05B104KO5NNNC
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C100n_50V: @type {
+    /// 100 nF 50 V X7R 0603 (Samsung CL10B104KB8NNNC, C1591).
+    .part: C1591::Samsung_Electro_Mechanics_CL10B104KB8NNNC
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C10n: @type {
+    /// 10 nF 50 V X7R 0402 (Samsung CL05B103KB5NNNC, C15195).
+    .part: C15195::Samsung_Electro_Mechanics_CL05B103KB5NNNC
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C47n: @type {
+    /// 47 nF 16 V 0402 (Samsung CL05B473KO5NNNC, C307434).
+    .part: C307434::Samsung_Electro_Mechanics_CL05B473KO5NNNC
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C330p: @type {
+    /// 330 pF 50 V C0G 0402 (Samsung CL05C331JB5NNNC, C13533).
+    .part: C13533::Samsung_Electro_Mechanics_CL05C331JB5NNNC
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C1u: @type {
+    /// 1 uF 0402 (Samsung CL05A105KA5NQNC, C52923).
+    .part: C52923::Samsung_Electro_Mechanics_CL05A105KA5NQNC
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C1u_50V: @type {
+    /// 1 uF 50 V X7R 0805 (Samsung CL21B105KBFNNNE, C28323): raw VBUS bypass.
+    .part: C28323::Samsung_Electro_Mechanics_CL21B105KBFNNNE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C4u7: @type {
+    /// 4.7 uF 25 V 0603 (Samsung CL10A475KA8NQNC, C69335).
+    .part: C69335::Samsung_Electro_Mechanics_CL10A475KA8NQNC
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C10u_0603: @type {
+    /// 10 uF 0603 (Samsung CL10A106KP8NNNC, C19702).
+    .part: C19702::Samsung_Electro_Mechanics_CL10A106KP8NNNC
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C10u: @type {
+    /// 10 uF 0805 (Samsung CL21A106KAYNNNE, C15850).
+    .part: C15850::Samsung_Electro_Mechanics_CL21A106KAYNNNE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C10u_50V: @type {
+    /// 10 uF 50 V X7R 1206 (Samsung CL31B106KBHNNNE, C89632): 20 V rail bulk.
+    .part: C89632::Samsung_Electro_Mechanics_CL31B106KBHNNNE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.C22u: @type {
+    /// 22 uF 0805 (Samsung CL21A226MOQNNNE, C98190).
+    .part: C98190::Samsung_Electro_Mechanics_CL21A226MOQNNNE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+# -- Inductor / ferrite -------------------------------------------------------
+.L1u: @type {
+    /// 1 uH shielded, 11 A RMS / 22 A saturation (Vishay IHLP2525CZER1R0M01, C845018).
+    .part: C845018::Vishay_Intertech_IHLP2525CZER1R0M01
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.L4u7: @type {
+    /// 4.7 uH shielded, 3.5 A rated / 8.2 A saturation, 77.5 mR (Vishay
+    /// IHLP2020CZER4R7M01, C845006): AP63205 logic 5 V buck (datasheet Table 3).
+    .part: C845006::Vishay_Intertech_IHLP2020CZER4R7M01
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.FB600: @type {
+    /// 600 R @ 100 MHz ferrite bead 0805 (Murata BLM21PG601SN1D, C41556732).
+    .part: C41556732::Murata_Electronics_BLM21PG601SN1D
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+# -- Resistors ----------------------------------------------------------------
+.R10: @type {
+    /// 10 R 1 % 0402 (Yageo RC0402FR-0710RL, C138066).
+    .part: C138066::YAGEO_RC0402FR_0710RL
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R33: @type {
+    /// 33 R 1 % 0402 (Yageo RC0402FR-0733RL, C138002).
+    .part: C138002::YAGEO_RC0402FR_0733RL
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R2k: @type {
+    /// 2 k 1 % 0402 (Uniroyal 0402WGF2001TCE, C4109).
+    .part: C4109::UNI_ROYAL_0402WGF2001TCE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R5k1: @type {
+    /// 5.1 k 1 % 0402 (Uniroyal 0402WGF5101TCE, C25905).
+    .part: C25905::UNI_ROYAL_0402WGF5101TCE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R10k: @type {
+    /// 10 k 1 % 0603 (Uniroyal 0603WAF1002T5E, C25804).
+    .part: C25804::UNI_ROYAL_0603WAF1002T5E
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R17k4: @type {
+    /// 17.4 k 1 % 0402 (Uniroyal 0402WGF1742TCE, C26957): 12 V FB select leg.
+    .part: C26957::UNI_ROYAL_0402WGF1742TCE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R24k9: @type {
+    /// 24.9 k 1 % 0402 (Uniroyal 0402WGF2492TCE, C25874).
+    .part: C25874::UNI_ROYAL_0402WGF2492TCE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R31k6: @type {
+    /// 31.6 k 1 % 0402 (Uniroyal 0402WGF3162TCE, C11463).
+    .part: C11463::UNI_ROYAL_0402WGF3162TCE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R42k2: @type {
+    /// 42.2 k 1 % 0402 (Uniroyal 0402WGF4222TCE, C26979).
+    .part: C26979::UNI_ROYAL_0402WGF4222TCE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R45k3: @type {
+    /// 45.3 k 1 % 0402 (Uniroyal 0402WGF4532TCE, C26980).
+    .part: C26980::UNI_ROYAL_0402WGF4532TCE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R28k7: @type {
+    /// 28.7 k 1 % 0402 (Uniroyal 0402WGF2872TCE, C26972): Qwiic TPS2552 ILIM.
+    .part: C26972::UNI_ROYAL_0402WGF2872TCE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.R100k: @type {
+    /// 100 k 1 % 0402 (Uniroyal 0402WGF1003TCE, C25741).
+    .part: C25741::UNI_ROYAL_0402WGF1003TCE
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+# -- Current-sense shunts -----------------------------------------------------
+.RshuntLed: @type {
+    /// 10 mR 1 % 0.5 W 0805 (Stackpole CSRF0805FT10L0, C346480).
+    .part: C346480::SEI_CSRF0805FT10L0
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.RshuntSystem: @type {
+    /// 10 mR 1 % 1 W 1206 (Walter STE1206M1W0R010F, C201276).
+    .part: C201276::Walter_Elec_STE1206M1W0R010F
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+.RshuntQwiic: @type {
+    /// 50 mR 1 % 250 mW 0805 (Uniroyal 0805W4F500MT5E, C247602): Qwiic port.
+    /// Replaces the 125 mW 0805W8F500MT5E (C127697, no JLC stock).
+    .part: C127697::UNI_ROYAL_0805W4F500MT5E
+    .p1 := .part.'1'
+    .p2 := .part.'2'
+}
+
+# -- Small-signal transistors -------------------------------------------------
+.NpnMMBT3904: @type {
+    /// MMBT3904 40 V / 200 mA NPN, SOT-23 (ST, C84104). v1 used the Changjiang
+    /// part (C20526), which is not in the parts catalog; this is the same
+    /// generic 2N3904-class die in the same SOT-23 B/E/C pinout.
+    .part: C84104::ST_MMBT3904
+    .base      := .part.B
+    .collector := .part.C
+    .emitter   := .part.E
+}

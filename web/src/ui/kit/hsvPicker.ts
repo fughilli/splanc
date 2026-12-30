@@ -16,6 +16,7 @@
 import { Sheet } from "./index";
 import { isImeComposing } from "./keyboard";
 import {
+  rawDisplay,
   clamp01,
   cssRgb,
   displayBytes,
@@ -264,7 +265,9 @@ export function HsvPicker(opts: HsvPickerOpts): HsvPickerHandle {
   const previewNote = document.createElement("span");
   previewNote.className = "hsvp-preview-note";
   previewNote.textContent = "As the LEDs show it";
-  preview.append(previewFill, previewNote);
+  preview.append(previewFill);
+  // Not for a colour that is painted as it is: no LED shows that one.
+  if (opts.display !== rawDisplay) preview.append(previewNote);
 
   // -- numeric fields ---------------------------------------------------------
   interface NumField {

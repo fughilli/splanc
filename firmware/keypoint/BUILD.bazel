@@ -16,6 +16,15 @@ rust_library(
     edition = "2021",
 )
 
+# The crate's own tests: floorf vs its reference over all 2^32 inputs (~1 min in
+# fastbuild on 8 cores).
+rust_test(
+    name = "keypoint_unit_test",
+    size = "medium",
+    crate = ":keypoint",
+    edition = "2021",
+)
+
 rust_test(
     name = "keypoint_test",
     srcs = ["tests/keypoint.rs"],

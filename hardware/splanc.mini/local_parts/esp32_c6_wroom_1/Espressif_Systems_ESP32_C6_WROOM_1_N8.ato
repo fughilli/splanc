@@ -1,0 +1,471 @@
+.ELEC: @STD::Import { .org &= "atopile"; .project &= "electronics" }
+
+.PARTS := .ELEC::PARTS
+
+.Espressif_Systems_ESP32_C6_WROOM_1_N8: @type {
+    /// -40℃~+85℃ -99.2dBm 2.4GHz 20.5dBm 382mA 3V~3.6V 78mA ESP32-C6 On-board PCB Antenna UART、SPI、I2C、I2S、USB SMD,25.5x18mm WiFi Modules ROHS
+
+    # This trait marks this file as auto-generated
+    # If you want to manually change it, remove the trait
+    @trait(_): PARTS::is_auto_generated {
+        .system &= "ato_part"
+        .source &= "easyeda:C5366877"
+        .date &= "2026-09-11T01:07:57.113555395Z"
+        .checksum &= "0e01d1ff2bd184b853d251bfc10e72a157e171e54569eb4f075c293306e14545"
+    }
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/assets/3d_models/esp32-c6-wroom-1/esp32-c6-wroom-1.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/assets/3d_models/esp32-c6-wroom-1/esp32-c6-wroom-1.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/Espressif_Systems_ESP32_C6_WROOM_1_N8.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "Espressif_Systems_ESP32_C6_WROOM_1_N8.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "Espressif Systems"
+        .partnumber &= "ESP32-C6-WROOM-1-N8"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider &= "lcsc"
+        .catalog_part_number &= "C5366877"
+        .manufacturer &= "Espressif Systems"
+        .partno &= "ESP32-C6-WROOM-1-N8"
+    }
+    @trait(_): PARTS::has_designator_prefix {
+        .prefix &= "U"
+    }
+    @trait(_): PARTS::has_package {
+        .name &= "SMD,25.5x18mm"
+    }
+    @trait(_): PARTS::has_tags {
+        .tags &= "IoT/Communication Modules,WiFi Modules"
+    }
+
+    .EN: ELEC::Interfaces::Electrical
+    .'3': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:3)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ EN
+    }
+    .GND_1: ELEC::Interfaces::Electrical
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_1
+    }
+    .GND_28: ELEC::Interfaces::Electrical
+    .'28': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:28)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_28
+    }
+    .GND_29: ELEC::Interfaces::Electrical
+    .'29': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:29)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_29
+    }
+    .GND_30: ELEC::Interfaces::Electrical
+    .'30': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:30)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_30
+    }
+    .GND_31: ELEC::Interfaces::Electrical
+    .'31': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:31)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_31
+    }
+    .GND_32: ELEC::Interfaces::Electrical
+    .'32': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:32)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_32
+    }
+    .GND_33: ELEC::Interfaces::Electrical
+    .'33': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:33)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_33
+    }
+    .GND_34: ELEC::Interfaces::Electrical
+    .'34': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:34)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_34
+    }
+    .GND_35: ELEC::Interfaces::Electrical
+    .'35': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:35)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_35
+    }
+    .GND_36: ELEC::Interfaces::Electrical
+    .'36': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:36)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_36
+    }
+    .GND_37: ELEC::Interfaces::Electrical
+    .'37': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:37)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_37
+    }
+    .IO0: ELEC::Interfaces::Electrical
+    .'8': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:8)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO0
+    }
+    .IO1: ELEC::Interfaces::Electrical
+    .'9': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:9)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO1
+    }
+    .IO2: ELEC::Interfaces::Electrical
+    .'27': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:27)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO2
+    }
+    .IO3: ELEC::Interfaces::Electrical
+    .'26': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:26)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO3
+    }
+    .IO4: ELEC::Interfaces::Electrical
+    .'4': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:4)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO4
+    }
+    .IO5: ELEC::Interfaces::Electrical
+    .'5': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:5)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO5
+    }
+    .IO6: ELEC::Interfaces::Electrical
+    .'6': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:6)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO6
+    }
+    .IO7: ELEC::Interfaces::Electrical
+    .'7': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:7)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO7
+    }
+    .IO8: ELEC::Interfaces::Electrical
+    .'10': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:10)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO8
+    }
+    .IO9: ELEC::Interfaces::Electrical
+    .'15': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:15)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO9
+    }
+    .IO10: ELEC::Interfaces::Electrical
+    .'11': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:11)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO10
+    }
+    .IO11: ELEC::Interfaces::Electrical
+    .'12': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:12)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO11
+    }
+    .IO12: ELEC::Interfaces::Electrical
+    .'13': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:13)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO12
+    }
+    .IO13: ELEC::Interfaces::Electrical
+    .'14': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:14)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO13
+    }
+    .IO15: ELEC::Interfaces::Electrical
+    .'23': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:23)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO15
+    }
+    .IO18: ELEC::Interfaces::Electrical
+    .'16': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:16)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO18
+    }
+    .IO19: ELEC::Interfaces::Electrical
+    .'17': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:17)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO19
+    }
+    .IO20: ELEC::Interfaces::Electrical
+    .'18': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:18)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO20
+    }
+    .IO21: ELEC::Interfaces::Electrical
+    .'19': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:19)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO21
+    }
+    .IO22: ELEC::Interfaces::Electrical
+    .'20': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:20)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO22
+    }
+    .IO23: ELEC::Interfaces::Electrical
+    .'21': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:21)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IO23
+    }
+    .NC: ELEC::Interfaces::Electrical
+    .'22': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:22)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ NC
+    }
+    .P3V3: ELEC::Interfaces::Electrical
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ P3V3
+    }
+    .RXD0: ELEC::Interfaces::Electrical
+    .'24': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:24)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ RXD0
+    }
+    .TXD0: ELEC::Interfaces::Electrical
+    .'25': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:25)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ TXD0
+    }
+
+    # ---- supply, for the board power simulation (hand-added) ----
+    # 382 mA: 802.11b 1 Mbps TX peak at 20.5 dBm (module datasheet, RF
+    # current table). Least supply: p.15 Table 11, recommended operating
+    # conditions, VDD33 3.0 V min / 3.6 V max; absolute maximum Table 10.
+    .supply: ELEC::V2::ElectricPowerPeripheral {
+        .active                     &= true
+        .role                       &= ELEC::V2::ElectricPowerRole.SINK
+        .current.sink               &= 382mA
+        .rated_voltage.operating    &= 3.0V..3.6V
+        .rated_voltage.absolute_max &= -0.3V..3.6V
+    }
+    .supply.interface.vcc ~ .P3V3
+    .supply.interface.gnd ~ .GND_1
+}

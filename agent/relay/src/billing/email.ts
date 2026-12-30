@@ -65,10 +65,14 @@ export class ResendEmailSender implements EmailSender {
   constructor(
     private readonly apiKey: string,
     private readonly from: string,
-    private readonly fetchImpl: typeof fetch = fetch,
+    // NOT `= fetch` + `this.fetchImpl(...)`: Workers' fetch throws "Illegal
+    // invocation" unless called with `this` undefined/globalThis, and every
+    // send failed in production that way. Wrap it, and call the field unbound.
+    private readonly fetchImpl: typeof fetch = (input, init) => fetch(input, init),
   ) {}
   async send(msg: { to: string; subject: string; text: string }) {
-    const r = await this.fetchImpl("https://api.resend.com/emails", {
+    const doFetch = this.fetchImpl;
+    const r = await doFetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({ from: this.from, to: [msg.to], subject: msg.subject, text: msg.text }),

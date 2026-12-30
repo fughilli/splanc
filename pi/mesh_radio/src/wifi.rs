@@ -49,6 +49,8 @@ impl Default for WifiConfig {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WifiStats {
+    /// Times the link address followed the interface to a new MAC (`set_mac`).
+    pub mac_moves: u32,
     pub tx: u32,
     pub tx_unicast: u32,
     /// Unicasts to a node whose MAC we have not learned: sent as broadcast (the link frame
@@ -145,6 +147,18 @@ impl<R: RawRadio> WifiBackhaul<R> {
 
     pub fn mac(&self) -> [u8; 6] {
         self.mac
+    }
+
+    /// Follow the interface to a new address: what the frames carry as A2 and what unicasts
+    /// must be addressed to. The node id stays (it is the device's, from its permanent MAC);
+    /// peers relearn the link address from the next frame we send. Returns whether it moved.
+    pub fn set_mac(&mut self, mac: [u8; 6]) -> bool {
+        if mac == self.mac {
+            return false;
+        }
+        self.mac = mac;
+        self.stats.mac_moves += 1;
+        true
     }
 
     /// The learned link address of a node.
@@ -291,6 +305,7 @@ impl<R: RawRadio> Backhaul for WifiBackhaul<R> {
                 len: p.mesh.len(),
                 rssi_dbm: raw.rssi_dbm.unwrap_or(self.cfg.default_rssi_dbm),
                 rx_us: self.now_us,
+                air_us: 0,
                 src_mac: p.sa,
                 backhaul: self.cfg.backhaul,
             });

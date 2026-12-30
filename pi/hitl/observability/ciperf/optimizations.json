@@ -1,0 +1,12 @@
+[
+  {
+    "pr": 1245,
+    "title": "CI: stop the Actions cache thrash, free runner disk in the background",
+    "expect": "Test gate -14 min avg (cache), HITL pre-build -5 min avg, -3 min disk cleanup on each heavy job"
+  },
+  {
+    "pr": 1246,
+    "title": "HITL: report-only web-OTA lane beside the pool",
+    "expect": "HITL job -5.7 min p50 / -26 min p90 on runs that select it"
+  }
+]

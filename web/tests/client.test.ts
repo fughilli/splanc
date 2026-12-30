@@ -10,12 +10,17 @@ import type { DetectionRecord, ServerMessage } from "@ledmapper/protocol";
 import {
   certApprovalUrl,
   ConnectFailedError,
+  DRIVER_SETUP_TIMEOUT_MS,
   GAVE_UP_RETRY_MS,
+  HELLO_RETRY_MS,
   LedMapperClient,
   MAX_COUNTING_BLOCKS,
   RequestTimeoutError,
   ServerErrorReply,
   TooManyCountingBlocksError,
+  UPLOAD_REPLY_TIMEOUT_MS,
+  UploadUnansweredError,
+  LIT_KEEPALIVE_MS,
   WS_CLOSE_TAKEN_OVER,
   type SocketLike,
 } from "../src/net/client";
@@ -89,6 +94,7 @@ function makeClient() {
     schedule: (fn) => {
       scheduled.push(fn);
     },
+    idleCheck: false, // the tests count the timers (idleCheck.test.ts covers it)
   });
   return {
     client,
@@ -362,6 +368,84 @@ test("a session the device hands to another client (close 4001) is not reconnect
   assert.equal(client.takenOver, false);
 });
 
+/** A connected client with a real-order fake scheduler: tick(ms) runs what came due. */
+async function litClient() {
+  let now = 1000;
+  let hidden = false;
+  const due: Array<{ at: number; fn: () => void }> = [];
+  const sock = new FakeSocket();
+  const client = new LedMapperClient("ws://test/ws", {
+    socketFactory: () => sock,
+    now: () => now,
+    schedule: (fn, ms) => void due.push({ at: now + ms, fn }),
+    pageHidden: () => hidden,
+    replyWatchdog: false,
+  });
+  const p = client.connect();
+  sock.open();
+  sock.receive({ type: "welcome", sessionId: "s", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  const statuses = (): number => sock.allSent().filter((m) => m.type === "get_status").length;
+  const tick = async (ms: number): Promise<void> => {
+    for (const end = now + ms; ; ) {
+      due.sort((a, b) => a.at - b.at);
+      if (due.length === 0 || due[0]!.at > end) {
+        now = end;
+        return;
+      }
+      const d = due.shift()!;
+      now = Math.max(now, d.at);
+      const before = statuses();
+      d.fn();
+      // The lamp answers (requests of one kind go out one at a time).
+      if (statuses() > before) sock.receive({ type: "status", identified: 0, total: 0, lowParallax: 0 });
+      await new Promise<void>((r) => setImmediate(r));
+    }
+  };
+  return { client, sock, tick, statuses, hide: (h: boolean) => void (hidden = h) };
+}
+
+test("a running capture sends a small request once a minute, for as long as it runs", async () => {
+  const { client, sock, tick, statuses, hide } = await litClient();
+  await tick(5 * 60_000);
+  assert.equal(statuses(), 0, "nothing lit, nothing sent");
+  const m = client.startMapping(64);
+  sock.receive({ type: "mapping_started", codeParams: CODE_PARAMS, patternClockEpoch: 0 });
+  await m;
+  assert.equal(client.litPattern, "mapping");
+  await tick(LIT_KEEPALIVE_MS * 45);
+  assert.equal(statuses(), 45, "past the lamp's 30 min limit without a tap");
+  hide(true);
+  await tick(LIT_KEEPALIVE_MS * 3);
+  assert.equal(statuses(), 45, "not from a hidden page");
+  hide(false);
+  client.stopMappingNoSolve().catch(() => undefined);
+  assert.equal(client.litPattern, null);
+  await tick(LIT_KEEPALIVE_MS * 3);
+  assert.equal(statuses(), 45, "and not after the stop");
+});
+
+test("an LED test keeps the lamp only while somebody is at it", async () => {
+  const { client, sock, tick, statuses } = await litClient();
+  const light = async (blocks: number): Promise<void> => {
+    const p = client.setCountingPattern(blocks > 0 ? [{ start: 0, count: blocks, rgb: [1, 0, 0] }] : [], 0);
+    sock.receive({ type: "counting_state", epochMs: 0 });
+    await p;
+  };
+  await light(8);
+  assert.equal(client.litPattern, "test");
+  await tick(60 * 60_000);
+  const left = statuses();
+  assert.ok(left >= 4 && left <= 5, `an abandoned test falls silent after 5 min (${left})`);
+  await light(8); // the next tap
+  await tick(LIT_KEEPALIVE_MS * 2);
+  assert.equal(statuses(), left + 2);
+  await light(0);
+  assert.equal(client.litPattern, null);
+  await tick(LIT_KEEPALIVE_MS * 3);
+  assert.equal(statuses(), left + 2);
+});
+
 test("a warm wss whose reconnects keep failing surfaces cert-trust (rotated cert)", async () => {
   // Reproduces the rename bug: renaming a device regenerates its self-signed
   // cert (FUG-83) and reboots it, so a client that HAD welcomed drops and then
@@ -467,6 +551,43 @@ test("syncClock keeps the min-RTT sample", async () => {
   assert.equal(best.rttMs, 10);
   assert.equal(best.offsetMs, 100);
   assert.equal(client.clock.toServerTime(3000), 3100);
+});
+
+/** A ServerMessage frame whose oneof arm is field `field` (length-delimited) carrying a
+ * message with one string field: what a newer lamp's push (e.g. effect_saved, field 87)
+ * looks like to an app built before that arm existed. */
+function unknownArmFrame(field: number, text: string): Uint8Array {
+  const varint = (n: number): number[] => {
+    const out: number[] = [];
+    while (n > 0x7f) {
+      out.push((n & 0x7f) | 0x80);
+      n >>>= 7;
+    }
+    out.push(n);
+    return out;
+  };
+  const inner = [0x0a, ...varint(text.length), ...new TextEncoder().encode(text)];
+  return new Uint8Array([...varint((field << 3) | 2), ...varint(inner.length), ...inner]);
+}
+
+// Apps already out there get pushes from newer firmware they have no arm for (#1933's
+// effect_saved). LedMapperClient.parse() turns such a frame into null and onmessage drops it:
+// no rejected request, no disconnect, and the reply it was waiting for still lands. The frame
+// still counts as a sign of life for the watchdog (noteRx runs before parse).
+test("a server message this app has no arm for is dropped, not an error", async () => {
+  const { client, sockets } = makeClient();
+  const p = client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+
+  const statusP = client.getStatus();
+  s.onmessage?.({ data: unknownArmFrame(4000, "fx1") }); // an arm no build will have
+  s.onmessage?.({ data: unknownArmFrame(4000, "fx1").buffer }); // ArrayBuffer, as a browser wss delivers
+  s.receive({ type: "status", identified: 5, total: 64, lowParallax: 2 });
+  assert.equal((await statusP).identified, 5);
+  assert.equal(s.readyState, 1, "the session stays open");
 });
 
 test("start/stop/status/pattern request-response", async () => {
@@ -932,6 +1053,7 @@ test("submitEffect shards a large .fxb into EFFECT windows sized by uploadChunkB
     last: boolean;
     kind: string;
     payload: string;
+    total?: number;
   }>;
   assert.ok(windows.length >= 4, "large effect sharded into several small windows");
   windows.forEach((w, i) => {
@@ -955,6 +1077,240 @@ test("submitEffect shards a large .fxb into EFFECT windows sized by uploadChunkB
       activate: true,
     } as unknown as Parameters<typeof encodeClient>[0]),
   );
+  // The first window names the whole frame's length (the player sizes one block to it),
+  // the others don't.
+  assert.equal(windows[0]!.total, acc.length);
+  windows.slice(1).forEach((w) => assert.ok(!w.total, `window ${w.seq} carries no total`));
+});
+
+/** A connected client on a logical clock: `run(ms)` runs what is due, `unsent` is what the
+ * socket still holds. */
+async function uploadClient(uploadChunkBytes: number, uploadWindow?: { bytes: number; depth: number }) {
+  const link = { slow: false, unsent: 0 };
+  class Link extends FakeSocket {
+    readonly uploadWindow = uploadWindow;
+    get unsentBytes(): number {
+      return link.unsent;
+    }
+    override send(data: string | Uint8Array): void {
+      super.send(data);
+      if (link.slow) link.unsent += data.length;
+    }
+  }
+  let s!: Link;
+  let now = 1000;
+  let timers: Array<{ fn: () => void; at: number }> = [];
+  const client = new LedMapperClient("wss://device.test/ws", {
+    socketFactory: () => (s = new Link()),
+    now: () => now,
+    schedule: (fn, ms) => void timers.push({ fn, at: now + ms }),
+    uploadChunkBytes,
+  });
+  const p = client.connect();
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  const run = async (ms: number): Promise<void> => {
+    for (const end = now + ms; now < end; ) {
+      now += 500;
+      const due = timers.filter((t) => t.at <= now);
+      timers = timers.filter((t) => t.at > now);
+      for (const t of due) t.fn();
+      await settleTasks();
+    }
+  };
+  const count = (type: string): number => s.allSent().filter((m) => m.type === type).length;
+  const pong = (): void => {
+    const ping = s.allSent().filter((m) => m.type === "time_sync_ping").at(-1)!;
+    s.receive({ type: "time_sync_pong", t0: ping["t0"], t1: 1, t2: 1 });
+  };
+  return { client, s, link, run, count, pong };
+}
+const settleTasks = () => new Promise((r) => setImmediate(r));
+/** Its error once it fails; undefined while it is pending or after it succeeded. */
+function failure(p: Promise<unknown>): { readonly error: unknown } {
+  let error: unknown;
+  p.catch((e: unknown) => (error = e));
+  return {
+    get error() {
+      return error;
+    },
+  };
+}
+const FXB = new Uint8Array(900);
+
+test("an effect the lamp never answers fails with what to do, and the link stays", async () => {
+  const { client, s, run } = await uploadClient(8192);
+  const f = failure(client.submitEffect("fx-a", FXB, true));
+  await run(UPLOAD_REPLY_TIMEOUT_MS - 1000);
+  assert.ok(!f.error);
+  await run(2000);
+  const e = f.error;
+  assert.ok(e instanceof UploadUnansweredError && e instanceof RequestTimeoutError);
+  assert.equal(e.mesh, false);
+  assert.match(e.message, /didn't answer.*Try again.*restart the lamp.*simpler effect/);
+  assert.equal(s.lastSent().type, "time_sync_ping", "is the lamp gone, or only silent?");
+  assert.ok(client.isConnected);
+  client.close();
+});
+
+test("an upload that still moves is never given up on, however long it takes", async () => {
+  const { client, s, link, run } = await uploadClient(8192);
+  link.slow = true;
+  const f = failure(client.submitEffect("fx-a", FXB, true));
+  await settleTasks();
+  assert.ok(link.unsent > 900);
+  // 5 bytes a second: the last one leaves after three minutes.
+  for (; link.unsent > 0; link.unsent = Math.max(0, link.unsent - 5)) await run(1000);
+  assert.ok(!f.error);
+  assert.equal(s.readyState, 1, "nor is its link recycled");
+  // The clock runs from the last byte.
+  await run(UPLOAD_REPLY_TIMEOUT_MS - 2000);
+  assert.ok(!f.error);
+  await run(4000);
+  assert.ok(f.error instanceof UploadUnansweredError);
+  client.close();
+});
+
+test("sliders moved during an unanswered upload don't put its end off", async () => {
+  const { client, link, run } = await uploadClient(8192);
+  const f = failure(client.submitEffect("fx-a", FXB, true));
+  for (let t = 0; t <= UPLOAD_REPLY_TIMEOUT_MS; t += 1000) {
+    client.setUniforms([{ slot: 0, value: [t] }]);
+    link.unsent = t % 2000 === 0 ? 0 : 40;
+    await run(1000);
+  }
+  assert.ok(f.error instanceof Error);
+  client.close();
+});
+
+test("pipelined windows on a weak link: slow is fine, standing still is not", async () => {
+  const { client, s, link, run, count } = await uploadClient(256, { bytes: 256, depth: 4 });
+  link.slow = true;
+  const f = failure(client.submitEffect("fx-a", FXB, true));
+  await settleTasks();
+  assert.ok(count("upload_chunk") >= 3);
+  // 20 bytes a second, each window acked once it is through; the last one never is.
+  const chunks = s.allSent().filter((m) => m.type === "upload_chunk");
+  const each = link.unsent / chunks.length;
+  let acked = 0;
+  for (; link.unsent > 0; link.unsent = Math.max(0, link.unsent - 20)) {
+    await run(1000);
+    if (acked < chunks.length - 1 && link.unsent < each * (chunks.length - 1 - acked)) {
+      s.receive({ type: "chunk_ack", uploadId: chunks[acked]!["uploadId"], seq: acked++ });
+    }
+  }
+  assert.equal(acked, chunks.length - 1);
+  assert.ok(!f.error);
+  assert.equal(s.readyState, 1, "the reply watchdog waits too");
+  await run(UPLOAD_REPLY_TIMEOUT_MS + 2000);
+  assert.ok(f.error instanceof UploadUnansweredError);
+  client.close();
+});
+
+test("a sharded effect fails when a window gets no answer", async () => {
+  const { client, s, run } = await uploadClient(256);
+  const f = failure(client.submitEffect("fx-a", FXB, true));
+  await settleTasks();
+  assert.equal(s.lastSent().type, "upload_chunk");
+  await run(UPLOAD_REPLY_TIMEOUT_MS + 1000);
+  assert.ok(f.error instanceof UploadUnansweredError);
+  client.close();
+});
+
+test("a whole-mesh effect that gets no answer says it may not have reached the fixtures", async () => {
+  const { client, s, run } = await uploadClient(8192);
+  client.setMeshAll(true);
+  const f = failure(client.submitEffect("fx-a", FXB, true));
+  await settleTasks();
+  assert.equal(s.lastSent().type, "mesh_send");
+  await run(UPLOAD_REPLY_TIMEOUT_MS + 1000);
+  const e = f.error;
+  assert.ok(e instanceof UploadUnansweredError && e.mesh);
+  assert.match(e.message, /may not have reached your fixtures/);
+  let late: unknown;
+  void e.late.then((r) => (late = r.mapId));
+  s.receive({ type: "result_ready", mapId: "fx-a" });
+  await settleTasks();
+  assert.equal(late, "fx-a");
+  client.close();
+});
+
+test("an answer after the deadline takes the failure back, and no other request gets it", async () => {
+  const { client, s, run } = await uploadClient(8192);
+  const f = failure(client.submitEffect("fx-a", FXB, true));
+  await run(UPLOAD_REPLY_TIMEOUT_MS + 1000);
+  let late: unknown;
+  void (f.error as UploadUnansweredError).late.then((r) => (late = r.mapId));
+  let map: unknown;
+  void client.submitMap({ leds: [] } as unknown as Parameters<typeof client.submitMap>[0]).then((r) => (map = r.mapId), () => undefined);
+  await settleTasks();
+  s.receive({ type: "result_ready", mapId: "fx-a" });
+  await settleTasks();
+  assert.equal(late, "fx-a");
+  assert.equal(map, undefined);
+  s.receive({ type: "result_ready", mapId: "map-1" });
+  await settleTasks();
+  assert.equal(map, "map-1");
+  client.close();
+});
+
+test("a second try waits until the lamp is done with the first, then sends", async () => {
+  const { client, s, run, count, pong } = await uploadClient(8192);
+  const f = failure(client.submitEffect("fx-a", FXB, true));
+  await run(UPLOAD_REPLY_TIMEOUT_MS + 1000);
+  assert.ok(f.error);
+  // Another program under the same id: the first one's answer must not pass for this one's.
+  const edited = client.submitEffect("fx-a", new Uint8Array(901), true);
+  let done = false;
+  void edited.then(() => (done = true));
+  await run(1000);
+  assert.equal(count("submit_effect"), 1, "still loading the first, for all we know");
+  s.receive({ type: "result_ready", mapId: "fx-a" });
+  pong();
+  await settleTasks();
+  assert.equal(done, false);
+  assert.equal(count("submit_effect"), 2);
+  s.receive({ type: "result_ready", mapId: "fx-a" });
+  assert.equal((await edited).mapId, "fx-a");
+  client.close();
+});
+
+test("a second try of the same effect takes the first one's late answer and sends nothing", async () => {
+  const { client, s, run, count, pong } = await uploadClient(8192);
+  const f = failure(client.submitEffect("fx-a", FXB, true));
+  await run(UPLOAD_REPLY_TIMEOUT_MS + 1000);
+  assert.ok(f.error);
+  const again = client.submitEffect("fx-a", FXB, true);
+  await settleTasks();
+  s.receive({ type: "result_ready", mapId: "fx-a" });
+  pong();
+  assert.equal((await again).mapId, "fx-a");
+  assert.equal(count("submit_effect"), 1);
+  client.close();
+});
+
+test("a second try after an upload the lamp dropped is sent as usual", async () => {
+  const { client, s, run, count, pong } = await uploadClient(8192);
+  const f = failure(client.submitEffect("fx-a", FXB, true));
+  await run(UPLOAD_REPLY_TIMEOUT_MS + 1000);
+  assert.ok(f.error);
+  const again = client.submitEffect("fx-a", FXB, true);
+  await settleTasks();
+  pong();
+  await settleTasks();
+  assert.equal(count("submit_effect"), 2);
+  s.receive({ type: "result_ready", mapId: "fx-a" });
+  await again;
+  client.close();
+});
+
+test("a map upload keeps waiting for its answer", async () => {
+  const { client, run } = await uploadClient(8192);
+  const f = failure(client.submitMap({ leds: [] } as unknown as Parameters<typeof client.submitMap>[0]));
+  await run(3 * UPLOAD_REPLY_TIMEOUT_MS);
+  assert.ok(!f.error);
+  client.close();
 });
 
 test("certApprovalUrl points cross-origin wss targets at the player origin", () => {
@@ -1062,6 +1418,24 @@ test("a lost sensor_state reply times out instead of wedging every later sensor 
   assert.equal(s.allSent().filter((m) => m.type === "get_sensors").length, 2, "the next poll is sent");
   s.receive({ type: "sensor_state", status: "SENSOR_STATUS_RUNNING" });
   assert.equal((await next).status, "SENSOR_STATUS_RUNNING");
+});
+
+test("a timed-out effect poll releases the uniform reply slot for the editor", async () => {
+  const { client, sockets, scheduled } = makeClient();
+  void client.connect();
+  const socket = sockets[0]!;
+  socket.open();
+  socket.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+
+  const poll = client.getEffectUniforms(undefined, 0, 1500);
+  const timeout = assert.rejects(poll, RequestTimeoutError);
+  scheduled.at(-1)!();
+  await timeout;
+
+  const editor = client.getEffectUniforms("fx-editor");
+  assert.equal(socket.lastSent().type, "get_effect_uniforms");
+  socket.receive({ type: "effect_uniforms", effectId: "fx-editor", manifest: new Uint8Array(), current: [] });
+  assert.equal((await editor).effectId, "fx-editor");
 });
 
 // -- reconnecting while a caller waits for the device (OTA handoff / install) ----------
@@ -1189,6 +1563,22 @@ test("expectRestart drops a socket that looks open so the reconnect starts now",
   assert.equal(scheduled.length, before + 1, "a backoff reconnect is scheduled");
 });
 
+test("after a storage reset the app drops the link itself: the lamp's restart closes nothing", async () => {
+  const { client, sockets, scheduled } = makeClient();
+  const p = client.connect();
+  sockets[0]!.open();
+  sockets[0]!.receive({ type: "welcome", sessionId: "s", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  const reset = client.resetStorage();
+  sockets[0]!.receive({ type: "storage_info", unavailable: true });
+  await reset;
+  assert.equal(client.isConnected, true, "the reply arrived; the lamp is clearing its storage");
+  scheduled[scheduled.length - 1]!();
+  assert.equal(client.isConnected, false);
+  scheduled[scheduled.length - 1]!(); // the backoff
+  assert.equal(sockets.length, 2, "it dials again");
+});
+
 test("an explicit connect() cancels a pending backoff reconnect (no duplicate socket)", async () => {
   const { client, sockets, scheduled } = makeClient();
   const p = client.connect();
@@ -1208,4 +1598,296 @@ test("a waitForWelcome that times out rejects with RequestTimeoutError", async (
   const p = client.waitForWelcome(() => true, 5000);
   scheduled[scheduled.length - 1]!();
   await assert.rejects(p, (e: unknown) => e instanceof RequestTimeoutError);
+});
+
+test("an error with only ota_chunks pending fails the oldest chunk (a P4 front end's busy)", async () => {
+  const { client, sockets } = makeClient();
+  const p = client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  const a = client.otaChunk(0, new Uint8Array([1]));
+  const b = client.otaChunk(1, new Uint8Array([2]));
+  s.receive({ type: "error", code: "busy", message: "the player is busy; try again" });
+  await assert.rejects(a, (e: unknown) => e instanceof ServerErrorReply && e.code === "busy");
+  s.receive({ type: "ota_status", state: "STATE_RECEIVING", offset: 2 });
+  assert.equal((await b).offset, 2);
+});
+
+test("pipelined otaChunk calls are answered first-in first-out", async () => {
+  const { client, sockets } = makeClient();
+  const p = client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  // Three chunks out before any reply (the old single-flight request() refused the 2nd).
+  const a = client.otaChunk(0, new Uint8Array([1]));
+  const b = client.otaChunk(1, new Uint8Array([2]));
+  const c = client.otaChunk(2, new Uint8Array([3]));
+  assert.deepEqual(
+    s.allSent().filter((m) => m.type === "ota_chunk").map((m) => m["offset"] ?? 0),
+    [0, 1, 2],
+  );
+  for (const off of [1, 2, 3]) s.receive({ type: "ota_status", state: "STATE_RECEIVING", offset: off });
+  assert.deepEqual(
+    (await Promise.all([a, b, c])).map((r) => r.offset),
+    [1, 2, 3],
+  );
+});
+
+test("a flow-controlled transport's uploads keep several windows in flight, acked in order", async () => {
+  // SocketLike.uploadWindow (BLE writes without response): `depth` windows of `bytes` go
+  // out before the first ack; each ack lets one more go; the last waits for every ack.
+  const tick = () => new Promise((r) => setImmediate(r));
+  class WindowedSocket extends FakeSocket {
+    uploadWindow = { bytes: 300, depth: 3 };
+  }
+  const sockets: WindowedSocket[] = [];
+  const client = new LedMapperClient("ble://dev", {
+    socketFactory: () => {
+      const s = new WindowedSocket();
+      sockets.push(s);
+      return s;
+    },
+    now: () => 1000,
+    schedule: () => {},
+    coldRetryLimit: 1_000_000,
+    uploadChunkBytes: 1024, // the legacy size: ignored on a windowed transport
+  });
+  const p = client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+
+  const fxb = Uint8Array.from({ length: 1400 }, (_, i) => (i * 7) & 0xff);
+  const submitP = client.submitEffect("fx-pipe", fxb, true);
+  const chunks = () =>
+    s.allSent().filter((m) => m.type === "upload_chunk") as unknown as Array<{
+      uploadId: number;
+      seq: number;
+      last: boolean;
+      payload: string;
+    }>;
+  await tick();
+  assert.equal(chunks().length, 3, "three windows before any ack");
+  for (const w of chunks()) assert.ok(atob(w.payload).length <= 300);
+  const id = chunks()[0]!.uploadId;
+  s.receive({ type: "chunk_ack", uploadId: id, seq: 0 });
+  await tick();
+  assert.equal(chunks().length, 4, "one ack, one more window");
+  // Ack the rest as they come; the last window waits until every earlier one is acked.
+  for (let guard = 0; ; guard++) {
+    assert.ok(guard < 50, "runaway");
+    const all = chunks();
+    const lastSent = all[all.length - 1]!;
+    if (lastSent.last) break;
+    const acked = new Set<number>([0]);
+    for (let seq = 1; seq <= lastSent.seq; seq++) {
+      if (acked.has(seq)) continue;
+      s.receive({ type: "chunk_ack", uploadId: id, seq });
+      acked.add(seq);
+      await tick();
+    }
+  }
+  s.receive({ type: "result_ready", mapId: "fx-pipe" });
+  assert.equal((await submitP).mapId, "fx-pipe");
+  const all = chunks();
+  all.forEach((w, i) => assert.equal(w.seq, i));
+});
+
+test("a pipelined upload fails on an out-of-order ack and on a device error", async () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+  class WindowedSocket extends FakeSocket {
+    uploadWindow = { bytes: 200, depth: 4 };
+  }
+  const sockets: WindowedSocket[] = [];
+  const client = new LedMapperClient("ble://dev", {
+    socketFactory: () => {
+      const s = new WindowedSocket();
+      sockets.push(s);
+      return s;
+    },
+    now: () => 1000,
+    schedule: () => {},
+    coldRetryLimit: 1_000_000,
+  });
+  const p = client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  const fxb = new Uint8Array(1500);
+  const a = client.submitEffect("fx-a", fxb, true);
+  await tick();
+  const first = s.allSent().find((m) => m.type === "upload_chunk") as unknown as { uploadId: number };
+  s.receive({ type: "chunk_ack", uploadId: first.uploadId, seq: 1 }); // seq 0 expected
+  await assert.rejects(a, /chunk_ack mismatch/);
+  const b = client.submitEffect("fx-b", fxb, true);
+  await tick();
+  s.receive({ type: "error", code: "upload_failed", message: "no room" });
+  await assert.rejects(b, /upload_failed/);
+});
+
+test("a P4 lamp whose player failed to start: said once, and asked again until it is up", async () => {
+  const sockets: FakeSocket[] = [];
+  const scheduled: Array<{ fn: () => void; ms: number }> = [];
+  const failed: string[] = [];
+  const c = new LedMapperClient("wss://lamp/ws", {
+    socketFactory: () => {
+      const s = new FakeSocket();
+      sockets.push(s);
+      return s;
+    },
+    now: () => 1000,
+    schedule: (fn, ms) => void scheduled.push({ fn, ms }),
+  });
+  c.events = { onPlayerFailed: (m) => void failed.push(m) };
+  void c.connect().catch(() => {});
+  const s = sockets[0]!;
+  s.open();
+  const down = { type: "error", code: "player_failed", message: "the player (P4) did not start" } as ServerMessage;
+  s.receive(down);
+  scheduled.find((x) => x.ms === HELLO_RETRY_MS)!.fn();
+  s.receive(down);
+  assert.deepEqual(failed, ["the player (P4) did not start"]);
+  assert.equal(s.allSent().filter((m) => m.type === "hello").length, 2, "hello again on the same session");
+  assert.equal(sockets.length, 1);
+});
+
+test("a lamp too busy for hello is asked again on the same connection", async () => {
+  const sockets: FakeSocket[] = [];
+  const scheduled: Array<{ fn: () => void; ms: number }> = [];
+  const c = new LedMapperClient("ble:lamp", {
+    socketFactory: () => {
+      const s = new FakeSocket();
+      sockets.push(s);
+      return s;
+    },
+    now: () => 1000,
+    schedule: (fn, ms) => void scheduled.push({ fn, ms }),
+  });
+  const up = c.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "error", code: "busy", message: "busy, try again" } as ServerMessage);
+  scheduled.find((x) => x.ms === HELLO_RETRY_MS)!.fn();
+  assert.equal(s.allSent().filter((m) => m.type === "hello").length, 2);
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await up;
+  assert.equal(sockets.length, 1, "no new connection");
+});
+
+test("a mesh_admin sent while a get_mesh waits for its answer is queued and sent, not refused", async () => {
+  // Regression (mesh_app_e2e eject, train 1225-409): the Mesh section polls get_mesh every
+  // 3 s, and a `mesh` reply carries no request id, so the client allowed one such request
+  // at a time and REFUSED (never sent) a second: a Remove confirmed while the poll waited
+  // for its answer failed with "request already pending for mesh" and the fixture stayed
+  // in the mesh. Now they take turns.
+  const { client, sockets } = makeClient();
+  void client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  const sentOf = (type: string) => s.allSent().filter((m) => m.type === type);
+
+  const flush = () => new Promise((r) => setImmediate(r));
+  const poll = client.getMesh();
+  await flush();
+  assert.equal(sentOf("get_mesh").length, 1);
+  const eject = client.meshAdmin({ eject: { node: 0xf54c, keyHash: new Uint8Array(8).fill(7) } });
+  const after = client.getMesh();
+  await flush();
+  // Queued, not refused: nothing more on the wire until the poll is answered.
+  assert.equal(sentOf("mesh_admin").length, 0);
+
+  s.receive({ type: "mesh", state: { on: true, member: true, node: 1 } });
+  assert.equal((await poll).node, 1);
+  await new Promise((r) => setImmediate(r));
+  const admin = sentOf("mesh_admin");
+  assert.equal(admin.length, 1, "the eject reaches the fixture once the poll is answered");
+  assert.equal(((admin[0] as unknown as { eject: { node: number } }).eject).node, 0xf54c);
+  assert.equal(sentOf("get_mesh").length, 1, "the next poll waits for the eject's answer");
+
+  // Each answer goes to the request it belongs to, in order.
+  s.receive({ type: "mesh", admin: { value: 5 } });
+  assert.equal((await eject).value, 5);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sentOf("get_mesh").length, 2);
+  s.receive({ type: "mesh", state: { on: true, member: true, node: 2 } });
+  assert.equal((await after).node, 2);
+});
+
+test("a queued mesh request still goes out after the one before it times out", async () => {
+  const { client, sockets, scheduled } = makeClient();
+  void client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+
+  const poll = client.getMesh(5000);
+  const eject = client.meshAdmin({ eject: { node: 3, keyHash: new Uint8Array(8) } });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.allSent().filter((m) => m.type === "mesh_admin").length, 0);
+  // The poll's answer never comes: its timeout fires (logical time, no wall clock).
+  for (const fn of scheduled.splice(0)) fn();
+  await assert.rejects(poll);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.allSent().filter((m) => m.type === "mesh_admin").length, 1);
+  s.receive({ type: "mesh", admin: { value: 6 } });
+  assert.equal((await eject).value, 6);
+});
+
+test("a sensor setup tapped while a driver_state poll waits goes out after it, never refused", async () => {
+  // Regression (Sensors page): it polls get_driver_state every 0.8 s, and a driver_state
+  // reply carries no request id, so a submit_driver sent while a poll waited for its answer
+  // failed with "request already pending for driver_state" and never reached the lamp.
+  const { client, sockets } = makeClient();
+  void client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  const sentOf = (type: string) => s.allSent().filter((m) => m.type === type);
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  const poll = client.getDriverState();
+  await flush();
+  assert.equal(client.driverBusy, true);
+  const setup = client.submitDriver(new Uint8Array([1, 2, 3]), 10);
+  await flush();
+  assert.equal(sentOf("submit_driver").length, 0, "waits for the poll's answer");
+
+  s.receive({ type: "driver_state", running: false });
+  assert.equal((await poll).running, false);
+  await flush();
+  assert.equal(sentOf("submit_driver").length, 1, "the setup reaches the lamp");
+  s.receive({ type: "driver_state", running: true });
+  assert.equal((await setup).running, true);
+  await flush();
+  assert.equal(client.driverBusy, false);
+});
+
+test("a sensor setup the lamp never answers fails after DRIVER_SETUP_TIMEOUT_MS", async () => {
+  // Regression: submit_driver waited with no deadline, so "Setting up…" stayed until the
+  // connection dropped when the lamp stayed silent.
+  const { client, sockets, scheduled } = makeClient();
+  void client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  scheduled.length = 0;
+  const setup = client.submitDriver(new Uint8Array([1]), 10);
+  await new Promise((r) => setImmediate(r));
+  assert.ok(scheduled.length > 0, "the setup has a deadline");
+  for (const fn of scheduled.splice(0)) fn();
+  await assert.rejects(
+    setup,
+    (e: unknown) => e instanceof RequestTimeoutError && e.timeoutMs === DRIVER_SETUP_TIMEOUT_MS,
+  );
+  // The lane is free again: the next request goes out at once.
+  void client.getDriverState().catch(() => {});
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.allSent().filter((m) => m.type === "get_driver_state").length, 1);
 });

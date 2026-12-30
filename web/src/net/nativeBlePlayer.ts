@@ -24,6 +24,7 @@
 import { BleSocket, PLAYER_SERVICE_UUID, type BleDevice } from "./bleTransport";
 import type { SocketFactory } from "./client";
 import { IMPROV_SERVICE } from "./improv";
+import { kioskAdvertFrom, type KioskAdvert } from "./kioskVisitor";
 
 /** The subset of `BleClient` (bluetooth-le) this module drives. Structural, so a
  * test fake needn't import the plugin. */
@@ -35,6 +36,8 @@ export interface NativeBlePlugin {
       device: { deviceId: string; name?: string };
       localName?: string;
       rssi?: number;
+      /** Company id (decimal string) -> data after the id (the kiosk marker: 0xFFFF 'K' flags). */
+      manufacturerData?: Record<string, DataView>;
     }) => void,
   ): Promise<void>;
   stopLEScan(): Promise<void>;
@@ -160,12 +163,14 @@ export function nativeBleSocketFactory(ble: NativeBlePlugin, deviceId: string, n
 
 // --- Connect-by-name (no chooser) -------------------------------------------
 
-/** What `connectNativePlayer` returns (seam with net/halloweenConnect.ts). */
+/** What `connectNativePlayer` returns (seam with net/kioskConnect.ts). */
 export interface NativePlayerLink {
   /** CoreBluetooth peripheral identifier (stable per phone) → url `ble:<id>`. */
   id: string;
   /** Advertised name, e.g. "SpookySplanc1". */
   name: string;
+  /** Its kiosk marker as last advertised (null: none seen). */
+  kiosk: KioskAdvert | null;
   /** Each call opens a fresh GATT player socket, like `bleSocketFactory`. */
   socketFactory: SocketFactory;
 }
@@ -173,8 +178,10 @@ export interface NativePlayerLink {
 export interface NativePlayerScanOptions {
   /** Exact advertised name, e.g. "SpookySplanc1". Wins over `namePrefix`. */
   name?: string;
-  /** Name prefix to match when no exact name is given, e.g. "SpookySplanc". */
+  /** Name prefix to match when no exact name is given, e.g. "SpookySplanc" ("" = any name). */
   namePrefix: string;
+  /** Only fixtures advertising the kiosk marker ("Find the installation near me"). */
+  kioskMarker?: boolean;
   /** How long to listen before picking the strongest by RSSI (prefix mode). */
   scanMs?: number;
   /** Give up after this long with nothing matching. */
@@ -190,6 +197,8 @@ export interface PlayerSighting {
   /** Already connected to this phone (the scan can't see it — CoreBluetooth
    * reports connected peripherals only via getConnectedDevices). */
   connected?: boolean;
+  /** The kiosk marker in its scan response, when it carries one. */
+  kiosk?: KioskAdvert;
 }
 
 export const DEFAULT_SCAN_MS = 2500;
@@ -201,17 +210,24 @@ export function nameMatches(name: string, opts: Pick<NativePlayerScanOptions, "n
   return opts.name ? name === opts.name : name.startsWith(opts.namePrefix);
 }
 
+/** A sighting qualifies: its name matches and, for a kiosk search, it carries the kiosk
+ * marker (a fixture this phone is already connected to can't advertise; it qualifies). */
+function qualifies(s: PlayerSighting, opts: Pick<NativePlayerScanOptions, "name" | "namePrefix" | "kioskMarker">): boolean {
+  if (!nameMatches(s.name, opts)) return false;
+  return !opts.kioskMarker || s.connected === true || s.kiosk?.on === true;
+}
+
 /** Pick the target among the sightings. Exact-name mode returns that device;
  * prefix mode prefers a fixture this phone is already connected to (it is near
  * by definition), else the strongest mean RSSI. Null when nothing matches. */
 export function pickPlayer(
   sightings: Iterable<PlayerSighting>,
-  opts: Pick<NativePlayerScanOptions, "name" | "namePrefix">,
+  opts: Pick<NativePlayerScanOptions, "name" | "namePrefix" | "kioskMarker">,
 ): PlayerSighting | null {
   let best: PlayerSighting | null = null;
   const score = (s: PlayerSighting): number => (s.connected ? Infinity : (s.rssi ?? -1000));
   for (const s of sightings) {
-    if (!nameMatches(s.name, opts)) continue;
+    if (!qualifies(s, opts)) continue;
     if (!best || score(s) > score(best)) best = s;
   }
   return best;
@@ -260,7 +276,7 @@ export async function scanForPlayer(ble: NativeBlePlugin, opts: NativePlayerScan
       if (pick) return finish(pick);
       const left = maxScanMs - elapsed;
       if (left <= 0) {
-        const what = opts.name ? `"${opts.name}"` : `a ${opts.namePrefix} fixture`;
+        const what = opts.name ? `"${opts.name}"` : opts.namePrefix ? `a ${opts.namePrefix} fixture` : "an installation";
         return finish(new Error(`Couldn't find ${what} nearby. Move closer and make sure Bluetooth is on.`));
       }
       const step = Math.min(500, left);
@@ -283,6 +299,8 @@ export async function scanForPlayer(ble: NativeBlePlugin, opts: NativePlayerScan
         const prev = seen.get(id);
         const s = prev ?? { deviceId: id, name, rssiSum: 0, rssiN: 0 };
         if (name) s.name = name;
+        const kiosk = kioskAdvertFrom(r.manufacturerData);
+        if (kiosk) s.kiosk = kiosk;
         if (typeof r.rssi === "number" && r.rssi < 0) {
           s.rssiSum += r.rssi;
           s.rssiN += 1;
@@ -290,7 +308,7 @@ export async function scanForPlayer(ble: NativeBlePlugin, opts: NativePlayerScan
         }
         if (!prev) seen.set(id, s);
         // Exact name: no need to wait out the window.
-        if (opts.name && nameMatches(s.name, opts)) finish(s);
+        if (opts.name && qualifies(s, opts)) finish(s);
       })
       .then(
         () => {
@@ -310,6 +328,7 @@ function strip(s: PlayerSighting): PlayerSighting {
     name: s.name,
     ...(s.rssi !== undefined ? { rssi: s.rssi } : {}),
     ...(s.connected ? { connected: true } : {}),
+    ...(s.kiosk ? { kiosk: s.kiosk } : {}),
   };
 }
 
@@ -328,6 +347,7 @@ export async function connectNativePlayer(
   return {
     id: pick.deviceId,
     name: pick.name,
+    kiosk: pick.kiosk ?? null,
     socketFactory: nativeBleSocketFactory(plugin, pick.deviceId, pick.name),
   };
 }

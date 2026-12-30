@@ -1,0 +1,328 @@
+{
+  "uid": "hitl-t3pool",
+  "title": "mesh_invite T3: daily pooled check",
+  "tags": ["hitl", "mesh", "splanc"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "repo",
+        "type": "constant",
+        "hide": 2,
+        "query": "__GITHUB_REPOSITORY__",
+        "current": {
+          "text": "__GITHUB_REPOSITORY__",
+          "value": "__GITHUB_REPOSITORY__"
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "pipeline (pi/hitl/observability/t3pool)",
+      "type": "link",
+      "targetBlank": true,
+      "url": "https://github.com/${repo}/tree/main/pi/hitl/observability/t3pool"
+    }
+  ],
+  "panels": [
+    {
+      "type": "text",
+      "title": "What this is",
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Every main and merge-train mesh_invite attempt of a day, pooled per rig: are control pings late (over the run's quiet median + 20 ms) more often while discovery is busy? One-sided Fisher test, **alert at p < 0.001**. One run's gate (3,000 pings per condition) finds nothing large; up to about 0.75 points more late pings are not ruled out there. This check is where a small worsening shows. It blocks no merge."
+      }
+    },
+    {
+      "type": "table",
+      "title": "Alerts (p < 0.001)",
+      "id": 2,
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/t3pool-data/t3pool-history.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "day",
+              "text": "day",
+              "type": "string"
+            },
+            {
+              "selector": "rig",
+              "text": "rig",
+              "type": "string"
+            },
+            {
+              "selector": "runs",
+              "text": "runs",
+              "type": "number"
+            },
+            {
+              "selector": "late_quiet_pct",
+              "text": "late quiet %",
+              "type": "number"
+            },
+            {
+              "selector": "late_busy_pct",
+              "text": "late busy %",
+              "type": "number"
+            },
+            {
+              "selector": "p",
+              "text": "p",
+              "type": "number"
+            },
+            {
+              "selector": "fail",
+              "text": "alert",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "transformations": [
+        {
+          "id": "filterByValue",
+          "options": {
+            "type": "include",
+            "match": "any",
+            "filters": [
+              {
+                "fieldName": "alert",
+                "config": {
+                  "id": "equal",
+                  "options": {
+                    "value": "late"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "alert"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "late": {
+                        "color": "red",
+                        "index": 0,
+                        "text": "ALERT: busy late more often"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "day",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "title": "Every day, per rig",
+      "id": 3,
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 14
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "https://github.com/${repo}/releases/download/t3pool-data/t3pool-history.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "day",
+              "text": "day",
+              "type": "string"
+            },
+            {
+              "selector": "rig",
+              "text": "rig",
+              "type": "string"
+            },
+            {
+              "selector": "runs",
+              "text": "runs",
+              "type": "number"
+            },
+            {
+              "selector": "late_quiet_pct",
+              "text": "late quiet %",
+              "type": "number"
+            },
+            {
+              "selector": "late_busy_pct",
+              "text": "late busy %",
+              "type": "number"
+            },
+            {
+              "selector": "p",
+              "text": "p",
+              "type": "number"
+            },
+            {
+              "selector": "fail",
+              "text": "alert",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "alert"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "late": {
+                        "color": "red",
+                        "index": 0,
+                        "text": "ALERT"
+                      },
+                      "": {
+                        "color": "green",
+                        "index": 1,
+                        "text": "ok"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "day",
+            "desc": true
+          }
+        ]
+      }
+    }
+  ]
+}

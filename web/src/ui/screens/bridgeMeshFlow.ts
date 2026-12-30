@@ -31,7 +31,7 @@ import {
   type StageView,
 } from "../../net/bridgeMeshJoin";
 import { openMeshFixture, type MeshFlowClient } from "./meshFlow";
-import { loadCreds } from "./bridgeLive";
+import { loadCreds } from "../../net/bridgeHub";
 import { BRIDGE_LABEL } from "./meshModel";
 
 /** The paired bridge, as the flow talks to it. */

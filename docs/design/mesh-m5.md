@@ -1,5 +1,7 @@
 # Mesh M5: gateway fan-out from the phone
 
+> Background for developers. To use this feature, start with [Mesh networking](https://fughilli.github.io/splanc/docs/network/mesh.html).
+
 M5 of [mesh.md](mesh.md) §15: the protocol arms (`mesh_send`, `get_mesh`, one `mesh` reply
 arm), gateway fan-out and aggregation, the member's relay allow-list, member status, and the
 `mesh_gateway` HITL. Stacked on [M4](mesh-m4.md) (#566). This is the last step of the spike

@@ -36,6 +36,8 @@ class RewriteTest(unittest.TestCase):
         # EXCLUDE_FILE entries + explicit flash statements.
         added = set(tok(self.ours)) - set(tok(self.sdk))
         carved = {"*" + r[0] + ".*" for r in self.rules if ":" in r[0] and r[1]}
+        # ...and the file-qualified `rodata-first:` statements (rule kind 7), as written.
+        carved |= {t for r in self.rules if r[0] == "rodata-first:" for t in tok(" ".join(r[1]))}
         self.assertLessEqual(added, carved, "the rewrite must only move listed sections")
 
     def test_ram_placement_lines_are_gone(self):
@@ -103,6 +105,58 @@ class RewriteTest(unittest.TestCase):
         # render_task: render_once is inlined into it (#674), so both are named.
         for sec in ("render_once", "render_task", "lm_fx_update", "ledmapper_fx_vm2Vm"):
             self.assertTrue(any(sec in x for _, secs in pins for x in secs), sec)
+
+    def test_rtc_first_pins_open_rtc_noinit(self):
+        # Rule kind 6: each `rtc-first:` rule is one `*(...)` statement right after
+        # `_rtc_noinit_start`, ahead of the SDK's `*(.rtc_noinit .rtc_noinit.*)` catch-all, so
+        # the loader-kept records sit at the start of the block (tests/test_rtc_keep.py).
+        pins = [r for r in self.rules if r[0] == "rtc-first:"]
+        self.assertTrue(pins)
+        lines = self.ours.splitlines()
+        start = next(i for i, ln in enumerate(lines) if iram_to_flash.RTC_NOINIT_START.match(ln))
+        catch_all = next(
+            i for i, ln in enumerate(lines) if ln.strip() == "*(.rtc_noinit .rtc_noinit.*)"
+        )
+        for k, (_, secs) in enumerate(pins):
+            stmt = "*(" + " ".join(secs) + ")"
+            self.assertEqual(
+                [i for i, ln in enumerate(lines) if ln.strip() == stmt], [start + 1 + k], stmt
+            )
+        self.assertEqual(catch_all, start + 1 + len(pins))
+
+    def test_rodata_pins_open_flash_rodata(self):
+        # Rule kind 7: the `rodata-first:` statements follow `_flash_rodata_start`, in rule
+        # order, ahead of the catch-all that would otherwise take their sections.
+        pins = [r for r in self.rules if r[0] == "rodata-first:"]
+        self.assertTrue(pins)
+        lines = [ln.strip() for ln in self.ours.splitlines()]
+        start = lines.index("_flash_rodata_start = ABSOLUTE(.);")
+        for k, (_, secs) in enumerate(pins):
+            self.assertEqual(lines[start + 1 + k], iram_to_flash.rodata_statement(secs).strip())
+        # ...then the pinned functions' own tables, and the marker frame_path_pinned_test reads
+        # the pinned block's end from.
+        derived = iram_to_flash.frame_rodata_statement(self.rules)
+        self.assertIn(".rodata._ZL11render_taskPv", derived)
+        self.assertEqual(lines[start + 1 + len(pins)], derived.strip())
+        self.assertEqual(lines[start + 2 + len(pins)], iram_to_flash.RODATA_PINNED_END.strip())
+
+    def test_frame_rodata_follows_the_text_pins(self):
+        rules = [
+            ("flash-first:", (".text.lm_fx_update", ".text.unlikely._ZN3foo*")),
+            ("iram:", (".text.x",)),
+        ]
+        st = iram_to_flash.frame_rodata_statement(rules)
+        for g in (
+            ".rodata.lm_fx_update",
+            ".rodata.unlikely.lm_fx_update",
+            ".rodata..Lswitch.table.lm_fx_update",
+            ".rodata..Lswitch.table.lm_fx_update.*",
+            ".rodata._ZN3foo*",
+            ".rodata..Lswitch.table._ZN3foo*",
+        ):
+            self.assertIn(g + " ", st.replace(")", " )"))
+        self.assertNotIn(".rodata.x", st)
+        self.assertIsNone(iram_to_flash.frame_rodata_statement([("iram:", (".text.x",))]))
 
 
 if __name__ == "__main__":

@@ -224,6 +224,12 @@ struct Tracker {
     health: TrackHealth,
     /// Slow solves the kernel handed out, for lh_take_job.
     jobs: VecDeque<SolveJob>,
+    /// The bench's synthetic tracker (lh_synth_start) and when it started (P4 µs), instead
+    /// of a device on the USB port. Only in the bench build (--//firmware/p4:tracker_bench).
+    #[cfg(feature = "bench")]
+    synth: Option<(lh_synth::Synth, i64)>,
+    #[cfg(feature = "bench")]
+    synth_ins: Vec<Input>,
 }
 
 static mut TRACKER: Option<Tracker> = None;
@@ -297,6 +303,10 @@ fn tracker() -> &'static mut Tracker {
             profile: LhProfile::default(),
             health: TrackHealth::default(),
             jobs: VecDeque::new(),
+            #[cfg(feature = "bench")]
+            synth: None,
+            #[cfg(feature = "bench")]
+            synth_ins: Vec::new(),
         })
     }
 }
@@ -500,8 +510,16 @@ impl Tracker {
         self.profile.add(if kind == 2 && self.status.poses != poses { 3 } else { kind }, c);
     }
 
+    /// The device the kernel tracks: the one on the USB port, or the bench's synthetic one.
+    fn dev(&self) -> Option<u32> {
+        let dev = self.dec.as_ref().map(|d| d.dev);
+        #[cfg(feature = "bench")]
+        let dev = dev.or(self.synth.as_ref().map(|_| lh_synth::DEV));
+        dev
+    }
+
     fn timing_counters(&mut self) {
-        let Some(dev) = self.dec.as_ref().map(|d| d.dev) else { return };
+        let Some(dev) = self.dev() else { return };
         if let Some(ts) = self.kernel.timing_stats(dev) {
             self.status.sweeps = ts.sweeps as u32;
             self.status.sweep_parts = ts.sweep_parts as u32;
@@ -546,6 +564,52 @@ pub unsafe extern "C" fn lh_report(interface: i32, data: *const u8, len: usize, 
         }
     }
     t.outs = outs;
+    t.timing_counters();
+}
+
+/// Bench (dev only): track the synthetic tracker (lh_synth.rs) instead of a device on the
+/// USB port, from `us` (esp_timer) on. Then call lh_synth_step instead of lh_report /
+/// lh_clock; everything else (the solve worker, lh_status, lh_profile) is as with a device.
+/// Only in the bench build (--//firmware/p4:tracker_bench).
+#[cfg(feature = "bench")]
+#[no_mangle]
+pub extern "C" fn lh_synth_start(us: i64) {
+    let t = tracker();
+    let s = lh_synth::Synth::new();
+    for i in s.setup() {
+        t.push(i);
+    }
+    t.synth = Some((s, us));
+    t.status.configured = 1;
+    log("lh: synthetic tracker (bench): two stations, 24 sensors, 1 kHz IMU, a 10 cm circle");
+}
+
+/// Bench: the synthetic tracker's inputs up to `us` into the kernel, as lh_report puts a
+/// device's in (the generator's own time is not in the profile: only the kernel's).
+#[cfg(feature = "bench")]
+#[no_mangle]
+pub extern "C" fn lh_synth_step(us: i64) {
+    let t = tracker();
+    let Some((s, t0)) = t.synth.as_mut() else { return };
+    let ticks = ((us - *t0).max(0) as u64) * lh_synth::TPS / 1_000_000;
+    let mut ins = core::mem::take(&mut t.synth_ins);
+    s.run_until(ticks, &mut ins);
+    t.trigger_us = us;
+    for input in ins.drain(..) {
+        match &input {
+            Input::Imu { time, accel_g, gyro, .. } => {
+                t.health.clock(*time);
+                t.status.imu += 1;
+                t.accel_g = *accel_g;
+                t.gyro = *gyro;
+            }
+            Input::Clock { time, .. } => t.health.clock(*time),
+            Input::Pulse { .. } => t.status.pulses += 1,
+            _ => {}
+        }
+        t.push(input);
+    }
+    t.synth_ins = ins;
     t.timing_counters();
 }
 

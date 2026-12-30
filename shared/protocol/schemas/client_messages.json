@@ -36,7 +36,11 @@
           "type": "string",
           "description": "Client identifier, e.g. 'android-web'."
         },
-        "appVersion": { "type": "string" }
+        "appVersion": { "type": "string" },
+        "wantAddress": {
+          "type": "boolean",
+          "description": "Ask the lamp for its address in the welcome. Answered only on the lamp's own Wi-Fi connection; older firmware ignores it."
+        }
       }
     },
     "TimeSyncPing": {

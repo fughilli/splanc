@@ -238,3 +238,34 @@ test("the chatTurn wrapper still returns the text", async () => {
   const { provider } = scripted([finalAnswer("hello")]);
   assert.equal(await chatTurn([{ role: "user", content: "hi" }], hooks(OVER).hooks, undefined, undefined, provider), "hello");
 });
+
+test("the turn's fixture: the FIXTURE block, then FIXTURE GROUPS, after the chat spec (agent parity)", async () => {
+  const { provider } = scripted([() => ({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" })]);
+  let system = "";
+  const history: ChatMessage[] = [];
+  pushUserAsk(history, "make the tips blue");
+  await runChatTurn(
+    history,
+    {
+      onSetScript: async () => "",
+      onCapturePreview: async () => "",
+      onPrompt: (info) => {
+        system = info.system;
+      },
+    },
+    undefined,
+    undefined,
+    provider,
+    {
+      fixture: {
+        context: "FIXTURE (test): 1620 LEDs",
+        groups: [{ path: "tips", leds: 360, children: ["tip1", "tip2"] }],
+      },
+    },
+  );
+  const fx = system.indexOf("FIXTURE (test): 1620 LEDs");
+  const groups = system.indexOf("FIXTURE GROUPS");
+  assert.ok(fx > 0, "FIXTURE block present");
+  assert.ok(groups > fx, "groups follow the FIXTURE block");
+  assert.match(system, /tips \(360 LEDs\): tip1/);
+});

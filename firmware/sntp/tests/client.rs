@@ -2,7 +2,7 @@
 //! the pool through DNS), the two-server cross-check, backoff, kiss-o'-death, stray
 //! and spoofed replies, and the RX-stamp correction.
 
-use ledmapper_sntp::client::{Name, DEFAULT_SERVER};
+use ledmapper_sntp::client::{Name, COARSE_QUICK, COARSE_RETRY_S, DEFAULT_SERVER, FINE_ERR_US};
 use ledmapper_sntp::ntp;
 use ledmapper_sntp::{Client, Config, Fail, Network, Outcome, Phase, Tx};
 
@@ -43,6 +43,8 @@ struct World {
     dns: Option<Vec<[u8; 4]>>,
     sent: Vec<Tx>,
     inbox: Vec<Datagram>,
+    /// NTP requests to drop (lost on the way), per server address.
+    drop: Vec<([u8; 4], u32)>,
 }
 
 impl World {
@@ -53,6 +55,7 @@ impl World {
             dns,
             sent: vec![],
             inbox: vec![],
+            drop: vec![],
         }
     }
 
@@ -112,6 +115,10 @@ impl World {
             return;
         }
         assert_eq!(tx.dport, 123);
+        if let Some(d) = self.drop.iter_mut().find(|d| d.0 == tx.dst && d.1 > 0) {
+            d.1 -= 1;
+            return;
+        }
         let Some(&(_, srv)) = self.servers.iter().find(|s| s.0 == tx.dst) else {
             return;
         };
@@ -332,6 +339,63 @@ fn backoff_doubles_to_an_hour_when_synced_and_to_five_minutes_when_failing() {
 }
 
 #[test]
+fn a_lost_request_is_sent_once_more_in_the_same_round() {
+    // CI train 1225-434: the first round of a fresh lamp lost one pool server's
+    // answer and waited 15 + 30 s. One lost datagram is not a silent server.
+    let mut w = World::new(
+        vec![(POOL_A, good(10_000)), (POOL_B, good(12_000))],
+        Some(vec![POOL_A, POOL_B]),
+    );
+    w.drop.push((POOL_B, 1));
+    let mut c = Client::new(23);
+    c.set_network(net(&[]), w.now);
+    let s = synced(w.run_round(&mut c, 10));
+    assert!(s.confirmed);
+    let to_b = w.sent.iter().filter(|t| t.dst == POOL_B && t.dport == 123).count();
+    assert_eq!(to_b, 2, "one resend");
+    // Lost twice: silent, and the round is unconfirmed as before.
+    let mut w = World::new(
+        vec![(POOL_A, good(10_000)), (POOL_B, good(12_000))],
+        Some(vec![POOL_A, POOL_B]),
+    );
+    w.drop.push((POOL_B, 2));
+    let mut c = Client::new(29);
+    c.set_network(net(&[]), w.now);
+    assert_eq!(
+        w.run_round(&mut c, 10),
+        Some(Outcome::Failed(Fail::Unconfirmed))
+    );
+}
+
+#[test]
+fn an_unconfirmed_round_is_retried_quickly_twice_then_backs_off() {
+    let mut w = World::new(
+        vec![(POOL_A, good(10_000)), (POOL_B, Srv::Silent)],
+        Some(vec![POOL_A, POOL_B]),
+    );
+    let mut c = Client::new(31);
+    c.set_network(net(&[]), w.now);
+    let mut waits = vec![];
+    for _ in 0..4 {
+        assert_eq!(
+            w.run_round(&mut c, 400),
+            Some(Outcome::Failed(Fail::Unconfirmed))
+        );
+        waits.push(c.next_in_s(w.now).unwrap());
+    }
+    assert!(waits[0] <= 4 && waits[1] <= 4, "{waits:?}");
+    assert!((14..=17).contains(&waits[2]), "{waits:?}");
+    assert!((29..=34).contains(&waits[3]), "{waits:?}");
+    // B answers again: synced at the next round, and the quick retries are back.
+    w.servers[1].1 = good(12_000);
+    synced(w.run_round(&mut c, 400));
+    w.servers[1].1 = Srv::Silent;
+    w.now += 70 * S;
+    // A alone is now consistent with the accepted sample: taken.
+    synced(w.run_round(&mut c, 400));
+}
+
+#[test]
 fn kiss_of_death_waits_five_minutes() {
     let mut w = World::new(
         vec![(LAN_NTP, Srv::Kod(b"RATE")), (ROUTER, Srv::Silent)],
@@ -487,4 +551,63 @@ fn names() {
     assert!(Name::new(&[b'a'; 65]).is_none());
     assert!(Name::new(b"").unwrap().is_empty());
     assert_eq!(DEFAULT_SERVER, b"pool.ntp.org");
+}
+
+/// CI train 1227-500 (rig-4): both pool servers answered the first round after
+/// 339 ms, biased 110 ms (the lamp's clock ±176 ms); the next round took 76 ms.
+fn coarse_first_round() -> Srv {
+    Srv::Good {
+        err_us: -110_000,
+        owd_us: 169_500,
+    }
+}
+
+#[test]
+fn a_coarse_first_round_is_followed_by_a_quick_one() {
+    let mut w = World::new(
+        vec![(POOL_A, coarse_first_round()), (POOL_B, coarse_first_round())],
+        Some(vec![POOL_A, POOL_B]),
+    );
+    let mut c = Client::new(41);
+    c.set_network(net(&[]), w.now);
+    let s = synced(w.run_round(&mut c, 10));
+    assert!((338_000..=341_000).contains(&s.delay_us), "{s:?}");
+    assert!(s.err_us > FINE_ERR_US, "{s:?}");
+    let n = c.next_in_s(w.now).unwrap();
+    assert!(n <= COARSE_RETRY_S + 1, "{n}");
+    assert_eq!(c.interval_s(), 0, "the quick round is not a backoff step");
+    w.servers.iter_mut().for_each(|s| s.1 = good(38_000));
+    let s = synced(w.run_round(&mut c, 10));
+    assert!((75_000..=78_000).contains(&s.delay_us), "{s:?}");
+    assert!(s.err_us <= FINE_ERR_US, "{s:?}");
+    // Fine: the normal schedule, which a later coarse round doesn't shorten.
+    assert_eq!(c.interval_s(), 64);
+    assert!((63..=73).contains(&c.next_in_s(w.now).unwrap()));
+    w.servers.iter_mut().for_each(|s| s.1 = coarse_first_round());
+    synced(w.run_round(&mut c, 100));
+    assert_eq!(c.interval_s(), 128);
+    assert!(c.next_in_s(w.now).unwrap() >= 127);
+}
+
+#[test]
+fn quick_rounds_after_coarse_ones_are_bounded() {
+    let mut w = World::new(
+        vec![(POOL_A, coarse_first_round()), (POOL_B, coarse_first_round())],
+        Some(vec![POOL_A, POOL_B]),
+    );
+    let mut c = Client::new(43);
+    c.set_network(net(&[]), w.now);
+    let mut waits = vec![];
+    for _ in 0..=COARSE_QUICK {
+        synced(w.run_round(&mut c, 100));
+        waits.push(c.next_in_s(w.now).unwrap());
+    }
+    assert!(waits[..COARSE_QUICK as usize].iter().all(|&n| n <= COARSE_RETRY_S + 1), "{waits:?}");
+    assert!((63..=73).contains(&waits[COARSE_QUICK as usize]), "{waits:?}");
+    // A new network may ask quickly again.
+    let mut n2 = net(&[]);
+    n2.ip = [10, 42, 0, 78];
+    c.set_network(n2, w.now);
+    synced(w.run_round(&mut c, 100));
+    assert!(c.next_in_s(w.now).unwrap() <= COARSE_RETRY_S + 1);
 }

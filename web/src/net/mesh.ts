@@ -22,7 +22,71 @@ export const MESH_RELAY_TYPES: ReadonlySet<string> = new Set([
   "set_crossfade",
   "blend_keypoints",
   "submit_effect",
+  // Loop mode (docs/design/loop-mode.md): a group's loops, written once through the gateway.
+  "load_stored_effect",
+  "set_loop",
+  "delete_loop",
+  "loop_control",
 ]);
+
+/** Every arm a member dispatches from the mesh, with its ClientMessage field number: the
+ * firmware's own list (firmware/mesh/src/gateway.rs `RELAYED`; mesh_test checks the two are
+ * the same set, and the agent's mesh_send test checks each number against the proto). What
+ * the agent's `mesh_send` may relay is this list minus the arms with their own path
+ * ({@link MESH_SEND_OWN_PATH}). */
+export const MESH_FIRMWARE_RELAYED: ReadonlyMap<string, number> = new Map([
+  ["submit_effect", 21],
+  ["set_effect", 22],
+  ["set_uniforms", 23],
+  ["set_brightness", 31],
+  ["set_crossfade", 39],
+  ["blend_keypoints", 44],
+  ["submit_driver", 51],
+  ["set_fx_state", 102],
+  ["set_clock_config", 113],
+  ["set_schedule", 114],
+  ["delete_schedule", 115],
+  ["load_stored_effect", 141],
+  ["submit_module", 144],
+  ["set_loop", 150],
+  ["delete_loop", 151],
+  ["loop_control", 153],
+  ["set_topic", 170],
+  ["cue_scene", 171],
+  ["store_scene", 172],
+]);
+
+/** Relayed arms that go their own way, never as a bare mesh_send: an effect share
+ * (deploy_effect, crossfade_to), a driver or group module share to named members
+ * (deploy_driver; the app), and a catch-up's shared state (the firmware's own). */
+export const MESH_SEND_OWN_PATH: ReadonlySet<string> = new Set(["submit_effect", "submit_driver", "submit_module", "set_fx_state"]);
+
+/** A kiosk visitor's plays the gateway relays to the kiosk's group (D-720; firmware
+ * kiosk_ffi.rs visitor_mesh_inner, splanc_mesh::gateway::visitor_arm): on top of the relay
+ * list, a stored effect load and "Back to the show" (loop_control resume; the gateway
+ * refuses any other loop action). Only for a visitor connection (net/client.ts
+ * setMeshVisitor): an owner's gateway keeps to MESH_RELAY_TYPES. */
+export const MESH_VISITOR_EXTRA_TYPES: ReadonlySet<string> = new Set(["load_stored_effect", "loop_control"]);
+
+/** A visitor's play the gateway refused and applied nowhere: on top of
+ * MESH_DIRECT_FALLBACK, NOT_ALLOWED (outside the visitor scope, or the lamp's kiosk is not
+ * sharing with its group) goes to the connected lamp alone, as before D-720. */
+export const MESH_VISITOR_FALLBACK: ReadonlySet<string> = new Set([
+  "MESH_SEND_NO_MEMBERS",
+  "MESH_SEND_NO_MESH",
+  "MESH_SEND_LOCKED",
+  "MESH_SEND_NOT_ALLOWED",
+]);
+
+/** Whether `msg` is relayable on a connection with these extra relay types: the relay
+ * list, or (a visitor) a stored effect load or loop_control RESUME. */
+function relayable(msg: { type: string; action?: unknown }, extra?: ReadonlySet<string>): boolean {
+  // A visitor's loop_control is "Back to the show" (RESUME) only, also now that the
+  // relay list carries every loop action for the owner.
+  if (extra && msg.type === "loop_control") return msg.action === "LOOP_ACTION_RESUME" || msg.action === 5;
+  if (MESH_RELAY_TYPES.has(msg.type)) return true;
+  return !!extra?.has(msg.type);
+}
 
 /** What a Splanc bridge (a Pi running pimesh, pi/mesh_radio/src/bridge.rs) sends as its
  * status and join `firmware`: the FNV-1a of "splanc-bridge". Fixtures send the FNV-1a of
@@ -41,6 +105,27 @@ export const MESH_LEAD_MS = 150;
  * session, control and protobuf headers). */
 export const MESH_INNER_MAX = 160;
 
+/** The most nodes one mesh_send can name (MeshTargets.nodes). */
+export const MESH_TARGET_NODES_MAX = 8;
+
+/** A member's app server (`wss://a.b.c.d/ws`) from the address it broadcasts on the mesh
+ * (`MeshMember.lan_ipv4`), or null: none said (not leased, a camping member, older
+ * firmware). Lets the app connect to a member it never saved (one added over the mesh: a
+ * browser can't discover it on the LAN). */
+export function memberLanUrl(m: { lanIpv4?: string }): string | null {
+  if (!m.lanIpv4) return null;
+  let raw: string;
+  try {
+    raw = atob(m.lanIpv4);
+  } catch {
+    return null;
+  }
+  if (raw.length !== 4) return null;
+  const q = [...raw].map((c) => c.charCodeAt(0));
+  if (q.every((x) => x === 0) || q[0] === 0 || q[0] === 255) return null;
+  return `wss://${q.join(".")}/ws`;
+}
+
 export interface MeshMemberInfo {
   node: number;
   rssi?: number;
@@ -55,6 +140,11 @@ export interface MeshMemberInfo {
   timeErrUs?: number;
   lastError?: number;
   lastErrorOp?: number;
+  /** The biggest effect (.fxb bytes) it holds (absent: older firmware, or not yet heard). */
+  fxMax?: number;
+  /** Its leased IPv4 address, base64 of 4 bytes in network order (proto3 JSON `bytes`;
+   * empty: not leased, older firmware, or not yet heard). See [[memberLanUrl]]. */
+  lanIpv4?: string;
   // The topology (get_mesh{topology}; empty from older firmware).
   /** Mesh hops its status took to reach the connected fixture (1 = a direct neighbour). */
   hops?: number;
@@ -83,6 +173,8 @@ export interface MeshNeighbourInfo {
   txOkPct?: number;
   /** Reserved for Wi-Fi ranging (not sent yet). */
   rangeM?: number;
+  /** A Bluetooth mesh link (mesh-discovery-invite.md §7), not Wi-Fi. */
+  ble?: boolean;
 }
 
 export interface MeshMemberResultInfo {
@@ -141,6 +233,83 @@ export interface MeshStateInfo {
   poseState?: string | number;
   neighbours?: MeshNeighbourInfo[];
   topologyNext?: number;
+  /** Nearby (docs/design/mesh-discovery-invite.md §5.4; while `mesh_admin.nearby{on}`). */
+  nearby?: MeshNearbyInfo[];
+  nearbyMeshes?: MeshNearbyMeshInfo[];
+  /** With the mesh off: whether it listens for an open mesh and, if not, why. */
+  listen?: MeshListenInfo;
+  /** The invites this gateway sent lately; it repeats one until the fixture has joined, for
+   * 90 s (absent on older firmware). */
+  invites?: MeshInviteInfo[];
+  /** A member knows a newer change of the group's look than this fixture (absent: none known,
+   * or older firmware). */
+  newerLook?: MeshNewerLookInfo;
+}
+
+/** MeshNewerLook. `own`: `node` shows an effect of its own since, so it can't pass it on. */
+export interface MeshNewerLookInfo {
+  node?: number;
+  /** Base64 of 8 bytes: only compared. */
+  id?: string;
+  atS?: number;
+  scene?: boolean;
+  own?: boolean;
+}
+
+/** MeshListen: why a fixture in no mesh is or isn't listening for an open mesh to join. */
+export interface MeshListenInfo {
+  /** 1 listening, 2 paused (a phone on Bluetooth), 3 waiting for memory, 4 turned off,
+   * 5 in a mesh that can't turn on (memory), 6 not started, 7 in its mesh but short of
+   * memory (many LEDs; with the mesh on). */
+  state?: number;
+  free?: number;
+  needs?: number;
+  /** Never room at this LED count, even idle. */
+  tooManyLeds?: boolean;
+  leds?: number;
+  /** About the most LEDs at which it would have room (0: unknown). */
+  maxLeds?: number;
+}
+
+/** MeshInviteStatus. */
+export interface MeshInviteInfo {
+  node: number;
+  /** MeshInviteState: 1 asking, 2 joined, 3 gave up, 4 expired (the nonce it named got too old). */
+  state?: string | number;
+  ageS?: number;
+}
+
+/** A fixture in no mesh this mesh hears (MeshNearby). */
+export interface MeshNearbyInfo {
+  node: number;
+  /** Its device-key hash and a nonce it gave out: what an invite names (absent until a hello
+   * or a link gave them; such a fixture cannot be invited yet). */
+  keyHash?: Uint8Array;
+  nonce?: number;
+  firmware?: number;
+  /** The member that hears it best, and how (1 Wi-Fi, 2 Bluetooth). */
+  heardBy?: number;
+  rssi?: number;
+  via?: number;
+  /** 0 C6, 1 P4, 2 Pi. */
+  kind?: number;
+  /** In its pairing window: joins without a touch. */
+  invitable?: boolean;
+  /** An app controls it right now. */
+  busy?: boolean;
+  ageS?: number;
+  /** It has a touch sensor: outside its pairing window a touch confirms an invite. */
+  touch?: boolean;
+}
+
+/** Another mesh in range (MeshNearbyMesh). */
+export interface MeshNearbyMeshInfo {
+  /** 0 until a Wi-Fi advert of it was heard. */
+  meshId?: number;
+  tag?: number;
+  channel?: number;
+  members?: number;
+  rssi?: number;
 }
 
 const POSE_STATES = ["MESH_POSE_UNKNOWN", "MESH_POSE_NONE", "MESH_POSE_SET"];
@@ -225,14 +394,16 @@ export interface MeshInfoMessage {
 /** One `mesh_admin` operation (ledmapper.proto MeshAdmin, mesh M7). The app signs grants
  * and rotation orders with the admin secret (M8); this is the wire. */
 export type MeshAdminOp =
-  | { provision: { meshId: number; siteSecret?: Uint8Array; adminKey?: Uint8Array; mode?: number; channel?: number; groups?: number[]; provisionerToken?: Uint8Array } }
+  | { provision: { meshId: number; siteSecret?: Uint8Array; adminKey?: Uint8Array; mode?: number; channel?: number; groups?: number[]; provisionerToken?: Uint8Array; force?: boolean } }
   | { unlock: { grant: Uint8Array; delegation?: Uint8Array } }
   | { admit: { node: number; keyHash: Uint8Array } }
   | { revoke: { order: Uint8Array; meshKey: Uint8Array; siteSecret: Uint8Array; exclude?: number[] } }
   | { leave: { provisionerToken?: Uint8Array } }
   | { groups: { node: number; groups: number[] } }
   | { eject: { node: number; keyHash: Uint8Array } }
-  | { setMode: { mode: number } };
+  | { setMode: { mode: number } }
+  | { invite: { node: number; keyHash: Uint8Array; nonce: number; notAfter?: number; sig: Uint8Array } }
+  | { nearby: { on: boolean } };
 
 /** MeshMode values (ledmapper.proto). */
 export const MESH_MODE = { closed: 0, locked: 1, open: 2 } as const;
@@ -257,6 +428,7 @@ const ADMIN_ERRORS: Record<string, string> = {
   MESH_ADMIN_UNSUPPORTED: "this fixture cannot do that",
   MESH_ADMIN_NO_MEMORY: "the fixture does not have enough free memory to turn its mesh on",
   MESH_ADMIN_ADMIN_ONLY: "only the mesh's owner can do that",
+  MESH_ADMIN_STALE_NONCE: "that fixture has to be heard again first, try again in a moment",
 };
 const ADMIN_ERROR_NUM = ["", ...Object.keys(ADMIN_ERRORS)];
 
@@ -294,18 +466,23 @@ export function meshWantsReply(msg: { type: string; seq?: unknown; commit?: unkn
   return msg.seq === undefined || msg.seq === null;
 }
 
-/** `msg` wrapped for the whole mesh, or null when it is not relayable (it then goes to the
+/** `msg` wrapped for the whole mesh (or only `nodes`, when any are given), or null when it is not relayable (it then goes to the
  * connected fixture alone): off the allow-list, or too big for one mesh packet. */
-export function wrapForMesh(msg: ClientMessage, encode: (m: ClientMessage) => Uint8Array): ClientMessage | null {
-  const flat = msg as unknown as { type: string; seq?: unknown; applyAtMs?: unknown; commit?: unknown };
-  if (!MESH_RELAY_TYPES.has(flat.type)) return null;
+export function wrapForMesh(
+  msg: ClientMessage,
+  encode: (m: ClientMessage) => Uint8Array,
+  extra?: ReadonlySet<string>,
+  nodes: readonly number[] = [],
+): ClientMessage | null {
+  const flat = msg as unknown as { type: string; seq?: unknown; applyAtMs?: unknown; commit?: unknown; action?: unknown };
+  if (!relayable(flat, extra)) return null;
   const inner = encode(msg);
   if (inner.length > MESH_INNER_MAX) return null;
   const lead = flat.applyAtMs === undefined ? meshLeadMs(flat) : 0;
   return {
     type: "mesh_send",
     opId: 0,
-    targets: {},
+    targets: nodes.length > 0 ? { nodes: [...nodes] } : {},
     inner,
     wantReply: meshWantsReply(flat),
     ...(lead > 0 ? { leadMs: lead } : {}),
@@ -317,11 +494,19 @@ export function wrapForMesh(msg: ClientMessage, encode: (m: ClientMessage) => Ui
  * fixture alone (not relayable). */
 export type MeshRoute = { kind: "wrap"; wire: ClientMessage } | { kind: "large"; inner: Uint8Array } | { kind: "direct" };
 
-export function meshRoute(msg: ClientMessage, encode: (m: ClientMessage) => Uint8Array): MeshRoute {
-  const flat = msg as unknown as { type: string };
-  if (!MESH_RELAY_TYPES.has(flat.type)) return { kind: "direct" };
-  const wire = wrapForMesh(msg, encode);
-  return wire ? { kind: "wrap", wire } : { kind: "large", inner: encode(msg) };
+export function meshRoute(
+  msg: ClientMessage,
+  encode: (m: ClientMessage) => Uint8Array,
+  extra?: ReadonlySet<string>,
+  nodes: readonly number[] = [],
+): MeshRoute {
+  const flat = msg as unknown as { type: string; action?: unknown };
+  if (!relayable(flat, extra)) return { kind: "direct" };
+  const wire = wrapForMesh(msg, encode, extra, nodes);
+  if (wire) return { kind: "wrap", wire };
+  // Only an effect program is shared as a large payload (M6); anything else too big for
+  // one packet (a long set_loop page, a visitor-only type) goes to the connected fixture alone.
+  return flat.type === "submit_effect" ? { kind: "large", inner: encode(msg) } : { kind: "direct" };
 }
 
 /** Delivers a relayable message too big for one mesh packet (an effect program) to every
@@ -359,6 +544,14 @@ const SEND_ERROR_NUM = [
   "MESH_SEND_NO_MEMBERS",
 ];
 
+/** A new mesh command's number: 28 bits, the clock's low 16 and a counter, never 0. Firmware
+ * 1.16 to 1.19 keeps the result of a number 0x0c...... to itself (its own catch-ups had them),
+ * so those move to 0x1c....... */
+export function meshOpId(nowMs: number, n: number): number {
+  const id = (((nowMs & 0xffff) << 12) | (n & 0xfff)) >>> 0 || 1;
+  return id >>> 24 === 0x0c ? id + 0x10000000 : id;
+}
+
 /** A result's gateway-level error as its `MeshSendError` name, or null when it went out. */
 export function meshResultCode(r: MeshResultInfo | undefined): string | null {
   if (!r || r.error === undefined || r.error === 0 || r.error === "MESH_SEND_OK") return null;
@@ -369,6 +562,12 @@ export function meshResultCode(r: MeshResultInfo | undefined): string | null {
 export function meshResultError(r: MeshResultInfo | undefined): string | null {
   const name = meshResultCode(r);
   return name === null ? null : SEND_ERRORS[name] ?? name;
+}
+
+/** The gateway's receipt for a mesh_send with `skipGateway`: it went out, and nothing is
+ * known of the members yet. Their answers (or MISSING) follow in a second result. */
+export function isMeshReceipt(r: MeshResultInfo): boolean {
+  return meshResultCode(r) === null && !r.complete && !r.members?.length;
 }
 
 /** Gateway refusals after which the app sends the change to the connected fixture alone.
@@ -382,8 +581,20 @@ export function meshResultError(r: MeshResultInfo | undefined): string | null {
  * would leave the fixtures out of step without saying so. */
 export const MESH_DIRECT_FALLBACK: ReadonlySet<string> = new Set(["MESH_SEND_NO_MEMBERS", "MESH_SEND_NO_MESH", "MESH_SEND_LOCKED"]);
 
+/** The app's own code (no MeshSendError) for "the connected fixture can't be the mesh's
+ * gateway": an ESP32-P4 lamp whose firmware doesn't say "mesh_gw" (see
+ * {@link deviceCanGateway}), or one that answered a mesh_send with error{unsupported}. Its
+ * whole-mesh changes go to it alone. */
+export const MESH_NO_GATEWAY = "MESH_NO_GATEWAY";
+
+/** Which lamps can pass changes on to the rest of their mesh, for the hints. */
+export const MESH_GATEWAY_LAMPS = "ESP32-C6 lamps can, and ESP32-P4 lamps can once their firmware is updated.";
+
 /** What the app tells the user when a whole-mesh change went to the connected fixture only. */
 export function meshFallbackNotice(code: string): string {
+  if (code === MESH_NO_GATEWAY) {
+    return `This lamp can't pass changes on to the rest of its mesh, so they go to this lamp only. ${MESH_GATEWAY_LAMPS}`;
+  }
   return code === "MESH_SEND_LOCKED"
     ? "This phone can't control the whole mesh on this connection, so changes go to this fixture only. Reconnect, or ask the mesh's owner for access again."
     : "No other fixture in this mesh is online, so changes go to this fixture only.";
@@ -396,13 +607,25 @@ export function deviceHasMesh(w: { features?: string[] } | null | undefined): bo
   return (w?.features ?? []).includes("mesh");
 }
 
+/** Whether the connected fixture can be the mesh's gateway: relay the app's mesh_send
+ * (whole-mesh control) to the others. A C6 player in the mesh can. An ESP32-P4 player
+ * ("ota_inapp") is a mesh member through its C6 front end, but before the front end took the
+ * gateway role (firmware 1.19) its player core answered mesh_send with error{unsupported},
+ * and nothing played: it can only once its Welcome says "mesh_gw". */
+export function deviceCanGateway(w: { features?: string[] } | null | undefined): boolean {
+  const f = w?.features ?? [];
+  if (!f.includes("mesh")) return false;
+  return !f.includes("ota_inapp") || f.includes("mesh_gw");
+}
+
 /** The fixtures meshed with the connected one (it never lists itself). */
 export function meshPeers(s: MeshStateInfo | null | undefined): MeshMemberInfo[] {
   if (!s || !s.on || !s.member) return [];
   return (s.members ?? []).filter((m) => m.node !== s.node);
 }
 
-const SYNC_TEXT = ["time not synced yet", "syncing time", "time synced"];
+// 3: synced, but no quorum of peers for 5 s (#1424; older firmware never reports it).
+const SYNC_TEXT = ["time not synced yet", "syncing time", "time synced", "time sync degraded"];
 
 /** One line for the device card: "Meshed with 2 fixtures · time synced", or null. A bridge
  * in the mesh is named apart ("and the bridge"): it has no lights. */

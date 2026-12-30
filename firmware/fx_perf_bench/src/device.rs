@@ -6,7 +6,7 @@
 use core::fmt::Write as _;
 use core::ptr::{addr_of, addr_of_mut};
 
-use ledmapper_fx_jit::{plan_blocks_into, PlanOut};
+use ledmapper_fx_jit::{plan_blocks_into, target_words, PlanOut};
 use ledmapper_fx_vm::{JitBlock, JitFn, Op};
 
 use crate::engine::{self, Loaded, BYTES, OUT_VM};
@@ -114,7 +114,7 @@ static mut JIT_BLOCKS: [JitBlock; MAX_JIT_BLOCKS] = [JitBlock { func: jit_noop, 
 static mut JIT_CONSTS: [i32; MAX_JIT_CONSTS] = [0; MAX_JIT_CONSTS];
 static mut JIT_PLANS: [PlanOut; MAX_JIT_BLOCKS] =
     [PlanOut { start: 0, end: 0, net_delta: 0, code_off: 0, code_len: 0 }; MAX_JIT_BLOCKS];
-static mut JIT_TARGETS: [bool; JIT_MAX_CODE + 1] = [false; JIT_MAX_CODE + 1];
+static mut JIT_TARGETS: [u32; target_words(JIT_MAX_CODE)] = [0; target_words(JIT_MAX_CODE)];
 
 /// Why the JIT did (not) engage: the firmware's own limits.
 #[derive(Clone, Copy)]
@@ -143,9 +143,9 @@ unsafe fn build_jit() -> JitInfo {
     }
     let region_ptr = lm_jit_region_ptr();
     let region = core::slice::from_raw_parts_mut(region_ptr, lm_jit_region_words());
-    let targets = &mut (*addr_of_mut!(JIT_TARGETS))[..code.len() + 1];
+    let targets = &mut (*addr_of_mut!(JIT_TARGETS))[..target_words(code.len())];
     for t in targets.iter_mut() {
-        *t = false;
+        *t = 0;
     }
     let code_off = code.as_ptr() as usize - addr_of!(BYTES) as usize;
     let n = plan_blocks_into(code, targets, &mut *addr_of_mut!(JIT_PLANS), region);

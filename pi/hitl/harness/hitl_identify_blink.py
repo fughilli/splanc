@@ -139,8 +139,6 @@ def run(args) -> int:
             raise HarnessError(f"hitl-flash exited {proc.returncode}")
         ensure_booted(res, (proc.stdout or "") + (proc.stderr or ""), 10.0)
         address = reserved_board_ble_mac(res)
-        if not address:
-            raise HarnessError("no BLE address in the boot log")
         setup["address"] = address
         url = wire_provision_dut(res, ssid, password, args.lease_timeout)
         ip = urlparse(url).hostname

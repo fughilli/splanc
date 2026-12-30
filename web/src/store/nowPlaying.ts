@@ -9,6 +9,7 @@ type Listener = () => void;
 
 class NowPlaying {
   private byDevice = new Map<string, string>();
+  private pausedPreviews = new Set<string>();
   private listeners = new Set<Listener>();
 
   get(deviceId: string | null | undefined): string | null {
@@ -21,6 +22,21 @@ class NowPlaying {
     if (prev === effectId) return;
     if (effectId) this.byDevice.set(deviceId, effectId);
     else this.byDevice.delete(deviceId);
+    this.pausedPreviews.delete(deviceId);
+    this.notify();
+  }
+
+  isPreviewPaused(deviceId: string): boolean {
+    return this.pausedPreviews.has(deviceId);
+  }
+
+  togglePreview(deviceId: string): void {
+    if (!this.get(deviceId)) return;
+    if (!this.pausedPreviews.delete(deviceId)) this.pausedPreviews.add(deviceId);
+    this.notify();
+  }
+
+  private notify(): void {
     for (const fn of this.listeners) fn();
   }
 

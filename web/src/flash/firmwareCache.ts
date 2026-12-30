@@ -53,19 +53,26 @@ export type CachedBundleMeta = Omit<CachedBundle, "bytes">;
 
 // --- pure policy (unit-tested) ---------------------------------------------
 
+/** Bundles older apps cached in the flash layouts that are no longer offered (#2031). */
+const RETIRED_ID = /::(?:netstack|vendor)$/;
+
 /**
  * Given the cached bundles, return the ids to EVICT: keep every pinned bundle and the
  * newest `cap` unpinned ones (by cachedAt); the remaining (oldest unpinned) are evicted.
+ * Bundles that can't be picked any more always go, pinned or not.
  */
 export function selectEvictions(
   records: readonly { id: string; pinned: boolean; cachedAt: number }[],
   cap: number = UNPINNED_CAP,
 ): string[] {
-  const unpinned = records.filter((r) => !r.pinned).slice().sort((a, b) => b.cachedAt - a.cachedAt);
-  return unpinned.slice(cap).map((r) => r.id);
+  const retired = records.filter((r) => RETIRED_ID.test(r.id));
+  const unpinned = records
+    .filter((r) => !r.pinned && !RETIRED_ID.test(r.id))
+    .sort((a, b) => b.cachedAt - a.cachedAt);
+  return [...retired, ...unpinned.slice(cap)].map((r) => r.id);
 }
 
-/** The release tag embedded in an entry id ("firmware-v1.2.0::netstack" → "firmware-v1.2.0"). */
+/** The release tag embedded in an entry id ("firmware-v1.2.0::ota" → "firmware-v1.2.0"). */
 export function tagOfId(id: string): string {
   const i = id.indexOf("::");
   return i >= 0 ? id.slice(0, i) : id;

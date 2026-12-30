@@ -47,6 +47,13 @@ with `--type esp32c6+hackrf` (or `--unit c6-sdr`); the daemon runs the environme
 privileged (single-unit bench) so it reaches both C6s' ttys/USB-JTAGs and the
 tty-less HackRF's raw USB.
 
+**Console commands from a test:** `res.console("RAM HOLD 512 100", r"console: holding")`
+(`hitl_client.Reservation`). It only writes, reads the answer from the rig's own serial recording,
+and raises `NoAnswer` unless the lamp itself confirms; `res.console_wait(expect, answer.since,
+timeout)` waits for a later line. Don't open the port to read it while the recorder runs: two
+readers split the bytes and one of them fails. Run a script in the container with
+`res.run_python(source, timeout)`: if it fails, its traceback ends the test.
+
 **Addressing the two C6s in-container.** The daemon injects each DUT's port and
 USB-JTAG serial as env: `HITL_TTY`/`HITL_ADAPTER_SERIAL` for DUT 0 and
 `HITL_TTY_1`/`HITL_ADAPTER_SERIAL_1` for DUT 1. The toolbox commands
@@ -61,6 +68,92 @@ hitl-flash --dut 1 bundle-b.tar.gz            # flash DUT 1
 hitl-monitor --dut 1 --seconds 5              # read DUT 1's console
 hitl-jtag --dut 1                             # openocd against DUT 1's USB-JTAG
 ```
+
+### P4 + C6 boards on a Pi rig (type `esp32p4-c6`, seeded)
+
+An ESP32-P4 board with its C6 front end (the P4 player, `//firmware/player_app:esp32p4_player_c6`)
+talks over a CH343 USB-serial bridge, not the Espressif USB-JTAG that discovery globs, so a rig
+can't discover one. A rig that has one seeds it as a USB unit instead (no redeploy; the daemon
+reads `/var/lib/hitl/seeded-units.json` within seconds):
+
+```bash
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-c --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.4:1.0
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-d --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.2:1.0
+```
+
+Units are keyed by USB port (`/dev/serial/by-path/`) by default: the unit is whatever board
+sits in that port, so a replaced board needs no reseed. A `/dev/serial/by-id/` path pins one
+board by its serial number instead, for the cases that must follow a specific board.
+(rig-4 today: p4-c is CH343 5B90121344, p4-d is 5B90177207.) A new P4 board also needs its Wi-Fi
+MAC in [`nix/hitl-dutnet.nix`](../nix/hitl-dutnet.nix).
+
+rig-1 and rig-5 have two P4 + C6 boards each (2026-12-23), on rig-1's bus-3 hub and rig-5's
+bus-3 hub:
+
+```bash
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-1 --name p4-e --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1-usb-0:2.1:1.0
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-1 --name p4-f --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1-usb-0:2.4:1.0
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-5 --name p4-g --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1.auto-usb-0:1.1:1.0
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-5 --name p4-h --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1.auto-usb-0:1.4:1.0
+```
+
+rig-1 already seeds three network DUTs, so its fifth seeded unit needs `seeded_max` 6 (and the
+matching `networkMaxDuts` firewall range). Flashing a P4 needs a rig image whose `hitl-flash`
+ships `esptool5`.
+
+The resource type `esp32p4-c6` (in [`catalog.json`](catalog.json)) carries `flash`, `monitor`,
+`improv`, `wss-app`, `chip:esp32p4`, `p4` and `c6-coproc`. `ethernet` is per unit: only
+hitl-rig-4's two boards (Waveshare, IP101 PHY fitted) are cabled to the rig LAN's switch and get a
+DHCP address there, so only they are seeded with `--cap ethernet` (the daemon unions a seeded
+unit's `capabilities` with its type's). Boards without the PHY (rig-5's, rig-1's, the Mac mini's)
+are seeded without it, and a test that needs Ethernet (`p4_eth_runtime`) requires the cap. A seeded
+unit is pin-only, so only `hitl reserve --type esp32p4-c6` or `--unit p4-c` lands on one, never a
+C6 test's caps-only request. In the container the board's console is `/dev/ttyACM0`, as a C6's.
+Opening that port pulses RTS, which resets the P4 (the CH343 wires RTS to EN). The P4 updates its
+own C6 (the flasher layout, `docs/design/c6-sdio-dfu.md`), so flashing the P4 is enough.
+
+## Concurrency limits and deploys
+
+**Limits change live.** The nix options `hitl.maxConcurrent` and
+`hitl.maxConcurrentPerClass` (pi/hitl/nix/hitl-app.nix) are only the daemon's
+defaults. To change them on a running rig, with no restart:
+
+```sh
+pi/hitl/scripts/hitl-limits.sh all                                   # every rig: caps + usage
+pi/hitl/scripts/hitl-limits.sh hitl-rig-4 --set max=6,esp32p4-c6=2 --reason "P4s bookable"
+pi/hitl/scripts/hitl-limits.sh hitl-rig-4 --set esp32c6=3            # one class; 0 removes a cap
+pi/hitl/scripts/hitl-limits.sh hitl-rig-4 --reset                    # back to the nix defaults
+```
+
+- Scale-up admits queued work at once.
+- Scale-down never stops a running reservation; admission pauses until usage is
+  under the new cap.
+- The change persists on the rig (`/var/lib/hitl/limits.json`) and wins over the nix
+  defaults until `--reset`, so after changing a nix default on a rig that has an
+  override, reset (or set) it there too.
+- The script reads the rig's admin token over ssh (`/var/lib/hitl/admin-token`,
+  created by the daemon), or uses `$HITL_ADMIN_TOKEN`. The Go CLI does the same with
+  `hitl limits --host http://RIG:8087 --set … --token-file …`.
+
+**Deploys don't wait for idle.** A `deploy_live` / `:update` switch restarts only
+`hitl-reserved`:
+
+- Each reservation container runs in its own systemd scope (`--systemd-run`).
+- The unit has `KillMode=process` and `stopIfChanged = false`.
+- `hitl-image-load` no longer removes running containers.
+- The new daemon reloads `queue.json` (queued and active reservations) and re-adopts
+  every container still running. Queued clients keep their ids and positions, and
+  running tests keep their ssh sessions on the old image until they finish. New
+  reservations start on the new closure.
+
+If a test does lose its rig anyway (a reboot), `hitl_client` raises `RigLost`
+(`rig-lost: …`). The CI verdict re-runs it and does not count it against the test.
 
 ## Concept mapping (pi/hitl → hitl-reserve)
 

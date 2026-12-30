@@ -46,6 +46,7 @@ from urllib.parse import urlparse
 
 import hitl_ws
 import live_latency_core as core
+from private_target import local_target
 
 _FXC_RUNFILE = "_main/fx_compiler/fx_compile"
 
@@ -178,7 +179,8 @@ print("osc-sent", n, round(time.monotonic() - t0, 3))
 
 def osc_sender_cmd(ip: str, n: int, hz: float, base: int) -> str:
     b64 = base64.b64encode(OSC_SENDER.encode()).decode()
-    return f"echo {b64} | base64 -d > /tmp/osc_send.py && python3 /tmp/osc_send.py {ip} {n} {hz:g} {base}"
+    to = local_target(ip)
+    return f"echo {b64} | base64 -d > /tmp/osc_send.py && python3 /tmp/osc_send.py {to} {n} {hz:g} {base}"
 
 
 async def osc_phase(c: "Conn", send_burst, args, base_rtt: float) -> tuple[str, list[str], str]:
@@ -535,7 +537,7 @@ def run_lan(r, host: str, port: int, args, fxb: bytes) -> dict[str, Any]:
     out_dir = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
     for label, transport, secs in runs:
         cmd = (
-            f"python3 {r.tmp}/ctrl_budget_probe.py --host {host} --gate --transport {transport} "
+            f"python3 {r.tmp}/ctrl_budget_probe.py --host {local_target(host)} --gate --transport {transport} "
             f"--windows 1 --window-s {secs:g} --controls {args.controls} --hz {args.hz:g} "
             f"--probe-ms {args.probe_s * 1000:g} --probe-timeout-s {args.probe_timeout:g} "
             f"--inflight 0 --ack-timeout-ms 0 --min-interval-ms {min_iv:.1f}"
@@ -639,7 +641,9 @@ def run_on_hardware(args) -> int:
                     (fp.stdout or "") + (fp.stderr or ""),
                 )
         try:
-            redirect = wire_provision_dut(r, ssid, pw, 60)
+            # The full 60 s capture, not the early stop at the join: measuring from
+            # ~3 s after the join skewed the first window (stop_when_joined).
+            redirect = wire_provision_dut(r, ssid, pw, 60, stop_when_joined=False)
         except HarnessError as e:
             _log(f"[live] wired provisioning failed ({e}); falling back to ImprovBLE")
             try:

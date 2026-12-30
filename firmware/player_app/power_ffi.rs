@@ -41,6 +41,10 @@ static mut CONFIG: BssOption<Config> = BssOption::NONE;
 /// how often it toggled the lamp since boot.
 static mut TRIGGER_LAST: Option<f32> = None;
 static mut TRIGGER_COUNT: u32 = 0;
+/// The next fire of the toggle trigger is claimed (a mesh invite waits for a touch to
+/// confirm it: the lamp does not toggle), and a claimed fire not yet taken.
+static mut TAP_CLAIM: bool = false;
+static mut TAP_CLAIMED: bool = false;
 /// Config changes (persist /lfs/power.cfg).
 static mut CFG_GEN: u32 = 0;
 /// A transition effect is stored for ON / OFF (its frame file exists).
@@ -290,6 +294,8 @@ pub(crate) unsafe fn handle_set_power_config(frame: &[u8], now: u32, out: *mut u
 /// submit_effect with a power_slot: store (validate, keep the frame) — or, while
 /// a stored frame replays for a transition, report that the deck-B load should
 /// go ahead. Returns Some(store reply) when it consumed the message.
+/// Never inlined, for the same reason as effect_store::handle_store.
+#[inline(never)]
 pub(crate) unsafe fn intercept_submit(slot: u32, id: &str, fxb: Option<&[u8]>) -> Option<Result<(), &'static str>> {
     if slot == 0 || slot > 2 || LOADING {
         return None;
@@ -352,6 +358,19 @@ pub unsafe extern "C" fn lm_power_seed(rec: *const u8, len: usize, last_on: i32,
     on
 }
 
+/// The last lm_power_frame's output scale in Q16 (65536 = full).
+static mut LEVEL_Q16: u32 = 65536;
+
+/// The output scale of the last lm_power_frame in Q16 (65536 = full; 0 = off): the
+/// fine power level for the player's low-brightness temporal dithering.
+///
+/// # Safety
+/// Render task (after lm_power_frame).
+#[no_mangle]
+pub unsafe extern "C" fn lm_power_level_q16() -> u32 {
+    LEVEL_Q16
+}
+
 /// One render frame (render task, under the player mutex, before lm_fx_update):
 /// returns bit 1 = render, bit 2 = a transition settled this frame; `level_q8`
 /// gets the output scale (256 = full). Drives the transition effect's deck-B
@@ -365,6 +384,7 @@ pub unsafe extern "C" fn lm_power_frame(now: u32, level_q8: *mut u16) -> u32 {
     if !level_q8.is_null() {
         *level_q8 = f.level_q8;
     }
+    LEVEL_Q16 = f.level_q16;
     XF_OVERRIDE = f.crossfade;
     if machine().owns_deck_b() {
         if SLOT_POWER < u16::MAX - 1 {
@@ -404,6 +424,10 @@ pub unsafe extern "C" fn lm_power_poll_trigger(now: u32) -> bool {
         None => false,
         Some(fired) => {
             TRIGGER_LAST = Some(v);
+            if fired && TAP_CLAIM {
+                TAP_CLAIMED = true;
+                return false;
+            }
             if fired {
                 TRIGGER_COUNT = TRIGGER_COUNT.wrapping_add(1);
                 let on = !machine().target();
@@ -413,6 +437,29 @@ pub unsafe extern "C" fn lm_power_poll_trigger(now: u32) -> bool {
             fired
         }
     }
+}
+
+/// Claim (or release) the toggle trigger's next fire: while a mesh invite waits for a
+/// physical confirm, a touch confirms it instead of toggling the lamp
+/// (docs/design/mesh-discovery-invite.md §6.3). Loop task.
+#[no_mangle]
+pub unsafe extern "C" fn lm_power_claim_tap(on: bool) {
+    TAP_CLAIM = on;
+    if !on {
+        TAP_CLAIMED = false;
+    }
+}
+
+/// A claimed fire happened since the last call (taken once). Loop task.
+#[no_mangle]
+pub unsafe extern "C" fn lm_power_take_claimed_tap() -> bool {
+    core::mem::take(&mut *addr_of_mut!(TAP_CLAIMED))
+}
+
+/// A touch sensor (or any toggle trigger) is bound.
+#[no_mangle]
+pub unsafe extern "C" fn lm_power_has_trigger() -> bool {
+    (*config()).trigger_len > 0
 }
 
 /// The transition effect the loop task must load now: 0 none, 1 ON, 2 OFF.

@@ -1,0 +1,80 @@
+# Why runs failed a requirement limit (limits.toml), once someone has looked. The HITL
+# performance dashboard lists every failed run with its reason; one that is not here shows
+# as "not explained" and counts.
+#
+# limit    the id in limits.toml
+# cause    main         a fault main had. It counts against the limit.
+#          bad PR       a merge train carried a PR that broke it, and the PR was changed
+#                       before it merged (only accepted on a merge train's run)
+#          measurement  the product was right and the test read it wrong
+#          rig          the bench was at fault
+#          The last three are set aside: shown, but not counted against the limit. Being
+#          rare or awkward is no reason to set a run aside; `why` has to give the evidence.
+# runs     GitHub run ids
+# why      what happened, how we know, and what fixed it (or that nothing has yet)
+
+[[failure]]
+limit = "mesh-change-skew"
+cause = "measurement"
+runs = [49840859932, 50686015996, 50719417820, 50800070161, 50952260586, 51600805405, 51769869796]
+why = "One lamp's console stood still for 1-2 s, so its line was matched to the next change. By their own stamps all lamps changed on the same frame, under 2.5 ms apart. Fixed in the test by #1819."
+
+[[failure]]
+limit = "mesh-invite-joined"
+cause = "main"
+runs = [51561957900, 51640172759, 51660092217]
+why = "The lamp heard none of six invite copies: other meshes' frames, which it cannot open, had filled its receive queue. Fixed by #1619 (12-25)."
+
+[[failure]]
+limit = "mesh-invite-joined"
+cause = "main"
+runs = [51744291154]
+why = "With #1619 in. One of the two members never got the command to invite, and the lamp missed all three copies of the other. An invite is sent three times without an answer, then given up. Not fixed."
+
+[[failure]]
+limit = "flash-write-late-frames"
+cause = "bad PR"
+runs = [50794571911, 50800070161, 50805256365, 50818089209, 50818105899]
+why = "Trains with the first version of #1234 (flash writes on their own task). That PR alone failed the same way on a rig; it was fixed before it merged."
+
+[[failure]]
+limit = "flash-write-late-frames"
+cause = "bad PR"
+runs = [51783791367, 51783810935]
+why = "Trains with a version of #924 that added 272 B to the C6's frame code. The C6 code was taken out again before it merged."
+
+[[failure]]
+limit = "flash-write-late-frames"
+cause = "bad PR"
+runs = [51660107719]
+why = "First version of #1543: its strings moved the interpreter's jump table, up to 33 ms a frame. Main passed on the same two boards; the PR was fixed before it merged."
+
+[[failure]]
+limit = "flash-write-late-frames"
+cause = "main"
+runs = [51577098333, 51693606796, 51693623810, 51698935198, 51699968924, 51713179719]
+why = "The cache lock kept a bad set of lines, so frames took 19-33 ms while an effect or a look was stored. Fixed by #1628 (12-25), then #1649, #1717, #1754 and #1789."
+
+[[failure]]
+limit = "flash-write-late-frames"
+cause = "main"
+runs = [51226633303, 51516222702, 51532870392, 51561957900, 51620879309, 51630348086, 51652540485, 51675371659, 51675388009, 51722317265, 51600805405, 51797337946, 51811606905]
+why = "One frame of 19-29 ms as a larger map arrives, while the caches for it are built. No run has shown it since #1687 (12-25), which may be why; no change was aimed at it."
+
+[[failure]]
+limit = "flash-write-late-frames"
+cause = "main"
+runs = [50480424800, 50746003045, 51506688830, 51561689387, 51894246158]
+why = "Single frames of 18.76-19.5 ms against 18.75 ms while an effect or a look was stored. Last seen 12-26 04:04, before #1754 and #1789. Cause not established."
+
+[[failure]]
+limit = "flash-write-late-frames"
+cause = "main"
+runs = [52028301111, 52114905983, 52134734622, 52245092742]
+why = "With #1789 in. One frame of 19.0-20.0 ms against 18.75 ms in the map phase, right after the 4.5 KB map.pb write. The map was decoded under the lock the render task needs, so frames waited 4-11 ms (measured on a board, #2071); the cache lock, suspected first, took no time. Fix: #2073, 0 late in 50 map writes against 25 before."
+
+[[failure]]
+limit = "mesh-invite-joined"
+cause = "bad PR"
+runs = [51966085902]
+why = "The train carried only #1814, which runs T3 with 900 pings per condition instead of 300. T3 took 232-236 s, longer than the 150 s an invite may name a nonce after c's hello gave it (nearby::NONCE_OLD_US). So c dropped all six copies as stale (heard=4 stale=4) in all three tries, on rigs 1 and 4. The merge queue skipped #1814; it has not merged."

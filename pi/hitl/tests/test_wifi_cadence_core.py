@@ -52,7 +52,7 @@ def test_baseline_threshold_has_a_floor():
     b = core.baseline([13000.0] * 98 + [19000.0, 7000.0])
     assert b["threshold_us"] == 1.5 * 6000
     # A slow effect: 2 % of its frame period.
-    assert core.baseline([183000.0] * 50)["threshold_us"] == 0.02 * 183000
+    assert core.baseline([183000.0] * 50)["threshold_us"] == 0.04 * 183000
 
 
 def test_capture_warmup_damage_is_reported_not_graded():
@@ -63,6 +63,30 @@ def test_capture_warmup_damage_is_reported_not_graded():
     base = core.baseline(core.wire_periods(frames([13.0] * 50)))
     w = core.phase_wire(core.wire_periods(f), f, base)
     assert w["damaged"] == 1 and w["damaged_warmup"] == 119
+
+
+def test_a_step_in_a_heavy_frame_cost_is_not_a_stall():
+    # #786, train 1225-433 rejoin on rig-2: 181.9 ms frames stepping to 188.5 ms in
+    # multi-second blocks (the shared air while associated), regular within each block.
+    base = core.baseline(core.wire_periods(frames([181.9] * 100)))
+    steps = frames([181.9] * 40 + [188.5] * 20 + [183.0] * 10 + [188.8] * 12 + [181.9] * 20)
+    w = core.phase_wire(core.wire_periods(steps), steps, base)
+    assert w["excursions"] == 0, w
+
+
+def test_a_stall_is_flagged_against_its_neighbours():
+    base = core.baseline(core.wire_periods(frames([181.9] * 100)))
+    # One frame 8 ms long inside a step: under the drift limit, but a stall.
+    one = frames([181.9] * 30 + [188.5] * 10 + [196.5] + [188.5] * 10 + [181.9] * 30)
+    w = core.phase_wire(core.wire_periods(one), one, base)
+    assert w["excursions"] == 1 and w["worst_excursion_us"] == 196500, w
+
+
+def test_a_warmup_step_does_not_loosen_the_baseline():
+    # The cache-lock prober's disturbed relocks at the start of a capture (195 ms frames):
+    # against the steady median they made a 1.5 x 11 ms threshold (train 1225-433, attempt 2).
+    b = core.baseline([195000.0] * 12 + [184000.0] * 110)
+    assert b["threshold_us"] == 0.04 * 184000, b
 
 
 def test_phase_flags_an_excursion():
@@ -128,5 +152,91 @@ def test_policy_round_trip_checks():
     p = core.grade_policy(to_off, bad_boot, ft)
     assert any("keep the radio off" in x for x in p) and any("vendor scan" in x for x in p)
     assert any("did not lease" in x for x in p)
+    # The console drops lines under load (#786): a dropped banner is not a failure when
+    # the other lines prove the same event.
+    back_no_banner = "DHCP reply: type=5 yiaddr=10.42.0.52\n[dhcp] opts mask=255.255.255.0\n" + ft
+    assert core.grade_policy(to_off, boot, back_no_banner) == []
+    listen_only = "*** TCP LISTEN on 10.42.0.52:443 — heapless server ***\n" + ft
+    assert core.grade_policy(to_off, boot, listen_only) == []
+    boot_no_banner = (
+        "rst:0x15\n[wifi] restored stored credentials (ssid=x) -> joining\n"
+        "[wifi] policy offline (cap 60s, every 300s, decay 0h -> 900s)\n" + ft
+    )
+    assert core.grade_policy(to_off, boot_no_banner, back) == []
+    # ...but the policy line alone does not hide a radio that ran.
+    for radio in (
+        "[scan] err=0 found=3 AP(s)\n",
+        '[t=9] [scan] latched "x"\n',
+        "DHCP DISCOVER sent (SW-enc 329 B)\n",
+    ):
+        p = core.grade_policy(to_off, boot_no_banner + radio, back)
+        assert any("keep the radio off" in x for x in p), radio
+    # A DISCOVER with no ACK is not a lease.
+    p = core.grade_policy(to_off, boot, "DHCP DISCOVER sent (SW-enc 329 B)\n" + ft)
+    assert any("did not lease" in x for x in p)
     # A reset while going offline is a failure (the reboot in the boot step is expected).
     assert any("reset" in x for x in core.grade_policy(to_off + "ESP-ROM:esp32c6\n", boot, back))
+
+
+def test_short_capture_and_empty_baseline():
+    # The analyzer's own verdict on a capture that overran (run 50623268839).
+    la = {
+        "capture": {
+            "short_capture": True,
+            "notes": ["received 9505280 of 294000000 samples: acquisition stopped early"],
+        },
+        "frames": [{"start_us": 68159.9}, {"start_us": 253715.6}],
+    }
+    assert "stopped early" in core.capture_short(la)
+    assert core.capture_short({"capture": {"short_capture": False}}) is None
+    assert core.capture_short(None) is None
+    # Every frame inside the warm-up: no periods, no baseline, no StatisticsError.
+    assert core.wire_periods(la["frames"]) == []
+    assert core.baseline([]) is None
+
+
+def _frames(gaps_us, start_us=3_000_000.0, flags=None):
+    """Analyzer frames 4 ms apart from `start_us`, each with its low before it."""
+    out = []
+    for i, g in enumerate(gaps_us):
+        out.append(
+            {
+                "index": i,
+                "start_us": start_us + 4000.0 * i,
+                "gap_before_us": g,
+                "flags": list((flags or {}).get(i, [])),
+            }
+        )
+    return out
+
+
+def test_latch_report_counts_lows_under_the_latch():
+    # Main at 512 LEDs: lows down to ~280-380 us after a late frame, none under 280.
+    r = core.latch_report(_frames([None, 2100.0, 371.0, 2600.0, 282.0, 2000.0]))
+    assert r["ok"] and r["under_latch"] == 0 and r["worst_gap_us"] == 282.0
+    # A 100-LED strip without the latch tail: a low under 280 us fails, and it is damage.
+    r = core.latch_report(_frames([None, 2100.0, 95.0, 2600.0]))
+    assert not r["ok"] and r["under_latch"] == 1 and r["damaged"] == 1
+    assert r["worst_gap_us"] == 95.0
+
+
+def test_latch_report_skips_the_warm_up_and_cut_frames():
+    # Inside the capture warm-up (WARMUP_US): an analyzer artifact, not graded.
+    early = _frames([None, 50.0, 2000.0], start_us=0.0)
+    assert core.latch_report(early + _frames([2000.0, 2000.0], start_us=3e6))["under_latch"] == 0
+    # The capture window cuts the last frame ("truncated"): not damage.
+    r = core.latch_report(_frames([None, 2000.0, 2000.0], flags={2: ["truncated"]}))
+    assert r["ok"] and r["frames"] == 2
+    # No frames (no strip on the wire, a dead tap): not a pass.
+    assert not core.latch_report([])["ok"]
+
+
+def test_parse_led_runs():
+    assert core.parse_led_runs("250", 0) == [(250, 0)]
+    assert core.parse_led_runs("250", 100) == [(250, 100)]
+    assert core.parse_led_runs("1,30,100,60x2", 0) == [(1, 0), (30, 0), (100, 0), (120, 60)]
+    try:
+        core.parse_led_runs("60x3", 0)
+        raise AssertionError("x3 accepted")
+    except ValueError:
+        pass

@@ -5,11 +5,14 @@
  * (MapView, camera) so leaving a screen releases its GL contexts.
  */
 
+import { changePage } from "./pageTransition";
+
 export interface Screen {
   /** Root element to mount into the router outlet. */
   el: HTMLElement;
-  /** Called after `el` is in the DOM. */
-  onMount?: () => void;
+  /** Called after `el` is in the DOM. A returned promise settles once the screen's
+   * content is in: a page change waits for it, briefly, before showing the screen. */
+  onMount?: () => unknown;
   /** Called before `el` is removed — release GL/camera/timers here. */
   onUnmount?: () => void;
   /** Guard leaving this screen: return false (or a promise resolving false) to
@@ -25,20 +28,23 @@ export interface RouteMatch {
 }
 
 export type ScreenFactory = (m: RouteMatch) => Screen;
+type ScreenFallback = (m: RouteMatch) => Screen | Promise<() => Screen>;
 
-interface Route {
+type ScreenLoader = (m: RouteMatch) => Promise<ScreenFactory>;
+
+type Route = {
   pattern: string;
   parts: string[];
-  factory: ScreenFactory;
-}
+} & ({ factory: ScreenFactory } | { load: ScreenLoader });
 
 /** history.state key marking an entry whose one-shot screen was left (#442). */
 const ENDED_KEY = "splancLeftTo";
 
 export class Router {
   private routes: Route[] = [];
-  private fallback: ScreenFactory | null = null;
+  private fallback: ScreenFallback | null = null;
   private current: Screen | null = null;
+  private navigation = 0;
   // The path the mounted screen lives at, and a flag set while we programmatically
   // restore the hash after a vetoed leave (so that restore's hashchange is ignored).
   private currentPath = "";
@@ -61,7 +67,19 @@ export class Router {
     return this;
   }
 
-  setFallback(factory: ScreenFactory): this {
+  addLazy<T>(pattern: string, load: (m: RouteMatch) => Promise<T>, render: (value: T, m: RouteMatch) => Screen): this {
+    this.routes.push({
+      pattern,
+      parts: pattern.split("/").filter(Boolean),
+      async load(match) {
+        const value = await load(match);
+        return (current) => render(value, current);
+      },
+    });
+    return this;
+  }
+
+  setFallback(factory: ScreenFallback): this {
     this.fallback = factory;
     return this;
   }
@@ -165,6 +183,7 @@ export class Router {
       this.restoringHash = false;
       return;
     }
+    const navigation = ++this.navigation;
     // An entry a one-shot screen was left from (see leave()): never re-mount
     // it; go where it was left to instead (replacing the stale entry).
     const ended = (globalThis.history?.state as Record<string, unknown> | null | undefined)?.[ENDED_KEY];
@@ -189,6 +208,7 @@ export class Router {
     // normal navigation stays synchronous.
     if (this.current?.beforeLeave && path !== this.currentPath) {
       const ok = await this.current.beforeLeave();
+      if (navigation !== this.navigation) return;
       if (!ok) {
         this.restoringHash = true;
         location.hash = `#${this.currentPath}`;
@@ -202,20 +222,51 @@ export class Router {
     for (const route of this.routes) {
       const params = matchRoute(route.parts, segs);
       if (params !== null) {
-        if (path !== this.currentPath) this.enteredFrom = pushedFrom;
-        this.currentPath = path;
-        this.mount(route.factory({ params, query }));
+        const match = { params, query };
+        let factory: ScreenFactory;
+        try {
+          factory = "factory" in route ? route.factory : await route.load(match);
+        } catch (error) {
+          if (navigation === this.navigation) toastLoadError(error);
+          return;
+        }
+        if (navigation !== this.navigation || (location.hash.replace(/^#/, "") || "/") !== raw) return;
+        await this.show(navigation, path, pushedFrom, () => factory(match));
         return;
       }
     }
     if (this.fallback) {
-      if (path !== this.currentPath) this.enteredFrom = pushedFrom;
-      this.currentPath = path;
-      this.mount(this.fallback({ params: {}, query }));
+      let create: () => Screen;
+      try {
+        const result = this.fallback({ params: {}, query });
+        if (result instanceof Promise) {
+          create = await result;
+          if (navigation !== this.navigation || (location.hash.replace(/^#/, "") || "/") !== raw) return;
+        } else {
+          create = () => result;
+        }
+      } catch (error) {
+        if (navigation === this.navigation) toastLoadError(error);
+        return;
+      }
+      await this.show(navigation, path, pushedFrom, create);
     }
   }
 
-  private mount(screen: Screen): void {
+  /** Put the screen `create` makes on show. It also sets the shell's chrome, so it runs
+   * inside the page change; one overtaken by a newer navigation is never created. */
+  private async show(navigation: number, path: string, pushedFrom: string | null, create: () => Screen): Promise<void> {
+    const swap = (): unknown => {
+      if (navigation !== this.navigation) return undefined;
+      if (path !== this.currentPath) this.enteredFrom = pushedFrom;
+      this.currentPath = path;
+      return this.mount(create());
+    };
+    if (this.current) await changePage(swap);
+    else void swap();
+  }
+
+  private mount(screen: Screen): unknown {
     if (this.current) {
       this.current.onUnmount?.();
       this.current.el.remove();
@@ -225,8 +276,13 @@ export class Router {
     // Fresh screen starts at the top: don't inherit the previous screen's scroll
     // offset (or its in-flight momentum/smooth scroll) through the shared outlet.
     this.outlet.scrollTop = 0;
-    screen.onMount?.();
+    return screen.onMount?.();
   }
+}
+
+function toastLoadError(error: unknown): void {
+  console.error("Could not load screen", error);
+  void import("../kit").then(({ toast }) => toast("Could not load this screen. Reload to try again."));
 }
 
 function matchRoute(parts: string[], segs: string[]): Record<string, string> | null {

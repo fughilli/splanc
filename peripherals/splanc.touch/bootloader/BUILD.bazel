@@ -1,0 +1,36 @@
+# splanc.touch I2C bootloader: the ATtiny1616's 1 KB BOOT section (FUSE.BOOTEND = 4), built
+# with @embedded's attiny1616 board. See boot.c and ../REGISTERS.md ("Bootloader").
+load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+cc_binary(
+    name = "boot_elf",
+    srcs = [
+        "boot.c",
+        "//peripherals/splanc.touch/firmware:eeprom_layout.h",
+        "//peripherals/splanc.touch/firmware:regs.h",
+    ],
+    copts = [
+        "-Os",
+        "-std=gnu11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-mrelax",
+    ],
+    linkopts = [
+        "-mrelax",
+        "-nostartfiles",
+    ],
+    tags = ["manual"],
+    target_compatible_with = ["@embedded//platforms:attiny1616_board"],
+)
+
+firmware_binary(
+    name = "boot",
+    binary = ":boot_elf",
+    board = "attiny1616",
+    opt_mode = "opt",
+)

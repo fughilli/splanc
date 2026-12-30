@@ -1,0 +1,349 @@
+.ELEC: @STD::Import {
+    .org     &= "atopile"
+    .project &= "electronics"
+}
+
+.PARTS := .ELEC::PARTS
+
+.BXCONN_TYPE_C_24P_IPX8: @type {
+    /// BXCONN TYPE-C-24P-IPX8 (LCSC C53207140): sealed 24-pin USB-C receptacle, top
+    /// mount, two SMT rows, 6 A across the power pins, -40..+85 C (drawing
+    /// BX-CN-001-A, sheet 1). Footprint is derived from the lead drawing: see
+    /// build_assets.py. SuperSpeed pins are leads left unconnected.
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/bxconn.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/bxconn.pcb.hl/assets/3d_models/bxconn_typec_24p_ipx8/bxconn_typec_24p_ipx8.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/bxconn.pcb.hl/assets/3d_models/bxconn_typec_24p_ipx8/bxconn_typec_24p_ipx8.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/bxconn.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "BXCONN_TYPE-C-24P-IPX8.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "BXCONN"
+        .partnumber   &= "TYPE-C-24P-IPX8"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider &= "lcsc"
+        .catalog_part_number &= "C53207140"
+        .manufacturer &= "BXCONN"
+        .partno &= "TYPE-C-24P-IPX8"
+    }
+    @trait(_): PARTS::has_designator_prefix { .prefix &= "USB" }
+    @trait(_): PARTS::has_package { .name &= "SMD" }
+    @trait(_): PARTS::has_tags { .tags &= "Connectors,USB Connectors" }
+
+    .CC1: ELEC::Interfaces::Electrical
+    .CC2: ELEC::Interfaces::Electrical
+    .DP1: ELEC::Interfaces::Electrical
+    .DP2: ELEC::Interfaces::Electrical
+    .DN1: ELEC::Interfaces::Electrical
+    .DN2: ELEC::Interfaces::Electrical
+    .SBU1: ELEC::Interfaces::Electrical
+    .SBU2: ELEC::Interfaces::Electrical
+    .VBUS_A4B9: ELEC::Interfaces::Electrical
+    .VBUS_B4A9: ELEC::Interfaces::Electrical
+    .GND_A1B12: ELEC::Interfaces::Electrical
+    .GND_B1A12: ELEC::Interfaces::Electrical
+    .GND_1: ELEC::Interfaces::Electrical
+    .GND_2: ELEC::Interfaces::Electrical
+    .GND_3: ELEC::Interfaces::Electrical
+    .GND_4: ELEC::Interfaces::Electrical
+    .A1: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A1)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ GND_A1B12
+    }
+    .A2: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A2)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+    }
+    .A3: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A3)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+    }
+    .A4: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A4)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ VBUS_A4B9
+    }
+    .A5: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A5)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ CC1
+    }
+    .A6: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A6)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ DP1
+    }
+    .A7: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A7)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ DN1
+    }
+    .A8: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A8)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ SBU1
+    }
+    .A9: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A9)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ VBUS_B4A9
+    }
+    .A10: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A10)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+    }
+    .A11: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A11)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+    }
+    .A12: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:A12)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ GND_B1A12
+    }
+    .B1: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B1)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ GND_B1A12
+    }
+    .B2: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B2)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+    }
+    .B3: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B3)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+    }
+    .B4: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B4)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ VBUS_B4A9
+    }
+    .B5: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B5)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ CC2
+    }
+    .B6: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B6)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ DP2
+    }
+    .B7: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B7)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ DN2
+    }
+    .B8: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B8)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ SBU2
+    }
+    .B9: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B9)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ VBUS_A4B9
+    }
+    .B10: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B10)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+    }
+    .B11: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B11)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+    }
+    .B12: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:B12)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ GND_A1B12
+    }
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ GND_1
+    }
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ GND_2
+    }
+    .'3': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:3)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ GND_3
+    }
+    .'4': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:4)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ GND_4
+    }
+    .'5': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:5)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ GND_1
+    }
+    .'6': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:6)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+        . ~ GND_2
+    }
+}

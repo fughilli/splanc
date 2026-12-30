@@ -11,14 +11,22 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
+# test_pool_timeouts: every pool test has the eternal timeout.
+exports_files(["BUILD.bazel"])
+
 py_library(
     name = "phone",
     srcs = [
         "android_ble_provision.py",
         "driver_server.py",
+        "dut_ble_name.py",  # the reserved C6's BLE name from its (port-resolved) serial
         "ensure_phone_on_ap.py",
+        "fixture_restore.py",
+        "ios_serial_diag.py",  # mac_dut.py's app reset
+        "ios_ui.py",
         "journey_runner.py",
         "launcher.py",
+        "mac_dut.py",  # the Mac bench's C6 console tools (android_journeys in a darwin session)
         "mock_device.py",
         "phone_pool.py",
         "phone_target.py",
@@ -159,8 +167,9 @@ py_test(
 )
 
 # Automated Android phone-HITL journeys — the unattended CI rep on any free unit of
-# type `android-phone` (a real phone + real C6; today amd-rig's, on its :8088 phone
-# daemon, which phone_pool.py adds to the discovered pool), ships
+# type `android-phone` (a real phone + real C6: amd-rig's, on its :8088 phone daemon,
+# which phone_pool.py adds to the discovered pool, and hitl-rig-mac-2's two Motorolas,
+# run in the Mac's darwin session via mac_dut.py), ships
 # this harness + the web app + solver + netstack bundle into the env, flashes +
 # provisions its C6 onto the rig's network, puts the phone on it, and runs phone_e2e in-env
 # (real Web-Bluetooth + cert-trust via adb/uiautomator). See android_journeys.py.
@@ -193,6 +202,15 @@ py_test(
     ],
 )
 
+# fixture_restore: the restore/reachability commands and the restore flow (no-op for
+# ordinary units, fail-loud when a due restore fails), on a fake reservation.
+py_test(
+    name = "fixture_restore_test",
+    srcs = ["fixture_restore_test.py"],
+    imports = ["."],
+    deps = [":phone"],
+)
+
 # ensure_phone_on_ap: parsing, join plans and the join flow, on a fake adb.
 py_test(
     name = "ensure_phone_on_ap_test",
@@ -211,6 +229,91 @@ py_test(
         ":phone",
         "//pi/hitl/harness",
     ],
+)
+
+# The kiosk visitor journey (loop/kiosk spec PR 6): the bench phone opens the kiosk QR
+# link in Chrome, connects to c6-a over real Web Bluetooth, taps a kiosk effect tile and
+# "Back to the show"; the owner's tunnelled wss checks the deck load + crossfade. Needs
+# kiosk v2 firmware (the `kiosk_pass` feature; a FAIL otherwise). Same lane as above.
+py_test(
+    name = "android_kiosk_journey",
+    timeout = "eternal",
+    srcs = [
+        "android_journeys.py",
+        "android_kiosk_journey.py",
+        "android_kiosk_visitor.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "//web:dist",
+    ],
+    imports = ["."],
+    main = "android_kiosk_journey.py",
+    tags = [
+        "hitl_android",
+        "manual",
+    ],
+    deps = [
+        ":phone",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# BLE upload throughput on a real phone (android_ble_perf.py): the app's ?blebench page
+# uploads maps + an effect to a real C6 over Web Bluetooth; asserts kB/s floors and that
+# control round trips stay answered meanwhile. Same lane as the journeys above.
+py_test(
+    name = "android_ble_perf",
+    timeout = "eternal",
+    srcs = [
+        "android_ble_perf.py",
+        "android_ble_perf_phone.py",
+        "android_journeys.py",
+        "android_kiosk_journey.py",
+        "android_kiosk_visitor.py",
+    ],
+    data = [
+        "//agent:skill/examples/noise_field.fx",
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compiler_web",
+        "//web:dist",
+    ],
+    imports = ["."],
+    main = "android_ble_perf.py",
+    tags = [
+        "hitl_android",
+        "manual",
+    ],
+    deps = [
+        ":phone",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+py_test(
+    name = "android_ble_perf_test",
+    srcs = [
+        "android_ble_perf.py",
+        "android_ble_perf_test.py",
+        "android_journeys.py",
+    ],
+    imports = ["."],
+    main = "android_ble_perf_test.py",
+    deps = [":phone"],
+)
+
+py_test(
+    name = "android_kiosk_visitor_test",
+    srcs = [
+        "android_ble_perf_phone.py",
+        "android_kiosk_visitor.py",
+        "android_kiosk_visitor_test.py",
+    ],
+    data = ["testdata/chooser_pair_disabled.xml"],
+    imports = ["."],
+    main = "android_kiosk_visitor_test.py",
+    deps = [":phone"],
 )
 
 # Dry-run tests for the phone targets: assert each target's reachability model +
@@ -232,11 +335,48 @@ py_test(
     ],
     imports = ["."],
     main = "android_journeys_test.py",
+    deps = [
+        ":phone",  # phone_pool (session_for)
+        "//pi/hitl/harness",  # provision.parse_wire_log
+    ],
+)
+
+# mac_dut: the Mac bench's esptool argv, boot evidence and TX attenuation, offline.
+py_test(
+    name = "mac_dut_test",
+    srcs = ["mac_dut_test.py"],
+    imports = ["."],
+    deps = [":phone"],
 )
 
 # Dry-run tests for the reservation-driven iOS runner: payload manifest + the remote
 # phone_e2e command construction, WITHOUT a reservation or hardware (hitl_client is
 # imported lazily inside _run, so the pure planning surface tests offline).
+# iPhone UI automation (WebDriverAgent client + the permission-prompt allowlist).
+py_test(
+    name = "ios_ui_test",
+    srcs = [
+        "ios_ui.py",
+        "ios_ui_test.py",
+    ],
+    imports = ["."],
+    main = "ios_ui_test.py",
+)
+
+# Drive a bench iPhone's UI from the container (reserves the unit; see ios_ui_remote.py).
+py_binary(
+    name = "ios_ui_remote",
+    srcs = ["ios_ui_remote.py"],
+    data = ["ios_ui.py"],
+    imports = ["."],
+    main = "ios_ui_remote.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = ["//pi/hitl/harness"],
+)
+
 py_test(
     name = "ios_reservation_test",
     srcs = [
@@ -267,6 +407,7 @@ py_test(
 py_test(
     name = "android_ble_provision_test",
     srcs = ["android_ble_provision_test.py"],
+    data = ["testdata/chooser_pair_disabled.xml"],
     imports = ["."],
     deps = [":phone"],
 )
@@ -341,4 +482,73 @@ filegroup(
 filegroup(
     name = "py_sources",
     srcs = glob(["*.py"]),
+)
+
+# Control-link soak (owner rule 2026-12-20: the phone -> gateway control link must never
+# drop). A real phone drives the real app against a gateway lamp and its mesh, >= 5 min
+# per scenario, hammered, while a seeded random walk changes the topology and the phone's
+# state; every drop is recorded with full evidence and classified (ctrl_soak_taxonomy).
+# Periodic/on-demand only (tag hitl_ctrl_soak), never a PR gate: it holds a phone and
+# several lamps for (scenarios x duration).
+py_library(
+    name = "ctrl_soak_lib",
+    srcs = [
+        "ctrl_soak_cdp.py",
+        "ctrl_soak_dut.py",
+        "ctrl_soak_env.py",
+        "ctrl_soak_journeys.py",
+        "ctrl_soak_plan.py",
+        "ctrl_soak_runner.py",
+        "ctrl_soak_taxonomy.py",
+    ],
+    imports = ["."],
+    deps = [":phone"],
+)
+
+py_binary(
+    name = "ctrl_soak",
+    srcs = ["ctrl_soak.py"],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",  # flashed onto every lamp
+        "//web:ios_payload",  # the app + the effect compiler's wasm, served to the phone
+        # Which C6 the phone unit contains (catalog_components).
+        "//pi/hitl/reserve:catalog.json",
+        "//pi/hitl/reserve:catalog-mac-2.json",
+        # --ota: the test-key loader on the lamps, a test-signed B package in the app.
+        "//firmware/player_app:esp32c6_ota_testkey_flashbundle",
+        "//firmware/player_app:esp32c6_netstack_ota_b_testsigned",
+    ],
+    env = {
+        "HITL_WEB_DIST": "$(rootpath //web:ios_payload)",
+        "HITL_BUNDLE_SRC": "$(rootpath //firmware/player_app:esp32c6_netstack_flashbundle)",
+    },
+    imports = ["."],
+    main = "ctrl_soak.py",
+    tags = ["manual"],
+    deps = [
+        ":ctrl_soak_lib",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+py_test(
+    name = "ctrl_soak_test",
+    srcs = [
+        "ctrl_soak.py",
+        "ctrl_soak_test.py",
+    ],
+    data = [
+        "//pi/hitl/reserve:catalog.json",
+        "//pi/hitl/reserve:catalog-mac-2.json",
+    ],
+    imports = ["."],
+    main = "ctrl_soak_test.py",
+    deps = [":ctrl_soak_lib"],
+)
+
+py_test(
+    name = "dut_ble_name_test",
+    size = "small",
+    srcs = ["dut_ble_name_test.py"],
+    deps = [":phone"],
 )

@@ -1,0 +1,59 @@
+# Publishes the collected site changes, one GitHub Pages build at a time (#2066). Everything that
+# changes the site pushes to gh-pages-next and then starts this workflow; only this workflow
+# pushes to gh-pages. Four steps (tools/ci/gh_pages_upkeep.py, gh_pages_slim.py,
+# gh_pages_publish.py):
+#
+#   sweep    removes the previews of closed PRs. test.yaml's cleanup-preview does it when a PR
+#            closes; this catches the ones it misses (610 were left over and the build ran out
+#            of disk).
+#   slim     stores what the previews have in common once (GitHub allows 1 GB per upload).
+#   publish  moves gh-pages to what has collected and waits for the build.
+#   check    opens an issue, and fails this run, when a commit has been waiting to be published
+#            for more than 4 hours. The issue closes itself.
+name: GitHub Pages publish
+on:
+  workflow_dispatch:
+  # Only for the case that a writer could not start it: GitHub runs this repository's schedules
+  # hours late (a half-hourly one every 4 to 7 hours, 2026-12-28).
+  schedule:
+    - cron: '7,37 * * * *'
+
+permissions:
+  contents: write # the sweep's commit, and moving gh-pages
+  actions: read # the Pages build runs
+  pages: write # ask for a build again when the last one was cancelled
+  pull-requests: read # which PRs are closed
+  issues: write # the alert
+
+# One runs, one waits. A newer one replaces the waiting one, which loses nothing: a
+# publisher takes everything on gh-pages-next when its turn comes.
+concurrency:
+  group: gh-pages-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove previews of closed PRs
+        continue-on-error: true # leftovers must not stop the publishing
+        run: python3 tools/ci/gh_pages_upkeep.py sweep
+      - name: Store what previews share once
+        id: slim
+        continue-on-error: true # a large site is better than an old one
+        run: python3 tools/ci/gh_pages_slim.py
+      - name: Publish what has collected
+        run: python3 tools/ci/gh_pages_publish.py
+      - name: Raise the alert when nothing is published
+        if: always()
+        run: python3 tools/ci/gh_pages_upkeep.py check
+      # After the publishing, or nobody would see it.
+      - name: Say so when the previews could not be made smaller
+        if: always() && steps.slim.outcome == 'failure'
+        run: |
+          echo "::error::'Store what previews share once' failed; its log says why. The site was published anyway."
+          exit 1

@@ -34,6 +34,9 @@ class FakeMax implements OtaDevice {
   sourceUrl: string | undefined;
   begins: Uint8Array[] = [];
   private listeners: ((w: WelcomeMessage) => void)[] = [];
+  updateLink(): Promise<never> {
+    return Promise.reject(new Error("a pull device keeps its old system: not asked"));
+  }
 
   constructor(
     readonly outcome: Outcome = "healthy",

@@ -28,6 +28,17 @@ Then, with the mesh formed and synced:
             MeshResult per round (every member OK), end-to-end latency
   live      a fader drag: seq'd set_uniforms (commit=false) at 20 Hz through a, on arrival;
             every member dispatches them
+  devlog    (--devlog-seconds) a member's device log through a (docs/design/device-log.md L3):
+            TEXT pages on a quiet mesh; the drag without reads, then the same drag with
+            get_device_log{node} every 250 ms (each must be refused busy: no read goes out
+            while controls flow, `[mesh] devlog sent=` on a); TEXT again after the drag
+  commits   (--commit-seconds, ctrldrop C12) a drag of `gain` (as `drag`) with a slider release
+            of one of deck A's OTHER uniforms every --commit-every s, in turn, awaited as
+            the app sends it (want_reply, lead_ms). Needs an effect with more than one
+            uniform: --fxb _main/pi/hitl/harness/meshMix.fxb. Then `gain`'s own release, and
+            every DUT's deck-A uniforms read back over wss: each must hold the gateway's last
+            commit of every slot (a commit overtaken on the air by a newer control and
+            refused as stale by a member was lost)
   refused   disallowed arms relayed raw from a's console (`MESH CTL`, dev image: no gateway
             check): rename, OTA, Wi-Fi policy, time base, kiosk unlock; every member refuses
             each one, and a refuses a mesh_send carrying one
@@ -36,6 +47,18 @@ Then, with the mesh formed and synced:
             mesh_send{set_brightness} over the player BLE transport: skew, per-member
             results, latency
   off       MESH LEAVE (the rig as found: the membership is persisted); heap back
+
+With --absent-member (ctrldrop C11, its own target //pi/hitl/harness:mesh_gateway_absent:
+the OTA-layout image, test-key loader, so a member can update) the run is `gateway` then:
+
+  absent    the app's 60 Hz slider drag through a, a committed value (awaited) every second,
+            through an effect change (a whole-mesh share + crossfade: flash writes on every
+            DUT), then while member b updates over the air (the real package through the loader: it says
+            it is leaving at the handoff) and, once back, member c loses power (its console's
+            esptool puts the C6 in ROM download mode: radio off, nothing ACKs; a DUT-side
+            action), held --cut-seconds, then reset. Gate (mesh_gateway_core.absent_reasons):
+            no BUSY, no socket close, every commit's result tells the truth about the away
+            member, commits stop waiting for it, and it is waited for again once back
 
 The effect keeps running throughout; render fps per phase from the [ft] lines; no resets.
 Writes results.json + results.md to --out; exit 0 iff mesh_gateway_core.verdict passes.
@@ -58,23 +81,34 @@ import threading
 import time
 from contextlib import ExitStack, contextmanager
 
+import hitl_metrics
+from ble_lock_core import ssh_limit_s
 from hitl_mesh_apply_at_skew import TimeDut, _hello, _rpc
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _BLE_MAC_RE, _flash, _runfile
 from mesh_apply_at_skew_core import ap_pairs, applies, oracle_rms_us
 from mesh_gang import acquire_gang
 from mesh_gateway_core import (
+    ABSENT_TIMEOUT_MS,
+    TELEMETRY_PART,
+    absent_windows,
     all_ok,
+    clock_errors,
     cluster_rounds,
+    commit_mismatches,
+    get_device_log_frame,
     gw_results,
     latency_summary,
     member_results,
+    metrics,
+    parse_device_log,
+    parse_telemetry,
     refusals,
     skew_stats,
     verdict,
 )
 from mesh_smoke_core import formed, is_reset, render
-from provision import ble_advertising
+from provision import SILENT_RESET, ble_advertising
 from sync import best_sample, sync_sample
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -127,6 +161,8 @@ class Gw:
         self.sock = sock
         self.results: dict[int, tuple[float, dict]] = {}
         self.replies: list[tuple[float, dict]] = []
+        # Device-log replies (decoded by hand: mesh_gateway_core.parse_device_log).
+        self.logs: list[tuple[float, dict]] = []
         self.cv = asyncio.Condition()
         self.task = asyncio.create_task(self._read())
 
@@ -134,6 +170,12 @@ class Gw:
         try:
             async for raw in self.sock:
                 t = time.monotonic()
+                dl = parse_device_log(raw)
+                if dl is not None:
+                    async with self.cv:
+                        self.logs.append((t, dl))
+                        self.cv.notify_all()
+                    continue
                 msg = _dec(raw)
                 async with self.cv:
                     r = msg.get("result") if msg.get("type") == "mesh" else None
@@ -166,6 +208,39 @@ class Gw:
                 return None
             return self.results[op]
 
+    async def device_log(self, node: int, offset: int = 0, timeout: float = 3.0) -> dict | None:
+        """One TEXT page of member `node`'s log through this gateway: its device_log (a refusal
+        comes at once, an answer is pushed when the member's frame is in), or None."""
+        n = len(self.logs)
+        t0 = time.monotonic()
+        await self.sock.send(get_device_log_frame(node, offset=offset))
+        async with self.cv:
+            try:
+                await asyncio.wait_for(self.cv.wait_for(lambda: len(self.logs) > n), timeout)
+            except asyncio.TimeoutError:
+                return None
+            t, dl = self.logs[n]
+            return dict(dl, ms=round((t - t0) * 1000, 1))
+
+    async def telemetry(self, node: int, timeout: float = 3.0) -> dict | None:
+        """Member `node`'s telemetry record (#1424) through this gateway: the device_log reply
+        with `tm` (parsed) when it carried one, or None (no answer in time)."""
+        n = len(self.logs)
+        t0 = time.monotonic()
+        await self.sock.send(get_device_log_frame(node, part=TELEMETRY_PART, max_bytes=0))
+        async with self.cv:
+            try:
+                await asyncio.wait_for(self.cv.wait_for(lambda: len(self.logs) > n), timeout)
+            except asyncio.TimeoutError:
+                return None
+            t, dl = self.logs[n]
+        tm = (
+            parse_telemetry(dl["data"])
+            if not dl["error"] and dl.get("part") == TELEMETRY_PART
+            else None
+        )
+        return dict(dl, tm=tm, ms=round((t - t0) * 1000, 1))
+
     async def close(self) -> None:
         self.task.cancel()
         try:
@@ -187,6 +262,7 @@ def run(args: argparse.Namespace) -> int:
         for f in (
             "mesh_serial_bridge.py",
             "mesh_ble_gateway.py",
+            "ble_lock_core.py",
             "hitl_ble_player.py",
             "hitl_improv.py",
             "improv.py",
@@ -210,9 +286,11 @@ def run(args: argparse.Namespace) -> int:
         p["seconds"] = round(time.monotonic() - t0, 1)
         p["resets"] = sum(1 for d in duts for t in d.since(marks[d.label]) if is_reset(t))
         p["render"] = {d.label: render(d.since(marks[d.label])) for d in duts}
+        p["clock_err_us"] = {d.label: clock_errors(d.since(marks[d.label])) for d in duts}
         mins = [r.get("fps_min") for r in p["render"].values() if r.get("fps_min") is not None]
         p["fps_min"] = min(mins) if mins else None
-        _log(f"{name}: {json.dumps(p, default=str)[:1800]}")
+        shown = {k: v for k, v in p.items() if k != "clock_err_us"}
+        _log(f"{name}: {json.dumps(shown, default=str)[:1800]}")
 
     def gw_counters(d: TimeDut) -> dict:
         for attempt in (1, 2):
@@ -221,9 +299,28 @@ def run(args: argparse.Namespace) -> int:
             try:
                 g = d.mesh("gw", m, 6.0)
                 heap = d.mesh("heap", m, 4.0)
+                try:
+                    adm = d.mesh("admin", m, 3.0)
+                except TimeoutError:
+                    adm = {}
                 return {
                     **{k: int(v) for k, v in g.items() if v.lstrip("-").isdigit()},
                     **{f"heap_{k}": v for k, v in heap.items()},
+                    # Relayed controls a member refused as stale, or took late (C12).
+                    **{
+                        f"admin_{k}": int(v)
+                        for k, v in adm.items()
+                        if k
+                        in (
+                            "accepted",
+                            "stale",
+                            "late",
+                            "late_applied",
+                            "late_stripped",
+                            "late_refused",
+                        )
+                        and v.lstrip("-").isdigit()
+                    },
                 }
             except TimeoutError:
                 if attempt == 2:
@@ -276,7 +373,7 @@ def run(args: argparse.Namespace) -> int:
                 with open(path, "w") as f:
                     f.write(boot[d.label])
                 _log(f"{d.label} ({d.res._unit}): app silent after flash (log {path}); resetting")
-                p = d.res.ssh("hitl-monitor --reset --seconds 12", capture=True, timeout=90)
+                p = d.res.ssh(SILENT_RESET, capture=True, timeout=90)
                 boot[d.label] = (p.stdout or "") + (p.stderr or "")
             if not ble_advertising(boot[d.label]):
                 raise SystemExit(f"[mesh_gateway] {d.label}: app never came up")
@@ -590,6 +687,552 @@ def run(args: argparse.Namespace) -> int:
                     await asyncio.sleep(max(0.0, 0.05 - (time.monotonic() - t0)))
                 p["acks"] = acks
 
+            async def drag_phase(p: dict, seconds: float, hz: float) -> None:
+                """The app's live sender (web/src/net/liveControl.ts) through the gateway: a
+                set_uniforms batch (commit=false) every 1/hz, up to two in flight, each
+                released by its reply or after 100 ms; a slider release (commit=true) every
+                2 s. The phone's link to the gateway must never drop: every reply is counted
+                by kind, refusals by code, and the socket's end (if any) is recorded."""
+                gw: Gw = loop_state["gw"]
+                slot = loop_state["gain_slot"]
+                start = len(gw.replies)
+                t_end = time.monotonic() + seconds
+                inflight: list[float] = []
+                seen = start
+                sent = commits = 0
+                rtt: list[float] = []
+                kinds: dict[str, int] = {}
+                codes: dict[str, int] = {}
+                closed_at = None
+                next_commit = time.monotonic() + 2.0
+                seq = 0
+                while time.monotonic() < t_end:
+                    now = time.monotonic()
+                    if gw.task.done():
+                        closed_at = round(now - (t_end - seconds), 2)
+                        break
+                    while seen < len(gw.replies):
+                        t, m = gw.replies[seen]
+                        seen += 1
+                        k = m.get("type", "?")
+                        r = m.get("result") if k == "mesh" else None
+                        if r is not None and r.get("error"):
+                            k = "mesh_refused"
+                            codes[r["error"]] = codes.get(r["error"], 0) + 1
+                        if k == "error":
+                            codes[m.get("code", "?")] = codes.get(m.get("code", "?"), 0) + 1
+                        kinds[k] = kinds.get(k, 0) + 1
+                        if inflight:
+                            rtt.append((t - inflight.pop(0)) * 1000)
+                    inflight = [t0 for t0 in inflight if now - t0 < 0.1]
+                    if len(inflight) < 2:
+                        seq += 1
+                        commit = now >= next_commit
+                        if commit:
+                            next_commit = now + 2.0
+                            commits += 1
+                        v = 0.2 + 0.6 * (seq % 40) / 39
+                        inner = {
+                            "type": "set_uniforms",
+                            "deck": 0,
+                            "values": [{"slot": slot, "value": [v]}],
+                            "seq": seq,
+                            "commit": commit,
+                        }
+                        try:
+                            await gw.sock.send(
+                                _enc(mesh_send(inner, 20000 + seq, want_reply=False))
+                            )
+                        except Exception as e:  # noqa: BLE001 — the socket ended
+                            closed_at = round(now - (t_end - seconds), 2)
+                            p["send_error"] = repr(e)
+                            break
+                        sent += 1
+                        inflight.append(now)
+                    await asyncio.sleep(1.0 / hz)
+                await asyncio.sleep(1.0)
+                for t, m in gw.replies[seen:]:
+                    kinds[m.get("type", "?")] = kinds.get(m.get("type", "?"), 0) + 1
+                rtt.sort()
+                p["drag"] = {
+                    "seconds": seconds,
+                    "hz": hz,
+                    "sent": sent,
+                    "commits": commits,
+                    "replies": kinds,
+                    "refusals": codes,
+                    "closed_at_s": (
+                        closed_at
+                        if closed_at is not None
+                        else (None if not gw.task.done() else "after")
+                    ),
+                    "rtt_ms_p50": round(rtt[len(rtt) // 2], 1) if rtt else None,
+                    "rtt_ms_p99": round(rtt[int(len(rtt) * 0.99)], 1) if rtt else None,
+                    "rtt_ms_max": round(rtt[-1], 1) if rtt else None,
+                }
+
+            def devlog_counters(d: TimeDut) -> dict:
+                m = d.mark()
+                d.send("MESH INFO")
+                try:
+                    return {k: int(v) for k, v in d.mesh("devlog", m, 6.0).items() if v.isdigit()}
+                except TimeoutError:
+                    return {}
+
+            async def devlog_phase(p: dict, seconds: float, hz: float) -> None:
+                """A member's device log through the gateway (docs/design/device-log.md L3): TEXT
+                pages on a quiet mesh; the drag without reads (baseline), then the same drag with
+                the app asking for the log every 250 ms (each read refused busy while controls
+                flow: none may go out); TEXT again once the drag is over."""
+                gw: Gw = loop_state["gw"]
+                st = loop_state.get("state") or {}
+                nodes = sorted(
+                    int(m.get("node", 0)) for m in st.get("members", []) if m.get("firmware")
+                )
+                node = nodes[0]
+                dl: dict = {"node": node}
+                p["devlog"] = dl
+
+                async def read_text() -> dict:
+                    got: dict = {"bytes": 0, "pages": 0, "errors": {}}
+                    off = 0
+                    for _ in range(12):
+                        r = await gw.device_log(node, off)
+                        if r is None or r["error"]:
+                            e = "no_answer" if r is None else r["error"]
+                            got["errors"][e] = got["errors"].get(e, 0) + 1
+                            if e in ("busy", "no_answer", "timeout"):
+                                await asyncio.sleep(1.0)
+                                continue
+                            break
+                        got["pages"] += 1
+                        got["bytes"] += len(r["data"])
+                        got["node"] = r.get("node")
+                        got.setdefault("ms", []).append(r["ms"])
+                        got.setdefault("first", r["data"][:120].decode("utf-8", "replace"))
+                        off = r.get("next", off)
+                        if got["pages"] >= 4 or off >= r.get("end", 0):
+                            break
+                        await asyncio.sleep(0.3)
+                    return got
+
+                await asyncio.sleep(1.0)
+                dl["quiet"] = await read_text()
+                pb: dict = {}
+                await drag_phase(pb, seconds, hz)
+                dl["drag_baseline"] = pb.get("drag")
+                dl["busy_baseline"] = (
+                    (pb.get("drag") or {}).get("refusals", {}).get("MESH_SEND_BUSY", 0)
+                )
+                await asyncio.sleep(1.0)
+                c0 = devlog_counters(a)
+                m0 = devlog_counters(duts[1])
+                asked: dict = {"n": 0, "answers": {}}
+                stop = asyncio.Event()
+
+                async def reader() -> None:
+                    await asyncio.sleep(0.2)  # the drag's first control is out
+                    while not stop.is_set():
+                        r = await gw.device_log(node, 0, timeout=2.5)
+                        k = "no_answer" if r is None else (r["error"] or "data")
+                        asked["answers"][k] = asked["answers"].get(k, 0) + 1
+                        asked["n"] += 1
+                        if r is not None:
+                            asked.setdefault("ms", []).append(r["ms"])
+                        await asyncio.sleep(0.25)
+
+                async def stopper() -> None:
+                    await asyncio.sleep(max(0.5, seconds - 0.2))
+                    stop.set()
+
+                pl: dict = {}
+                rt = asyncio.create_task(reader())
+                stt = asyncio.create_task(stopper())
+                await drag_phase(pl, seconds, hz)
+                await stt
+                await rt
+                c1 = devlog_counters(a)
+                m1 = devlog_counters(duts[1])
+                dl["drag_with_log"] = pl.get("drag")
+                dl["busy_with_log"] = (
+                    (pl.get("drag") or {}).get("refusals", {}).get("MESH_SEND_BUSY", 0)
+                )
+                dl["asked_during_drag"] = asked["n"]
+                dl["answers_during_drag"] = asked["answers"]
+                ms = sorted(asked.get("ms", []))
+                dl["refusal_ms"] = {"p50": ms[len(ms) // 2], "max": ms[-1]} if ms else None
+                dl["gw_devlog"] = {"before": c0, "after": c1}
+                dl["member_devlog"] = {"before": m0, "after": m1}
+                dl["sent_during_drag"] = (
+                    c1.get("sent", 0) - c0.get("sent", 0) if c0 and c1 else None
+                )
+                # The same drag again without reads: two baselines bracket the drag with reads,
+                # so a mesh that got noisier in between (the rig's shared air) is not blamed
+                # on the reads.
+                await asyncio.sleep(1.0)
+                pb2: dict = {}
+                await drag_phase(pb2, seconds, hz)
+                dl["drag_baseline2"] = pb2.get("drag")
+                dl["busy_baseline2"] = (
+                    (pb2.get("drag") or {}).get("refusals", {}).get("MESH_SEND_BUSY", 0)
+                )
+                g = devlog_counters(a)
+                dl["gw_devlog"]["after_baseline2"] = g
+                await asyncio.sleep(1.0)
+                dl["after"] = await read_text()
+
+            async def read_uniforms(url: str | None) -> dict[int, float] | str:
+                """Deck A's current uniforms of one DUT ({slot: first float}): through the
+                gateway session's socket for a (url None: a second client there would take
+                over the session, #444), a fresh client for a member."""
+                try:
+                    if url is None:
+                        _, m = await loop_state["gw"].request(
+                            {"type": "get_effect_uniforms", "deck": 0}, 8.0
+                        )
+                    else:
+                        c = await _hello(url)
+                        async with c:
+                            m = await _rpc(
+                                c,
+                                {"type": "get_effect_uniforms", "deck": 0},
+                                ("effect_uniforms",),
+                                8.0,
+                            )
+                    return {
+                        int(u.get("slot", 0)): float((u.get("value") or [float("nan")])[0])
+                        for u in m.get("current") or []
+                    }
+                except Exception as e:  # noqa: BLE001 — recorded as the DUT's read failure
+                    return repr(e)
+
+            async def commits_phase(p: dict, seconds: float, hz: float, every: float) -> None:
+                """ctrldrop C12 (module docs, `commits`)."""
+                gw: Gw = loop_state["gw"]
+                gain = loop_state["gain_slot"]
+                have = await read_uniforms(None)
+                slots = sorted(k for k in (have if isinstance(have, dict) else {}) if k != gain)
+                p["slots"] = slots
+                if not slots:
+                    raise RuntimeError(
+                        f"deck A has no uniform besides gain ({have!r}): run with "
+                        "--fxb _main/pi/hitl/harness/meshMix.fxb"
+                    )
+                last: dict[int, float] = {}
+                ops: dict[int, int] = {}
+                t_start = time.monotonic()
+                t_end = t_start + seconds
+                inflight: list[float] = []
+                seen = len(gw.replies)
+                sent = commits = seq = 0
+                kinds: dict[str, int] = {}
+                codes: dict[str, int] = {}
+                closed_at = None
+                next_commit = t_start + every
+                v = 0.0
+                while time.monotonic() < t_end:
+                    now = time.monotonic()
+                    if gw.task.done():
+                        closed_at = round(now - t_start, 2)
+                        break
+                    while seen < len(gw.replies):
+                        _, m = gw.replies[seen]
+                        seen += 1
+                        k = m.get("type", "?")
+                        r = m.get("result") if k == "mesh" else None
+                        if r is not None and r.get("error"):
+                            k = "mesh_refused"
+                            codes[r["error"]] = codes.get(r["error"], 0) + 1
+                        kinds[k] = kinds.get(k, 0) + 1
+                        if inflight:
+                            inflight.pop(0)
+                    inflight = [t0 for t0 in inflight if now - t0 < 0.1]
+                    try:
+                        if now >= next_commit:
+                            next_commit = now + every
+                            slot = slots[commits % len(slots)]
+                            # A value no earlier commit of this slot had.
+                            cv = round(0.05 + 0.9 * ((commits * 37) % 97) / 96, 4)
+                            commits += 1
+                            op = 30000 + commits
+                            await gw.sock.send(
+                                _enc(
+                                    mesh_send(
+                                        {
+                                            "type": "set_uniforms",
+                                            "deck": 0,
+                                            "values": [{"slot": slot, "value": [cv]}],
+                                            "commit": True,
+                                        },
+                                        op,
+                                        lead_ms=150,
+                                        timeout_ms=3000,
+                                    )
+                                )
+                            )
+                            last[slot] = cv
+                            ops[op] = slot
+                            sent += 1
+                        elif len(inflight) < 2:
+                            seq += 1
+                            v = round(0.2 + 0.6 * (seq % 40) / 39, 4)
+                            await gw.sock.send(
+                                _enc(
+                                    mesh_send(
+                                        {
+                                            "type": "set_uniforms",
+                                            "deck": 0,
+                                            "values": [{"slot": gain, "value": [v]}],
+                                            "seq": seq,
+                                            "commit": False,
+                                        },
+                                        40000 + seq,
+                                        want_reply=False,
+                                    )
+                                )
+                            )
+                            sent += 1
+                            inflight.append(now)
+                    except Exception as e:  # noqa: BLE001 — the socket ended
+                        closed_at = round(now - t_start, 2)
+                        p["send_error"] = repr(e)
+                        break
+                    await asyncio.sleep(1.0 / hz)
+                if closed_at is None:
+                    # gain's own release: a value the drag never takes.
+                    v = 0.987
+                    commits += 1
+                    op = 30000 + commits
+                    await gw.sock.send(
+                        _enc(
+                            mesh_send(
+                                {
+                                    "type": "set_uniforms",
+                                    "deck": 0,
+                                    "values": [{"slot": gain, "value": [v]}],
+                                    "commit": True,
+                                },
+                                op,
+                                lead_ms=150,
+                                timeout_ms=3000,
+                            )
+                        )
+                    )
+                    last[gain] = v
+                    ops[op] = gain
+                await asyncio.sleep(4.0)
+                # Every commit's MeshResult: members not OK per commit (Missing = no answer).
+                not_ok: dict[str, int] = {}
+                no_result = 0
+                for op in ops:
+                    r = gw.results.get(op)
+                    if r is None:
+                        no_result += 1
+                        continue
+                    for node, (st, _, _) in member_results(r[1]).items():
+                        if st != "MESH_MEMBER_OK":
+                            key = f"{node:04x}:{st}"
+                            not_ok[key] = not_ok.get(key, 0) + 1
+                readback = {"a": await read_uniforms(None)}
+                for d in duts[1:]:
+                    readback[d.label] = await read_uniforms(d.url)
+                p["commits"] = {
+                    "seconds": seconds,
+                    "hz": hz,
+                    "every_s": every,
+                    "sent": commits,
+                    "moves": seq,
+                    "replies": kinds,
+                    "refusals": codes,
+                    "closed_at_s": closed_at,
+                    "results_not_ok": not_ok,
+                    "results_missing": no_result,
+                    "last": {str(k): v for k, v in sorted(last.items())},
+                    "readback": {
+                        k: ({str(s): x for s, x in v.items()} if isinstance(v, dict) else v)
+                        for k, v in readback.items()
+                    },
+                    "mismatch": commit_mismatches(last, readback),
+                }
+
+            async def telemetry_phase(p: dict) -> None:
+                """Member telemetry through the gateway (#1424 M4): faults injected on member b
+                each show in the record a reads for it within 5 s, with the right value: a
+                loopTask stall (console STALL), a mesh-time step (MESH TIMESTEP), a local effect
+                load (b's own wss) and a soft reboot (CLOCK RESTART). A mesh_send every 1.5 s
+                runs throughout (but across the reboot): every one must reach every member."""
+                gw: Gw = loop_state["gw"]
+                b = duts[1]
+                st = loop_state.get("state") or {}
+                node = int(b.node_id, 16) if getattr(b, "node_id", "") else 0
+                if not node:
+                    nodes = sorted(
+                        int(m.get("node", 0)) for m in st.get("members", []) if m.get("firmware")
+                    )
+                    node = nodes[0]
+                tm: dict = {"node": node, "reads": 0, "errors": {}}
+                p["telemetry"] = tm
+                p["resets_allowed"] = 1  # the injected reboot
+                p["fps_exempt"] = True
+
+                async def read() -> dict | None:
+                    r = await gw.telemetry(node)
+                    tm["reads"] += 1
+                    if r is None or r["tm"] is None:
+                        e = "no_answer" if r is None else (r["error"] or "no_record")
+                        tm["errors"][e] = tm["errors"].get(e, 0) + 1
+                        return None
+                    return r["tm"]
+
+                async def until(ok, budget_s: float) -> tuple[dict | None, float | None]:
+                    t0 = time.monotonic()
+                    last = None
+                    while time.monotonic() - t0 < budget_s:
+                        r = await read()
+                        if r is not None:
+                            last = r
+                            if ok(r):
+                                return r, round(time.monotonic() - t0, 2)
+                        await asyncio.sleep(0.3)
+                    return last, None
+
+                # Controls alongside (want_reply): none may be lost to the reads.
+                ctl = {"sent": 0, "all_ok": 0, "failed": []}
+                ctl_on = asyncio.Event()
+                ctl_on.set()
+                ctl_stop = asyncio.Event()
+
+                async def controls() -> None:
+                    op = 7000
+                    while not ctl_stop.is_set():
+                        await ctl_on.wait()
+                        if ctl_stop.is_set():
+                            break
+                        op += 1
+                        inner = {"type": "set_brightness", "brightness": 0.5 + 0.02 * (op % 3)}
+                        try:
+                            await gw.request(
+                                mesh_send(inner, op, lead_ms=args.lead_ms, timeout_ms=3000)
+                            )
+                        except asyncio.TimeoutError:
+                            ctl["failed"].append(op)
+                            continue
+                        res = await gw.result(op, 6.0)
+                        ctl["sent"] += 1
+                        if all_ok(res[1] if res else None, n_members):
+                            ctl["all_ok"] += 1
+                        else:
+                            ctl["failed"].append(op)
+                        await asyncio.sleep(1.5)
+
+                before = {d.label: await asyncio.to_thread(gw_counters, d) for d in duts}
+                ct = asyncio.create_task(controls())
+                base, _ = await until(lambda r: True, 15.0)
+                tm["baseline"] = base
+                if base is None:
+                    ctl_stop.set()
+                    ctl_on.set()
+                    await ct
+                    return
+
+                # 1. A loopTask stall on b.
+                stall_ms = 800
+                inj = {"ms": stall_ms, "stalls_long_before": base["stalls_long"]}
+                b.send(f"STALL {stall_ms}")
+                inj["record"], inj["seen_s"] = await until(
+                    lambda r: r["stall_max_ms"] >= stall_ms
+                    and r["stalls_long"] > inj["stalls_long_before"],
+                    10.0,
+                )
+                tm["stall"] = inj
+                await asyncio.sleep(1.0)
+
+                # 2. A mesh-time step on b.
+                cur, _ = await until(lambda r: True, 5.0)
+                step_us = 3000
+                inj = {"us": step_us, "steps_before": (cur or base)["steps"]}
+                mk = b.mark()
+                b.send(f"MESH TIMESTEP {step_us}")
+                try:
+                    inj["console"] = await asyncio.to_thread(
+                        b.wait_raw, r"\[mesh\] .*timestep", 3.0, mk
+                    )
+                except TimeoutError:
+                    inj["console"] = None
+                inj["record"], inj["seen_s"] = await until(
+                    lambda r: r["steps"] > inj["steps_before"]
+                    and abs(abs(r["last_step_us"]) - step_us) <= 50,
+                    10.0,
+                )
+                tm["step"] = inj
+                await asyncio.sleep(1.0)
+
+                # 3. An effect loaded on b by its own client (not through the mesh).
+                inj = {"within_ms": 5000}
+                t_load = time.monotonic()
+                await _load_effect(b.url, fxb, args.leds)
+                inj["load_s"] = round(time.monotonic() - t_load, 2)
+                inj["record"], inj["seen_s"] = await until(
+                    lambda r: r["load_source"] == "app" and (r["load_age_ms"] or 1e9) <= 5000, 10.0
+                )
+                tm["load"] = inj
+                await asyncio.sleep(1.0)
+
+                # Controls stop across the reboot (b misses them by design).
+                ctl_on.clear()
+                await asyncio.sleep(3.0)
+                after = {d.label: await asyncio.to_thread(gw_counters, d) for d in duts}
+                tm["control_counters"] = {"before": before, "after": after}
+
+                # 4. A soft reboot of b: back in the mesh, its record says so.
+                cur, _ = await until(lambda r: True, 5.0)
+                inj = {"boot_before": (cur or base)["boot_count"]}
+                mk = b.mark()
+                t_cmd = time.monotonic()
+                b.send("CLOCK RESTART")
+                rec, seen = await until(
+                    lambda r: r["boot_count"] != inj["boot_before"] and r["reset_reason"] == 3, 60.0
+                )
+                inj["record"] = rec
+                inj["since_reboot_s"] = seen
+                # The window that counts starts when b is a member again ("[mesh] member id=..."
+                # on its console): before that no read can reach it (the gateway's reads time
+                # out or are refused not_member), and the reboot itself is not telemetry latency.
+                with b.cv:
+                    joined = [t for t, line in b.lines[mk:] if "[mesh] member id=" in line]
+                inj["rejoin_s"] = round(joined[0] - t_cmd, 2) if joined else None
+                inj["seen_s"] = (
+                    round(max(0.0, t_cmd + seen - joined[0]), 2)
+                    if joined and seen is not None
+                    else None
+                )
+                # One boot prints its banner as more than one reset line (ESP-ROM:, rst:0x):
+                # the phase allows exactly this one boot, on b only.
+                boots = [line for line in b.since(mk) if is_reset(line)]
+                inj["boots"] = sum(1 for line in boots if "ESP-ROM:" in line) or len(boots)
+                p["resets_allowed"] = len(boots) if inj["boots"] == 1 else 1
+                tm["reboot"] = inj
+                # A boot ramps render up from 30 fps (and the catch-up's reload ramps it again):
+                # the next phase measures render, so leave b back at its baseline rate.
+                _, tm["render_back_s"] = await until(
+                    lambda r: r["achieved_fps"] >= base["achieved_fps"] - 2, 30.0
+                )
+                if not b.alive():
+                    b.proc = None
+                    b.start(args.bridge_seconds)
+
+                ctl_stop.set()
+                ctl_on.set()
+                await ct
+                tm["controls"] = ctl
+                drops = {"controls_not_all_ok": len(ctl["failed"])}
+                for d in duts:
+                    a0, a1 = before.get(d.label) or {}, after.get(d.label) or {}
+                    for k in ("ctl_failed", "send_failed", "reply_fail", "live_dropped"):
+                        if k in a0 and k in a1:
+                            drops[f"{d.label}.{k}"] = a1[k] - a0[k]
+                tm["control_drops"] = drops
+
             async def refused_phase(p: dict) -> None:
                 gw: Gw = loop_state["gw"]
                 _, rep = await gw.request(mesh_send(DISALLOWED[27], 950))
@@ -597,14 +1240,273 @@ def run(args: argparse.Namespace) -> int:
                 p["gateway_refused"] = err == "MESH_SEND_NOT_ALLOWED"
                 p["gateway_error"] = err
 
+            def gw_closed() -> bool:
+                gw = loop_state.get("gw")
+                return gw is not None and gw.task.done()
+
             async def close_gw() -> None:
                 gw = loop_state.pop("gw", None)
                 if gw:
                     await gw.close()
 
+            async def absent_phase(p: dict) -> None:
+                """ctrldrop C11: the drag (live moves + an awaited commit every second) runs
+                throughout; member b updates over the air, then member c loses power."""
+                import ota_core as oc
+                from hitl_ota import WssLink
+
+                gw: Gw = loop_state["gw"]
+                slot = loop_state.get("gain_slot", args.gain_slot)
+                b, c = duts[1], duts[2]
+                hexid = {d.label: f"{int(ids[d.label], 16):04x}" for d in duts}
+                rec: dict = {"sent": 0, "replies": {}, "refusals": {}, "closed_at_s": None}
+                commits: list[dict] = []
+                windows: list[dict] = []
+                errors: dict[str, str] = {}
+                stop = asyncio.Event()
+                t0 = time.monotonic()
+                ma = a.mark()
+                p["gw_counters_before"] = await asyncio.to_thread(gw_counters, a)
+
+                async def drag() -> None:
+                    # The app's live sender (as drag_phase): up to two in flight, each
+                    # released by its reply or after 100 ms.
+                    seen = len(gw.replies)
+                    inflight: list[float] = []
+                    seq = 0
+                    op = 40000
+                    next_commit = time.monotonic() + 1.0
+                    pending: dict[int, dict] = {}
+                    while not stop.is_set():
+                        now = time.monotonic()
+                        if gw.task.done():
+                            rec["closed_at_s"] = round(now - t0, 2)
+                            break
+                        while seen < len(gw.replies):
+                            _, m = gw.replies[seen]
+                            seen += 1
+                            k = m.get("type", "?")
+                            r = m.get("result") if k == "mesh" else None
+                            if r is not None and r.get("error"):
+                                k = "mesh_refused"
+                                rec["refusals"][r["error"]] = rec["refusals"].get(r["error"], 0) + 1
+                                rec.setdefault("refused_at_s", []).append(round(now - t0, 2))
+                            if k == "error":
+                                code = m.get("code", "?")
+                                rec["refusals"][code] = rec["refusals"].get(code, 0) + 1
+                            rec["replies"][k] = rec["replies"].get(k, 0) + 1
+                            if inflight:
+                                inflight.pop(0)
+                        inflight = [x for x in inflight if now - x < 0.1]
+                        for o, cm in list(pending.items()):
+                            got = gw.results.get(o)
+                            if got:
+                                cm["ms"] = round((got[0] - cm["_t"]) * 1000, 1)
+                                cm["complete"] = bool(got[1].get("complete"))
+                                cm["members"] = {
+                                    f"{n:04x}": st
+                                    for n, (st, _, _) in member_results(got[1]).items()
+                                }
+                                del pending[o]
+                            elif now - cm["_t"] > 10.0:
+                                del pending[o]  # no result: ms stays None
+                        if len(inflight) >= 2:
+                            await asyncio.sleep(1.0 / args.drag_hz)
+                            continue
+                        seq += 1
+                        commit = now >= next_commit
+                        inner = {
+                            "type": "set_uniforms",
+                            "deck": 0,
+                            "values": [{"slot": slot, "value": [0.2 + 0.6 * (seq % 40) / 39]}],
+                            "seq": seq,
+                            "commit": commit,
+                        }
+                        if commit:
+                            # The app's slider release: awaited, scheduled lead_ms out.
+                            next_commit = now + 1.0
+                            op += 1
+                            frame = mesh_send(
+                                inner, op, lead_ms=args.lead_ms, timeout_ms=ABSENT_TIMEOUT_MS
+                            )
+                            cm = {"op": op, "t": round(now - t0, 3), "ms": None, "_t": now}
+                            cm.update(complete=False, members={})
+                            commits.append(cm)
+                            pending[op] = cm
+                        else:
+                            frame = mesh_send(inner, 20000 + seq, want_reply=False)
+                        try:
+                            await gw.sock.send(_enc(frame))
+                        except Exception as e:  # noqa: BLE001 — the socket ended
+                            rec["closed_at_s"] = round(now - t0, 2)
+                            rec["send_error"] = repr(e)
+                            break
+                        rec["sent"] += 1
+                        inflight.append(now)
+                        await asyncio.sleep(1.0 / args.drag_hz)
+
+                def keep_bridged(d: TimeDut, until: threading.Event) -> None:
+                    # A restart re-enumerates the C6's USB: the bridge ends; bring it back, so
+                    # the member's console (loader included) stays in its log.
+                    while not until.is_set():
+                        if not d.alive():
+                            try:
+                                d.proc = None
+                                d.start(args.bridge_seconds)
+                            except Exception as e:  # noqa: BLE001 — the port is not back yet
+                                d.log.write(f"#! bridge restart: {e!r}\n")
+                        until.wait(1.0)
+
+                def back(d: TimeDut, since: int) -> float | None:
+                    try:
+                        d.wait_raw(r"\[mesh\] session synced", 120.0, since)
+                        return round(time.monotonic() - t0, 2)
+                    except TimeoutError:
+                        return None
+
+                async def steps() -> None:
+                    await asyncio.sleep(args.absent_lead_s)
+                    # 0. The soak's second trigger: an effect change (a whole-mesh share of
+                    # meshHue onto deck B: every DUT persists it to flash, then a crossfade to
+                    # it) while the drag goes on and its commits write the selection.
+                    try:
+                        te = time.monotonic()
+                        share = {
+                            "type": "submit_effect",
+                            "effect_id": "meshHue",
+                            "fxb": base64.b64encode(fxb_b).decode(),
+                            "activate": True,
+                            "deck": 1,
+                        }
+                        await gw.sock.send(_enc(mesh_send(share, 39001, timeout_ms=4000)))
+                        res = await gw.result(39001, 15.0)
+                        xf = {"type": "set_crossfade", "position": 0.5}
+                        await gw.sock.send(
+                            _enc(mesh_send(xf, 39002, lead_ms=args.lead_ms, timeout_ms=3000))
+                        )
+                        res2 = await gw.result(39002, 8.0)
+                        p["effect"] = {
+                            "at_s": round(te - t0, 2),
+                            "share_ok": bool(res and all_ok(res[1], 2)),
+                            "share_ms": round((res[0] - te) * 1000, 1) if res else None,
+                            "commit_ok": bool(res2 and all_ok(res2[1], 2)),
+                        }
+                        if not p["effect"]["share_ok"]:
+                            errors["effect"] = f"share result {res and res[1]}"
+                    except Exception as e:  # noqa: BLE001
+                        errors["effect"] = repr(e)
+                    await asyncio.sleep(args.absent_lead_s)
+                    # 1. b updates (its handoff says it is leaving).
+                    seen: dict[str, float] = {}
+
+                    def progress(ph: str, _info: dict) -> None:
+                        seen.setdefault(ph, time.monotonic())
+
+                    halt = threading.Event()
+                    bridger = threading.Thread(target=keep_bridged, args=(b, halt), daemon=True)
+                    bridger.start()
+                    mb = b.mark()
+                    try:
+                        with open(_runfile(args.ota_pkg), "rb") as fh:
+                            pkg = fh.read()
+                        port = int(b.url.rsplit(":", 1)[1].split("/")[0])
+                        r = await oc.push(
+                            WssLink(port), pkg, allow_downgrade=True, progress=progress
+                        )
+                        p["ota"] = {
+                            k: getattr(r, k)
+                            for k in (
+                                "version",
+                                "handoff_s",
+                                "transfer_s",
+                                "boot_s",
+                                "healthy_s",
+                                "outcome",
+                            )
+                        }
+                    except Exception as e:  # noqa: BLE001 — judged: the step did not happen
+                        errors["ota"] = repr(e)
+                    if "handoff" in seen:
+                        # It answers until it restarts (400 ms after its ota_begin reply) and
+                        # cannot again before the new image is installed.
+                        windows.append(
+                            {
+                                "kind": "ota",
+                                "node": hexid["b"],
+                                "from": round(seen["handoff"] - t0 + 1.0, 3),
+                                "to": round(seen.get("installed", time.monotonic()) - t0, 3),
+                            }
+                        )
+                    p["b_back_s"] = await asyncio.to_thread(back, b, mb)
+                    halt.set()
+                    await asyncio.sleep(args.absent_gap_s)
+                    # 2. c loses power: ROM download mode (radio off), then reset.
+                    esp = "esptool --chip esp32c6 -p /dev/ttyACM0 --before default_reset --after {a} {c}"
+                    run_esp = lambda after: c.res.ssh_serialized(  # noqa: E731
+                        " || ".join(esp.format(a=after, c=cmd) for cmd in ("chip-id", "chip_id")),
+                        capture=True,
+                        timeout=90,
+                    )
+                    try:
+                        if c.proc:
+                            c.proc.stdin.close()  # type: ignore[union-attr]
+                            await asyncio.to_thread(c.proc.wait, 10)
+                        pr = await asyncio.to_thread(run_esp, "no-reset")
+                        if pr.returncode != 0:
+                            pr = await asyncio.to_thread(run_esp, "no_reset")
+                        p["cut_esptool"] = ((pr.stdout or "") + (pr.stderr or ""))[-600:]
+                        if pr.returncode != 0:
+                            raise RuntimeError(f"esptool exited {pr.returncode}")
+                        cut_from = time.monotonic()
+                        await asyncio.sleep(args.cut_seconds)
+                        cut_to = time.monotonic()
+                        pr = await asyncio.to_thread(run_esp, "hard-reset")
+                        if pr.returncode != 0:
+                            pr = await asyncio.to_thread(run_esp, "hard_reset")
+                        windows.append(
+                            {
+                                "kind": "cut",
+                                "node": hexid["c"],
+                                "from": round(cut_from - t0, 3),
+                                "to": round(cut_to - t0, 3),
+                            }
+                        )
+                        mc = c.mark()
+                        await asyncio.to_thread(c.start, args.bridge_seconds)
+                        p["c_back_s"] = await asyncio.to_thread(back, c, mc)
+                    except Exception as e:  # noqa: BLE001
+                        errors["cut"] = repr(e)
+                    await asyncio.sleep(args.absent_tail_s)
+
+                dragger = asyncio.create_task(drag())
+                try:
+                    await steps()
+                finally:
+                    stop.set()
+                    await dragger
+                await asyncio.sleep(ABSENT_TIMEOUT_MS / 1000 + 1.0)
+                p["gw_counters_after"] = await asyncio.to_thread(gw_counters, a)
+                for cm in commits:
+                    cm.pop("_t", None)
+                rec["commits"] = commits
+                rec["windows"] = windows
+                rec["step_errors"] = errors
+                rec["windows_judged"] = absent_windows(commits, windows)
+                rec["gw_resets"] = sum(1 for t in a.since(ma) if is_reset(t))
+                p["absent"] = rec
+                # Restarts are the point here (the update, the power cut), and the members'
+                # render restarts with them.
+                p["resets_exempt"] = "a member updates and loses power on purpose"
+                p["fps_exempt"] = "members restart"
+
             async def main_flow() -> None:
                 with phase("gateway") as p:
                     await gateway_phase(p)
+                if args.absent_member:
+                    with phase("absent") as p:
+                        await absent_phase(p)
+                    await close_gw()
+                    return
                 with phase("deploy") as p:
                     await deploy_phase(p)
                 with phase("control") as p:
@@ -627,6 +1529,36 @@ def run(args: argparse.Namespace) -> int:
                             k: after[k].get("ctl_ok", 0) - before[k].get("ctl_ok", 0) for k in after
                         },
                     }
+                if args.drag_seconds > 0:
+                    with phase("drag") as p:
+                        before = {d.label: gw_counters(d) for d in duts}
+                        await drag_phase(p, args.drag_seconds, args.drag_hz)
+                        after = {d.label: gw_counters(d) for d in duts}
+                        p["gw_counters"] = {"before": before, "after": after}
+                        if gw_closed():
+                            raise RuntimeError(
+                                "the control socket to the gateway closed during the drag"
+                            )
+                if args.devlog_seconds > 0:
+                    with phase("devlog") as p:
+                        await devlog_phase(p, args.devlog_seconds, args.drag_hz)
+                        if gw_closed():
+                            raise RuntimeError("the control socket to the gateway closed")
+                if args.commit_seconds > 0:
+                    with phase("commits") as p:
+                        before = {d.label: gw_counters(d) for d in duts}
+                        await commits_phase(p, args.commit_seconds, args.drag_hz, args.commit_every)
+                        after = {d.label: gw_counters(d) for d in duts}
+                        p["gw_counters"] = {"before": before, "after": after}
+                        if gw_closed():
+                            raise RuntimeError(
+                                "the control socket to the gateway closed during the commits"
+                            )
+                if args.telemetry:
+                    with phase("telemetry") as p:
+                        await telemetry_phase(p)
+                        if gw_closed():
+                            raise RuntimeError("the control socket to the gateway closed")
                 with phase("refused") as p:
                     await refused_phase(p)
                     before = {d.label: gw_counters(d) for d in duts[1:]}
@@ -660,11 +1592,20 @@ def run(args: argparse.Namespace) -> int:
                         "gateway_results": {
                             str(op): gw_results(a.since(marks["a"])).get(op) for op in ops.values()
                         },
+                        # A MESH INFO read that timed out ({}) is unknown, not zero: it
+                        # read as -5909 "dispatched" after a long drag once.
                         "dispatched": {
-                            k: after[k].get("ctl_ok", 0) - before[k].get("ctl_ok", 0)
+                            k: after[k]["ctl_ok"] - before[k]["ctl_ok"]
                             for k in after
-                            if after[k].get("ctl_ok", 0) != before[k].get("ctl_ok", 0)
+                            if "ctl_ok" in after[k]
+                            and "ctl_ok" in before.get(k, {})
+                            and after[k]["ctl_ok"] != before[k]["ctl_ok"]
                         },
+                        "counters_unread": sorted(
+                            k
+                            for k in after
+                            if "ctl_ok" not in after[k] or "ctl_ok" not in before.get(k, {})
+                        ),
                         "gateway_refused": p.get("gateway_refused"),
                         "console_relay_refused": relay_refused,
                     }
@@ -673,7 +1614,7 @@ def run(args: argparse.Namespace) -> int:
             asyncio.run(main_flow())
 
             # ---- the same through BLE (the phone's other transport) ------------------------
-            if a.ble_mac and not args.skip_ble:
+            if a.ble_mac and not args.skip_ble and not args.absent_member:
                 with phase("ble") as p:
                     m0 = a.mark()
                     try:
@@ -701,13 +1642,17 @@ def run(args: argparse.Namespace) -> int:
                         )
                     b64 = ",".join(base64.b64encode(f).decode() for f in frames)
                     t0 = time.monotonic()
+                    # The run's own budget starts once the rig's BLE-adapter lock is held;
+                    # the wait for it is bounded and reported separately (ble_lock_core).
+                    budget = args.ble_rounds * args.round_gap + 180
                     cmd = (
                         f"cd {a.res.tmp} && python3 -u mesh_ble_gateway.py --address {a.ble_mac} "
                         f"--gap-ms {args.round_gap * 1000:.0f} --tail-s 5 --reconnects 2 --preamble 3 "
+                        f"--run-timeout-s {budget:.0f} --lock-timeout-s {args.ble_lock_timeout:.0f} "
                         f"--frames-b64 {b64}"
                     )
                     pr = a.res.ssh(
-                        cmd, capture=True, timeout=args.ble_rounds * args.round_gap + 180
+                        cmd, capture=True, timeout=ssh_limit_s(budget, args.ble_lock_timeout)
                     )
                     out = (pr.stdout or "").strip().splitlines()
                     p["stderr_tail"] = (pr.stderr or "")[-800:]
@@ -717,6 +1662,7 @@ def run(args: argparse.Namespace) -> int:
                         else {"ok": False, "error": (pr.stdout or "")[-400:]}
                     )
                     p["ble_ok"] = res.get("ok")
+                    p["lock_wait_s"] = res.get("lock_wait_s")
                     p["ble_error"] = res.get("error")
                     p["ble_reconnects"] = res.get("reconnects") or []
                     sent_t = {i: t for i, t in res.get("sent", [])}
@@ -781,6 +1727,8 @@ def run(args: argparse.Namespace) -> int:
 
         resets = {d.label: [t for t in d.since(start_mark[d.label]) if is_reset(t)] for d in duts}
         ok, why = verdict(phases, n_members)
+        for m in metrics(phases):
+            hitl_metrics.emit("mesh_gateway", m.pop("metric"), m.pop("value"), m.pop("unit"), **m)
         if record.get("errors"):
             ok, why = False, why + [f"phase {k} raised {v}" for k, v in record["errors"].items()]
         record.update({"phases": phases, "resets": resets, "verdict": {"pass": ok, "reasons": why}})
@@ -838,11 +1786,62 @@ def main() -> int:
     ap.add_argument("--rounds", type=int, default=24)
     ap.add_argument("--ble-rounds", type=int, default=12)
     ap.add_argument("--live-moves", type=int, default=60)
+    ap.add_argument(
+        "--drag-seconds",
+        type=float,
+        default=0.0,
+        help="an app-rate whole-mesh slider drag through the gateway for this long (0: off)",
+    )
+    ap.add_argument("--drag-hz", type=float, default=60.0)
+    ap.add_argument(
+        "--telemetry",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="the member-telemetry phase (#1424 M4): stall, step, load, reboot on member b",
+    )
+    ap.add_argument(
+        "--devlog-seconds",
+        type=float,
+        default=0.0,
+        help="read a member's device log through the gateway around two drags this long "
+        "(without and with reads asked; 0: off; needs device-log firmware, L1 + L3)",
+    )
+    ap.add_argument(
+        "--commit-seconds",
+        type=float,
+        default=0.0,
+        help="ctrldrop C12: a gain drag with interleaved commits of the other deck-A sliders, "
+        "then a read-back of every DUT, for this long (0: off; needs --fxb ..meshMix.fxb)",
+    )
+    ap.add_argument("--commit-every", type=float, default=0.25)
+    ap.add_argument(
+        "--absent-member",
+        action="store_true",
+        help="ctrldrop C11: drag while member b updates over the air and member c loses power "
+        "(needs the OTA-layout bundle and --ota-pkg: the mesh_gateway_absent target)",
+    )
+    ap.add_argument(
+        "--ota-pkg",
+        default=os.environ.get(
+            "MESH_OTA_PKG_RUNFILE",
+            "_main/firmware/player_app/esp32c6_netstack_meshdev_testsigned.ota",
+        ),
+    )
+    ap.add_argument("--absent-lead-s", type=float, default=8.0)
+    ap.add_argument("--absent-gap-s", type=float, default=10.0)
+    ap.add_argument("--cut-seconds", type=float, default=25.0)
+    ap.add_argument("--absent-tail-s", type=float, default=15.0)
     ap.add_argument("--after-load-s", type=float, default=9.0)
     ap.add_argument("--gain-slot", type=int, default=0, help="meshTint's `gain` uniform slot")
     ap.add_argument("--round-gap", type=float, default=1.5)
     ap.add_argument("--lead-ms", type=int, default=300)
     ap.add_argument("--skip-ble", action="store_true")
+    ap.add_argument(
+        "--ble-lock-timeout",
+        type=float,
+        default=900.0,
+        help="longest wait for the rig's BLE-adapter lock before the ble phase fails",
+    )
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--settle", type=float, default=4.0)
     ap.add_argument("--bridge-seconds", type=float, default=2400.0)
@@ -855,6 +1854,10 @@ def main() -> int:
         ap.error("--units takes 2 or 3 units")
     if args.units:
         args.duts = len(args.units)
+    if args.absent_member and args.duts != 3:
+        ap.error(
+            "--absent-member needs 3 DUTs (a gateway, a member that updates, one that loses power)"
+        )
     return run(args)
 
 

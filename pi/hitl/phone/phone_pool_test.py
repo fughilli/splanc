@@ -11,6 +11,8 @@ from __future__ import annotations
 import collections
 import json
 import os
+import subprocess
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -290,7 +292,18 @@ class SelectionTest(_FleetTest):
 
 MAC2_IOS = {"os": "Darwin", "wifi_ssid": "", "wifi_pass": "", "ios_udid": "set"}
 MINI_IOS = {"os": "Darwin", "wifi_ssid": "mac-mini-hitl", "wifi_pass": "set", "ios_udid": "set"}
-MAC2_ANDROID = {"os": "Darwin", "android_serial": "set", "hitl_flash": "", "ttyacm0": ""}
+# hitl-rig-mac-2's Android units: a Mac session (esptool + the board's MAC) whose bench
+# AP is named for the Android lane only.
+MAC2_ANDROID = {
+    "os": "Darwin",
+    "android_serial": "set",
+    "hitl_flash": "",
+    "ttyacm0": "",
+    "esptool": "yes",
+    "adapter_serial": "set",
+    "android_wifi_ssid": "hitl-rig-mac-2",
+    "android_wifi_pass": "set",
+}
 AMD_ANDROID = {"os": "Linux", "android_serial": "set", "hitl_flash": "yes", "ttyacm0": "yes"}
 
 
@@ -322,18 +335,68 @@ class FitnessTest(unittest.TestCase):
         self.assertIn("ios_attached=", phone_pool.PROBE_CMD)
         self.assertNotIn('printf "%s" "$HITL_IOS_UDID"', phone_pool.PROBE_CMD)
 
-    def test_android_harness_needs_a_linux_rig_container(self) -> None:
+    def test_android_runs_in_a_linux_rig_container_or_a_mac_session(self) -> None:
         unfit = phone_pool.unfit_reason
-        self.assertIn(
-            "Linux rig container", unfit(phone_pool.ANDROID, "hitl-rig-mac-2", MAC2_ANDROID, True)
-        )
         # amd-rig: container toolbox + its lab AP from RIG_WIFI
         self.assertEqual(unfit(phone_pool.ANDROID, "amd-rig", AMD_ANDROID, True), "")
         self.assertIn("HITL_WIFI_SSID", unfit(phone_pool.ANDROID, "rig-x", AMD_ANDROID, True))
+        # hitl-rig-mac-2: esptool + the board's MAC + the Android-only bench AP
+        self.assertEqual(unfit(phone_pool.ANDROID, "hitl-rig-mac-2", MAC2_ANDROID, True), "")
+        no_esptool = dict(MAC2_ANDROID, esptool="")
+        self.assertIn("esptool", unfit(phone_pool.ANDROID, "m", no_esptool, True))
+        no_mac = dict(MAC2_ANDROID, adapter_serial="")
+        self.assertIn("HITL_ADAPTER_SERIAL", unfit(phone_pool.ANDROID, "m", no_mac, True))
+        no_ap = dict(MAC2_ANDROID, android_wifi_ssid="", android_wifi_pass="")
+        self.assertIn("HITL_ANDROID_WIFI_SSID", unfit(phone_pool.ANDROID, "m", no_ap, True))
+        # A Linux session without the container toolbox still can't run it.
+        bare = dict(AMD_ANDROID, hitl_flash="")
+        self.assertIn("Linux rig container", unfit(phone_pool.ANDROID, "amd-rig", bare, True))
+
+    def test_the_android_only_network_does_not_make_ios_fit(self) -> None:
+        # mac-2's iPhones are not on the bench AP: the Android lane's network must not
+        # route the iOS real-BLE lane there.
+        facts = dict(MAC2_IOS, android_wifi_ssid="hitl-rig-mac-2", android_wifi_pass="set")
+        self.assertIn(
+            "HITL_WIFI_SSID", phone_pool.unfit_reason(phone_pool.IOS, "hitl-rig-mac-2", facts, True)
+        )
+
+    def test_probe_names_the_mac_tools_and_never_prints_a_psk(self) -> None:
+        for key in ("esptool=", "adapter_serial=", "android_wifi_ssid=", "android_wifi_pass="):
+            self.assertIn(key, phone_pool.PROBE_CMD)
+        self.assertIn("${HITL_ANDROID_WIFI_PASS:+set}", phone_pool.PROBE_CMD)
+        self.assertNotIn('"$HITL_ANDROID_WIFI_PASS"', phone_pool.PROBE_CMD)
+
+    def test_the_network_file_of_a_rig(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "wifi.env")
+            with open(path, "w") as f:
+                f.write("HITL_WIFI_SSID=rig-net\nHITL_WIFI_PASS=s3cret\n")
+            probe = phone_pool.PROBE_CMD.replace(phone_pool.WIFI_FILE, path)
+
+            def run(cmd: str, **env: str) -> str:
+                env = {"PATH": os.environ["PATH"], **env}
+                return subprocess.run(
+                    ["sh", "-c", cmd], env=env, capture_output=True, text=True, check=True
+                ).stdout
+
+            out = run(probe)
+            facts = phone_pool.parse_probe(out)
+            self.assertEqual((facts["wifi_ssid"], facts["wifi_pass"]), ("rig-net", "set"))
+            self.assertNotIn("s3cret", out)
+            read = phone_pool.LOAD_WIFI.replace(phone_pool.WIFI_FILE, path)
+            self.assertEqual(run(read + 'printf %s "$HITL_WIFI_PASS"'), "s3cret")
+            # The session's own network wins; without the file nothing changes.
+            own = phone_pool.parse_probe(run(probe, HITL_WIFI_SSID="bench"))
+            self.assertEqual((own["wifi_ssid"], own["wifi_pass"]), ("bench", ""))
+            os.remove(path)
+            self.assertEqual(phone_pool.parse_probe(run(probe))["wifi_ssid"], "")
 
     def test_resolve_wifi_precedence(self) -> None:
         def no_read():
             raise AssertionError("session PSK read when not needed")
+
+        def read(want):
+            return lambda var: {want: "s3cret"}[var]
 
         self.assertEqual(
             phone_pool.resolve_wifi("amd-rig", AMD_ANDROID, "cli", "pw", no_read), ("cli", "pw")
@@ -344,9 +407,21 @@ class FitnessTest(unittest.TestCase):
         )
         facts = dict(AMD_ANDROID, wifi_ssid="bench", wifi_pass="set")
         self.assertEqual(
-            phone_pool.resolve_wifi("amd-rig", facts, "", "", lambda: "s3cret"), ("bench", "s3cret")
+            phone_pool.resolve_wifi("amd-rig", facts, "", "", read("HITL_WIFI_PASS")),
+            ("bench", "s3cret"),
         )
         self.assertEqual(phone_pool.resolve_wifi("rig-x", AMD_ANDROID, "", "", no_read), ("", ""))
+        # The Android lane's own network wins over the shared one, PSK from its own var.
+        both = dict(facts, android_wifi_ssid="droid-ap", android_wifi_pass="set")
+        lane = phone_pool.ANDROID
+        self.assertEqual(
+            phone_pool.resolve_wifi("m", both, "", "", read("HITL_ANDROID_WIFI_PASS"), lane=lane),
+            ("droid-ap", "s3cret"),
+        )
+        # ...but only for that lane.
+        self.assertEqual(
+            phone_pool.resolve_wifi("m", both, "", "", read("HITL_WIFI_PASS")), ("bench", "s3cret")
+        )
 
 
 class FakeRes:
@@ -507,11 +582,38 @@ class AcquireTest(unittest.TestCase):
         self.assertTrue(phone_pool.unit_scoped(phone_pool.ANDROID, {"android_serial": ""}))
         self.assertFalse(phone_pool.unit_scoped(phone_pool.ANDROID, MAC2_ANDROID))
 
-    def test_android_skips_a_darwin_unit_for_amd_rig(self) -> None:
+    def test_android_runs_on_a_mac2_phone(self) -> None:
         amd = "http://amd-rig:8088"
         plan = {self.MAC2: ("android-qr", MAC2_ANDROID), amd: ("android-phone", AMD_ANDROID)}
+        res, facts = self.run_acquire([self.MAC2, amd], plan, lane=phone_pool.ANDROID)
+        self.assertEqual(res.server, self.MAC2)
+        self.assertTrue(phone_pool.darwin(facts))
+
+    def test_android_leaves_a_mac_without_its_network_for_amd_rig(self) -> None:
+        amd = "http://amd-rig:8088"
+        no_ap = dict(MAC2_ANDROID, android_wifi_ssid="", android_wifi_pass="")
+        plan = {self.MAC2: ("android-qr", no_ap), amd: ("android-phone", AMD_ANDROID)}
         res, _ = self.run_acquire([self.MAC2, amd], plan, lane=phone_pool.ANDROID)
         self.assertEqual(res.server, amd)
+
+
+class SuspendedSiblingTest(unittest.TestCase):
+    """A unit its rig suspended (hitl-reserve health checks: the phone left adb) is
+    never pinned as the sibling to retry on."""
+
+    def test_a_suspended_sibling_is_skipped(self) -> None:
+        lane = phone_pool.ANDROID
+        caps = list(lane.caps)
+        st = {
+            "units": [
+                {"name": "android-qr", "type": lane.unit_type, "capabilities": caps},
+                {"name": "android-2m", "type": lane.unit_type, "capabilities": caps,
+                 "health": {"state": "suspended", "reason": "adb: no devices"}},
+            ]
+        }  # fmt: skip
+        self.assertEqual(phone_pool.sibling_unit(lane, st, {"android-qr"}), "")
+        st["units"][1]["health"] = {"state": "ok"}
+        self.assertEqual(phone_pool.sibling_unit(lane, st, {"android-qr"}), "android-2m")
 
 
 if __name__ == "__main__":

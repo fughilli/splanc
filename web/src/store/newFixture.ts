@@ -7,6 +7,9 @@
  * best-effort (sessionStorage for the pending name, localStorage for "seen").
  */
 
+import type { LedMapperClient } from "../net/client";
+import type { SafeStartFields } from "../net/safeStart";
+
 /** The firmware keeps a device name of at most this many UTF-8 bytes. */
 export const MAX_NAME_BYTES = 32;
 
@@ -49,6 +52,7 @@ export function pendingMatches(p: PendingName | null, welcomeMac: string | undef
 
 const PENDING_KEY = "splanc.newFixture.pendingName";
 const SEEN_KEY = "splanc.newFixture.seen";
+const NAMED_KEY = "splanc.newFixture.named";
 
 function store(kind: "session" | "local"): Storage | null {
   try {
@@ -87,14 +91,14 @@ export const pendingName = {
   },
 };
 
-/** Devices (by stable device id) that have had the new-fixture setup offered. */
-export const setupSeen = {
+/** A remembered list of devices, by stable device id. */
+const deviceList = (key: string) => ({
   has(deviceId: string): boolean {
     return this.all().includes(deviceId);
   },
   all(): string[] {
     try {
-      const v = JSON.parse(store("local")?.getItem(SEEN_KEY) ?? "[]") as unknown;
+      const v = JSON.parse(store("local")?.getItem(key) ?? "[]") as unknown;
       return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
     } catch {
       return [];
@@ -104,24 +108,30 @@ export const setupSeen = {
     const all = this.all();
     if (all.includes(deviceId)) return;
     try {
-      store("local")?.setItem(SEEN_KEY, JSON.stringify([...all, deviceId].slice(-200)));
+      store("local")?.setItem(key, JSON.stringify([...all, deviceId].slice(-200)));
     } catch {
       // storage off: the flow may be offered again next time
     }
   },
-};
+});
+
+/** Devices that have had the new-fixture setup offered. */
+export const setupSeen = deviceList(SEEN_KEY);
+
+/** Devices whose name was typed while adding them: still new until the setup was offered. */
+export const namedWhenAdded = deviceList(NAMED_KEY);
 
 /** Should connecting to this fixture open the new-fixture setup? Only for a
- * fixture with no stored map, never twice for the same device, and never while
- * the user is in the middle of something that owns the screen. */
+ * fixture nobody has set up yet (fixtureIsNew), never twice for the same device, and
+ * never while the user is in the middle of something that owns the screen. */
 export function shouldOfferSetup(o: {
   deviceId: string | null;
-  hasMap: boolean | null;
+  isNew: boolean | null;
   seen: boolean;
   route: string;
 }): boolean {
   if (!o.deviceId || o.seen) return false;
-  if (o.hasMap !== false) return false; // unknown (old firmware, error) or mapped
+  if (o.isNew !== true) return false; // set up, or unknown (old firmware, error)
   return OFFER_ROUTES.some((r) => o.route === r || o.route.startsWith(`${r}?`));
 }
 
@@ -143,4 +153,47 @@ export function setupSteps(usedPorts: readonly number[]): { step: SetupStep; por
   for (const p of ports) out.push({ step: "order", port: p });
   out.push({ step: "done", port: 0 });
   return out;
+}
+
+/** A name somebody gave the fixture, not the factory's "Led Widget <6 hex digits>". */
+export function isGivenName(name: string | undefined): boolean {
+  return !!name && !/^Led Widget( [0-9A-F]{6})?$/i.test(name);
+}
+
+/** Nobody has set this fixture up yet: no map, no LED count, no name of its own (`named`:
+ * the app just gave it the one typed while adding it, which doesn't count). Being in a mesh
+ * says nothing: a new lamp can join an open one by itself. Null when it can't tell. Also a phone that never saw the fixture must know: a lamp set up
+ * elsewhere, but never mapped, was taken for new (#2421). */
+export async function fixtureIsNew(
+  c: Pick<LedMapperClient, "welcome" | "peekStoredMap" | "getHardwareConfig">,
+  named: boolean,
+): Promise<boolean | null> {
+  if (!named && isGivenName(c.welcome?.deviceName)) return false;
+  const noMap = await fixtureHasNoMap(c);
+  if (noMap !== true) return noMap === null ? null : false;
+  try {
+    const hw = await c.getHardwareConfig();
+    if ((hw.channels ?? []).some((ch) => (ch.ledCount ?? 0) > 0)) return false; // 0 = never set
+  } catch {
+    return null;
+  }
+  return true;
+}
+
+/** True when the fixture has no stored map; null when it can't tell. */
+export async function fixtureHasNoMap(
+  c: Pick<LedMapperClient, "welcome" | "peekStoredMap">,
+): Promise<boolean | null> {
+  // A lamp in a safe start doesn't load its saved map: whatever it answers, it is not a new
+  // fixture, and offering setup there could map over the saved map.
+  if ((c.welcome as SafeStartFields | null)?.safeStart) return null;
+  try {
+    const r = await c.peekStoredMap(16, 6000);
+    return r.totalLen <= 0;
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    const text = e instanceof Error ? e.message : String(e);
+    if (code === "no_map" || /no stored map|no_map/i.test(text)) return true;
+    return null; // old firmware, timeout: don't guess
+  }
 }

@@ -3,123 +3,252 @@
  * create, edit, and test shader effects. Replaces the old pulse/flood-simulator
  * Effects tab.
  *
- * This is the app's home (docs/ux/oobe-review.md): a fixture card on top (what
- * the app is connected to, and the next step), then the library in sections —
- * Starters, Examples, Your effects. Tapping an effect plays it on the fixture
- * and opens the tune sheet (effectTune.ts); the code editor is one step in from
- * there (or the row's ⋯ menu). Search + tag chips (the user's own tags) filter
- * to a flat list. A circular "+" FAB creates a new effect, and a "?" tip offers
- * AI setup until a provider is configured.
+ * The fixture overview shows live playback next to the effect library. The
+ * current thumbnail controls playback, and each card opens the shared effect
+ * details with its adjustments, editor, and library actions.
+ *
+ * Scenes are the library's second kind (desk D-956): the Effects / Scenes switch lists
+ * the saved scenes (which effect each lamp set shows), and a scene opens its own editor
+ * (sceneEditor.ts). `#/effects?kind=scenes` opens on the scenes.
  */
 
-import { ActionGrid, Button, Chip, EmptyState, HelpTip, IconButton, Sheet, confirmDialog, toast, icon } from "../kit";
-import type { HelpTipHandle } from "../kit";
+import { Button, Chip, EmptyState, icon } from "../kit";
+import { sheetFocusTarget } from "../kit/details";
 import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
+import { deviceSupportsStoredMap } from "../../store/deviceMap";
 import { deviceStore } from "../../store/deviceStore";
 import { appState } from "../app/state";
-import { EffectPreviewTiles } from "./effectPreviewTiles";
-import { appendGrouped, openFolderPicker } from "./folders";
-import { isAiConfigured } from "../../effects/ai/provider";
-import { openModelSetup } from "./aiTierSheet";
-import { setTabMenuItems } from "../app/tabMenu";
-import { prefs } from "../../store/prefs";
-import { getAppearance } from "../../store/appearance";
-import { effectSections, fixtureCard, isExample, isStarter, starterBlurb, userTags } from "../../effects/quickPlay";
+import { EffectThumbnailLoops } from "./effectThumbnailLoops";
+import { EffectFixturePreview, type FixtureLayout } from "./effectFixturePreview";
+import { appendGrouped } from "./folders";
+import { getAppearance, subscribeAppearance } from "../../store/appearance";
+import { effectSections, fixtureCard, starterBlurb, userTags } from "../../effects/quickPlay";
 import { nowPlaying } from "../../store/nowPlaying";
-import { openEffectTune } from "./effectTune";
-import { openDeviceSheet } from "./deviceSheet";
 import { installEffectsHomeStyles } from "./effectsHome.css";
 import { librarySearch } from "./librarySearch";
-import { openLibraryTextEditor } from "./libraryTextEditor";
+import { libraryViewControl } from "./libraryView";
+import { libraryCard } from "./libraryCard";
+import { createThumbnailWorker } from "../../fx/thumbnailStartup";
+import { ServerErrorReply, type LedMapperClient } from "../../net/client";
+import { sceneDetail, sceneStore, sceneUnsaved, type SceneRecord } from "../../store/sceneStore";
+import { installSceneStyles } from "./scenes.css";
+import { inLoader } from "../../net/otaUpdate";
+import type { UniformValueFlat } from "../../net/proto";
 import type { Router, Screen } from "../app/router";
+import type { AddAction } from "../app/shell";
 
 type Sort = "updated" | "name";
+const PLAYBACK_POLL_MS = 2000;
+const PLAYBACK_TIMEOUT_MS = 1500;
+const NO_UNIFORMS: readonly UniformValueFlat[] = [];
 
-interface PlaybackState {
-  playingId: string | null;
-  onDeviceIds: ReadonlySet<string>;
-  deviceName: string;
+interface Playback {
+  id: string;
+  uniforms: UniformValueFlat[];
 }
 
-export function EffectsBrowserScreen(router: Router): Screen {
+interface Fixture {
+  client: LedMapperClient;
+  deviceId: string;
+  session: string | undefined;
+  layout: FixtureLayout | null;
+  loadingLayout: boolean;
+  playback: Playback | null;
+  reading: boolean;
+}
+
+interface EffectCard {
+  control: HTMLButtonElement;
+  mirror: HTMLCanvasElement;
+  badge: HTMLElement;
+}
+
+export function EffectsBrowserScreen(
+  router: Router,
+  openTune: (effect: StoredEffect, onChange: () => Promise<void>) => void,
+): Screen & { search: HTMLElement; addAction: AddAction; details: HTMLElement } {
   installEffectsHomeStyles();
+  installSceneStyles();
   const el = document.createElement("div");
   el.className = "screen screen--effects-lib";
 
-  // Library names by id, for the fixture card's "Playing …" line.
-  let namesById = new Map<string, string>();
+  let effectsById = new Map<string, StoredEffect>();
+  const cards = new Map<string, EffectCard>();
+  let fixture: Fixture | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | undefined;
 
-  // -- fixture card: what the app is connected to + the one next step --------
   const card = document.createElement("section");
   card.className = "fxhome-card library-overview";
+  const preview = new EffectFixturePreview();
+  const summary = document.createElement("div");
+  summary.className = "fxhome-summary";
+  card.append(preview.el, summary);
+
+  const playingId = (): string | null => nowPlaying.get(fixture?.deviceId);
+  const previewPaused = (): boolean => !!fixture && nowPlaying.isPreviewPaused(fixture.deviceId);
+
+  function updatePreview(): void {
+    const id = playingId();
+    const playback = fixture?.playback;
+    preview.update(
+      id ? effectsById.get(id) ?? null : null,
+      fixture?.layout ?? null,
+      !!id && !previewPaused(),
+      playback && playback.id === id ? playback.uniforms : NO_UNIFORMS,
+      id ? cards.get(id)?.mirror ?? null : null,
+    );
+  }
+
   function renderCard(): void {
-    const devId = deviceStore.activeId();
-    const playingId = appState.client?.isConnected ? nowPlaying.get(devId) : null;
+    const id = playingId();
+    const effect = id ? effectsById.get(id) : undefined;
     const m = fixtureCard({
       state: appState.status.state,
       deviceName: appState.client?.welcome?.deviceName || deviceStore.active()?.label || null,
-      playing: playingId ? namesById.get(playingId) ?? null : null,
+      playing: effect?.name ?? null,
     });
     card.dataset["kind"] = m.kind;
+    card.toggleAttribute("data-preview", !!effect);
     const head = document.createElement("div");
     head.className = "fxhome-card-head";
     const dot = document.createElement("span");
     dot.className = "fxhome-card-dot";
-    const title = document.createElement("h2");
+    const title = document.createElement(effect ? "span" : "h2");
     title.className = "fxhome-card-title";
     title.textContent = m.title;
     head.append(dot, title);
     const body = document.createElement("p");
     body.className = "fxhome-card-body";
-    body.textContent = m.body;
-    card.replaceChildren(head, body);
+    summary.replaceChildren(head);
+    if (effect) {
+      const current = document.createElement("h2");
+      current.className = "fxhome-current";
+      current.textContent = effect.name;
+      const status = previewPaused() ? "Playing · Preview paused" : "Playing";
+      body.textContent = fixture?.loadingLayout
+        ? `${status} · Loading fixture layout…`
+        : fixture?.layout ? status : `${status} · Sample preview`;
+      summary.append(current);
+    } else {
+      body.textContent = playingId() ? "Playing an effect outside your library." : m.body;
+    }
+    summary.append(body);
     if (m.action) {
-      card.append(Button({ label: m.action.label, block: true, onClick: () => openDeviceSheet() }));
+      summary.append(Button({
+        label: m.action.label, icon: "link", block: true,
+        onClick: () => void import("./deviceSheet").then(({ openDeviceSheet }) => openDeviceSheet()),
+      }));
     }
   }
 
-  // Ask the device what it's running (an effect played from another phone, or
-  // before this session) so the card + "Playing" badge are right on arrival.
-  let askedClient: unknown = null;
-  function hydratePlaying(): void {
-    const c = appState.client;
-    if (!c?.isConnected || askedClient === c) return;
-    askedClient = c;
-    const devId = deviceStore.activeId();
-    void c
-      .getEffectUniforms()
-      .then((r) => {
-        if (appState.client !== c || deviceStore.activeId() !== devId || !c.isConnected) return;
-        if (r.effectId && !nowPlaying.get(devId)) nowPlaying.set(devId, r.effectId);
-      })
-      .catch(() => undefined);
+  function renderPlayback(): void {
+    renderCard();
+    const active = playingId();
+    const mode = previewPaused() ? "play" : "pause";
+    const onDevice = new Set(fixture ? deviceEffects.list(fixture.deviceId) : []);
+    for (const [id, row] of cards) {
+      const effect = effectsById.get(id);
+      if (!effect) continue;
+      row.badge.hidden = id === active || !onDevice.has(id);
+      row.badge.title = `On ${fixture?.client.welcome?.deviceName || deviceStore.active()?.label || "device"}`;
+      row.badge.setAttribute("aria-label", row.badge.title);
+      row.control.hidden = id !== active;
+      if (row.control.hidden) continue;
+      if (row.control.dataset["mode"] !== mode) {
+        row.control.dataset["mode"] = mode;
+        row.control.setAttribute("aria-label", `${mode === "pause" ? "Pause" : "Resume"} ${effect.name} preview`);
+        row.control.replaceChildren(icon(mode));
+      }
+    }
+    updatePreview();
+  }
+
+  async function readPlayback(target: Fixture): Promise<void> {
+    if (target.reading || document.hidden) return;
+    target.reading = true;
+    const previousId = playingId();
+    try {
+      const result = await target.client.getEffectUniforms(undefined, 0, PLAYBACK_TIMEOUT_MS).catch((err: unknown) => {
+        if (err instanceof ServerErrorReply && err.code === "no_effect") return null;
+        throw err;
+      });
+      if (fixture !== target || playingId() !== previousId) return;
+      const id = result?.effectId || null;
+      target.playback = id ? { id, uniforms: result?.current ?? [] } : null;
+      if (previousId !== id) nowPlaying.set(target.deviceId, id);
+      else updatePreview();
+    } catch {
+      // A transient read failure keeps the most recently confirmed playback.
+    } finally {
+      target.reading = false;
+    }
+  }
+
+  function syncPolling(): void {
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+    const target = fixture;
+    if (!target || document.hidden) return;
+    void readPlayback(target);
+    pollTimer = setInterval(() => void readPlayback(target), PLAYBACK_POLL_MS);
+  }
+
+  async function loadLayout(target: Fixture): Promise<void> {
+    try {
+      const { deviceMaps } = await import("./deviceMapCard");
+      const { bundle: { map, topology } } = await deviceMaps.pull(target.client);
+      if (map?.leds.length) target.layout = { map, topology };
+    } catch {
+      // A device without an available map can still show the sample preview.
+    } finally {
+      target.loadingLayout = false;
+      if (fixture === target) renderPlayback();
+    }
+  }
+
+  function syncConnection(): void {
+    const client = appState.client;
+    const deviceId = deviceStore.activeId();
+    const session = client?.welcome?.sessionId;
+    if (!client?.isConnected || !deviceId || appState.status.state !== "connected" || inLoader(client.welcome)) {
+      if (fixture) {
+        fixture = null;
+        syncPolling();
+      }
+    } else if (fixture?.client !== client || fixture.deviceId !== deviceId || fixture.session !== session) {
+      const target: Fixture = {
+        client,
+        deviceId,
+        session,
+        layout: null,
+        loadingLayout: deviceSupportsStoredMap(client.welcome),
+        playback: null,
+        reading: false,
+      };
+      fixture = target;
+      syncPolling();
+      if (target.loadingLayout) void loadLayout(target);
+    }
+    renderPlayback();
   }
 
   let search = "";
   let activeTags: string[] = [];
   let sort: Sort = "updated";
 
-  let playback: PlaybackState = { playingId: null, onDeviceIds: new Set(), deviceName: "device" };
-  const playbackRows = new Set<(state: PlaybackState) => void>();
+  const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const animateThumbnails = (): boolean => getAppearance().animateEffectThumbnails && !reduceMotion?.matches;
+  const liveThumbnails = (): boolean => getAppearance().effectPreviewQuality === "high";
+  const tiles = new EffectThumbnailLoops(animateThumbnails(), createThumbnailWorker, liveThumbnails());
+  const syncThumbnailMotion = (): void => tiles.setAnimate(animateThumbnails(), liveThumbnails());
 
-  function renderPlayback(): void {
-    const client = appState.client;
-    const devId = client?.isConnected ? deviceStore.activeId() : null;
-    playback = {
-      playingId: nowPlaying.get(devId),
-      onDeviceIds: new Set(deviceEffects.list(devId)),
-      deviceName: client?.welcome?.deviceName || deviceStore.active()?.label || "device",
-    };
-    renderCard();
-    for (const update of playbackRows) update(playback);
-  }
-
-  // Lazily renders each effect's 64×64 preview clip into its thumbnail when the
-  // row scrolls into view, one render at a time (FUG-80).
-  const tiles = new EffectPreviewTiles();
+  const listEl = document.createElement("div");
+  listEl.className = "maps-list";
+  const view = libraryViewControl("effects", listEl, () => void refresh(), () => tiles.resize());
 
   const toolbar = librarySearch<Sort>({
+    viewToggle: view.button,
     label: "Search effects",
     sorts: [["updated", "Recent"], ["name", "Name"]],
     onSearch: (query) => {
@@ -133,87 +262,70 @@ export function EffectsBrowserScreen(router: Router): Screen {
     },
   });
 
-  // -- AI key affordance: a compact floating "?" help tip, shown ONLY until a
-  // key is configured. Once a key is saved, AI generation just works, so the
-  // hint disappears (managing/clearing the key stays in the editor's ⋯ menu).
-  const aiHelp = document.createElement("div");
-  aiHelp.className = "fxlib-aihelp";
-  // Track the live tip so we can drop its document-level dismiss listener when
-  // the screen unmounts while it's still expanded (it defaults to open).
-  let aiTip: HelpTipHandle | null = null;
-  function renderAiHelp(): void {
-    aiTip?.close();
-    aiTip = null;
-    aiHelp.replaceChildren();
-    if (isAiConfigured()) return; // a provider configured → nothing to prompt
-    if (prefs.getAiHintDismissed()) return; // user dismissed it once → gone for good
-    const tip = HelpTip({
-      label: "About AI generation",
-      title: "AI generation",
-      body: "Generate effects and map MIDI from a text prompt. Start free with OpenRouter's free models, or bring your own key, endpoint or on-device model.",
-      align: "right",
-      // First-run hint: nothing configured yet, so surface it expanded on arrival
-      // rather than hiding it behind a "?" the user has to discover.
-      defaultOpen: true,
-      // Once the user dismisses it (outside tap / Escape / tapping "?"), record
-      // that and drop the affordance for good — it won't pop again.
-      onDismiss: () => {
-        prefs.setAiHintDismissed();
-        renderAiHelp();
-      },
-      action: {
-        label: "Set up AI",
-        icon: "ai",
-        onClick: () => {
-          void openModelSetup().then(() => renderAiHelp());
-        },
-      },
-    });
-    aiTip = tip;
-    aiHelp.appendChild(tip.el);
-  }
-  renderAiHelp();
-
-  // Show Mode (cue + crossfade) lives in the app-bar ⋯ menu as a tab-context
-  // action. (The "Connect debug server" affordance moved to Settings ▸ Debugging.)
-  const tabMenuItems = [
-    {
-      icon: "show-mode" as const,
-      label: "Show mode (cue + crossfade)",
-      onClick: () => router.navigate("/show"),
-    },
-  ];
-  toolbar.append(aiHelp);
-
   const tagRow = document.createElement("div");
   tagRow.className = "maps-tags";
 
-  const listEl = document.createElement("div");
-  listEl.className = "maps-list";
-
-  // -- FAB (body-mounted, exactly like the map browser) ---------------------
-  const fab = document.createElement("button");
-  fab.type = "button";
-  fab.className = "fab library-fab";
-  fab.title = "New effect";
-  fab.setAttribute("aria-label", "New effect");
-  fab.appendChild(icon("plus"));
-  fab.addEventListener("click", () => void newEffect());
+  // The library's kinds: effects, or scenes (which effect each lamp set shows).
+  type Kind = "effects" | "scenes";
+  let kind: Kind = /[?&]kind=scenes\b/.test(location.hash) ? "scenes" : "effects";
+  const tabs = document.createElement("div");
+  tabs.className = "scn-tabs";
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", "Library");
+  const tabButtons = (["effects", "scenes"] as const).map((k) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "scn-tab";
+    b.setAttribute("role", "tab");
+    b.dataset["kind"] = k;
+    b.textContent = k === "effects" ? "Effects" : "Scenes";
+    b.addEventListener("click", () => {
+      if (kind === k) return;
+      kind = k;
+      syncTabs();
+      void refresh();
+    });
+    return b;
+  });
+  tabs.append(...tabButtons);
+  function syncTabs(): void {
+    for (const b of tabButtons) b.setAttribute("aria-selected", String(b.dataset["kind"] === kind));
+    el.dataset["kind"] = kind;
+    tagRow.hidden = kind === "scenes";
+  }
 
   async function newEffect(): Promise<void> {
     const id = await effectStore.create({ name: "New effect" });
     router.navigate(`/effects/edit/${id}`);
   }
 
-  el.append(toolbar, card, tagRow, listEl);
+  el.append(card, tabs, tagRow, listEl);
+  syncTabs();
+
+  async function openScene(scene: SceneRecord | null): Promise<void> {
+    const { openSceneEditor } = await import("./sceneEditor");
+    await openSceneEditor({ scene, onDone: () => void refresh() });
+  }
 
   let refreshVersion = 0;
   async function refresh(): Promise<void> {
     const version = ++refreshVersion;
     const all = await effectStore.list();
     if (version !== refreshVersion) return;
-    namesById = new Map(all.map((e) => [e.id, e.name]));
-    renderCard();
+    if (kind === "scenes") {
+      const scenes = await sceneStore.list();
+      if (version !== refreshVersion) return;
+      effectsById = new Map(all.map((e) => [e.id, e]));
+      tiles.reset();
+      cards.clear();
+      // One pane across the library grid's columns (maps-list is a grid on wide screens).
+      const pane = document.createElement("div");
+      pane.className = "scn-pane";
+      pane.append(...renderScenes(scenes));
+      listEl.replaceChildren(pane);
+      renderPlayback();
+      return;
+    }
     // Chips only for the user's own tags (plus any filter already on): the
     // seeded #starter/#demo/#test tags are what the sections already say.
     tagRow.replaceChildren();
@@ -232,14 +344,22 @@ export function EffectsBrowserScreen(router: Router): Screen {
       );
     }
 
-    const rows = await effectStore.list({ search, tags: activeTags, sort });
+    const rows = search.trim() || activeTags.length || sort !== "updated"
+      ? await effectStore.list({ search, tags: activeTags, sort })
+      : all;
     if (version !== refreshVersion) return;
-    // Rebuilding the list: drop the old tiles' observers/URLs before re-observing.
+    const focusTarget = listEl.contains(document.activeElement) ? sheetFocusTarget() : undefined;
+    effectsById = new Map(all.map((e) => [e.id, e]));
     tiles.reset();
-    playbackRows.clear();
+    cards.clear();
     listEl.replaceChildren();
+    renderLibrary(rows, all.length);
+    renderPlayback();
+    focusTarget?.()?.focus({ preventScroll: true });
+  }
 
-    if (rows.length === 0 && all.length === 0) {
+  function renderLibrary(rows: StoredEffect[], total: number): void {
+    if (rows.length === 0 && total === 0) {
       listEl.append(
         EmptyState({
           icon: "sparkles",
@@ -253,17 +373,13 @@ export function EffectsBrowserScreen(router: Router): Screen {
       listEl.append(EmptyState({ icon: "sparkles", title: "No effects match your search" }));
       return;
     }
-    // Ephemeral device section first (only when unfiltered, so the search view
-    // stays a flat match list), then the normal folder-grouped library.
     if (search || activeTags.length > 0) {
       appendGrouped(listEl, rows, (e) => e.folder, row, { scope: "effects" });
       return;
     }
-    // (No FUG-110 "On <device>" list here any more: the fixture card and the
-    // Playing mark say what's on the lights; the green dot marks effects sent.)
     for (const sec of effectSections(rows)) {
       const head = document.createElement("h3");
-      head.className = "fxhome-section-head";
+      head.className = "library-section-head";
       head.dataset["section"] = sec.id;
       head.textContent = sec.title;
       listEl.append(head);
@@ -272,202 +388,150 @@ export function EffectsBrowserScreen(router: Router): Screen {
     }
   }
 
-  function row(e: StoredEffect): HTMLElement {
-    const r = document.createElement("div");
-    r.className = "map-row";
-    r.setAttribute("role", "button");
-    r.tabIndex = 0;
-    r.setAttribute("aria-label", `Play ${e.name}`);
-    // Tap = play it on the fixture + tune (the editor is one step in).
-    const open = (): void => openEffectTune(router, e);
-    r.addEventListener("click", open);
-    r.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") {
-        ev.preventDefault();
-        open();
-      }
-    });
-    const thumb = document.createElement("div");
-    thumb.className = "map-thumb";
-    thumb.appendChild(icon("sparkles"));
-    // Lazily swap the placeholder icon for a looping 64×64 preview clip — gated
-    // behind the experimental "Render FX previews" flag (off by default: the
-    // preview rendering is slow/buggy on mobile). Off keeps the static icon.
-    if (getAppearance().renderFxPreviews) tiles.observe(thumb, e.id, e.source);
+  function renderScenes(all: SceneRecord[]): HTMLElement[] {
+    const q = search.trim().toLowerCase();
+    const rows = q ? all.filter((s) => s.name.toLowerCase().includes(q)) : all;
+    const intro = document.createElement("p");
+    intro.className = "scn-intro";
+    intro.textContent =
+      "A scene says which effect each lamp set of your mesh shows. Cue it from Show mode, a loop or the schedule, and every lamp crossfades to its own part at the same moment.";
+    const newBtn = Button({ label: "New scene", icon: "plus", onClick: () => void openScene(null) });
+    newBtn.classList.add("scn-new");
+    if (all.length === 0) return [intro, EmptyState({ icon: "sparkles", title: "No scenes yet", action: newBtn })];
+    if (rows.length === 0) return [EmptyState({ icon: "sparkles", title: "No scenes match your search" })];
+    const list = document.createElement("div");
+    list.className = "scn-list";
+    for (const sc of rows) list.append(sceneRow(sc));
+    return [intro, list, newBtn];
+  }
 
-    const info = document.createElement("div");
+  function sceneRow(sc: SceneRecord): HTMLElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "scn-row";
+    b.setAttribute("aria-label", `Open scene ${sc.name}`);
+    const sw = document.createElement("span");
+    sw.className = "scn-swatch";
+    sw.setAttribute("aria-hidden", "true");
+    sc.entries.slice(0, 6).forEach((_, i) => {
+      const d = document.createElement("span");
+      d.dataset["i"] = String(i);
+      sw.append(d);
+    });
+    const text = document.createElement("span");
+    text.className = "scn-row-text";
+    const name = document.createElement("span");
+    name.className = "scn-row-name";
+    name.textContent = sc.name || sc.id;
+    const meta = document.createElement("span");
+    meta.className = "scn-row-meta";
+    meta.textContent = sceneDetail(sc, (id) => effectsById.get(id)?.name);
+    text.append(name, meta);
+    const badge = document.createElement("span");
+    badge.className = "scn-badge";
+    const unsaved = sceneUnsaved(sc);
+    badge.dataset["state"] = unsaved ? "unsaved" : "saved";
+    badge.textContent = unsaved ? "Not on the lamps" : "On the lamps";
+    b.append(sw, text, badge);
+    b.addEventListener("click", () => void openScene(sc));
+    return b;
+  }
+
+  function row(e: StoredEffect): HTMLElement {
+    const builtin = isBuiltinEffect(e.id);
+    const tile = view.view() === "tiles";
+    const thumb = document.createElement("span");
+    thumb.className = "map-thumb fxhome-thumb";
+    const media = document.createElement("span");
+    media.className = "fxhome-thumb-media";
+    media.setAttribute("aria-hidden", "true");
+    const mirror = document.createElement("canvas");
+    mirror.width = mirror.height = Math.min(256, Math.max(96, Math.round((tile ? 112 : 64) * window.devicePixelRatio || 0)));
+    mirror.className = "fxhome-thumb-live";
+    mirror.hidden = true;
+    mirror.setAttribute("aria-hidden", "true");
+    const control = document.createElement("button");
+    control.className = "fxhome-playback";
+    control.type = "button";
+    control.hidden = true;
+    control.addEventListener("click", () => {
+      if (fixture && playingId() === e.id) nowPlaying.togglePreview(fixture.deviceId);
+    });
+    thumb.append(media, mirror);
+    tiles.observe(media, e.id, e.source, e.scene);
+
+    const info = document.createElement("span");
     info.className = "map-info";
-    const name = document.createElement("div");
+    const name = document.createElement("span");
     name.className = "map-name";
     name.textContent = e.name;
+    info.appendChild(name);
+    const badge = document.createElement("span");
+    badge.className = "fx-device-badge";
+    badge.hidden = true;
+    (tile ? thumb : name).append(badge);
     // Built-ins: one plain line about the look (their seed date means nothing).
     const blurb = starterBlurb(e.id);
     if (blurb) {
-      const b = document.createElement("div");
+      const b = document.createElement("span");
       b.className = "fxhome-blurb";
       b.textContent = blurb;
-      info.append(name, b);
-    } else {
-      const meta = document.createElement("div");
+      info.appendChild(b);
+    } else if (!builtin) {
+      const meta = document.createElement("span");
       meta.className = "map-meta metric";
       meta.textContent = shortDate(e.updatedAt);
-      info.append(name, meta);
+      info.appendChild(meta);
     }
-    const playing = document.createElement("div");
-    playing.className = "fxhome-playing";
-    playing.textContent = "Playing";
-    const badge = document.createElement("span");
-    badge.className = "fx-device-badge";
-    let tags: HTMLElement | null = null;
-    if (e.tags.length > 0 && !isStarter(e) && !isExample(e)) {
-      tags = document.createElement("div");
+    if (e.tags.length > 0 && !builtin) {
+      const tags = document.createElement("span");
       tags.className = "map-rowtags";
       tags.textContent = e.tags.map((t) => `#${t}`).join(" ");
       info.append(tags);
     }
 
-    const updatePlayback = (state: PlaybackState): void => {
-      const isPlaying = state.playingId === e.id;
-      r.classList.toggle("fxhome-row--playing", isPlaying);
-      if (isPlaying && !playing.parentNode) info.insertBefore(playing, tags);
-      if (!isPlaying) playing.remove();
-
-      if (state.onDeviceIds.has(e.id) && !isPlaying) {
-        const label = "On " + state.deviceName;
-        if (badge.title !== label) {
-          badge.title = label;
-          badge.setAttribute("aria-label", label);
-        }
-        if (!badge.parentNode) name.append(badge);
-      } else {
-        badge.remove();
-      }
-    };
-    playbackRows.add(updatePlayback);
-    updatePlayback(playback);
-
-    const more = IconButton("more", { title: "More" });
-    more.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      openContextSheet(e);
-    });
-
-    r.append(thumb, info, more);
+    const open = libraryCard("map-row", e.id, () => openTune(e, refresh), thumb, info);
+    open.setAttribute("aria-label", `Open ${e.name}`);
+    if (tile) open.title = e.name;
+    if (builtin) open.classList.add("fxhome-row--builtin");
+    const r = document.createElement("div");
+    r.className = "fxhome-row";
+    r.append(open, control);
+    cards.set(e.id, { control, mirror, badge });
     return r;
-  }
-
-  function openContextSheet(e: StoredEffect): void {
-    const sheet = Sheet(e.name);
-    const act = (fn: () => void) => (): void => {
-      sheet.close();
-      fn();
-    };
-    // Built-in starters are immutable: open read-only and drop the in-place
-    // mutators (Rename/Tags) — Duplicate makes an editable fork.
-    const builtin = isBuiltinEffect(e.id);
-    sheet.body.append(
-      ActionGrid([
-        {
-          label: builtin ? "Open in editor" : "Edit",
-          icon: "edit",
-          onClick: act(() => router.navigate(`/effects/edit/${e.id}`)),
-        },
-        ...(builtin
-          ? []
-          : [
-              {
-                label: "Rename",
-                icon: "edit" as const,
-                onClick: act(() =>
-                  openLibraryTextEditor("Rename", "Effect name", e.name, (v) =>
-                    effectStore.rename(e.id, v).then(refresh),
-                  ),
-                ),
-              },
-              {
-                label: "Tags",
-                icon: "tag" as const,
-                onClick: act(() =>
-                  openLibraryTextEditor("Tags", "Effect tags (space-separated)", e.tags.join(" "), (v) =>
-                    effectStore.setTags(e.id, v.split(/\s+/)).then(refresh),
-                  ),
-                ),
-              },
-            ]),
-        {
-          label: "Move",
-          icon: "folder",
-          onClick: act(() =>
-            void effectStore.folders().then((existing) =>
-              openFolderPicker({
-                current: e.folder ?? "",
-                existing,
-                onPick: (folder) => void effectStore.setFolder(e.id, folder).then(refresh),
-              }),
-            ),
-          ),
-        },
-        {
-          label: "Duplicate",
-          icon: "duplicate",
-          onClick: act(() =>
-            void effectStore.duplicate(e.id).then(() => {
-              toast("Duplicated");
-              void refresh();
-            }),
-          ),
-        },
-        {
-          label: "Delete",
-          icon: "trash",
-          variant: "danger",
-          onClick: () => {
-            void confirmDialog({
-              title: "Delete effect",
-              message: `Delete "${e.name}"? This cannot be undone.`,
-              confirmLabel: "Delete",
-              danger: true,
-            }).then((ok) => {
-              if (!ok) return;
-              sheet.close();
-              void effectStore.delete(e.id).then(() => {
-                deviceEffects.forgetEverywhere(e.id); // no stale badge/section entry
-                toast("Deleted");
-                void refresh();
-              });
-            });
-          },
-        },
-      ]),
-    );
   }
 
   const unsubs: Array<() => void> = [];
 
   return {
     el,
+    details: card,
+    search: toolbar.el,
+    // On the Scenes view the add button makes a scene.
+    addAction: { label: "New effect", run: () => void (kind === "scenes" ? openScene(null) : newEffect()) },
     onMount: () => {
-      document.body.appendChild(fab);
-      setTabMenuItems(tabMenuItems);
-      unsubs.push(
-        appState.subscribe(() => {
-          hydratePlaying();
-          renderPlayback();
-        }),
-      );
+      document.addEventListener("visibilitychange", syncPolling);
+      reduceMotion?.addEventListener("change", syncThumbnailMotion);
+      unsubs.push(subscribeAppearance(syncThumbnailMotion));
+      unsubs.push(appState.subscribe(syncConnection));
       unsubs.push(deviceEffects.subscribe(renderPlayback));
       unsubs.push(nowPlaying.subscribe(renderPlayback));
-      renderPlayback();
-      hydratePlaying();
-      void refresh();
+      unsubs.push(sceneStore.subscribe(() => {
+        if (kind === "scenes") void refresh();
+      }));
+      syncConnection();
+      return refresh();
     },
     onUnmount: () => {
       refreshVersion++;
-      playbackRows.clear();
-      aiTip?.close();
-      fab.remove();
+      fixture = null;
+      document.removeEventListener("visibilitychange", syncPolling);
+      reduceMotion?.removeEventListener("change", syncThumbnailMotion);
+      syncPolling();
+      preview.dispose();
+      toolbar.closeSort();
       tiles.dispose();
-      setTabMenuItems([]);
+      cards.clear();
       for (const u of unsubs) u();
       unsubs.length = 0;
     },

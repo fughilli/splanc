@@ -23,12 +23,15 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # push gh-pages
-  actions: read # read the runs' artifacts
+  contents: write # push gh-pages-next
+  actions: write # read the runs' artifacts, start the publisher
 
-# Serialize gh-pages writes with the PR previews and the release deploy.
+# Its own group: a newer Traceability run replaces a waiting one (latest main wins),
+# but it never evicts the site-root deploys (gh-pages-root) or PR previews, and they
+# never evict it. It writes only traceability/ and pushes with rebase-and-retry
+# (force: false below), so running alongside them is safe.
 concurrency:
-  group: gh-pages-deploy
+  group: gh-pages-traceability
   cancel-in-progress: false
 
 jobs:
@@ -124,8 +127,23 @@ jobs:
         if: steps.runs.outputs.sw_id != ''
         uses: JamesIves/github-pages-deploy-action@v4
         with:
+          # Never force-push gh-pages-next: PR previews (tools/ci/gh_pages_preview.py) write it in
+          # parallel. On a rejected push the action fetches, rebases this deploy onto the
+          # new tip (paths are disjoint, so no conflicts) and retries, immediately, up to
+          # attempt-limit times: 10, not 3, so a burst of previews can't exhaust it.
+          force: false
+          attempt-limit: 10
           folder: _site
-          branch: gh-pages
+          branch: gh-pages-next
           target-folder: traceability
           clean: true
           commit-message: 'traceability: main @ ${{ steps.runs.outputs.sw_sha }}'
+
+      # Publishes it with whatever else has collected, one Pages build at a time (#2066).
+      - name: Start the GitHub Pages publisher
+        if: steps.runs.outputs.sw_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run gh-pages-publish.yaml --ref main -R "$GITHUB_REPOSITORY" ||
+          echo "::warning::could not start the publisher; the next one publishes this"

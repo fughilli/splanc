@@ -296,6 +296,7 @@ test("the 3D view renders at the display pixel ratio while keeping its geometry 
     // When the view's box changes (pane resize, rotation) the backing store follows.
     dom.window.devicePixelRatio = 2;
     dom.resize(x2.canvas, 400, 250);
+    dom.flushAnimationFrames();
     assert.equal(x2.canvas.width, 800);
     assert.equal(x2.canvas.height, 500);
   } finally {

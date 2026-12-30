@@ -22,7 +22,9 @@ short=$(git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
 # MODULE.bazel.lock is excluded too: Bazel rewrites that tracked file during
 # module resolution, BEFORE it runs this script, so every CI release build would
 # self-dirty (and a dirty firmware drops the agent bundle from its manifest).
-if [ -n "$(git status --porcelain --untracked-files=no -- . ':(exclude)MODULE.bazel.lock' 2>/dev/null)" ]; then
+# So is the About page's contributor list, which release and site builds refresh first.
+if [ -n "$(git status --porcelain --untracked-files=no -- . ':(exclude)MODULE.bazel.lock' \
+  ':(exclude)web/src/gen/contributors.ts' 2>/dev/null)" ]; then
   dirty=1
   dirty_json=true
 else
@@ -39,8 +41,9 @@ echo "STABLE_GIT_DIRTY_JSON ${dirty_json}"
 # its own tag stream (app-v* / firmware-v*), so a build stamps the version of ITS
 # component. On the exact release tag `git describe` yields "1.2.0"; ahead of it,
 # "1.2.0-<n>-g<sha>"; with no such tag reachable (a dev checkout, or CI without
-# tags fetched), "0.0.0-dev". release.yaml checks out with fetch-depth:0 so these
-# resolve on a release build.
+# tags fetched), "0.0.0-dev". Every CI job that builds the site checks out with
+# fetch-depth: 0 so these resolve, and check_app_version.py fails the job if the
+# staged app still says 0.0.0-dev (it reached splanc.io once, 2026-12-17).
 component_version() {
   local prefix="$1" v
   v=$(git describe --tags --match "${prefix}-v*" 2>/dev/null || true)

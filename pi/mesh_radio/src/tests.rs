@@ -268,3 +268,39 @@ fn auto_via_uses_nl80211_only_on_the_patched_brcmfmac() {
     // mac80211 drivers carry Public Action through nl80211 as they are.
     assert_eq!(choose_via("mt7921u", None, None), Via::Nl80211);
 }
+
+/// The link address follows the interface (NetworkManager swaps its scan MAC for the real one
+/// on association): frames then carry the new MAC, unicasts to it are ours, and unicasts to
+/// the old one are someone else's.
+#[test]
+fn backhaul_follows_a_moved_interface_mac() {
+    let env = |src: u16| {
+        let mut e = b"SM\x01\0\0\0\x07\x01".to_vec();
+        e.extend_from_slice(&src.to_be_bytes());
+        e.extend_from_slice(&[0, 0, 0, 1, 0xaa]);
+        e
+    };
+    let f = |da, seq, m: &[u8]| {
+        let mut b = vec![0u8; 400];
+        let n = frame::encode(Category::PublicVendor, da, mac(5), seq, m, &mut b).unwrap();
+        b.truncate(n);
+        b
+    };
+    let new = mac(7);
+    let rx = VecDeque::from([
+        f(mac(0), 1, &env(42)), // to the old address: no longer ours
+        f(new, 2, &env(42)),    // to the new one: ours
+    ]);
+    let mut bh = WifiBackhaul::new(Script { rx, tx: vec![] }, WifiConfig::default());
+    assert_eq!(bh.mac(), mac(0));
+    assert!(!bh.set_mac(mac(0)), "same address: no move");
+    assert!(bh.set_mac(new));
+    assert_eq!((bh.mac(), bh.stats.mac_moves), (new, 1));
+    let mut buf = [0u8; 300];
+    let m = bh.recv(&mut buf).unwrap();
+    assert_eq!(m.src_mac, mac(5));
+    assert!(bh.recv(&mut buf).is_none());
+    assert_eq!((bh.stats.rx, bh.stats.rx_other), (1, 1));
+    bh.send(b"x", None).unwrap();
+    assert_eq!(frame::parse(&bh.radio.tx[0]).unwrap().sa, new, "frames carry the new MAC");
+}

@@ -51,6 +51,21 @@ prometheus.scrape "hitl_managerd" {
   forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
 }
 
+// The daemon's plan for the live schedule view (hitl-reserve GET /metrics/schedule:
+// tens of series, one per unit change point, plus a liveness gauge). Scraped every
+// 5 s, separately from the 15 s job above, so the view lags ~6 s typically and
+// depends on no host but this one (D-804). A daemon that predates the endpoint
+// answers 404: this job then reports up=0 and exports nothing, harmlessly.
+prometheus.scrape "hitl_schedule" {
+  targets = [
+    { "__address__" = "127.0.0.1:8087", "job" = "hitl-schedule" },
+  ]
+  metrics_path    = "/metrics/schedule"
+  scrape_interval = "5s"
+  scrape_timeout  = "4s"
+  forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
 // Full host metrics (CPU, memory, disk, network, thermal) with no separate
 // node_exporter process — Alloy has the Unix collector built in.
 prometheus.exporter.unix "host" {

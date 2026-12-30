@@ -1,0 +1,286 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.TPS552882: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C3188898"
+}
+
+.NTMFS5C628: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C145537"
+}
+
+.SRP1038A: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C2041319"
+}
+
+.System5V: @type {
+    /// TPS552882 buck-boost: VSYS (5-21 V) in -> selectable 5.0 V / 12.0 V LED
+    /// strip rail (pled) out. Always on while the PD sink supplies power; the
+    /// channel eFuses gate the strips.
+    /// Setpoint: default 5 V (FB 100k / 31.6k, VREF 1.2 V). `select_12v` high
+    /// (MCU IO15, active high) turns on an MMBT3904 that parallels 17.4k onto
+    /// the bottom leg: 31.6k || 17.4k = 11.22k -> Vout = 1.2 * (1 + 100/11.22)
+    /// = 11.9 V. Change the setpoint only with both LED eFuses OFF and the
+    /// strips unloaded. The 100k pull-down keeps 5 V while the MCU is in reset.
+    /// 400 kHz nominal, 4.7 uH, internal-LDO PFM mode, 10.44 A average inductor
+    /// limit. Compensation is a preliminary averaged-model design and must be
+    /// bench-validated at BOTH setpoints.
+    /// Rail monitor: `sense_hi` (VOUT side) / `sense_lo` (load side) are the
+    /// 10 mR output shunt terminals for the board-level INA226 (rail droop).
+    /// Routing envelope (v1): 5 A RMS / 16 A peak on SW1, SW2 and the low-FET
+    /// power array; 4 A RMS / 5 A peak through the output shunt and VOUT.
+
+    .input:      ELEC::V2::Power::Interface
+    .output:     ELEC::V2::Power::Interface
+    .logic:      ELEC::V2::Power::Interface  # pull-up rail for PG
+    .power_good: ELEC::Electrical
+    .select_12v: ELEC::Electrical            # high = 12 V, low/open = 5 V
+    .sense_hi := .shunt.p1                   # converter VOUT side of the shunt
+    .sense_lo := .shunt.p2                   # load (pled) side of the shunt
+    .input.gnd ~ .output.gnd
+    .input.gnd ~ .logic.gnd
+
+    .ic: TPS552882::Texas_Instruments_TPS552882RPMR
+    .ic.VIN       ~ .input.vcc
+    .ic.PGND_9    ~ .ic.PGND_24 ~ .input.gnd
+    .ic.AGND      ~ .input.gnd
+    .ic.DITH_SYNC ~ .input.gnd
+    .ic.SW2_21    ~ .ic.SW2_25
+    .ic.VOUT_11   ~ .ic.VOUT_26
+    # CDC left open disables cable-drop compensation; nCC left open.
+
+    .mode:          PAS::R24k9
+    .mode.p1          ~ .ic.MODE
+    .mode.p2          ~ .input.gnd
+    .enable_top:    PAS::R100k
+    .enable_bottom: PAS::R100k
+    .enable_top.p1    ~ .input.vcc
+    .enable_top.p2    ~ .ic.EN_UVLO
+    .enable_bottom.p1 ~ .ic.EN_UVLO
+    .enable_bottom.p2 ~ .input.gnd
+    .frequency1:    PAS::R100k
+    .frequency2:    PAS::R100k
+    .frequency1.p1    ~ .ic.FSW
+    .frequency2.p1    ~ .ic.FSW
+    .frequency1.p2    ~ .input.gnd
+    .frequency2.p2    ~ .input.gnd
+    .current_limit: PAS::R31k6
+    .current_limit.p1 ~ .ic.ILIM
+    .current_limit.p2 ~ .input.gnd
+
+    .high_fet: NTMFS5C628::onsemi_NTMFS5C628NLT1G
+    .low_fet:  NTMFS5C628::onsemi_NTMFS5C628NLT1G
+
+    # ---- the power stage, for the board power simulation ----
+    # A four-switch buck-boost: Q3/Q5 (external) switch the input leg at SW1,
+    # the TPS552882's two integrated FETs the output leg at SW2, L1 between
+    # them. The conversion runs VSYS in -> VOUT (before the output shunt).
+    # The simulation solves it as a switching cycle, so SW1, SW2, the FETs
+    # and L1 carry the currents the cycle gives them: none is hand-placed.
+    .conversion: ELEC::V2::BuckBoost {
+        # Hybrid stage: the type offers only all-internal or all-external.
+        # The chip owns both switch nodes (SW1, SW2), so INTERNAL_SWITCHES;
+        # the simulation finds the four switches by where they are wired.
+        .power_stage &= ELEC::V2::PowerStage.INTERNAL_SWITCHES
+        # TPS552882 SLVSFC5 (Nov 2020) p.9 at IOUT = 4 A, read off the curves
+        # for the two cases main.ato simulates: Fig 6-2 (VOUT 5 V, PFM) ~96 %
+        # at VIN 9 V; Fig 6-6 (VOUT 12 V, PFM) ~97-98 % at VIN 20 V. (12 V
+        # from a 5 V input reads ~92 %, but no contract supplies that case.)
+        # TI's EVM power stage, not this board's Q3/Q5 and L1.
+        .efficiency &= 0.96..0.98
+        # FSW = 100k || 100k = 50k. SLVSFC5 8.2.2.2 p.21: 49.9k sets 400 kHz.
+        .switching_frequency &= 400kHz
+        # MODE = 24.9k: internal VCC LDO, PFM at light load (Table 7-2 p.14).
+        .light_load_mode &= ELEC::V2::LightLoadMode.PFM
+    }
+    .conversion.input            ~ .input
+    .sim_vout_rail: ELEC::V2::Power::Bus { .voltage &= 4.75V..12.6V }
+    .sim_vout_rail.interface.vcc ~ .ic.VOUT_11
+    .sim_vout_rail.interface.gnd ~ .input.gnd
+    .conversion.output           ~ .sim_vout_rail.interface
+
+    # Input (buck) leg, external. Gate drive is VCC = 5.2 V from the internal
+    # LDO (SLVSFC5 7.3.1 p.13). onsemi NTMFS5C628NL datasheet
+    # (NTMFS5C628NL/D rev 1) p.2, RDS(on) at VGS = 4.5 V, ID = 50 A,
+    # TJ = 25 C: 2.6 mohm typ, 3.3 mohm max (the nearest specified drive at
+    # or below 5.2 V). Replaces the CSD18531Q5A (no JLC/LCSC stock).
+    .high_fet.on_resistance &= 2.6mohm..3.3mohm
+    .low_fet.on_resistance  &= 2.6mohm..3.3mohm
+
+    # Output (boost) leg, inside the TPS552882. SLVSFC5 electrical
+    # characteristics p.7, VOUT = 20 V, VCC = 5.2 V, TJ = 25 C: the table
+    # gives a typical only, no minimum or maximum, so these are not worst
+    # case. High side (VOUT-SW2) 7.6 mohm typ, low side (SW2-PGND) 7.1 mohm typ.
+    .boost_high: ELEC::V2::InternalSwitch { .on_resistance &= 7.6mohm }
+    .boost_high.drain  ~ .ic.VOUT_11
+    .boost_high.source ~ .ic.SW2_21
+    .boost_low: ELEC::V2::InternalSwitch { .on_resistance &= 7.1mohm }
+    .boost_low.drain   ~ .ic.SW2_21
+    .boost_low.source  ~ .ic.PGND_9
+
+    # Where the conversion loss lands. Unstated, the simulation puts all of
+    # it bar L1's conduction in the chip (1.75 W at 20 V -> 12 V, 4 A), but
+    # which leg switches depends on the mode. The ranges here span the
+    # modes; each simulation in main.ato narrows them to its own case.
+    #
+    # U1, buck mode (20 V -> 12 V, 4 A): its integrated leg does not switch.
+    #   high-side FET on all cycle: (4 A)^2 + (3.1 A ripple)^2 / 12 = 16.8 A^2
+    #     x 7.6 mohm typ (SLVSFC5 p.7)                               = 0.13 W
+    #   gate drive of Q3 + Q5 through the VCC LDO, fed from VOUT when
+    #     VIN > VOUT > 6.2 V (SLVSFC5 Table 7-1 p.13): 2 x 24 nC typ at VGS
+    #     4.5 V (NTMFS5C628NL/D rev 1 p.2) x 400 kHz x 12 V          = 0.23 W
+    #   quiescent 860 uA max (SLVSFC5 p.6) x 12 V                    = 0.01 W
+    # U1, boost mode (9 V -> 12 V, 27 W in): its leg switches, so the whole
+    #   loss bar L1 is its own, 0.90 W as the simulation solves it.
+    @trait(.ic_heat, .ic): ELEC::V2::has_power_dissipation { .power &= 0.3W..0.95W }
+    # Q3, buck mode: the hard-switched FET takes the rest of the 4 % loss.
+    #   48 W / 0.96 - 48 W = 2.0 W, less L1 0.25 W, Q5 0.02 W (both solved)
+    #   and U1 0.37 W = 1.36 W. All of it is put in Q3; the datasheets give
+    #   no gate-drive current or dead time to split Q3 from Q5 by. The 4 %
+    #   is SLVSFC5's efficiency floor, not a figure for this FET: Q3's own
+    #   conduction (2.4 A mean, 3.2 A RMS x 3.3 mohm = 0.03 W) is a small
+    #   part of it, so the residual is an upper bound.
+    .high_fet.heat.power &= 0.03W..1.4W
+    .high_fet.drain  ~ .input.vcc
+    .high_fet.source ~ .ic.SW1
+    .high_fet.gate   ~ .ic.DR1H
+    .low_fet.drain   ~ .ic.SW1
+    .low_fet.source  ~ .input.gnd
+    .low_fet.gate    ~ .ic.DR1L
+
+    .inductor: SRP1038A::BOURNS_SRP1038A_4R7M
+    .inductor.'1' ~ .ic.SW1
+    .inductor.'2' ~ .ic.SW2_21
+
+    .bootstrap1: PAS::C100n
+    .bootstrap1.p1 ~ .ic.BOOT1
+    .bootstrap1.p2 ~ .ic.SW1
+    .bootstrap2: PAS::C100n
+    .bootstrap2.p1 ~ .ic.BOOT2
+    .bootstrap2.p2 ~ .ic.SW2_21
+    .vcc_dec:    PAS::C10u
+    .vcc_dec.p1    ~ .ic.VCC
+    .vcc_dec.p2    ~ .input.gnd
+
+    # Output current sense: ISP at VOUT, ISN at the load side of the shunt.
+    .shunt: PAS::RshuntSystem
+    .shunt.p1 ~ .ic.VOUT_11
+    .shunt.p2 ~ .output.vcc
+    .ic.ISP   ~ .ic.VOUT_11
+    .ic.ISN   ~ .output.vcc
+
+    # Feedback from the load side of the shunt: 100k / 31.6k -> 5.0 V default.
+    .fb_top:    PAS::R100k
+    .fb_bottom: PAS::R31k6
+    .fb_top.p1    ~ .output.vcc
+    .fb_top.p2    ~ .ic.FB
+    .fb_bottom.p1 ~ .ic.FB
+    .fb_bottom.p2 ~ .input.gnd
+    # 12 V select: NPN low-side switch parallels 17.4k onto the bottom leg.
+    .fb_12v:      PAS::R17k4
+    .fb_sel:      PAS::NpnMMBT3904
+    .fb_12v.p1      ~ .ic.FB
+    .fb_12v.p2      ~ .fb_sel.collector
+    .fb_sel.emitter ~ .input.gnd
+    .fb_sel_base: PAS::R10k
+    .fb_sel_base.p1 ~ .select_12v
+    .fb_sel_base.p2 ~ .fb_sel.base
+    .fb_sel_be:   PAS::R100k
+    .fb_sel_be.p1   ~ .fb_sel.base
+    .fb_sel_be.p2   ~ .input.gnd
+    # Default 5 V while select_12v floats (MCU reset / unprogrammed).
+    .select_12v_pd: PAS::R100k
+    .select_12v_pd.p1 ~ .select_12v
+    .select_12v_pd.p2 ~ .input.gnd
+
+    .compensation_r:    PAS::R2k
+    .compensation_a:    PAS::C47n
+    .compensation_b:    PAS::C47n
+    .compensation_pole: PAS::C330p
+    .compensation_r.p1    ~ .ic.COMP
+    .compensation_r.p2    ~ .compensation_a.p1
+    .compensation_a.p2    ~ .compensation_b.p1
+    .compensation_b.p2    ~ .input.gnd
+    .compensation_pole.p1 ~ .ic.COMP
+    .compensation_pole.p2 ~ .input.gnd
+
+    .ic.PG        ~ .power_good
+    .pg_pullup: PAS::R10k
+    .pg_pullup.p1 ~ .logic.vcc
+    .pg_pullup.p2 ~ .power_good
+
+    .input_hf:  PAS::C100n_50V
+    .input_hf.p1  ~ .input.vcc
+    .input_hf.p2  ~ .input.gnd
+    .output_hf: PAS::C100n
+    .output_hf.p1 ~ .ic.VOUT_11
+    .output_hf.p2 ~ .input.gnd
+
+    .input_cap: [2]PAS::C10u_50V
+    @for(.input_cap, {
+        .obj.p1 ~ input.vcc
+        .obj.p2 ~ input.gnd
+    })
+    # 8x 10 uF 50 V X7R 1206 for the 12 V setpoint. The 22 uF 16 V X5R 0805
+    # it replaces would run at 75 % of rating with little capacitance left
+    # after DC-bias derating at 12 V.
+    .output_cap: [8]PAS::C10u_50V
+    @for(.output_cap, {
+        .obj.p1 ~ ic.VOUT_11
+        .obj.p2 ~ input.gnd
+    })
+
+    # ---- package heat paths and junction ratings ----
+    # TPS552882 SLVSFC5 (Nov 2020) p.6, 6.4 Thermal Information, "Standard"
+    # (JEDEC) column; p.5, 6.1: TJ -40..150 C absolute maximum, lifetime
+    # de-rated above 125 C (note 3).
+    @trait(.ic_theta, .ic):  ELEC::V2::has_thermal_resistance {
+        .theta_ja               &= 47.5KpW
+        .ja_board               &= ELEC::V2::has_thermal_resistance::JABoard.JESD51_7
+        .theta_ja_source        &= "SLVSFC5 p.6, 6.4 Thermal Information (Standard)"
+        .theta_jc_top           &= 23.8KpW
+        .theta_jc_top_source    &= "SLVSFC5 p.6, 6.4 Thermal Information"
+        .theta_jc_bottom        &= 7.8KpW
+        .theta_jc_bottom_source &= "SLVSFC5 p.6, 6.4 Thermal Information"
+        .theta_jb               &= 12.8KpW
+        .theta_jb_source        &= "SLVSFC5 p.6, 6.4 Thermal Information"
+        .psi_jb                 &= 12.7KpW
+        .psi_jb_source          &= "SLVSFC5 p.6, 6.4 Thermal Information (Standard)"
+    }
+    @trait(.ic_rating, .ic): ELEC::V2::has_operating_temperature {
+        .junction             &= -40degC..150degC
+        .junction_recommended &= -40degC..125degC
+    }
+    # NTMFS5C628NL/D rev 1 p.1, Thermal Resistance Maximum Ratings: RthJC
+    # 1.3 K/W, RthJA 40 K/W surface-mounted on FR4 with a 650 mm2, 2 oz Cu
+    # pad (note 2), a vendor board. p.1 maximum ratings: TJ -55..175 C.
+    @trait(.q3_theta, .high_fet.inner):  ELEC::V2::has_thermal_resistance {
+        .theta_ja               &= 40KpW
+        .ja_board               &= ELEC::V2::has_thermal_resistance::JABoard.VENDOR
+        .ja_board_copper_area   &= 650mm * 1mm
+        .theta_ja_source        &= "NTMFS5C628NL/D rev 1 p.1, Thermal Resistance, note 2"
+        .theta_jc_bottom        &= 1.3KpW
+        .theta_jc_bottom_source &= "NTMFS5C628NL/D rev 1 p.1, Thermal Resistance"
+    }
+    @trait(.q3_rating, .high_fet.inner): ELEC::V2::has_operating_temperature {
+        .junction &= -55degC..175degC
+    }
+    @trait(.q5_theta, .low_fet.inner):   ELEC::V2::has_thermal_resistance {
+        .theta_ja               &= 40KpW
+        .ja_board               &= ELEC::V2::has_thermal_resistance::JABoard.VENDOR
+        .ja_board_copper_area   &= 650mm * 1mm
+        .theta_ja_source        &= "NTMFS5C628NL/D rev 1 p.1, Thermal Resistance, note 2"
+        .theta_jc_bottom        &= 1.3KpW
+        .theta_jc_bottom_source &= "NTMFS5C628NL/D rev 1 p.1, Thermal Resistance"
+    }
+    @trait(.q5_rating, .low_fet.inner):  ELEC::V2::has_operating_temperature {
+        .junction &= -55degC..175degC
+    }
+}

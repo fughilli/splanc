@@ -19,6 +19,28 @@ Pixel = tuple[int, int, int]
 LIT = 6
 
 
+def whole_frame(pixels: list[Pixel], n: int) -> list[Pixel] | None:
+    """One whole, untorn n-LED frame out of an analyzer capture, or None.
+
+    The analyzer arms on the first rising edge of the line, and every WS2812 bit starts
+    with one: a capture armed while a frame is on the wire starts mid-frame, and the
+    decoder reads that frame's tail bit-shifted (blue 0,0,255 read as 0,248,7: the same
+    bits, 5 late) until the reset gap, then whole frames. `pixels[:n]` then mixes the
+    shifted tail with the next frame (CI: 8 shifted + 8 true LEDs, median level halved).
+    The shifted head is shorter than a frame, so some offset below n starts whole frames:
+    take the first window that the next n pixels repeat (a static probe effect repeats
+    every frame). For a solid strip any such window is the frame; its rotation does not
+    matter to `lit`/`level`, which take medians over the strip.
+    """
+    if n <= 0:
+        return None
+    for off in range(n):
+        win = pixels[off : off + n]
+        if len(win) == n and pixels[off + n : off + 2 * n] == win:
+            return list(win)
+    return None
+
+
 def lit(pixels: list[Pixel], threshold: int = LIT) -> tuple[int, ...]:
     """The byte positions (0, 1, 2) whose median over the strip carries light."""
     if not pixels:

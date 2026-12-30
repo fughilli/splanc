@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { decodeClient, decodeServer, encodeClient, encodeServer } from "../src/net/proto";
-import {
+import { errorText,
   artnetUniverses,
   busyPins,
   describeOutput,
@@ -151,4 +151,8 @@ test("output summaries", () => {
   const art = { ...ddp, protocol: "artnet" as const, universe: 3, sync: true };
   assert.equal(describeOutput(art, 1260), "Art-Net → 192.168.50.2, universes 3–10, ArtSync");
   assert.equal(describeOutput({ ...art, sync: false }, 100), "Art-Net → 192.168.50.2, universe 3");
+});
+
+test("a lamp in a safe start says why Ethernet is off", () => {
+  assert.match(errorText("safe_start"), /safe settings/);
 });

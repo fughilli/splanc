@@ -50,10 +50,32 @@ jobs:
   hacs:
     runs-on: ubuntu-latest
     steps:
-      - uses: hacs/action@main
+      # hacs/action, pinned by image digest. Pinning the action's commit is not enough:
+      # its action.yml runs the moving tag ghcr.io/hacs/action:main. To update, take the
+      # digest a `uses: hacs/action@main` run prints and change it in both steps.
+      #
+      # Two attempts, because the validator downloads our files anonymously from
+      # raw.githubusercontent.com and gives up at the first answer that is neither 200
+      # nor 429, reporting "invalid 'hacs.json' file" (main, 2026-12-27, with a file
+      # unchanged for a month). A manifest that really is wrong fails both attempts.
+      - name: HACS validation
+        id: hacs
+        continue-on-error: true
+        uses: docker://ghcr.io/hacs/action@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1
         with:
           category: integration
           # brands: not in home-assistant/brands yet (needs a submission there).
           # topics: HACS wants GitHub topics on the repo (a repo setting, not a
           # file); drop this once the repo has e.g. "home-assistant" + "hacs".
           ignore: brands topics
+          github_token: ${{ github.token }}
+      - name: Wait before the second attempt
+        if: steps.hacs.outcome == 'failure'
+        run: sleep 60
+      - name: HACS validation (second attempt)
+        if: steps.hacs.outcome == 'failure'
+        uses: docker://ghcr.io/hacs/action@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1
+        with:
+          category: integration
+          ignore: brands topics
+          github_token: ${{ github.token }}

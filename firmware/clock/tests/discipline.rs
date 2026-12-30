@@ -482,13 +482,15 @@ fn randomized_offers_never_run_time_backwards_except_by_a_step() {
         let jitter = rnd((2 * err + 1) as u64) as i64 - err;
         let o = Offer::new(source, truth(m, 20) + jitter, m, err);
         let before = wc.now_us(m);
+        let on_first_sample = wc.status(m).gen == 1;
         match wc.offer(o, m) {
             Ok(Applied::Slew { delta_us }) => {
                 assert!(delta_us.abs() <= S);
                 assert_eq!(wc.now_us(m), before, "a slew never jumps");
             }
             Ok(Applied::Step { delta_us }) => {
-                assert!(delta_us.abs() > S);
+                // Small steps only fix a coarse first sample.
+                assert!(delta_us.abs() > S || on_first_sample);
                 assert_eq!(wc.now_us(m), Some(before.unwrap() + delta_us));
             }
             Ok(Applied::Initial) => assert!(before.is_none()),
@@ -497,4 +499,108 @@ fn randomized_offers_never_run_time_backwards_except_by_a_step() {
         }
         last = wc.now_us(m);
     }
+}
+
+// CI train 1227-500 (rig-4): the first SNTP round took 339 ms and set the clock
+// 110 ms behind (±176 ms, honest); the next took 76 ms (±44 ms). Slewed at
+// 500 ppm that 110 ms took ~220 s, with the lamp out of step all along.
+const FIRST_ERR: i64 = 176 * MS;
+const FINE_ERR: i64 = 44 * MS;
+
+#[test]
+fn a_clearly_better_second_sample_steps_a_coarse_first_one() {
+    let mut wc = WallClock::default();
+    assert_eq!(
+        wc.offer(sntp(T0 - 110 * MS, M0, FIRST_ERR), M0),
+        Ok(Applied::Initial)
+    );
+    let m = M0 + 3 * S;
+    let r = wc.offer(sntp(T0 + 3 * S, m, FINE_ERR), m);
+    assert_eq!(r, Ok(Applied::Step { delta_us: 110 * MS }));
+    assert_eq!(wc.now_us(m), Some(T0 + 3 * S));
+    assert_eq!(wc.status(m).slewing_us, 0);
+    assert!(wc.uncertainty_us(m).unwrap() <= FINE_ERR);
+    // From here on every correction under the threshold is slewed: no jumps.
+    let m2 = m + 64 * S;
+    let r = wc.offer(sntp(T0 + 3 * S + 64 * S + 20 * MS, m2, 2 * MS), m2);
+    assert_eq!(r, Ok(Applied::Slew { delta_us: 20 * MS }));
+}
+
+#[test]
+fn the_first_sample_step_needs_a_clearly_better_sample_soon() {
+    // Only somewhat better (not twice as certain): slewed as before.
+    let mut wc = WallClock::default();
+    wc.offer(sntp(T0 - 110 * MS, M0, FIRST_ERR), M0).unwrap();
+    let m = M0 + 3 * S;
+    let r = wc.offer(sntp(T0 + 3 * S, m, 100 * MS), m);
+    assert_eq!(r, Ok(Applied::Slew { delta_us: 110 * MS }));
+    // Twice as certain, but the first sample is over a minute old: slewed.
+    let mut wc = WallClock::default();
+    wc.offer(sntp(T0 - 110 * MS, M0, FIRST_ERR), M0).unwrap();
+    let m = M0 + 61 * S;
+    let r = wc.offer(sntp(T0 + 61 * S, m, FINE_ERR), m);
+    assert_eq!(r, Ok(Applied::Slew { delta_us: 110 * MS }));
+    // A second offer already taken: the third is slewed even if far better.
+    let mut wc = WallClock::default();
+    wc.offer(sntp(T0 - 110 * MS, M0, FIRST_ERR), M0).unwrap();
+    let m = M0 + 3 * S;
+    wc.offer(sntp(T0 + 3 * S - 100 * MS, m, 150 * MS), m).unwrap();
+    let m2 = m + 3 * S;
+    let r = wc.offer(sntp(T0 + 6 * S, m2, FINE_ERR), m2);
+    assert!(matches!(r, Ok(Applied::Slew { .. })), "{r:?}");
+}
+
+/// A lamp restarted, 0.92 s of it unknown, and joined the mesh again (HITL, 2026-12-28: it stayed
+/// that far off the other lamps for half an hour, slewing).
+#[test]
+fn the_first_good_time_after_a_restart_steps_what_was_carried_over() {
+    for (source, after) in [(Source::Mesh, 10 * S), (Source::Sntp, 4 * S), (Source::App, 5 * MIN)] {
+        let mut wc = WallClock::default();
+        wc.offer(Offer::new(Source::Carry, T0 - 920 * MS, 0, 1025 * MS), S).unwrap();
+        let good = |m| Offer::new(source, T0 + m, m, 27 * MS);
+        assert_eq!(wc.offer(good(after), after), Ok(Applied::Step { delta_us: 920 * MS }));
+        assert_eq!(wc.now_us(after), Some(T0 + after));
+        // Only that once.
+        let m = after + 20 * S;
+        let r = wc.offer(Offer::new(source, T0 + m + 5 * MS, m, 2 * MS), m);
+        assert_eq!(r, Ok(Applied::Slew { delta_us: 5 * MS }));
+    }
+    // One no more certain than what was carried over is no reason to jump.
+    let mut wc = WallClock::default();
+    wc.offer(Offer::new(Source::Carry, T0 - 920 * MS, 0, 1025 * MS), S).unwrap();
+    let r = wc.offer(Offer::new(Source::HwRtc, T0 + 4 * S, 4 * S, S), 4 * S);
+    assert_eq!(r, Ok(Applied::Slew { delta_us: 920 * MS }));
+}
+
+/// The user sets the clock on another lamp, an hour on, two hours back, right again: the mesh's new
+/// time counts at once, also with a larger error than the one held (HITL, 2026-12-28: a lamp
+/// stayed three hours off, for up to `stale_us`).
+#[test]
+fn a_new_time_from_the_mesh_replaces_its_old_one() {
+    let mesh = |unix, at, err| Offer::new(Source::Mesh, unix, at, err);
+    let mut wc = WallClock::default();
+    wc.offer(mesh(T0, M0, 14 * MS), M0).unwrap();
+    let mut held = T0 - M0;
+    for (k, ahead) in [HOUR, -2 * HOUR, 0, 40 * S].into_iter().enumerate() {
+        let at = M0 + (k as i64 + 1) * 11 * S;
+        let new = T0 - M0 + ahead;
+        assert_eq!(
+            wc.offer(mesh(at + new, at, (16 + 2 * k as i64) * MS), at),
+            Ok(Applied::Step { delta_us: new - held }),
+            "{ahead}"
+        );
+        held = new;
+    }
+    // The same time again, less certain: nothing to correct.
+    let at = M0 + 60 * S;
+    let same = wc.offer(mesh(at + held + 5 * MS, at, 40 * MS), at);
+    assert!(matches!(same, Err(Reject::NotBetter { .. })));
+    // Less than a second apart but more than the errors allow: taken, without a jump.
+    let near = wc.offer(mesh(at + held + 500 * MS, at, 40 * MS), at);
+    assert_eq!(near, Ok(Applied::Slew { delta_us: 500 * MS }));
+    // Other sources still have to be better.
+    let mut wc = WallClock::default();
+    wc.offer(app(T0, M0, 14 * MS), M0).unwrap();
+    assert!(wc.offer(app(T0 + HOUR, M0, 16 * MS), M0).is_err());
+    assert!(wc.offer(mesh(T0 + 30 * S, M0, 16 * MS), M0).is_err());
 }

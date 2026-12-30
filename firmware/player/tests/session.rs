@@ -836,6 +836,99 @@ fn per_channel_led_cap() {
     assert_eq!((b.r#max_leds, b.r#max_leds_per_channel), (2048, 600));
 }
 
+/// Every pin a board recommends can be set on both hardware channels, left and set again,
+/// and is still the pin after a restart. GPIO 0 is one of them on the C6 boards, and the
+/// encoded catalog leaves its zero out. A pin the board doesn't list is refused.
+#[test]
+fn every_recommended_pin_can_be_set_and_left() {
+    let boards = std::env::var("BOARD_CAPS").expect("BOARD_CAPS");
+    let boards: Vec<&str> = boards.split_whitespace().collect();
+    assert_eq!(boards.len(), 3, "C6, XIAO C6, P4");
+    let mut with_zero = 0;
+    for path in boards {
+        let caps: &'static [u8] = Vec::leak(std::fs::read(path).expect(path));
+        let start = |pins: [i32; 2]| {
+            let mut p = Player::new("esp32-0001", 64);
+            for (ch, gpio) in pins.into_iter().enumerate() {
+                p.set_hw_defaults(ch, gpio, ledmapper_player::DEFAULT_COLOR_ORDER);
+            }
+            assert!(p.set_board_caps(caps), "{path}");
+            p
+        };
+        let set = |p: &mut Player, ch: usize, gpio: i32| {
+            let mut cfg = pb::SetHardwareConfig::default();
+            cfg.set_channel(ch as i32);
+            cfg.set_gpio(gpio);
+            cfg.set_commit(true);
+            // Not through the wire: the P4 lists more pins than this decoder holds.
+            let req = encode(&pb::ClientMessage { r#msg: Some(CMsg::SetHardwareConfig(cfg)) });
+            p.handle_frame(&req, 1, 1).and_then(|r| r.r#msg)
+        };
+        let shown = |p: &mut Player, ch: usize| p.hw_gpio(ch).expect("a pin");
+
+        // `gpio_pins { gpio: 0 safety: PIN_SAFETY_RECOMMENDED ... }`, one per line.
+        let text = std::fs::read_to_string(path.replace(".binaryproto", ".textproto")).expect(path);
+        let pin = |l: &str| l.split_whitespace().nth(3).and_then(|g| g.parse::<i32>().ok());
+        let rows = || text.lines().filter(|l| l.starts_with("gpio_pins {"));
+        let listed: Vec<i32> = rows().map(|l| pin(l).expect(l)).collect();
+        let good: Vec<i32> =
+            rows().filter(|l| l.contains("PIN_SAFETY_RECOMMENDED")).filter_map(pin).collect();
+        assert!(good.len() > 2, "{path}");
+        with_zero += usize::from(good.contains(&0));
+        for ch in 0..2 {
+            for &gpio in &good {
+                let away = *good.iter().find(|&&g| g != gpio).unwrap();
+                let mut p = start([gpio, gpio]);
+                for want in [away, gpio] {
+                    let reply = set(&mut p, ch, want);
+                    assert!(
+                        matches!(reply, Some(SMsg::HardwareConfigState(_))),
+                        "{path}: channel {ch} to GPIO {want}: {reply:?}"
+                    );
+                    assert_eq!(shown(&mut p, ch), want, "{path}: channel {ch}");
+                    // The firmware stores hw_gpio() and starts from it.
+                    let mut pins = [away; 2];
+                    pins[ch] = p.hw_gpio(ch).expect("a pin to store");
+                    let mut again = start(pins);
+                    assert_eq!(shown(&mut again, ch), want, "{path}: channel {ch}, restarted");
+                }
+            }
+            for gpio in (0..64).filter(|g| !listed.contains(g)) {
+                let mut p = start([good[1], good[1]]);
+                expect_error(set(&mut p, ch, gpio), "bad_message");
+                assert_eq!(shown(&mut p, ch), good[1], "{path}: channel {ch}");
+            }
+        }
+    }
+    assert_eq!(with_zero, 2, "both C6 boards recommend GPIO 0");
+}
+
+/// A pin the board lists but the lamp's radio, USB or flash hangs on is refused with a
+/// reason, on either channel, and changes nothing.
+#[test]
+fn a_pin_that_carries_the_radio_is_refused() {
+    let mut player = Player::new("esp32-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 14, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_never_gpios(&[12, 13]);
+    let hw = |ch: i32, gpio: i32| {
+        let mut cfg = pb::SetHardwareConfig::default();
+        cfg.set_channel(ch);
+        cfg.set_gpio(gpio);
+        cfg.set_led_count(7);
+        cfg.set_commit(true);
+        CMsg::SetHardwareConfig(cfg)
+    };
+    let gen = player.hw_config_gen();
+    for (ch, gpio) in [(0, 12), (0, 13), (1, 12), (1, 13)] {
+        expect_error(send(&mut player, hw(ch, gpio), 1.0), "bad_message");
+    }
+    assert_eq!(player.hw_config_gen(), gen, "nothing to save");
+    let st = get_hw(&mut player);
+    assert_eq!((st.r#channels[0].r#gpio, st.r#channels[1].r#gpio), (20, 14));
+    assert!(matches!(send(&mut player, hw(0, 15), 2.0), Some(SMsg::HardwareConfigState(_))));
+}
+
 /// The per-LED buffers are sized at boot for the persisted counts
 /// (set_led_capacity): a change within them just applies; one past them (but
 /// within board.max_leds) is accepted, forced to persist and answered
@@ -886,6 +979,79 @@ fn growing_past_the_boot_capacity_asks_for_a_reboot() {
     // Past board.max_leds (1600): refused, nothing changes, no reboot.
     expect_error(send(&mut player, hw(0, 1000, true), 4.0), "bad_message");
     assert_eq!((player.led_count(0), player.led_count(1)), (Some(600), Some(1000)));
+    assert!(!player.take_reboot_request());
+}
+
+/// A stored configuration this boot has no room for (firmware 1.19.5 on the P4 starts with
+/// fewer LEDs and keeps the counts): it is reported as is, and each channel can be lowered on
+/// its own, though the total still doesn't fit; no restart is asked for, it wouldn't help.
+#[test]
+fn a_configuration_that_no_longer_fits_can_be_lowered() {
+    let mut player = Player::new("esp32-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 14, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_output_caps(2, 900);
+    player.set_channel_cap(1024);
+    player.set_led_capacity(900);
+    player.seed_led_count(0, 1024);
+    player.seed_led_count(1, 1024);
+    assert_eq!((player.led_count(0), player.led_count(1)), (Some(1024), Some(1024)));
+    assert_eq!(get_hw(&mut player).r#led_capacity, 900);
+    let hw = |ch: i32, n: i32| {
+        let mut cfg = pb::SetHardwareConfig::default();
+        cfg.set_channel(ch);
+        cfg.set_led_count(n);
+        cfg.set_commit(true);
+        CMsg::SetHardwareConfig(cfg)
+    };
+    for (ch, n) in [(0, 600), (1, 1024), (1, 300)] {
+        let Some(SMsg::HardwareConfigState(st)) = send(&mut player, hw(ch, n), 1.0) else {
+            panic!("channel {ch} = {n} refused");
+        };
+        assert!(!st.r#reboot_required, "channel {ch} = {n}");
+        assert!(!player.take_reboot_request());
+    }
+    // It fits now; growing past it is still refused.
+    expect_error(send(&mut player, hw(1, 301), 2.0), "bad_message");
+}
+
+/// A single-channel lamp's transmit buffer holds just its LEDs (set_led_parallel: half of
+/// it goes out in parallel): a second channel the parallel layout can't fit asks for the
+/// reboot that resizes it, even within the boot capacity; one that fits doesn't.
+#[test]
+fn a_second_channel_past_the_parallel_layout_asks_for_a_reboot() {
+    let mut player = Player::new("esp32-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 14, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_output_caps(2, 1600);
+    player.set_channel_cap(1024);
+    player.set_led_capacity(600); // booted 600+0: the buffer holds 600, 300 in parallel
+    player.set_led_parallel(300);
+    player.seed_led_count(0, 600);
+    let count = |ch: i32, n: i32| {
+        let mut m = pb::SetLedCount { r#led_count: n, ..Default::default() };
+        m.set_channel(ch);
+        CMsg::SetLedCount(m)
+    };
+    // 300+300: within the capacity and the parallel layout.
+    for (t, (ch, n)) in [(0, 300), (1, 300)].into_iter().enumerate() {
+        let Some(SMsg::LedCountState(s)) = send(&mut player, count(ch, n), 1.0 + t as f64) else {
+            panic!("led_count_state");
+        };
+        assert!(!s.r#reboot_required, "{ch}={n}");
+    }
+    assert!(!player.take_reboot_request());
+    // 400+200: still 600, but the longer channel is past the parallel layout.
+    let Some(SMsg::LedCountState(s)) = send(&mut player, count(0, 400), 3.0) else {
+        panic!("led_count_state");
+    };
+    assert!(s.r#reboot_required);
+    assert!(player.take_reboot_request());
+    // Back to one channel: nothing to send in parallel.
+    let Some(SMsg::LedCountState(s)) = send(&mut player, count(1, 0), 4.0) else {
+        panic!("led_count_state");
+    };
+    assert!(!s.r#reboot_required);
     assert!(!player.take_reboot_request());
 }
 
@@ -995,6 +1161,25 @@ fn group_capture_auto_stops() {
     start.set_options(opts);
     send(&mut player, CMsg::StartMapping(start), 80_000.0);
     assert!(!player.expire_pattern(i64::MAX / 2));
+}
+
+/// The session went to another client: its capture and its test pattern both end (the lamp
+/// goes back to its effect), and a second call has nothing left to end.
+#[test]
+fn a_handover_ends_the_capture_and_the_counting_pattern() {
+    let mut player = Player::new("esp32-0005", 64);
+    send(&mut player, CMsg::Hello(pb::Hello::default()), 1.0);
+    let mut opts = pb::StartMappingOptions::default();
+    opts.r#led_count = 16;
+    let mut start = pb::StartMapping::default();
+    start.set_options(opts);
+    assert!(matches!(send(&mut player, CMsg::StartMapping(start), 1000.0), Some(SMsg::MappingStarted(_))));
+    player.set_counting_blocks(1000, &[(0, 8, (255, 0, 0))], Some("GRB"), None);
+    assert!(player.pattern_timing().is_some() && player.counting_len() == 8);
+    assert!(player.end_patterns());
+    assert!(player.pattern_timing().is_none());
+    assert_eq!(player.counting_len(), 0);
+    assert!(!player.end_patterns());
 }
 
 /// Hue code v2 phase 2: start_mapping's syncPattern "stagger_pilot" runs the
@@ -1358,4 +1543,53 @@ fn rolling_stride_only_when_advertised_and_masks_by_absolute_frame() {
         let lit = host.pattern_color(led, 500).unwrap() != (0, 0, 0);
         assert_eq!(lit, pat::stride_lit(led, 0, 3, 3), "phased again: led {led}");
     }
+}
+
+/// A solo `start_mapping` of `led_count` LEDs (no group fields).
+fn start_solo(player: &mut Player, led_count: i32, now: f64) -> Option<SMsg> {
+    let mut opts = pb::StartMappingOptions::default();
+    opts.r#led_count = led_count;
+    opts.set_symbols(4);
+    let mut start = pb::StartMapping::default();
+    start.set_options(opts);
+    send(player, CMsg::StartMapping(start), now)
+}
+
+#[test]
+fn mapping_cap_covers_splanc_max() {
+    // D-431 ("raise the cap for MAX"): a solo capture's led_count IS its code
+    // space, so the old 4096 cap refused MAX's 20 x 260 = 5,200 (#370) and its
+    // 20 x 1024 = 20,480 target. The cap is now 2^15 for solo and group alike.
+    assert_eq!(ledmapper_player::MAX_CODE_SPACE, 32_768);
+    for n in [4096u32, 4097, 5200, 20_480, 32_768] {
+        let mut player = Player::new("max-0001", 64);
+        send(&mut player, CMsg::Hello(pb::Hello::default()), 1.0);
+        let Some(SMsg::MappingStarted(started)) = start_solo(&mut player, n as i32, 2.0) else {
+            panic!("solo start_mapping of {n} LEDs must start");
+        };
+        let spec = pat::CodeSpec::derive(n, 4, true);
+        let cp = &started.r#code_params;
+        assert_eq!((cp.r#led_count, cp.r#bits, cp.r#cycle_frames), (n as i32, spec.bits as i32, spec.cycle_frames as i32));
+        // The last LED transmits its own (widest) codeword.
+        for frame in [pat::DATA_FRAME_OFFSET, pat::DATA_FRAME_OFFSET + 1] {
+            assert_eq!(player.pattern_color(n - 1, frame), Some(pat::color_for_frame(n - 1, frame, &spec)));
+        }
+    }
+    // One past the cap is refused, solo and group.
+    let mut player = Player::new("max-0002", 64);
+    send(&mut player, CMsg::Hello(pb::Hello::default()), 1.0);
+    expect_error(start_solo(&mut player, 32_769, 2.0), "bad_message");
+    let Some(SMsg::MappingStarted(_)) = start_group(&mut player, 100, 32_668, 32_768, 1000.0, 1000.0) else {
+        panic!("a group filling the whole code space must start");
+    };
+    expect_error(start_group(&mut player, 100, 32_669, 32_769, 1000.0, 1000.0), "bad_message");
+    // A configure that grows a running capture past the cap is refused too.
+    let Some(SMsg::MappingStarted(_)) = start_solo(&mut player, 32_000, 3.0) else {
+        panic!("start");
+    };
+    let mut copts = pb::ConfigureOptions::default();
+    copts.set_led_count(32_769);
+    let mut configure = pb::Configure::default();
+    configure.set_options(copts);
+    expect_error(send(&mut player, CMsg::Configure(configure), 4.0), "bad_message");
 }

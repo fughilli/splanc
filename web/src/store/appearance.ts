@@ -21,7 +21,11 @@
  * until they opt in.
  */
 
+import { hsvToRgb, parseHex, rgbToHsv, toHex } from "../color/hsv";
+
 const STORAGE_KEY = "ledmapper.appearance";
+/** Marks saves made since the default glow changed (readStored). */
+const GLOW_REV = 2;
 
 // -- theme model -------------------------------------------------------------
 
@@ -30,6 +34,10 @@ export type ThemeMode = "dark" | "light";
 /** Accent presets — the id keys a small curated palette; "custom" reads the
  * user-picked `accent` hex instead. */
 export type AccentPreset = "indigo" | "violet" | "teal" | "amber" | "rose" | "custom";
+
+/** Effect previews: "high" runs them live at native resolution, up to 60 FPS;
+ * "low" plays small recordings. */
+export type PreviewQuality = "high" | "low";
 
 /** Named workspace font stacks (labels shown in the picker). */
 export type FontChoice = "system" | "humanist" | "grotesk" | "rounded" | "serif";
@@ -49,10 +57,12 @@ export interface AppearanceSettings {
   /** Show the branded startup splash on each launch (see ui/app/splash.ts). */
   splash: boolean;
 
-  // -- experimental (feature-flagged, off by default) --
-  /** Render animated FX preview clips in the Effects library (slow/buggy on
-   * mobile for now — see EffectPreviewTiles). Off keeps the static icon. */
-  renderFxPreviews: boolean;
+  /** Animate idle thumbnails in the Effects library. */
+  animateEffectThumbnails: boolean;
+  /** Sharpness and frame rate of effect previews. */
+  effectPreviewQuality: PreviewQuality;
+  /** Show mode: ask before cueing to a deck that is on the lights. */
+  confirmLiveCue: boolean;
 
   // -- 3D renderer knobs (honored by MapView) --
   /** LED point radius multiplier, 0.5–2.5 (1 = today's sizes). */
@@ -79,10 +89,12 @@ export const DEFAULTS: Readonly<AppearanceSettings> = {
   mono: "system",
   uiScale: 1,
   splash: true,
-  renderFxPreviews: false,
+  animateEffectThumbnails: true,
+  effectPreviewQuality: "high",
+  confirmLiveCue: true,
   ledSize: 1,
   viewBg: "",
-  glow: 1,
+  glow: 0.1,
   showGrid: false,
   showTriad: false,
   showStats: true,
@@ -191,8 +203,10 @@ export function normalizeSettings(raw: unknown): AppearanceSettings {
     uiScale: clampNum(o["uiScale"], 0.85, 1.4, DEFAULTS.uiScale),
     // Default on: only an explicit `false` disables the startup splash.
     splash: o["splash"] !== false,
-    // Experimental, default off: only an explicit `true` enables it.
-    renderFxPreviews: o["renderFxPreviews"] === true,
+    animateEffectThumbnails: o["animateEffectThumbnails"] !== false,
+    effectPreviewQuality: oneOf<PreviewQuality>(o["effectPreviewQuality"], ["high", "low"], DEFAULTS.effectPreviewQuality),
+    // Default on: only an explicit `false` stops the question.
+    confirmLiveCue: o["confirmLiveCue"] !== false,
     ledSize: clampNum(o["ledSize"], 0.5, 2.5, DEFAULTS.ledSize),
     viewBg: typeof o["viewBg"] === "string" && (o["viewBg"] === "" || HEX_RE.test(o["viewBg"])) ? o["viewBg"] : DEFAULTS.viewBg,
     glow: clampNum(o["glow"], 0, 2, DEFAULTS.glow),
@@ -206,6 +220,25 @@ export function normalizeSettings(raw: unknown): AppearanceSettings {
 /** The accent hex a settings object resolves to (preset or custom). */
 export function resolveAccent(s: AppearanceSettings): string {
   return s.accentPreset === "custom" ? s.accent : ACCENT_HEX[s.accentPreset];
+}
+
+/** Text and icons on a fill of `accent`: white, or black once the accent is so light
+ * that white is hard to read (its contrast drops below 2.5:1). */
+export function onAccent(accent: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(accent.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 1.05 / (luminance + 0.05) < 2.5 ? "#000000" : "#ffffff";
+}
+
+/** The accent's partner for "stop": 60 degrees further round the hue wheel. A gray has no
+ * hue to turn, so it takes on some colour. */
+export function turnedAccent(accent: string): string {
+  const [r, g, b] = parseHex(accent)?.rgb ?? [1, 1, 1];
+  const [h, s, v] = rgbToHsv(r, g, b);
+  return toHex(hsvToRgb((h + 1 / 6) % 1, Math.max(s, 0.45), Math.max(v, 0.6)));
 }
 
 /** Mix two #rrggbb colors: `t` in 0..1 toward `b`. */
@@ -225,6 +258,7 @@ function mixHex(a: string, b: string, t: number): string {
 export function resolveThemeVars(s: AppearanceSettings): Record<string, string> {
   const base = BASE[s.mode];
   const accent = resolveAccent(s);
+  const turned = turnedAccent(accent);
   // accent-quiet is a dim wash of the accent over the surface (matches the
   // original indigo #2b3566 ≈ accent mixed ~55% into a dark surface).
   const accentQuiet =
@@ -238,6 +272,9 @@ export function resolveThemeVars(s: AppearanceSettings): Record<string, string> 
     "--text": base.text,
     "--text-dim": base.textDim,
     "--accent": accent,
+    "--on-accent": onAccent(accent),
+    "--accent-turned": turned,
+    "--on-accent-turned": onAccent(turned),
     "--accent-quiet": accentQuiet,
     "--font-ui": FONT_STACKS[s.font],
     "--font-mono": MONO_STACKS[s.mono],
@@ -279,7 +316,11 @@ const listeners = new Set<(s: AppearanceSettings) => void>();
 function readStored(): AppearanceSettings {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
-    return normalizeSettings(raw ? JSON.parse(raw) : {});
+    const saved = (raw ? JSON.parse(raw) : {}) as Record<string, unknown>;
+    // Every save writes all settings, so 100% glow in one made before the default
+    // became 10% is almost always the old default, not a choice.
+    if (saved["glowRev"] !== GLOW_REV && saved["glow"] === 1) delete saved["glow"];
+    return normalizeSettings(saved);
   } catch {
     return { ...DEFAULTS };
   }
@@ -287,7 +328,7 @@ function readStored(): AppearanceSettings {
 
 function writeStored(s: AppearanceSettings): void {
   try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...s, glowRev: GLOW_REV }));
   } catch {
     /* storage blocked (private mode / quota) — non-fatal */
   }

@@ -1,0 +1,291 @@
+{
+  "title": "HITL schedule (live)",
+  "uid": "hitl-schedule",
+  "tags": ["hitl", "schedule"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now+2h"
+  },
+  "timepicker": {
+    "hidden": true,
+    "refresh_intervals": ["10s", "30s", "1m"]
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Rigs (DOWN = no report for 45 s)",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 15,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "grafanacloud-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "((time() - 7200) - max by (rig) (timestamp(hitl_up offset 2h))) or ((time() - 7200) - max by (rig) (max_over_time(timestamp(hitl_up)[1d:30s] offset 2h)))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{rig}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 45
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": 45,
+                "to": 1000000000000.0,
+                "result": {
+                  "text": "DOWN",
+                  "color": "red",
+                  "index": 0
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": -1000000000000.0,
+                "to": 45,
+                "result": {
+                  "text": "up",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "text",
+      "title": "How to read this",
+      "gridPos": {
+        "x": 15,
+        "y": 0,
+        "w": 9,
+        "h": 5
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Green = running, purple = a multi-board gang, dark blue = planned slot that is reserved (binding), light blue = planned ETA. Labels: `<shape> <owner> #<id>`. Live from each rig's own push (~6 s behind). A rig silent for 45 s shows red **RIG DOWN**. Planned slots appear once a rig runs `--planner=shadow|on`."
+      }
+    },
+    {
+      "id": 1,
+      "type": "state-timeline",
+      "title": "Boards: running now and planned (one row per board, gangs share a label)",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 18
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "grafanacloud-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "(1000 * label_join(hitl_schedule_event offset 2h, \"row\", \" · \", \"rig\", \"unit\") and on (rig) (max by (rig) ((time() - 7200) - timestamp(hitl_up offset 2h)) < 45)) or (1000 * label_replace(label_replace(label_replace(max by (rig) (max_over_time(timestamp(hitl_up)[1d:30s] offset 2h)) unless on (rig) (max by (rig) ((time() - 7200) - timestamp(hitl_up offset 2h)) < 45), \"state\", \"RIG DOWN\", \"\", \"\"), \"row\", \"$1 · RIG DOWN\", \"rig\", \"(.*)\"), \"seq\", \"0\", \"\", \"\"))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "Value",
+                "destinationType": "time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "includeByName": {
+              "row": true,
+              "state": true,
+              "Value": true
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "row",
+                "desc": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": ["row"],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "displayName": "${__field.labels.row}",
+          "noValue": "No plan exported yet: a rig shows here once its hitl-reserve serves /metrics/schedule",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "free": {
+                  "color": "transparent",
+                  "text": " ",
+                  "index": 0
+                },
+                "RIG DOWN": {
+                  "color": "red",
+                  "text": "RIG DOWN",
+                  "index": 1
+                }
+              }
+            },
+            {
+              "type": "regex",
+              "options": {
+                "pattern": ".*\\(planned, binding.*",
+                "result": {
+                  "color": "blue",
+                  "index": 2
+                }
+              }
+            },
+            {
+              "type": "regex",
+              "options": {
+                "pattern": ".*\\(planned.*",
+                "result": {
+                  "color": "super-light-blue",
+                  "index": 3
+                }
+              }
+            },
+            {
+              "type": "regex",
+              "options": {
+                "pattern": "^([2-9]|\\d\\d)x\\[.*",
+                "result": {
+                  "color": "purple",
+                  "index": 4
+                }
+              }
+            },
+            {
+              "type": "regex",
+              "options": {
+                "pattern": ".*",
+                "result": {
+                  "color": "green",
+                  "index": 5
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "auto",
+        "mergeValues": true,
+        "rowHeight": 0.85,
+        "alignValue": "left",
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    }
+  ],
+  "description": "Live HITL board schedule: what each board runs now and the planner's slots ahead (hitl-reserve /metrics/schedule via each rig's Alloy; D-804)."
+}

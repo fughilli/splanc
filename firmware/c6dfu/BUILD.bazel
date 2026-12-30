@@ -1,0 +1,124 @@
+"""Reflash the P4 board's ESP32-C6 without the IO9 bodge (docs/design/c6-sdio-dfu.md).
+
+- c6dfu_proto: the P4 <-> flasher protocol (pure; the P4's client uses it too).
+- c6dfu: read the SDIO D2 "virtual strap" the P4 holds across a reset; restart into the
+  flasher.
+- c6dfu_boot_hook: the front end's boot-time strap check (alwayslink).
+- esp32c6_flasher: the flasher app in the C6's factory slot, our SDIO downloader (also the
+  ESP-Hosted migration's first step).
+"""
+
+load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+_C6_ONLY = select({
+    "@embedded//platforms:is_esp32c6": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+cc_library(
+    name = "c6dfu_strap",
+    hdrs = ["c6dfu_strap.h"],
+)
+
+cc_test(
+    name = "c6dfu_strap_test",
+    srcs = ["c6dfu_strap_test.cc"],
+    deps = [
+        ":c6dfu_strap",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+cc_library(
+    name = "c6dfu_proto",
+    hdrs = ["c6dfu_proto.h"],
+    deps = ["//firmware/p4/link:link_codec"],
+)
+
+cc_test(
+    name = "c6dfu_proto_test",
+    srcs = ["c6dfu_proto_test.cc"],
+    deps = [
+        ":c6dfu_proto",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+cc_library(
+    name = "c6dfu",
+    srcs = ["c6dfu.cpp"],
+    hdrs = ["c6dfu.h"],
+    target_compatible_with = _C6_ONLY,
+    deps = [
+        ":c6dfu_proto",
+        ":c6dfu_strap",
+        "@embedded//libs/board:arduino_core",
+    ],
+)
+
+# Every C6 app of ours: esp_flash reads in DIO, since a factory (DIO) bootloader leaves the
+# flash's QE bit clear and our QIO SDK's reads then return garbage. Nothing calls it: the
+# IDF linker script collects its ESP_SYSTEM_INIT_FN entry.
+cc_library(
+    name = "c6dfu_flash_dio",
+    srcs = ["c6dfu_flash_dio.cpp"],
+    target_compatible_with = _C6_ONLY,
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
+# Nothing calls it: the IDF linker script collects its ESP_SYSTEM_INIT_FN entry.
+cc_library(
+    name = "c6dfu_boot_hook",
+    srcs = ["c6dfu_boot_hook.cpp"],
+    target_compatible_with = _C6_ONLY,
+    deps = [
+        ":c6dfu",
+        ":c6dfu_flash_dio",
+    ],
+    alwayslink = True,
+)
+
+cc_binary(
+    name = "flasher",
+    srcs = ["flasher_main.cpp"],
+    target_compatible_with = _C6_ONLY,
+    deps = [
+        ":c6dfu_flash_dio",
+        ":c6dfu_proto",
+        "//firmware/p4/link:link_codec",
+        "@embedded//libs/board:arduino_core",
+    ],
+)
+
+firmware_binary(
+    name = "esp32c6_flasher",
+    binary = ":flasher",
+    board = "esp32c6",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+# Bench only: a valid app that hangs (no SDIO, no link) but keeps the boot-time strap check.
+cc_binary(
+    name = "stuck_test",
+    srcs = ["stuck_test_main.cpp"],
+    target_compatible_with = _C6_ONLY,
+    deps = [
+        ":c6dfu_boot_hook",
+        "@embedded//libs/board:arduino_core",
+    ],
+)
+
+firmware_binary(
+    name = "esp32c6_stuck_test",
+    binary = ":stuck_test",
+    board = "esp32c6",
+    opt_mode = "opt",
+    tags = ["manual"],
+)

@@ -86,16 +86,54 @@
         };
 
       systems = lib.mapAttrs mkBridge boards;
+      # The HITL bridge DUT (nix/hitl.nix, docs/design/hitl-bridge-unit.md): the pi3
+      # system plus one module. Never released to users.
+      hitlSystems = {
+        pi3-hitl = systems.pi3.extendModules {
+          modules = [ ./nix/hitl.nix { splancBridge.hitl.enable = true; } ];
+        };
+      } // lib.genAttrs' [ "bridge-unit" "kernel-panic" "ssh-unreachable" ] (b:
+        lib.nameValuePair "pi3-hitl-bad-${b}" (systems.pi3.extendModules {
+          modules = [ ./nix/hitl.nix { splancBridge.hitl = { enable = true; breakage = b; }; } ];
+        }));
       bridgePkgs = pkgs.callPackage ./nix/packages.nix { };
+
+      # The HITL bridge DUT's recovery netboot (nix/hitl-recovery.nix): the TFTP root
+      # hitl-rig-1 serves to the bridge's MAC when its card no longer boots
+      # (pi/hitl/nix/hitl-bridge-netboot.nix fills in @URL@).
+      hitlRecoveryPi3 =
+        let
+          rc = (systems.pi3.extendModules { modules = [ ./nix/hitl-recovery.nix ]; }).config;
+          fw = "${rc.boot.loader.raspberry-pi.firmwarePackage}/share/raspberrypi/boot";
+        in
+        pkgs.runCommand "splanc-bridge-hitl-recovery-pi3" { } ''
+          mkdir $out
+          cp ${fw}/bootcode.bin ${fw}/start.elf ${fw}/fixup.dat ${fw}/bcm2710-rpi-3-b-plus.dtb $out/
+          cp ${rc.system.build.kernel}/${rc.system.boot.loader.kernelFile} $out/Image
+          cp ${rc.system.build.initialRamdisk}/${rc.system.boot.loader.initrdFile} $out/initrd
+          cat >$out/config.txt <<EOF
+          arm_64bit=1
+          kernel=Image
+          initramfs initrd followkernel
+          device_tree=bcm2710-rpi-3-b-plus.dtb
+          enable_uart=1
+          disable_splash=1
+          EOF
+          # panic + boot.panic_on_fail: a stage-1 failure reboots (and netboots again)
+          # instead of waiting at a shell nobody can reach. splanc.wdt=0: the write
+          # takes longer than the boot watchdog's deadline.
+          echo "console=serial0,115200 console=tty1 panic=10 boot.panic_on_fail splanc.wdt=0 splanc.recovery_url=@URL@" >$out/cmdline.txt.in
+        '';
     in
     {
-      nixosConfigurations = lib.mapAttrs' (k: v: lib.nameValuePair "splanc-bridge-${k}" v) systems;
+      nixosConfigurations = lib.mapAttrs' (k: v: lib.nameValuePair "splanc-bridge-${k}" v) (systems // hitlSystems);
 
       packages.${system} =
-        lib.mapAttrs' (k: v: lib.nameValuePair "image-${k}" v.config.system.build.sdImage) systems
-        // lib.mapAttrs' (k: v: lib.nameValuePair "toplevel-${k}" v.config.system.build.toplevel) systems
+        lib.mapAttrs' (k: v: lib.nameValuePair "image-${k}" v.config.system.build.sdImage) (systems // hitlSystems)
+        // lib.mapAttrs' (k: v: lib.nameValuePair "toplevel-${k}" v.config.system.build.toplevel) (systems // hitlSystems)
         // {
           inherit (bridgePkgs) agentBundle pyEnv splancPy splash lgpio luma-core luma-oled;
+          hitl-recovery-pi3 = hitlRecoveryPi3;
           default = systems.pi5.config.system.build.sdImage;
         };
 

@@ -10,7 +10,8 @@
   "theme": "dark",
   "setup": [
     { "click": ".tab[data-tab='device']", "wait": 700 },
-    { "click": ".device-row:has-text('Living Room') button[title='Options']", "wait": 900 },
+    { "click": "button.device-row:has-text('Living Room')", "wait": 900 },
+    { "click": ".k-sheet-footer button", "wait": 500 },
     { "wait_for": ".mesh-section button:has-text('Show the mesh map')" },
     { "scroll": ".k-sheet:has(.mesh-section)", "by": 4000 }
   ],

@@ -39,6 +39,7 @@ export function MidiScreen(_router: Router): Screen {
   el.append(head, sub);
 
   const body = document.createElement("div");
+  body.className = "midi-controls";
   el.appendChild(body);
 
   // -- live wiring --------------------------------------------------------
@@ -54,7 +55,7 @@ export function MidiScreen(_router: Router): Screen {
       const warn = document.createElement("p");
       warn.className = "midi-warn";
       warn.textContent =
-        "Web MIDI isn’t available in this browser. Try Chrome/Edge on desktop or Android.";
+        "Web MIDI isn’t available in this browser. Try Chrome/Edge on desktop or Android, or the Splanc app on iPhone and iPad.";
       g.appendChild(warn);
       return g;
     }

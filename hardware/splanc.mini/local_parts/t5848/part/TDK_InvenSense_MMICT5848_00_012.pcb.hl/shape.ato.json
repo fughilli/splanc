@@ -1,0 +1,3642 @@
+{
+  "format_version": 1,
+  "schema_version": 0,
+  "layer": "shape",
+  "created_at": "2026-09-11T05:05:39Z",
+  "high_water_mark": "2026-11-29T03:35:12Z",
+  "dirty": false,
+  "record_count_total": 43,
+  "record_count_live": 43
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "kN0BYfqDBUzF63xxcTYsng",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "kN0BYfqDBUzF63xxcTYsng",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -1407363000,
+      "y_pm": -4978000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "pow6ZnFh0QMdPKrjTHqeUw",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "pow6ZnFh0QMdPKrjTHqeUw",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -1407363000,
+      "y_pm": -4978000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "P1fMUM0VE6LKSYcate0nSQ",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "P1fMUM0VE6LKSYcate0nSQ",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -1407363000,
+      "y_pm": -4978000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "jfbwCOlpLT9yrIsexLWskg",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "jfbwCOlpLT9yrIsexLWskg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 1407338000,
+      "y_pm": -1044981000
+    },
+    "width_pm": 350012000,
+    "height_pm": 350012000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "He55H0rHLowSMPLrMGbyFA",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "He55H0rHLowSMPLrMGbyFA",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 1407338000,
+      "y_pm": -1044981000
+    },
+    "width_pm": 350012000,
+    "height_pm": 350012000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "PgTZjZiCDCr4EUu674JPXw",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "PgTZjZiCDCr4EUu674JPXw",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 1407338000,
+      "y_pm": -1044981000
+    },
+    "width_pm": 350012000,
+    "height_pm": 350012000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "bTpnplgtooQiayvlYw15ug",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "bTpnplgtooQiayvlYw15ug",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 1387348000,
+      "y_pm": 1045007000
+    },
+    "width_pm": 350012000,
+    "height_pm": 350012000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "0H3FbW7lquCZIIFzMXedYw",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "0H3FbW7lquCZIIFzMXedYw",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 1387348000,
+      "y_pm": 1045007000
+    },
+    "width_pm": 350012000,
+    "height_pm": 350012000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "mYqV7Z2yhKu-Do-SS9Mz3Q",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "mYqV7Z2yhKu-Do-SS9Mz3Q",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 1387348000,
+      "y_pm": 1045007000
+    },
+    "width_pm": 350012000,
+    "height_pm": 350012000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "8vVJzvnrtJ3BTWTvYSNYOw",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "8vVJzvnrtJ3BTWTvYSNYOw",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -139725000,
+        "y_pm": -108839000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -139725000,
+        "y_pm": -108991000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -133629000,
+        "y_pm": -149504000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -125501000,
+        "y_pm": -189636000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -115367000,
+        "y_pm": -229311000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -103251000,
+        "y_pm": -268427000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -89179000,
+        "y_pm": -306882000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -73177000,
+        "y_pm": -344576000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -55296000,
+        "y_pm": -381406000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -35585000,
+        "y_pm": -417296000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -14097000,
+        "y_pm": -452170000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 9119000,
+        "y_pm": -485902000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 34011000,
+        "y_pm": -518414000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 60503000,
+        "y_pm": -549630000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 88545000,
+        "y_pm": -579475000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 118059000,
+        "y_pm": -607872000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 148946000,
+        "y_pm": -634746000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 181153000,
+        "y_pm": -660019000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 214605000,
+        "y_pm": -683666000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 249200000,
+        "y_pm": -705561000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 284861000,
+        "y_pm": -725703000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 321488000,
+        "y_pm": -744016000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 358978000,
+        "y_pm": -760476000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 397256000,
+        "y_pm": -775004000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 436220000,
+        "y_pm": -787603000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 475793000,
+        "y_pm": -798220000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 515823000,
+        "y_pm": -806831000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 556235000,
+        "y_pm": -813409000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 556235000,
+        "y_pm": -511606000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 554431000,
+        "y_pm": -505383000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 555981000,
+        "y_pm": -499084000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 523443000,
+        "y_pm": -490042000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 491566000,
+        "y_pm": -478866000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 460502000,
+        "y_pm": -465632000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 430378000,
+        "y_pm": -450367000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 401320000,
+        "y_pm": -433171000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 373456000,
+        "y_pm": -414070000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 346913000,
+        "y_pm": -393192000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 321818000,
+        "y_pm": -370611000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 298247000,
+        "y_pm": -346430000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 276327000,
+        "y_pm": -320725000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 256134000,
+        "y_pm": -293649000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 237795000,
+        "y_pm": -265303000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 221336000,
+        "y_pm": -235813000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 206858000,
+        "y_pm": -205308000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 194437000,
+        "y_pm": -173913000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 184099000,
+        "y_pm": -141757000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 175895000,
+        "y_pm": -108991000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "VH2kHZ0Cj_p7aC1VAdvtpA",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "VH2kHZ0Cj_p7aC1VAdvtpA",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -139725000,
+        "y_pm": -108839000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -139725000,
+        "y_pm": -108991000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -133629000,
+        "y_pm": -149504000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -125501000,
+        "y_pm": -189636000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -115367000,
+        "y_pm": -229311000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -103251000,
+        "y_pm": -268427000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -89179000,
+        "y_pm": -306882000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -73177000,
+        "y_pm": -344576000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -55296000,
+        "y_pm": -381406000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -35585000,
+        "y_pm": -417296000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -14097000,
+        "y_pm": -452170000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 9119000,
+        "y_pm": -485902000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 34011000,
+        "y_pm": -518414000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 60503000,
+        "y_pm": -549630000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 88545000,
+        "y_pm": -579475000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 118059000,
+        "y_pm": -607872000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 148946000,
+        "y_pm": -634746000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 181153000,
+        "y_pm": -660019000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 214605000,
+        "y_pm": -683666000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 249200000,
+        "y_pm": -705561000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 284861000,
+        "y_pm": -725703000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 321488000,
+        "y_pm": -744016000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 358978000,
+        "y_pm": -760476000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 397256000,
+        "y_pm": -775004000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 436220000,
+        "y_pm": -787603000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 475793000,
+        "y_pm": -798220000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 515823000,
+        "y_pm": -806831000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 556235000,
+        "y_pm": -813409000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 556235000,
+        "y_pm": -511606000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 554431000,
+        "y_pm": -505383000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 555981000,
+        "y_pm": -499084000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 523443000,
+        "y_pm": -490042000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 491566000,
+        "y_pm": -478866000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 460502000,
+        "y_pm": -465632000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 430378000,
+        "y_pm": -450367000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 401320000,
+        "y_pm": -433171000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 373456000,
+        "y_pm": -414070000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 346913000,
+        "y_pm": -393192000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 321818000,
+        "y_pm": -370611000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 298247000,
+        "y_pm": -346430000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 276327000,
+        "y_pm": -320725000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 256134000,
+        "y_pm": -293649000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 237795000,
+        "y_pm": -265303000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 221336000,
+        "y_pm": -235813000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 206858000,
+        "y_pm": -205308000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 194437000,
+        "y_pm": -173913000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 184099000,
+        "y_pm": -141757000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 175895000,
+        "y_pm": -108991000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "aF38oHBLia4hqKzF5KS29g",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "aF38oHBLia4hqKzF5KS29g",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -139725000,
+        "y_pm": -108839000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -139725000,
+        "y_pm": -108991000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -133629000,
+        "y_pm": -149504000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -125501000,
+        "y_pm": -189636000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -115367000,
+        "y_pm": -229311000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -103251000,
+        "y_pm": -268427000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -89179000,
+        "y_pm": -306882000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -73177000,
+        "y_pm": -344576000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -55296000,
+        "y_pm": -381406000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -35585000,
+        "y_pm": -417296000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -14097000,
+        "y_pm": -452170000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 9119000,
+        "y_pm": -485902000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 34011000,
+        "y_pm": -518414000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 60503000,
+        "y_pm": -549630000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 88545000,
+        "y_pm": -579475000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 118059000,
+        "y_pm": -607872000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 148946000,
+        "y_pm": -634746000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 181153000,
+        "y_pm": -660019000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 214605000,
+        "y_pm": -683666000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 249200000,
+        "y_pm": -705561000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 284861000,
+        "y_pm": -725703000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 321488000,
+        "y_pm": -744016000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 358978000,
+        "y_pm": -760476000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 397256000,
+        "y_pm": -775004000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 436220000,
+        "y_pm": -787603000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 475793000,
+        "y_pm": -798220000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 515823000,
+        "y_pm": -806831000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 556235000,
+        "y_pm": -813409000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 556235000,
+        "y_pm": -511606000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 554431000,
+        "y_pm": -505383000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 555981000,
+        "y_pm": -499084000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 523443000,
+        "y_pm": -490042000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 491566000,
+        "y_pm": -478866000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 460502000,
+        "y_pm": -465632000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 430378000,
+        "y_pm": -450367000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 401320000,
+        "y_pm": -433171000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 373456000,
+        "y_pm": -414070000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 346913000,
+        "y_pm": -393192000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 321818000,
+        "y_pm": -370611000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 298247000,
+        "y_pm": -346430000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 276327000,
+        "y_pm": -320725000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 256134000,
+        "y_pm": -293649000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 237795000,
+        "y_pm": -265303000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 221336000,
+        "y_pm": -235813000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 206858000,
+        "y_pm": -205308000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 194437000,
+        "y_pm": -173913000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 184099000,
+        "y_pm": -141757000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 175895000,
+        "y_pm": -108991000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "AXczNei2_Db2JyqSJlsCqw",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "AXczNei2_Db2JyqSJlsCqw",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 767791000,
+        "y_pm": -814705000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 767893000,
+        "y_pm": -814705000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 808381000,
+        "y_pm": -808609000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 848538000,
+        "y_pm": -800481000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 888213000,
+        "y_pm": -790371000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 927329000,
+        "y_pm": -778230000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 965784000,
+        "y_pm": -764159000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1003478000,
+        "y_pm": -748157000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1040308000,
+        "y_pm": -730300000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1076224000,
+        "y_pm": -710590000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1111072000,
+        "y_pm": -689102000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1144804000,
+        "y_pm": -665861000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1177316000,
+        "y_pm": -640969000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1208532000,
+        "y_pm": -614476000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1238403000,
+        "y_pm": -586435000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1266800000,
+        "y_pm": -556945000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1293673000,
+        "y_pm": -526034000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1318946000,
+        "y_pm": -493826000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1342568000,
+        "y_pm": -460375000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1364488000,
+        "y_pm": -425780000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1384630000,
+        "y_pm": -390118000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1402944000,
+        "y_pm": -353491000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1419403000,
+        "y_pm": -316001000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1433932000,
+        "y_pm": -277723000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1446530000,
+        "y_pm": -238760000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1457147000,
+        "y_pm": -199212000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1465758000,
+        "y_pm": -159156000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1472337000,
+        "y_pm": -118745000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1170534000,
+        "y_pm": -118745000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1164285000,
+        "y_pm": -120548000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1157986000,
+        "y_pm": -118999000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1148944000,
+        "y_pm": -151536000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1137768000,
+        "y_pm": -183413000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1124534000,
+        "y_pm": -214477000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1109269000,
+        "y_pm": -244602000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1092048000,
+        "y_pm": -273659000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1072972000,
+        "y_pm": -301523000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1052094000,
+        "y_pm": -328066000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1029513000,
+        "y_pm": -353161000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1005332000,
+        "y_pm": -376732000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 979627000,
+        "y_pm": -398653000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 952551000,
+        "y_pm": -418846000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 924205000,
+        "y_pm": -437210000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 894715000,
+        "y_pm": -453644000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 864210000,
+        "y_pm": -468122000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 832815000,
+        "y_pm": -480542000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 800659000,
+        "y_pm": -490880000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 767893000,
+        "y_pm": -499084000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "FbovkY1h-klfHqGvT9eSmg",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "FbovkY1h-klfHqGvT9eSmg",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 767791000,
+        "y_pm": -814705000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 767893000,
+        "y_pm": -814705000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 808381000,
+        "y_pm": -808609000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 848538000,
+        "y_pm": -800481000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 888213000,
+        "y_pm": -790371000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 927329000,
+        "y_pm": -778230000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 965784000,
+        "y_pm": -764159000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1003478000,
+        "y_pm": -748157000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1040308000,
+        "y_pm": -730300000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1076224000,
+        "y_pm": -710590000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1111072000,
+        "y_pm": -689102000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1144804000,
+        "y_pm": -665861000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1177316000,
+        "y_pm": -640969000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1208532000,
+        "y_pm": -614476000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1238403000,
+        "y_pm": -586435000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1266800000,
+        "y_pm": -556945000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1293673000,
+        "y_pm": -526034000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1318946000,
+        "y_pm": -493826000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1342568000,
+        "y_pm": -460375000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1364488000,
+        "y_pm": -425780000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1384630000,
+        "y_pm": -390118000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1402944000,
+        "y_pm": -353491000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1419403000,
+        "y_pm": -316001000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1433932000,
+        "y_pm": -277723000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1446530000,
+        "y_pm": -238760000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1457147000,
+        "y_pm": -199212000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1465758000,
+        "y_pm": -159156000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1472337000,
+        "y_pm": -118745000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1170534000,
+        "y_pm": -118745000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1164285000,
+        "y_pm": -120548000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1157986000,
+        "y_pm": -118999000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1148944000,
+        "y_pm": -151536000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1137768000,
+        "y_pm": -183413000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1124534000,
+        "y_pm": -214477000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1109269000,
+        "y_pm": -244602000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1092048000,
+        "y_pm": -273659000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1072972000,
+        "y_pm": -301523000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1052094000,
+        "y_pm": -328066000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1029513000,
+        "y_pm": -353161000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1005332000,
+        "y_pm": -376732000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 979627000,
+        "y_pm": -398653000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 952551000,
+        "y_pm": -418846000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 924205000,
+        "y_pm": -437210000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 894715000,
+        "y_pm": -453644000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 864210000,
+        "y_pm": -468122000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 832815000,
+        "y_pm": -480542000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 800659000,
+        "y_pm": -490880000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 767893000,
+        "y_pm": -499084000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "46Id_qJjDMktXSwiVlJdjg",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "46Id_qJjDMktXSwiVlJdjg",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 767791000,
+        "y_pm": -814705000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 767893000,
+        "y_pm": -814705000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 808381000,
+        "y_pm": -808609000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 848538000,
+        "y_pm": -800481000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 888213000,
+        "y_pm": -790371000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 927329000,
+        "y_pm": -778230000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 965784000,
+        "y_pm": -764159000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1003478000,
+        "y_pm": -748157000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1040308000,
+        "y_pm": -730300000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1076224000,
+        "y_pm": -710590000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1111072000,
+        "y_pm": -689102000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1144804000,
+        "y_pm": -665861000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1177316000,
+        "y_pm": -640969000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1208532000,
+        "y_pm": -614476000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1238403000,
+        "y_pm": -586435000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1266800000,
+        "y_pm": -556945000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1293673000,
+        "y_pm": -526034000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1318946000,
+        "y_pm": -493826000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1342568000,
+        "y_pm": -460375000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1364488000,
+        "y_pm": -425780000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1384630000,
+        "y_pm": -390118000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1402944000,
+        "y_pm": -353491000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1419403000,
+        "y_pm": -316001000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1433932000,
+        "y_pm": -277723000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1446530000,
+        "y_pm": -238760000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1457147000,
+        "y_pm": -199212000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1465758000,
+        "y_pm": -159156000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1472337000,
+        "y_pm": -118745000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1170534000,
+        "y_pm": -118745000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1164285000,
+        "y_pm": -120548000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1157986000,
+        "y_pm": -118999000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1148944000,
+        "y_pm": -151536000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1137768000,
+        "y_pm": -183413000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1124534000,
+        "y_pm": -214477000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1109269000,
+        "y_pm": -244602000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1092048000,
+        "y_pm": -273659000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1072972000,
+        "y_pm": -301523000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1052094000,
+        "y_pm": -328066000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1029513000,
+        "y_pm": -353161000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1005332000,
+        "y_pm": -376732000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 979627000,
+        "y_pm": -398653000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 952551000,
+        "y_pm": -418846000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 924205000,
+        "y_pm": -437210000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 894715000,
+        "y_pm": -453644000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 864210000,
+        "y_pm": -468122000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 832815000,
+        "y_pm": -480542000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 800659000,
+        "y_pm": -490880000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 767893000,
+        "y_pm": -499084000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Fov3aA5x1pTx6L2R8KuKDg",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "Fov3aA5x1pTx6L2R8KuKDg",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1473683000,
+        "y_pm": 92812000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1473683000,
+        "y_pm": 92964000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1467587000,
+        "y_pm": 133452000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1459459000,
+        "y_pm": 173584000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1449324000,
+        "y_pm": 213284000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1437208000,
+        "y_pm": 252375000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1423137000,
+        "y_pm": 290830000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1407135000,
+        "y_pm": 328549000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1389253000,
+        "y_pm": 365379000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1369543000,
+        "y_pm": 401270000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1348054000,
+        "y_pm": 436144000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1324839000,
+        "y_pm": 469875000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1299947000,
+        "y_pm": 502387000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1273455000,
+        "y_pm": 533604000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1245413000,
+        "y_pm": 563449000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1215898000,
+        "y_pm": 591846000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1185012000,
+        "y_pm": 618719000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1152805000,
+        "y_pm": 643992000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1119353000,
+        "y_pm": 667614000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1084758000,
+        "y_pm": 689534000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1049096000,
+        "y_pm": 709676000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1012470000,
+        "y_pm": 727990000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 974979000,
+        "y_pm": 744449000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 936701000,
+        "y_pm": 758978000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 897738000,
+        "y_pm": 771576000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 858165000,
+        "y_pm": 782193000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 818134000,
+        "y_pm": 790804000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 777723000,
+        "y_pm": 797383000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 777723000,
+        "y_pm": 495580000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 779526000,
+        "y_pm": 489357000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 777977000,
+        "y_pm": 483058000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 810514000,
+        "y_pm": 474015000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 842391000,
+        "y_pm": 462839000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 873455000,
+        "y_pm": 449606000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 903580000,
+        "y_pm": 434340000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 932637000,
+        "y_pm": 417119000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 960501000,
+        "y_pm": 398044000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 987044000,
+        "y_pm": 377165000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1012139000,
+        "y_pm": 354584000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1035711000,
+        "y_pm": 330404000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1057631000,
+        "y_pm": 304699000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1077824000,
+        "y_pm": 277622000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1096188000,
+        "y_pm": 249276000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1112622000,
+        "y_pm": 219787000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1127100000,
+        "y_pm": 189281000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1139520000,
+        "y_pm": 157887000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1149858000,
+        "y_pm": 125730000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1158062000,
+        "y_pm": 92964000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "5IJNNXnpRirpB8F_qfT1fw",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "5IJNNXnpRirpB8F_qfT1fw",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1473683000,
+        "y_pm": 92812000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1473683000,
+        "y_pm": 92964000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1467587000,
+        "y_pm": 133452000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1459459000,
+        "y_pm": 173584000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1449324000,
+        "y_pm": 213284000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1437208000,
+        "y_pm": 252375000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1423137000,
+        "y_pm": 290830000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1407135000,
+        "y_pm": 328549000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1389253000,
+        "y_pm": 365379000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1369543000,
+        "y_pm": 401270000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1348054000,
+        "y_pm": 436144000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1324839000,
+        "y_pm": 469875000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1299947000,
+        "y_pm": 502387000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1273455000,
+        "y_pm": 533604000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1245413000,
+        "y_pm": 563449000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1215898000,
+        "y_pm": 591846000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1185012000,
+        "y_pm": 618719000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1152805000,
+        "y_pm": 643992000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1119353000,
+        "y_pm": 667614000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1084758000,
+        "y_pm": 689534000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1049096000,
+        "y_pm": 709676000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1012470000,
+        "y_pm": 727990000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 974979000,
+        "y_pm": 744449000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 936701000,
+        "y_pm": 758978000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 897738000,
+        "y_pm": 771576000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 858165000,
+        "y_pm": 782193000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 818134000,
+        "y_pm": 790804000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 777723000,
+        "y_pm": 797383000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 777723000,
+        "y_pm": 495580000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 779526000,
+        "y_pm": 489357000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 777977000,
+        "y_pm": 483058000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 810514000,
+        "y_pm": 474015000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 842391000,
+        "y_pm": 462839000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 873455000,
+        "y_pm": 449606000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 903580000,
+        "y_pm": 434340000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 932637000,
+        "y_pm": 417119000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 960501000,
+        "y_pm": 398044000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 987044000,
+        "y_pm": 377165000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1012139000,
+        "y_pm": 354584000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1035711000,
+        "y_pm": 330404000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1057631000,
+        "y_pm": 304699000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1077824000,
+        "y_pm": 277622000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1096188000,
+        "y_pm": 249276000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1112622000,
+        "y_pm": 219787000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1127100000,
+        "y_pm": 189281000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1139520000,
+        "y_pm": 157887000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1149858000,
+        "y_pm": 125730000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1158062000,
+        "y_pm": 92964000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "BKXRPT8Ar2hCX3RGifBTKg",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "BKXRPT8Ar2hCX3RGifBTKg",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1473683000,
+        "y_pm": 92812000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1473683000,
+        "y_pm": 92964000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1467587000,
+        "y_pm": 133452000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1459459000,
+        "y_pm": 173584000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1449324000,
+        "y_pm": 213284000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1437208000,
+        "y_pm": 252375000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1423137000,
+        "y_pm": 290830000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1407135000,
+        "y_pm": 328549000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1389253000,
+        "y_pm": 365379000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1369543000,
+        "y_pm": 401270000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1348054000,
+        "y_pm": 436144000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1324839000,
+        "y_pm": 469875000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1299947000,
+        "y_pm": 502387000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1273455000,
+        "y_pm": 533604000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1245413000,
+        "y_pm": 563449000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1215898000,
+        "y_pm": 591846000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1185012000,
+        "y_pm": 618719000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1152805000,
+        "y_pm": 643992000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1119353000,
+        "y_pm": 667614000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1084758000,
+        "y_pm": 689534000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1049096000,
+        "y_pm": 709676000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1012470000,
+        "y_pm": 727990000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 974979000,
+        "y_pm": 744449000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 936701000,
+        "y_pm": 758978000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 897738000,
+        "y_pm": 771576000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 858165000,
+        "y_pm": 782193000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 818134000,
+        "y_pm": 790804000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 777723000,
+        "y_pm": 797383000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 777723000,
+        "y_pm": 495580000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 779526000,
+        "y_pm": 489357000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 777977000,
+        "y_pm": 483058000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 810514000,
+        "y_pm": 474015000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 842391000,
+        "y_pm": 462839000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 873455000,
+        "y_pm": 449606000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 903580000,
+        "y_pm": 434340000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 932637000,
+        "y_pm": 417119000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 960501000,
+        "y_pm": 398044000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 987044000,
+        "y_pm": 377165000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1012139000,
+        "y_pm": 354584000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1035711000,
+        "y_pm": 330404000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1057631000,
+        "y_pm": 304699000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1077824000,
+        "y_pm": 277622000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1096188000,
+        "y_pm": 249276000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1112622000,
+        "y_pm": 219787000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1127100000,
+        "y_pm": 189281000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1139520000,
+        "y_pm": 157887000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1149858000,
+        "y_pm": 125730000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1158062000,
+        "y_pm": 92964000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "pRKHLnYrEQPQC89N0Ll6Iw",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "pRKHLnYrEQPQC89N0Ll6Iw",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 566141000,
+        "y_pm": 798703000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 565988000,
+        "y_pm": 798703000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 525501000,
+        "y_pm": 792607000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 485369000,
+        "y_pm": 784479000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 445669000,
+        "y_pm": 774345000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 406578000,
+        "y_pm": 762229000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 368122000,
+        "y_pm": 748157000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 330403000,
+        "y_pm": 732155000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 293573000,
+        "y_pm": 714274000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 257683000,
+        "y_pm": 694563000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 222809000,
+        "y_pm": 673075000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 189078000,
+        "y_pm": 649859000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 156566000,
+        "y_pm": 624967000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 125349000,
+        "y_pm": 598475000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 95504000,
+        "y_pm": 570434000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 67107000,
+        "y_pm": 540919000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 40234000,
+        "y_pm": 510032000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 14961000,
+        "y_pm": 477825000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -8661000,
+        "y_pm": 444373000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -30581000,
+        "y_pm": 409779000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -50724000,
+        "y_pm": 374117000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -69037000,
+        "y_pm": 337490000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -85496000,
+        "y_pm": 300000000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -100025000,
+        "y_pm": 261722000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -112623000,
+        "y_pm": 222758000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -123241000,
+        "y_pm": 183185000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -131851000,
+        "y_pm": 143155000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -138430000,
+        "y_pm": 102743000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 163373000,
+        "y_pm": 102743000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 169596000,
+        "y_pm": 104547000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 175895000,
+        "y_pm": 102997000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 184938000,
+        "y_pm": 135535000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 196114000,
+        "y_pm": 167412000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 209347000,
+        "y_pm": 198476000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 224612000,
+        "y_pm": 228600000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 241834000,
+        "y_pm": 257658000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 260909000,
+        "y_pm": 285522000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 281788000,
+        "y_pm": 312065000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 304368000,
+        "y_pm": 337160000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 328549000,
+        "y_pm": 360731000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 354254000,
+        "y_pm": 382651000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 381330000,
+        "y_pm": 402844000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 409677000,
+        "y_pm": 421209000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 439166000,
+        "y_pm": 437642000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 469672000,
+        "y_pm": 452120000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 501066000,
+        "y_pm": 464541000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 533222000,
+        "y_pm": 474879000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 565988000,
+        "y_pm": 483083000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "JmkxCVFC-e95yqJHspI2dw",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "JmkxCVFC-e95yqJHspI2dw",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 566141000,
+        "y_pm": 798703000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 565988000,
+        "y_pm": 798703000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 525501000,
+        "y_pm": 792607000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 485369000,
+        "y_pm": 784479000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 445669000,
+        "y_pm": 774345000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 406578000,
+        "y_pm": 762229000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 368122000,
+        "y_pm": 748157000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 330403000,
+        "y_pm": 732155000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 293573000,
+        "y_pm": 714274000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 257683000,
+        "y_pm": 694563000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 222809000,
+        "y_pm": 673075000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 189078000,
+        "y_pm": 649859000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 156566000,
+        "y_pm": 624967000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 125349000,
+        "y_pm": 598475000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 95504000,
+        "y_pm": 570434000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 67107000,
+        "y_pm": 540919000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 40234000,
+        "y_pm": 510032000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 14961000,
+        "y_pm": 477825000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -8661000,
+        "y_pm": 444373000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -30581000,
+        "y_pm": 409779000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -50724000,
+        "y_pm": 374117000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -69037000,
+        "y_pm": 337490000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -85496000,
+        "y_pm": 300000000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -100025000,
+        "y_pm": 261722000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -112623000,
+        "y_pm": 222758000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -123241000,
+        "y_pm": 183185000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -131851000,
+        "y_pm": 143155000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -138430000,
+        "y_pm": 102743000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 163373000,
+        "y_pm": 102743000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 169596000,
+        "y_pm": 104547000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 175895000,
+        "y_pm": 102997000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 184938000,
+        "y_pm": 135535000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 196114000,
+        "y_pm": 167412000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 209347000,
+        "y_pm": 198476000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 224612000,
+        "y_pm": 228600000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 241834000,
+        "y_pm": 257658000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 260909000,
+        "y_pm": 285522000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 281788000,
+        "y_pm": 312065000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 304368000,
+        "y_pm": 337160000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 328549000,
+        "y_pm": 360731000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 354254000,
+        "y_pm": 382651000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 381330000,
+        "y_pm": 402844000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 409677000,
+        "y_pm": 421209000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 439166000,
+        "y_pm": 437642000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 469672000,
+        "y_pm": 452120000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 501066000,
+        "y_pm": 464541000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 533222000,
+        "y_pm": 474879000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 565988000,
+        "y_pm": 483083000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "2AhT2SfzYzRACDj573thsw",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "2AhT2SfzYzRACDj573thsw",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 566141000,
+        "y_pm": 798703000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 565988000,
+        "y_pm": 798703000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 525501000,
+        "y_pm": 792607000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 485369000,
+        "y_pm": 784479000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 445669000,
+        "y_pm": 774345000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 406578000,
+        "y_pm": 762229000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 368122000,
+        "y_pm": 748157000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 330403000,
+        "y_pm": 732155000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 293573000,
+        "y_pm": 714274000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 257683000,
+        "y_pm": 694563000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 222809000,
+        "y_pm": 673075000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 189078000,
+        "y_pm": 649859000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 156566000,
+        "y_pm": 624967000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 125349000,
+        "y_pm": 598475000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 95504000,
+        "y_pm": 570434000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 67107000,
+        "y_pm": 540919000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 40234000,
+        "y_pm": 510032000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 14961000,
+        "y_pm": 477825000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -8661000,
+        "y_pm": 444373000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -30581000,
+        "y_pm": 409779000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -50724000,
+        "y_pm": 374117000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -69037000,
+        "y_pm": 337490000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -85496000,
+        "y_pm": 300000000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -100025000,
+        "y_pm": 261722000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -112623000,
+        "y_pm": 222758000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -123241000,
+        "y_pm": 183185000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -131851000,
+        "y_pm": 143155000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -138430000,
+        "y_pm": 102743000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 163373000,
+        "y_pm": 102743000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 169596000,
+        "y_pm": 104547000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 175895000,
+        "y_pm": 102997000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 184938000,
+        "y_pm": 135535000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 196114000,
+        "y_pm": 167412000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 209347000,
+        "y_pm": 198476000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 224612000,
+        "y_pm": 228600000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 241834000,
+        "y_pm": 257658000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 260909000,
+        "y_pm": 285522000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 281788000,
+        "y_pm": 312065000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 304368000,
+        "y_pm": 337160000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 328549000,
+        "y_pm": 360731000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 354254000,
+        "y_pm": 382651000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 381330000,
+        "y_pm": 402844000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 409677000,
+        "y_pm": 421209000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 439166000,
+        "y_pm": 437642000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 469672000,
+        "y_pm": 452120000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 501066000,
+        "y_pm": 464541000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 533222000,
+        "y_pm": 474879000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 565988000,
+        "y_pm": 483083000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "whU75lRGN-CQR5wdxVv1lQ",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "whU75lRGN-CQR5wdxVv1lQ",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -1407109000,
+      "y_pm": -904900000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "kaFyWjZ-pXRR15zEOxxJkg",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "kaFyWjZ-pXRR15zEOxxJkg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -1407109000,
+      "y_pm": -904900000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "zdXdVViZ5pebjlz5Ngd23Q",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "zdXdVViZ5pebjlz5Ngd23Q",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -1407109000,
+      "y_pm": -904900000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "m3NYTHwzQKLe6vKMgDTBUg",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "m3NYTHwzQKLe6vKMgDTBUg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -585419000,
+      "y_pm": -904900000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "I8FFyU9KSDbOJXQbYzLWxg",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "I8FFyU9KSDbOJXQbYzLWxg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -585419000,
+      "y_pm": -904900000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "mkj-rB5qOF03buzaazOgxg",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "mkj-rB5qOF03buzaazOgxg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -585419000,
+      "y_pm": -904900000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "ScqoHCJsrEo9kih0u1PvOg",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "ScqoHCJsrEo9kih0u1PvOg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -585419000,
+      "y_pm": 894944000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "neTLYTwBEFjPskswzko6Bg",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "neTLYTwBEFjPskswzko6Bg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -585419000,
+      "y_pm": 894944000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "fdJm0xZWUiPU_k66b4_qYQ",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "fdJm0xZWUiPU_k66b4_qYQ",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -585419000,
+      "y_pm": 894944000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "lbsRUcC4JS6ZINZlT3CEZg",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "lbsRUcC4JS6ZINZlT3CEZg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -1407363000,
+      "y_pm": 894944000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "ABwgSlP3VmoXxZRtGZHD1w",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "ABwgSlP3VmoXxZRtGZHD1w",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -1407363000,
+      "y_pm": 894944000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "G0lYsphweC34qOnRZg32KA",
+  "object": {
+    "__type__": "Type:shape.Rectangle",
+    "id": "G0lYsphweC34qOnRZg32KA",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -1407363000,
+      "y_pm": 894944000
+    },
+    "width_pm": 599999000,
+    "height_pm": 529996000,
+    "rotation_deg": -90,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "OJu-neE6gprU1nQ-BV7qEQ",
+  "object": {
+    "__type__": "Type:shape.Circle",
+    "id": "OJu-neE6gprU1nQ-BV7qEQ",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 667055000,
+      "y_pm": -8026000
+    },
+    "radius_pm": 250012000,
+    "filled": true
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Xg7TAgZOASCmOCDwZfXHYA",
+  "object": {
+    "__type__": "Type:shape.Circle",
+    "id": "Xg7TAgZOASCmOCDwZfXHYA",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -1792656000,
+      "y_pm": -1324991000
+    },
+    "radius_pm": 29997000,
+    "stroke_width_pm": 59995000,
+    "filled": false
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "nib22226hmcAlIM-upNLNw",
+  "object": {
+    "__type__": "Type:shape.Circle",
+    "id": "nib22226hmcAlIM-upNLNw",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 667055000,
+      "y_pm": -8026000
+    },
+    "radius_pm": 70104000,
+    "stroke_width_pm": 140005000,
+    "filled": false
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "e2-_u1Em3O8Z0np5KCCpDg",
+  "object": {
+    "__type__": "Type:shape.Circle",
+    "id": "e2-_u1Em3O8Z0np5KCCpDg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -2262632000,
+      "y_pm": -974979000
+    },
+    "radius_pm": 80010000,
+    "stroke_width_pm": 159995000,
+    "filled": false
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "IPRy5KlpqJjUGIgWqgCtcw",
+  "object": {
+    "__type__": "Type:shape.Circle",
+    "id": "IPRy5KlpqJjUGIgWqgCtcw",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -2262632000,
+      "y_pm": -974979000
+    },
+    "radius_pm": 80010000,
+    "stroke_width_pm": 159995000,
+    "filled": false
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "1Mp1E2Gd4-fB3be2JgPaTA",
+  "object": {
+    "__type__": "Type:shape.Line",
+    "id": "1Mp1E2Gd4-fB3be2JgPaTA",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -1992655000,
+        "y_pm": 1495019000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1907337000,
+        "y_pm": 1495019000
+      }
+    ],
+    "stroke_width_pm": 124993000
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "wQHjefGKIC56I00HyE_gnw",
+  "object": {
+    "__type__": "Type:shape.Line",
+    "id": "wQHjefGKIC56I00HyE_gnw",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1907337000,
+        "y_pm": 1495019000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1907337000,
+        "y_pm": -1504975000
+      }
+    ],
+    "stroke_width_pm": 124993000
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "EHCM0yl6Nw4vYK5wCelETg",
+  "object": {
+    "__type__": "Type:shape.Line",
+    "id": "EHCM0yl6Nw4vYK5wCelETg",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1907337000,
+        "y_pm": -1504975000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -1992655000,
+        "y_pm": -1504975000
+      }
+    ],
+    "stroke_width_pm": 124993000
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "N8rXOT7m10gkR4jUdB4TqA",
+  "object": {
+    "__type__": "Type:shape.Line",
+    "id": "N8rXOT7m10gkR4jUdB4TqA",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -1992655000,
+        "y_pm": -1504975000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -1992655000,
+        "y_pm": 1495019000
+      }
+    ],
+    "stroke_width_pm": 124993000
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "XsJa04TTRhzB3fXCertFcw",
+  "object": {
+    "__type__": "Type:shape.Polygon",
+    "id": "XsJa04TTRhzB3fXCertFcw",
+    "stroke_join": "round",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -1792656000,
+        "y_pm": -1324991000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -1792656000,
+        "y_pm": 1325017000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1707337000,
+        "y_pm": 1325017000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 1707337000,
+        "y_pm": -1324991000
+      }
+    ],
+    "filled": true,
+    "holes": []
+  }
+}

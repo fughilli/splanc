@@ -12,6 +12,7 @@
  */
 
 import type { OutputMap, Topology } from "@ledmapper/protocol";
+import { isPartialMap, PARTIAL_MAP_GROUPS_TEXT } from "../../geom/mapComplete";
 import {
   autoColor,
   idsToRanges,
@@ -469,6 +470,12 @@ export function GroupsPanel(o: GroupsPanelOpts): GroupsPanelHandle {
     const c = appState.client;
     if (!c?.isConnected) {
       toast("No device connected", { error: true });
+      return;
+    }
+    if (isPartialMap(o.map())) {
+      // Groups made on a lamp's partial copy would replace the lamp's groups without the
+      // LEDs that couldn't be loaded.
+      toast(PARTIAL_MAP_GROUPS_TEXT, { error: true });
       return;
     }
     const norm = normalizeGroups({ ...doc, mapId: o.map().mapId });

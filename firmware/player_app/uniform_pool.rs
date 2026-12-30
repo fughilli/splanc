@@ -10,6 +10,11 @@
 //!   computed per frame from the seqlocked snapshot, and only when bound;
 //! - the wall clock (clock_ffi.rs): the fixed `clock*` entries, local time
 //!   from the loop task's cache extrapolated per frame, only when bound;
+//! - topics (docs/design/mesh-messaging.md): a uniform declared `: topic "imu/quat"` binds
+//!   to that topic. The native sensor's entries answer to `imu/*` topics; any other topic is
+//!   a dynamic entry, created at bind time for every topic a loaded effect subscribes to,
+//!   and filled from the mesh (mesh_ffi.rs posts into a latest-value mailbox drained at the
+//!   frame boundary, like OSC) or by a local driver export named after the topic;
 //! - dynamic entries published by name (`publish`) — the hook the on-device
 //!   driver VM's exports use (FUG-107), so a VM-driven sensor lands in the
 //!   same pool.
@@ -20,6 +25,7 @@
 //! one branch. Everything runs under the player mutex like the rest of ffi.rs.
 
 use core::ptr::{addr_of, addr_of_mut};
+use core::sync::atomic::{fence, AtomicBool, AtomicU32, Ordering};
 
 use ledmapper_fx_vm::Program;
 use ledmapper_osc as osc;
@@ -28,7 +34,8 @@ use ledmapper_sensor::math::Quat;
 use super::{clock_ffi, deck, fx_set_uniform, sensor_ffi, N_DECKS};
 
 /// Pool entries: the fixed sensor names + up to 8 dynamic ones (one driver's
-/// exports; each dynamic entry is 92 B of static RAM: up to a mat4).
+/// exports, and the topics the loaded effects subscribe to; each dynamic entry is
+/// ~104 B of static RAM: up to a mat4).
 pub const POOL_CAP: usize = FIXED + 8;
 /// Bound uniforms per deck.
 pub const MAX_BIND: usize = 12;
@@ -79,6 +86,27 @@ pub const CLOCK_ENTRIES: [(&str, u8); 4] = [
     ("clock_valid", 1),
 ];
 
+/// Topic aliases of the native sensor's entries (docs/design/mesh-messaging.md §2.2):
+/// `uniform vec4 q : topic "imu/quat"` reads this fixture's own IMU when one is running,
+/// else the same topic heard on the mesh (a hand-held "magic rock").
+pub const SENSOR_TOPICS: [(&str, usize); 9] = [
+    ("imu/quat", 0),
+    ("imu/euler", 1),
+    ("imu/gravity", 2),
+    ("imu/lin_accel", 3),
+    ("imu/accel", 4),
+    ("imu/gyro", 5),
+    ("imu/shake", 6),
+    ("imu/tap", 7),
+    ("imu/shake_count", 8),
+];
+/// A topic's age (seconds) with no value yet.
+pub const AGE_NONE: f32 = 1.0e6;
+/// A local publication holds its topic against the mesh's copy for this long.
+const LOCAL_HOLD_US: i64 = 1_000_000;
+/// Floats in the IMU publisher's sample (`splanc_mesh::topic::imu::N_VALS`).
+pub const IMU_VALS: usize = 16;
+
 const CLOCK0: usize = SENSOR_ENTRIES.len();
 /// Fixed entries (sensor + clock); dynamic ones follow.
 const FIXED: usize = CLOCK0 + CLOCK_ENTRIES.len();
@@ -91,18 +119,36 @@ struct Entry {
     vals: [f32; VALS_MAX],
     /// Dynamic entries: has a value been published since (re)creation.
     live: bool,
+    /// Local µs (esp_timer) the value was produced (on its own fixture, via mesh time, for a
+    /// mesh topic): a subscriber's `age`.
+    at_us: i64,
+    /// The publisher's mesh node id; 0 = this fixture.
+    origin: u16,
+    /// Created for a subscription (a topic-bound uniform), freed when no deck binds it.
+    sub: bool,
 }
 
-const EMPTY: Entry = Entry { name: [0; NAME_MAX], name_len: 0, width: 0, vals: [0.0; VALS_MAX], live: false };
+const EMPTY: Entry = Entry {
+    name: [0; NAME_MAX],
+    name_len: 0,
+    width: 0,
+    vals: [0.0; VALS_MAX],
+    live: false,
+    at_us: 0,
+    origin: 0,
+    sub: false,
+};
 
 #[derive(Clone, Copy)]
 struct Bind {
     entry: u8,
     slot: u16,
     width: u8,
+    /// Write the entry's age (seconds) instead of its value (`: topic "x" age`).
+    age: bool,
 }
 
-const NO_BIND: Bind = Bind { entry: 0, slot: 0, width: 0 };
+const NO_BIND: Bind = Bind { entry: 0, slot: 0, width: 0, age: false };
 
 /// Dynamic entries only (fixed entries are implicit indices 0..FIXED).
 static mut DYN: [Entry; POOL_CAP - FIXED] = [EMPTY; POOL_CAP - FIXED];
@@ -116,6 +162,59 @@ pub(crate) static mut ANY_BOUND: bool = false;
 static mut BINDS_SENSOR: [bool; N_DECKS] = [false; N_DECKS];
 /// Any deck reads a clock entry (gates the loop task's refresh and the render read).
 static mut BINDS_CLOCK: [bool; N_DECKS] = [false; N_DECKS];
+/// A topic value from the mesh (or the mesh's topology), waiting for the frame boundary.
+#[derive(Clone, Copy)]
+struct Posted {
+    name: [u8; NAME_MAX],
+    name_len: u8,
+    width: u8,
+    vals: [f32; VALS_MAX],
+    origin: u16,
+    at_us: i64,
+}
+const NO_POST: Posted = Posted { name: [0; NAME_MAX], name_len: 0, width: 0, vals: [0.0; VALS_MAX], origin: 0, at_us: 0 };
+/// The topic mailbox's size: the newest value of this many topics between two frames.
+pub const MAILBOX: usize = 8;
+/// Latest value per topic (mesh_ffi.rs posts on the loop task, the render task drains it
+/// at the frame boundary). A try-lock, never a wait: a busy post is retried at the next
+/// mesh tick, a busy drain at the next frame.
+///
+/// On the heap (ram.rs), only while a loaded effect reads a topic from the mesh
+/// ([`TOPIC_READS`]): made and freed by [`bind`] (effect load, loop task under the player
+/// mutex), never on the frame path. Null: no reader (a post is dropped: no entry would take
+/// it), or no room (every post counted as dropped, `MESH TOPICS` mb_full; the effect's topic
+/// uniforms keep their values, as with no publisher; the next effect load tries again).
+static MB_LOCK: AtomicBool = AtomicBool::new(false);
+static mut MB: *mut [Posted; MAILBOX] = core::ptr::null_mut();
+static mut MB_LEN: usize = 0;
+/// A reader wanted the mailbox and there was no room for it (cleared when made or unneeded).
+static MB_NO_ROOM: AtomicBool = AtomicBool::new(false);
+/// The mesh went off: drop its values at the next drain (age reads [`AGE_NONE`]).
+static FORGET_MESH: AtomicBool = AtomicBool::new(false);
+/// Mailbox counters (console `MESH TOPICS`): posted, replaced in place, dropped full.
+/// Per deck, what its topic-bound uniforms read from the mesh ([`lm_topic_reads`]).
+static TOPIC_READS: [AtomicU32; N_DECKS] = [const { AtomicU32::new(0) }; N_DECKS];
+static MB_POSTED: AtomicU32 = AtomicU32::new(0);
+static MB_FULL: AtomicU32 = AtomicU32::new(0);
+
+/// Topics this fixture publishes from local drivers (an export named `a/b`), for the mesh to
+/// send (`lm_topic_local`). A seqlock: written under the player mutex (publish), read by the
+/// mesh tick.
+#[derive(Clone, Copy)]
+struct Out {
+    name: [u8; NAME_MAX],
+    name_len: u8,
+    width: u8,
+    vals: [f32; VALS_MAX],
+    /// Bumped on every publish (the mesh sends on change).
+    gen: u32,
+}
+const NO_OUT: Out = Out { name: [0; NAME_MAX], name_len: 0, width: 0, vals: [0.0; VALS_MAX], gen: 0 };
+/// Locally published topics tracked for the mesh.
+pub const OUT_CAP: usize = 4;
+static OUT_SEQ: AtomicU32 = AtomicU32::new(0);
+static mut OUT: [Out; OUT_CAP] = [NO_OUT; OUT_CAP];
+static mut OUT_LEN: usize = 0;
 
 /// Some deck binds a `clock*` uniform (the loop task keeps the clock cache fresh).
 pub(crate) fn clock_bound() -> bool {
@@ -160,10 +259,12 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
     if d >= N_DECKS {
         return;
     }
+    free_unbound_subs(d, manifest);
     let table = osc::parse_manifest(manifest);
     let mut n = 0usize;
     let mut sensor = false;
     let mut clock = false;
+    let binds = &mut (*addr_of_mut!(BINDS))[d];
     for i in 0..entries() {
         if n >= MAX_BIND {
             break;
@@ -174,13 +275,53 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
             if w == 0 {
                 continue;
             }
-            (*addr_of_mut!(BINDS))[d][n] = Bind { entry: i as u8, slot: port.slot, width: w };
+            binds[n] = Bind { entry: i as u8, slot: port.slot, width: w, age: false };
             n += 1;
             sensor |= i < CLOCK0;
             clock |= (CLOCK0..FIXED).contains(&i);
         }
     }
+    // Topic-bound uniforms (`: topic "imu/quat"`): this fixture's own sensor when one is
+    // running, else a dynamic entry of that name, created now if new (so a mesh value lands
+    // in it without a rebind on the render task).
+    let own_sensor = sensor_ffi::running_snapshot().is_some();
+    let mut reads = 0u32;
+    osc::for_each_topic(manifest, |tp| {
+        if n >= MAX_BIND {
+            return;
+        }
+        let t = tp.topic.as_bytes();
+        let fixed = SENSOR_TOPICS.iter().find(|(nm, _)| nm.as_bytes() == t).map(|&(_, i)| i);
+        // Read from the mesh (the own running sensor answers `imu/*` itself).
+        if !(fixed.is_some() && own_sensor) {
+            reads |= match t {
+                b"mesh/peers" => 2,
+                b"mesh/nearest" => 4,
+                _ => 1,
+            };
+        }
+        let i = match fixed {
+            Some(i) if own_sensor => Some(i),
+            _ => dynamic_index(t).or_else(|| create_dynamic(t, if tp.age { 1 } else { tp.width })),
+        };
+        let Some(i) = i else { return };
+        let w = if tp.age {
+            1
+        } else if i >= FIXED {
+            // A dynamic entry holds up to a mat4: it takes the subscriber's width.
+            let e = &mut (*addr_of_mut!(DYN))[i - FIXED];
+            e.width = e.width.max(tp.width);
+            tp.width
+        } else {
+            tp.width.min(entry_width(i))
+        };
+        binds[n] = Bind { entry: i as u8, slot: tp.slot, width: w, age: tp.age };
+        n += 1;
+        sensor |= i < CLOCK0;
+    });
     (*addr_of_mut!(BIND_N))[d] = n as u8;
+    TOPIC_READS[d].store(reads, Ordering::Relaxed);
+    mailbox_sync();
     (*addr_of_mut!(BINDS_SENSOR))[d] = sensor;
     (*addr_of_mut!(BINDS_CLOCK))[d] = clock;
     if clock {
@@ -188,6 +329,101 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
         clock_ffi::pool_refresh();
     }
     ANY_BOUND = (*addr_of!(BIND_N)).iter().any(|&k| k > 0);
+}
+
+/// Make the topic mailbox when a loaded effect reads the mesh's topics, free it when none
+/// does ([`MB`]). Loop task, under the player mutex (the render task's drain also runs under
+/// it); the post on the loop task is this task. The lock is taken anyway, so a post or drain
+/// can never see the pointer change under it.
+unsafe fn mailbox_sync() {
+    let want = TOPIC_READS.iter().any(|r| r.load(Ordering::Relaxed) != 0);
+    if want == !MB.is_null() {
+        if !want {
+            MB_NO_ROOM.store(false, Ordering::Relaxed);
+        }
+        return;
+    }
+    let made = if want { super::ram::alloc_of::<[Posted; MAILBOX]>() } else { core::ptr::null_mut() };
+    if want && made.is_null() {
+        MB_NO_ROOM.store(true, Ordering::Relaxed);
+        return;
+    }
+    if !made.is_null() {
+        // Element by element: no 832-byte temporary on loopTask's stack.
+        let first = made as *mut Posted;
+        for i in 0..MAILBOX {
+            first.add(i).write(NO_POST);
+        }
+    }
+    while MB_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        core::hint::spin_loop();
+    }
+    let old = MB;
+    MB = made;
+    MB_LEN = 0;
+    MB_LOCK.store(false, Ordering::Release);
+    MB_NO_ROOM.store(false, Ordering::Relaxed);
+    super::ram::free_of(old);
+}
+
+/// The pool index of the dynamic entry named `name`.
+unsafe fn dynamic_index(name: &[u8]) -> Option<usize> {
+    let dyn_ = &*addr_of!(DYN);
+    dyn_[..DYN_LEN].iter().position(|e| &e.name[..e.name_len as usize] == name).map(|k| FIXED + k)
+}
+
+/// A free dynamic slot (a freed one first, else a new one at the end). None when full.
+unsafe fn free_slot() -> Option<usize> {
+    let dyn_ = &*addr_of!(DYN);
+    if let Some(k) = dyn_[..DYN_LEN].iter().position(|e| e.name_len == 0) {
+        return Some(k);
+    }
+    if DYN_LEN >= POOL_CAP - FIXED {
+        return None;
+    }
+    DYN_LEN += 1;
+    Some(DYN_LEN - 1)
+}
+
+/// A new, not-yet-live subscription entry (no rebind: the caller binds it). None when full.
+unsafe fn create_dynamic(name: &[u8], width: u8) -> Option<usize> {
+    if name.is_empty() || name.len() > NAME_MAX {
+        return None;
+    }
+    let k = free_slot()?;
+    let e = &mut (*addr_of_mut!(DYN))[k];
+    *e = EMPTY;
+    e.name[..name.len()].copy_from_slice(name);
+    e.name_len = name.len() as u8;
+    e.width = width.clamp(1, VALS_MAX as u8);
+    e.sub = true;
+    Some(FIXED + k)
+}
+
+/// Before deck `d` rebinds: free the subscription entries neither its new program nor another
+/// deck binds (unless this fixture publishes them itself), so effect after effect never fills the pool with topics
+/// nobody reads any more. Freed slots keep their index (other decks' bindings stay valid).
+unsafe fn free_unbound_subs(d: usize, manifest: &[u8]) {
+    let dyn_ = &mut *addr_of_mut!(DYN);
+    for k in 0..DYN_LEN {
+        let e = &dyn_[k];
+        if !e.sub || e.name_len == 0 || (e.live && e.origin == 0) {
+            continue;
+        }
+        // Still wanted by this deck's (new) program: keep it, and its last value.
+        let mut wanted = false;
+        osc::for_each_topic(manifest, |tp| wanted |= tp.topic.as_bytes() == &e.name[..e.name_len as usize]);
+        if wanted {
+            continue;
+        }
+        let idx = (FIXED + k) as u8;
+        let bound_elsewhere = (0..N_DECKS)
+            .filter(|&o| o != d)
+            .any(|o| (*addr_of!(BINDS))[o][..(*addr_of!(BIND_N))[o] as usize].iter().any(|b| b.entry == idx));
+        if !bound_elsewhere {
+            dyn_[k] = EMPTY;
+        }
+    }
 }
 
 /// Rebind every loaded deck against its resident manifest.
@@ -235,31 +471,97 @@ pub(crate) unsafe fn publish(name: &[u8], vals: &[f32]) -> bool {
     let i = match found {
         Some(i) => i,
         None => {
-            if DYN_LEN >= dyn_.len() || (0..FIXED).any(|i| entry_name(i) == name) {
+            if (0..FIXED).any(|i| entry_name(i) == name) {
                 return false;
             }
-            let e = &mut dyn_[DYN_LEN];
-            *e = EMPTY;
-            e.name[..name.len()].copy_from_slice(name);
-            e.name_len = name.len() as u8;
-            e.width = vals.len() as u8;
-            DYN_LEN += 1;
-            rebind_all();
-            DYN_LEN - 1
+            let Some(k) = publish_new(name, vals.len() as u8) else { return false };
+            k
         }
     };
+    let dyn_ = &mut *addr_of_mut!(DYN);
     let e = &mut dyn_[i];
     e.vals[..vals.len()].copy_from_slice(vals);
+    e.width = e.width.max(vals.len() as u8);
     e.live = true;
+    e.at_us = clock_ffi::raw_mono_us();
+    e.origin = 0;
+    if name.contains(&b'/') {
+        out_publish(name, vals);
+    }
     true
 }
 
-/// Drop every dynamic entry (driver removed) and rebind.
+/// `publish`'s first value for `name` (not a fixed entry's): a new dynamic entry, or `None`
+/// with the pool full.
+///
+/// Out of line, like [`out_publish`]: `publish` is pinned in the per-frame `flash-first` block
+/// (ld/esp32c6_iram_to_flash.txt) and runs this once per name, never per frame.
+#[inline(never)]
+unsafe fn publish_new(name: &[u8], width: u8) -> Option<usize> {
+    let k = free_slot()?;
+    let e = &mut (*addr_of_mut!(DYN))[k];
+    *e = EMPTY;
+    e.name[..name.len()].copy_from_slice(name);
+    e.name_len = name.len() as u8;
+    e.width = width;
+    rebind_all();
+    Some(k)
+}
+
+/// A local topic publication (a driver export named `a/b`) for the mesh to send.
+///
+/// Out of line, and not under `publish`'s `flash-first` pin (ld/esp32c6_iram_to_flash.txt): the
+/// pinned frame block must not grow for a path only a topic-publishing driver takes.
+#[inline(never)]
+#[cold]
+unsafe fn out_publish(name: &[u8], vals: &[f32]) {
+    let out = &mut *addr_of_mut!(OUT);
+    let k = match out[..OUT_LEN].iter().position(|o| &o.name[..o.name_len as usize] == name) {
+        Some(k) => k,
+        None if OUT_LEN < OUT_CAP => {
+            OUT_LEN += 1;
+            OUT_LEN - 1
+        }
+        None => return,
+    };
+    let seq = OUT_SEQ.load(Ordering::Relaxed);
+    OUT_SEQ.store(seq.wrapping_add(1), Ordering::Relaxed);
+    fence(Ordering::Release);
+    let o = &mut out[k];
+    o.name[..name.len()].copy_from_slice(name);
+    o.name_len = name.len() as u8;
+    o.width = vals.len() as u8;
+    o.vals[..vals.len()].copy_from_slice(vals);
+    o.gen = o.gen.wrapping_add(1);
+    fence(Ordering::Release);
+    OUT_SEQ.store(seq.wrapping_add(2), Ordering::Release);
+}
+
+/// The driver went (removed, or replaced by another): drop its exports and rebind. A topic
+/// subscription stays, with the value the mesh or a control (set_topic) gave it: replacing
+/// the driver used to wipe it, so a subscriber showed its UI value until the next set.
+/// A value this fixture's old driver published is no longer live.
 ///
 /// # Safety
 /// Loop task, under the player mutex.
 pub(crate) unsafe fn clear_dynamic() {
-    DYN_LEN = 0;
+    let dyn_ = &mut *addr_of_mut!(DYN);
+    for e in dyn_[..DYN_LEN].iter_mut() {
+        if !e.sub {
+            *e = EMPTY;
+        } else if e.origin == 0 {
+            e.live = false;
+        }
+    }
+    while DYN_LEN > 0 && dyn_[DYN_LEN - 1].name_len == 0 {
+        DYN_LEN -= 1;
+    }
+    let seq = OUT_SEQ.load(Ordering::Relaxed);
+    OUT_SEQ.store(seq.wrapping_add(1), Ordering::Relaxed);
+    fence(Ordering::Release);
+    OUT_LEN = 0;
+    fence(Ordering::Release);
+    OUT_SEQ.store(seq.wrapping_add(2), Ordering::Release);
     rebind_all();
 }
 
@@ -280,10 +582,24 @@ pub(crate) unsafe fn apply_frame() {
     let snap = if need_sensor { sensor_ffi::running_snapshot() } else { None };
     let need_clock = (*addr_of!(BINDS_CLOCK)).iter().any(|&b| b);
     let clk = if need_clock { clock_ffi::pool_frame() } else { None };
+    drain_topics();
+    let now = clock_ffi::raw_mono_us();
     for d in 0..N_DECKS {
         for b in &(*addr_of!(BINDS))[d][..n[d] as usize] {
             let i = b.entry as usize;
             let mut v = [0.0f32; VALS_MAX];
+            if b.age {
+                v[0] = if i < CLOCK0 {
+                    if snap.is_some() { 0.0 } else { AGE_NONE }
+                } else if i >= FIXED {
+                    let e = &(*addr_of!(DYN))[i - FIXED];
+                    if e.live { (now.saturating_sub(e.at_us)).max(0) as f32 * 1e-6 } else { AGE_NONE }
+                } else {
+                    0.0
+                };
+                fx_set_uniform(d, b.slot as u32, &v[..1]);
+                continue;
+            }
             if (CLOCK0..FIXED).contains(&i) {
                 match (i - CLOCK0, clk.as_ref()) {
                     (3, c) => v[0] = c.is_some() as u8 as f32,
@@ -318,6 +634,181 @@ pub(crate) unsafe fn apply_frame() {
     }
 }
 
+// -- topics (mesh_ffi.rs, splanc_mesh::topic; docs/design/mesh-messaging.md) ------------
+
+/// This fixture's running IMU as the IMU publisher's floats (`splanc_mesh::topic::imu`, the
+/// map frame and units the `imu_*` uniforms use) into `out`. Returns the count written
+/// ([`IMU_VALS`]), or 0 with no sensor running (or `cap` too small). Lock-free (the
+/// snapshot's seqlock): the mesh tick calls it at its send rate.
+///
+/// # Safety
+/// `out` points at `cap` floats.
+#[no_mangle]
+pub unsafe extern "C" fn lm_topic_imu_sample(out: *mut f32, cap: u32) -> u32 {
+    if out.is_null() || (cap as usize) < IMU_VALS {
+        return 0;
+    }
+    let Some(s) = sensor_ffi::running_snapshot() else { return 0 };
+    let g = 1.0 / ledmapper_sensor::math::GRAVITY;
+    let o = core::slice::from_raw_parts_mut(out, IMU_VALS);
+    o[0..4].copy_from_slice(&quat_to_map(s.quat));
+    o[4..7].copy_from_slice(&to_map(s.gravity, 1.0));
+    o[7..10].copy_from_slice(&to_map(s.linear_accel, g));
+    o[10..13].copy_from_slice(&to_map(s.gyro, 1.0));
+    o[13] = s.shake;
+    o[14] = s.tap_count as f32;
+    o[15] = s.shake_count as f32;
+    IMU_VALS as u32
+}
+
+/// Post a topic value (`n` floats, produced at local `at_us`, by mesh node `origin`; 0 = this
+/// fixture, such as the mesh's own topology topics) for the next frame. Latest value per
+/// topic; a full mailbox drops the value (counted). Returns false when the mailbox was busy
+/// (the render task draining it): the caller retries at its next tick.
+///
+/// # Safety
+/// Loop task; `name` and `vals` point at `name_len` bytes and `n` floats.
+#[no_mangle]
+pub unsafe extern "C" fn lm_topic_post(name: *const u8, name_len: usize, vals: *const f32, n: usize, origin: u16, at_us: i64) -> bool {
+    if name.is_null() || vals.is_null() || name_len == 0 || name_len > NAME_MAX || n == 0 || n > VALS_MAX {
+        return true;
+    }
+    let name = core::slice::from_raw_parts(name, name_len);
+    let v = core::slice::from_raw_parts(vals, n);
+    if v.iter().any(|x| !x.is_finite()) {
+        return true;
+    }
+    if MB.is_null() {
+        // No loaded effect reads it (or no room for the mailbox: counted as dropped).
+        if MB_NO_ROOM.load(Ordering::Relaxed) {
+            MB_FULL.fetch_add(1, Ordering::Relaxed);
+        }
+        return true;
+    }
+    if MB_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        return false;
+    }
+    let mb = &mut *MB;
+    let k = match mb[..MB_LEN].iter().position(|p| &p.name[..p.name_len as usize] == name) {
+        Some(k) => Some(k),
+        None if MB_LEN < MAILBOX => {
+            MB_LEN += 1;
+            Some(MB_LEN - 1)
+        }
+        None => None,
+    };
+    match k {
+        Some(k) => {
+            let p = &mut mb[k];
+            p.name[..name_len].copy_from_slice(name);
+            p.name_len = name_len as u8;
+            p.width = n as u8;
+            p.vals[..n].copy_from_slice(v);
+            p.origin = origin;
+            p.at_us = at_us;
+            MB_POSTED.fetch_add(1, Ordering::Relaxed);
+        }
+        None => {
+            MB_FULL.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    MB_LOCK.store(false, Ordering::Release);
+    true
+}
+
+/// What the loaded effects read from the mesh (mesh_topic.rs: no topic state, and no
+/// neighbour topics, without a reader): bit 0 a mesh topic, bit 1 `mesh/peers`, bit 2
+/// `mesh/nearest` (the neighbour topics; local, never sent). The fixture's own running
+/// sensor answering `imu/*` is not a mesh read.
+#[no_mangle]
+pub extern "C" fn lm_topic_reads() -> u32 {
+    TOPIC_READS.iter().fold(0, |a, r| a | r.load(Ordering::Relaxed))
+}
+
+/// The mailbox's counters since boot (console `MESH TOPICS`): values posted, values dropped
+/// on a full mailbox.
+///
+/// # Safety
+/// Two writable u32s.
+#[no_mangle]
+pub unsafe extern "C" fn lm_topic_mb_stats(posted: *mut u32, full: *mut u32) {
+    if !posted.is_null() {
+        *posted = MB_POSTED.load(Ordering::Relaxed);
+    }
+    if !full.is_null() {
+        *full = MB_FULL.load(Ordering::Relaxed);
+    }
+}
+
+/// The mesh went off: its topic values stop being current (their age reads [`AGE_NONE`]; the
+/// uniforms hold the last values, as the local `imu_*` do when a sensor stops).
+#[no_mangle]
+pub extern "C" fn lm_topic_forget_mesh() {
+    FORGET_MESH.store(true, Ordering::Release);
+}
+
+/// Locally published topic `k` (a driver export named `a/b`) for the mesh to send: its name
+/// into `name` (`NAME_MAX` bytes), its values into `vals` (`VALS_MAX` floats), and its
+/// publication counter into `gen` (the mesh sends on change). Returns the width, 0 past the
+/// last (or when a publish raced the read: the caller tries again at its next tick).
+///
+/// # Safety
+/// Any task (a seqlock read); the pointers hold `NAME_MAX` bytes / `VALS_MAX` floats / 1 u32.
+#[no_mangle]
+pub unsafe extern "C" fn lm_topic_local(k: u32, name: *mut u8, name_len: *mut u8, vals: *mut f32, gen: *mut u32) -> u32 {
+    let s1 = OUT_SEQ.load(Ordering::Acquire);
+    if s1 & 1 != 0 || k as usize >= core::ptr::read_volatile(addr_of!(OUT_LEN)) {
+        return 0;
+    }
+    let o = core::ptr::read_volatile(addr_of!(OUT[k as usize]));
+    fence(Ordering::Acquire);
+    if OUT_SEQ.load(Ordering::Relaxed) != s1 {
+        return 0;
+    }
+    core::ptr::copy_nonoverlapping(o.name.as_ptr(), name, NAME_MAX);
+    *name_len = o.name_len;
+    core::ptr::copy_nonoverlapping(o.vals.as_ptr(), vals, VALS_MAX);
+    *gen = o.gen;
+    o.width as u32
+}
+
+/// Move the mailbox into the pool (render task, under the player mutex, at the frame
+/// boundary). A topic no loaded effect subscribes to has no entry and is dropped here; a
+/// fresh local publication of the same topic wins over the mesh's copy.
+unsafe fn drain_topics() {
+    let forget = FORGET_MESH.swap(false, Ordering::Acquire);
+    let dyn_ = &mut *addr_of_mut!(DYN);
+    if forget {
+        for e in dyn_[..DYN_LEN].iter_mut().filter(|e| e.origin != 0) {
+            e.live = false;
+        }
+    }
+    if MB.is_null() || core::ptr::read_volatile(addr_of!(MB_LEN)) == 0 {
+        return;
+    }
+    if MB_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        return;
+    }
+    let now = clock_ffi::raw_mono_us();
+    for p in &(*MB)[..MB_LEN] {
+        let name = &p.name[..p.name_len as usize];
+        let Some(e) = dyn_[..DYN_LEN].iter_mut().find(|e| &e.name[..e.name_len as usize] == name) else {
+            continue;
+        };
+        if p.origin != 0 && e.live && e.origin == 0 && now - e.at_us < LOCAL_HOLD_US {
+            continue;
+        }
+        let w = (p.width as usize).min(VALS_MAX);
+        e.vals[..w].copy_from_slice(&p.vals[..w]);
+        e.width = e.width.max(p.width);
+        e.live = true;
+        e.at_us = p.at_us;
+        e.origin = p.origin;
+    }
+    MB_LEN = 0;
+    MB_LOCK.store(false, Ordering::Release);
+}
+
 /// z-up sensor-core frame -> +Y-up map frame (scaled): (x, y, z) -> (x, z, -y).
 fn to_map(v: [f32; 3], k: f32) -> [f32; 3] {
     [v[0] * k, v[2] * k, -v[1] * k]
@@ -342,4 +833,292 @@ pub unsafe extern "C" fn lm_pool_publish(name: *const u8, name_len: usize, vals:
         return false;
     }
     publish(core::slice::from_raw_parts(name, name_len), core::slice::from_raw_parts(vals, n))
+}
+
+// -- set_topic (docs/design/mesh-messaging.md §5; the agent's publish_topic) -------------
+
+/// The origin a value set by a control carries (set_topic from the app or the agent, here or
+/// relayed by the mesh): never a mesh node id (those stop at 0xfffe).
+pub const ORIGIN_CONTROL: u16 = 0xffff;
+/// Longest publication prefix (`rock/`): a prefixed IMU name still fits a topic name.
+pub const PREFIX_MAX: usize = 11;
+/// The highest publication rate.
+const PUB_HZ_MAX: u32 = 50;
+
+/// This member's publication settings from set_topic{publish}: written by the message
+/// handler and read by the mesh tick (mesh_topic.rs), both on the loop task; the tick applies
+/// them when the generation moves. Stored across restarts ([`lm_topic_pub_record`]). Console
+/// `MESH TOPIC hz|scope` still sets the mesh's own copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PubSettings {
+    pub gen: u32,
+    pub hz: u32,
+    pub mesh_scope: bool,
+    pub prefix: [u8; PREFIX_MAX],
+    pub prefix_len: u8,
+}
+static mut PUB: PubSettings = PubSettings { gen: 0, hz: 0, mesh_scope: false, prefix: [0; PREFIX_MAX], prefix_len: 0 };
+
+/// The publication settings set_topic last gave (gen 0: never).
+pub(crate) fn pub_settings() -> PubSettings {
+    // SAFETY: written and read on the loop task only.
+    unsafe { *addr_of!(PUB) }
+}
+
+/// C ABI over [`pub_settings`] for the mesh tick (mesh_topic.rs): the rate, scope and prefix
+/// (`prefix` holds [`PREFIX_MAX`] bytes) set_topic last gave; returns the generation (0: none).
+///
+/// # Safety
+/// Loop task; four writable out-params.
+#[no_mangle]
+pub unsafe extern "C" fn lm_topic_pub(hz: *mut u32, mesh_scope: *mut bool, prefix: *mut u8, prefix_len: *mut u8) -> u32 {
+    let p = pub_settings();
+    if hz.is_null() || mesh_scope.is_null() || prefix.is_null() || prefix_len.is_null() {
+        return 0;
+    }
+    *hz = p.hz;
+    *mesh_scope = p.mesh_scope;
+    core::ptr::copy_nonoverlapping(p.prefix.as_ptr(), prefix, PREFIX_MAX);
+    *prefix_len = p.prefix_len;
+    p.gen
+}
+
+/// The stored settings' format: version, hz, flags (bit 0: mesh scope), the prefix's bytes.
+const PUB_RECORD_V: u8 = 1;
+/// The longest stored record ([`lm_topic_pub_record`]); main.cpp's buffers.
+pub const PUB_RECORD_MAX: usize = 3 + PREFIX_MAX;
+
+/// The publication settings' generation: main.cpp stores them when it moves.
+#[no_mangle]
+pub extern "C" fn lm_topic_pub_gen() -> u32 {
+    pub_settings().gen
+}
+
+/// The settings as the record main.cpp stores; 0 when none were ever given.
+///
+/// # Safety
+/// Loop task; `out` writable for `cap` bytes ([`PUB_RECORD_MAX`] always suffice).
+#[no_mangle]
+pub unsafe extern "C" fn lm_topic_pub_record(out: *mut u8, cap: usize) -> usize {
+    let p = pub_settings();
+    let n = 3 + p.prefix_len as usize;
+    if p.gen == 0 || out.is_null() || cap < n {
+        return 0;
+    }
+    let head = [PUB_RECORD_V, p.hz as u8, p.mesh_scope as u8];
+    core::ptr::copy_nonoverlapping(head.as_ptr(), out, 3);
+    core::ptr::copy_nonoverlapping(p.prefix.as_ptr(), out.add(3), n - 3);
+    n
+}
+
+/// The stored settings back at boot, before the mesh publishes anything. A record that isn't
+/// whole or valid is ignored (the defaults stay).
+///
+/// # Safety
+/// setup(), before the mesh starts; `p` readable for `n` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_topic_pub_restore(p: *const u8, n: usize) -> bool {
+    if p.is_null() || !(3..=PUB_RECORD_MAX).contains(&n) {
+        return false;
+    }
+    let r = core::slice::from_raw_parts(p, n);
+    if r[0] != PUB_RECORD_V || r[1] > PUB_HZ_MAX as u8 || r[2] > 1 || (n > 3 && !topic_name_ok(&r[3..])) {
+        return false;
+    }
+    set_pub(u32::from(r[1]), r[2] != 0, &r[3..]);
+    true
+}
+
+/// New publication settings (`prefix`: at most [`PREFIX_MAX`] bytes, checked by the callers).
+unsafe fn set_pub(hz: u32, mesh: bool, prefix: &[u8]) {
+    let p = &mut *addr_of_mut!(PUB);
+    p.gen = p.gen.wrapping_add(1).max(1);
+    p.hz = hz.min(PUB_HZ_MAX);
+    p.mesh_scope = mesh;
+    p.prefix = [0; PREFIX_MAX];
+    p.prefix[..prefix.len()].copy_from_slice(prefix);
+    p.prefix_len = prefix.len() as u8;
+}
+
+/// A topic name: `[a-z0-9_/]`, 1..=23 bytes (splanc_mesh::topic::valid_name).
+fn topic_name_ok(n: &[u8]) -> bool {
+    (1..=23).contains(&n.len()) && n.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'/')
+}
+
+fn pb_varint(b: &[u8], o: &mut usize) -> Option<u64> {
+    let mut v = 0u64;
+    for sh in (0..64).step_by(7) {
+        let x = *b.get(*o)?;
+        *o += 1;
+        v |= u64::from(x & 0x7f) << sh;
+        if x & 0x80 == 0 {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Walk a message body: `f(field, wire, varint, bytes)` per field. None: malformed.
+fn pb_fields<'a>(b: &'a [u8], mut f: impl FnMut(u32, u8, u64, &'a [u8])) -> Option<()> {
+    let mut o = 0;
+    while o < b.len() {
+        let key = pb_varint(b, &mut o)?;
+        let (field, wire) = ((key >> 3) as u32, (key & 7) as u8);
+        match wire {
+            0 => f(field, 0, pb_varint(b, &mut o)?, &[]),
+            1 => o = o.checked_add(8).filter(|&e| e <= b.len())?,
+            2 => {
+                let n = pb_varint(b, &mut o)? as usize;
+                let e = o.checked_add(n).filter(|&e| e <= b.len())?;
+                f(field, 2, 0, &b[o..e]);
+                o = e;
+            }
+            5 => {
+                let e = o.checked_add(4).filter(|&e| e <= b.len())?;
+                f(field, 5, 0, &b[o..e]);
+                o = e;
+            }
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+/// What a set_topic body asks (parsed in place: the firmware profile drops its values).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SetTopic<'a> {
+    pub name: &'a [u8],
+    pub vals: [f32; VALS_MAX],
+    pub n: usize,
+    /// Publication settings (set = true): hz, mesh scope, prefix.
+    pub publish: Option<(u32, bool, &'a [u8])>,
+}
+
+/// Parse a SetTopic message body. None: malformed, a bad name or prefix, more than 16 values
+/// or a value that isn't finite.
+pub fn parse_set_topic(body: &[u8]) -> Option<SetTopic<'_>> {
+    let mut t = SetTopic { name: &[], vals: [0.0; VALS_MAX], n: 0, publish: None };
+    let mut bad = false;
+    let mut pubmsg: Option<&[u8]> = None;
+    pb_fields(body, |f, w, _, b| match (f, w) {
+        (1, 2) => t.name = b,
+        // Packed (proto3's default) or one float per field.
+        (2, 2) | (2, 5) => {
+            for c in b.chunks(4) {
+                if c.len() != 4 || t.n >= VALS_MAX {
+                    bad = true;
+                    return;
+                }
+                t.vals[t.n] = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                t.n += 1;
+            }
+        }
+        (3, 2) => pubmsg = Some(b),
+        _ => {}
+    })?;
+    if bad || t.vals[..t.n].iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    if !t.name.is_empty() && !topic_name_ok(t.name) {
+        return None;
+    }
+    if t.n > 0 && t.name.is_empty() {
+        return None;
+    }
+    if let Some(pm) = pubmsg {
+        let (mut set, mut hz, mut mesh, mut prefix) = (false, 0u32, false, &[][..]);
+        pb_fields(pm, |f, w, v, b| match (f, w) {
+            (1, 0) => set = v != 0,
+            (2, 0) => hz = v.min(u64::from(u32::MAX)) as u32,
+            (3, 0) => mesh = v != 0,
+            (4, 2) => prefix = b,
+            _ => {}
+        })?;
+        if prefix.len() > PREFIX_MAX || (!prefix.is_empty() && !topic_name_ok(prefix)) {
+            return None;
+        }
+        if set {
+            t.publish = Some((hz, mesh, prefix));
+        }
+    }
+    Some(t)
+}
+
+/// set_topic (a ClientMessage body): the value goes into this fixture's subscription entry
+/// for the topic, as a value heard from the mesh would (origin [`ORIGIN_CONTROL`]), and is
+/// never published on from here; `publish` replaces the publication settings. A topic no
+/// loaded effect subscribes to has no entry: the value is dropped, as a mesh value would be.
+/// Returns whether the message was well formed.
+///
+/// # Safety
+/// Loop task, under the player mutex (the render task drains topics under it too).
+pub(crate) unsafe fn set_topic(body: &[u8]) -> bool {
+    let Some(t) = parse_set_topic(body) else { return false };
+    let now_us = clock_ffi::raw_mono_us();
+    if t.n > 0 {
+        let dyn_ = &mut *addr_of_mut!(DYN);
+        if let Some(e) = dyn_[..DYN_LEN].iter_mut().find(|e| e.name_len != 0 && &e.name[..e.name_len as usize] == t.name) {
+            e.vals[..t.n].copy_from_slice(&t.vals[..t.n]);
+            e.width = e.width.max(t.n as u8);
+            e.live = true;
+            e.at_us = now_us;
+            e.origin = ORIGIN_CONTROL;
+        }
+    }
+    if let Some((hz, mesh, prefix)) = t.publish {
+        set_pub(hz, mesh, prefix);
+    }
+    true
+}
+
+/// One topic an effect on this fixture subscribes to (the member records' "subscribed" rows).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sub {
+    pub name: [u8; NAME_MAX],
+    pub name_len: u8,
+    pub width: u8,
+    /// Who set the value last: 0 this fixture, a mesh node, or [`ORIGIN_CONTROL`].
+    pub origin: u16,
+    /// Microseconds since the value was produced (None: no value yet).
+    pub age_us: Option<i64>,
+    /// Bit d: deck d binds it.
+    pub decks: u8,
+}
+
+/// The `k`th topic subscription on this fixture (a dynamic entry some deck binds by topic),
+/// or None past the last. A deck that reads this fixture's own running IMU by topic (`imu/*`)
+/// binds the sensor's entry and is not listed.
+///
+/// # Safety
+/// Loop task (the entries change only there, under the player mutex).
+pub(crate) unsafe fn subscription(k: usize) -> Option<Sub> {
+    let now_us = clock_ffi::raw_mono_us();
+    let mut seen = 0usize;
+    for i in FIXED..entries() {
+        let e = &(*addr_of!(DYN))[i - FIXED];
+        if !e.sub || e.name_len == 0 {
+            continue;
+        }
+        let mut decks = 0u8;
+        for d in 0..N_DECKS {
+            if (*addr_of!(BINDS))[d][..(*addr_of!(BIND_N))[d] as usize].iter().any(|b| b.entry as usize == i) {
+                decks |= 1 << d;
+            }
+        }
+        if decks == 0 {
+            continue;
+        }
+        if seen == k {
+            return Some(Sub {
+                name: e.name,
+                name_len: e.name_len,
+                width: e.width,
+                origin: e.origin,
+                age_us: e.live.then(|| now_us.saturating_sub(e.at_us).max(0)),
+                decks,
+            });
+        }
+        seen += 1;
+    }
+    None
 }

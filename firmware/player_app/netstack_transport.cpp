@@ -29,9 +29,13 @@
 #include "ws_codec.h"        // RFC6455 server codec
 #include "improv_ble.h"      // BLE Improv onboarding (advertise + creds)
 #include "improv_codec.h"    // IMPROV_STATE_* constants
-#include "netstack_transport.h"  // our public API + the shared lm_ws_dispatch seam
+#include "netstack_transport.h"
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+#include "clock_watch.h"
+#endif  // our public API + the shared lm_ws_dispatch seam
 #include "session_takeover.h"    // #444: when a newcomer may take over the idle session
 #include "tls_region.h"         // mbedtls's own memory region
+#include "incident.h"           // the incident ring's triggers + snapshot (weak: not in the loader)
 #include "device_cert.h"        // this device's own TLS key + cert (first-boot generated)
 #include "dhcp_reply.h"
 #include "icmp_echo.h"
@@ -41,11 +45,15 @@
 #include "esp_system.h"     // esp_get_free_heap_size
 #include "esp_log.h"        // esp_log_level_set: silence the vendor "wifi" tag after the hijack
 #include "esp_mac.h"        // esp_read_mac: the factory STA MAC
+#include "esp_attr.h"       // RTC_NOINIT_ATTR: the sequence-number carry across a soft reset
 #include "sta_mac.h"        // stable (factory) vs opt-in random station MAC
-#include "join_guard.h"     // per-boot 802.11 sequence numbers + the unanswered-auth guard
+#include "join_guard.h"     // rejoin after a reset: seq carry/jumps, goodbye, MAC ladder, assoc retries
 #include "psk_reject.h"     // Improv: report a password the AP rejects (4-way M2 refused)
+#include "mdns_schedule.h"  // when to announce our mDNS records (a burst on every re-join)
+#include "ap_drop.h"        // a deauth / disassoc from our AP: a reserved reason is a damaged frame (#1793)
 #include "rate_ctl.h"       // adaptive data TX rate (Minstrel-like, legacy rates)
 #include "serial_log.h"     // Console(): the ordered, lossless log ring (identity lines)
+#include "devlog_keep.h"    // the device log's session-close records (docs/design/device-log.md)
 
 // Network time (sntp_ffi.rs in the player, D-561). Weak: the OTA loader and the P4's front
 // end (relay_main.cpp) link no SNTP client, and then none of this runs.
@@ -68,14 +76,18 @@ size_t lm_sntp_status_line(int64_t now_us, uint8_t *out, size_t cap) __attribute
 extern "C" {
 void ns_mac_rx_install();
 void ns_mac_rx_stats(uint32_t *out);  // [ring high-water, full-ring polls] (high-water resets)
-void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit, bad_csum]
+void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit, bad_csum, ack_deferred, ack_flushed]
 uint32_t ns_aes_selftest(uint8_t *out); // FIPS-197 AES-128: bit0=enc ok, bit1=dec ok; out=ciphertext
 uint32_t ns_mac_recv(uint8_t *out, uint32_t cap);
 uint32_t ns_mac_rx_pending(void);
 uint32_t ns_mac_rx_shed(const uint8_t *own, const uint8_t *bssid, uint32_t keep_ap_beacons,
                         uint32_t stalled);  // esp_timer task only
+bool ns_mac_ap_heard(void);  // the shed met a frame of our AP since the last call
+uint32_t ns_mac_ap_tsf(void);  // its last beacon's timestamp >> 16, once (0: none)
 uint32_t ns_mac_rx_shed_count(uint32_t *side);  // side: [moved aside, side queue full]
 void ns_mac_rx_head_kept(uint32_t *out);  // [data to us, AP group data, mgmt to us, action, other]
+void ns_mac_tx_unsticks(uint32_t *out);  // hung TX queue recoveries: [TX-timeout bit, arm never taken,
+                                         // recovery -> ACK last/max us, arm wait -> ACK last/max us]
 uint32_t ns_mac_send(const uint8_t *frame, uint32_t len, uint32_t queue);
 uint32_t ns_mac_send_sec(const uint8_t *frame, uint32_t len, uint32_t queue); // HW CCMP encrypt
 // ACK-expecting submit (mesh M3a's path; flags bit0 = expect ACK, bit1 = keep the sequence
@@ -84,18 +96,23 @@ uint32_t ns_mac_send_p2p(const uint8_t *frame, uint32_t len, uint32_t queue, uin
                          uint32_t pwr, uint32_t flags);
 uint32_t ns_mac_tx_done(uint32_t queue, uint32_t *pmd);
 uint32_t ns_p2p_tx_status(uint32_t pmd);
+// The radio's 802.11 sequence counter: every mgmt/data frame is stamped from it (a number
+// written into a header here never reaches the air). join_guard.h owns its position.
+uint32_t ns_mac_tx_seq(void);
+void ns_mac_set_tx_seq(uint32_t seq);
 uint32_t ns_tx_desc_word0(uint32_t idx); // read back TX descriptor word0 (secure-TX diagnostic)
 void ns_wpa_init(const uint8_t *ssid, uint32_t ssid_len, const uint8_t *pass, uint32_t pass_len,
                  const uint8_t *ap, const uint8_t *self_mac, const uint8_t *snonce);
 uint32_t ns_wpa_on_eapol(const uint8_t *eapol, uint32_t len, uint8_t *out, uint32_t cap);
+uint32_t ns_wpa_on_m3_again(const uint8_t *eapol, uint32_t len, uint8_t *out, uint32_t cap);
 uint32_t ns_wpa_diag(const uint8_t *eapol, uint32_t len);
 // Incremental PMK derivation (PBKDF2 c=4096 ~1.8s) — spread off the hot path so the BLE link
 // survives the join. begin when creds are known, step() each loop, then ns_wpa_init uses it.
 void ns_pmk_begin(const uint8_t *ssid, uint32_t ssid_len, const uint8_t *pass, uint32_t pass_len);
 uint32_t ns_pmk_step(uint32_t chunk);
 uint32_t ns_pmk_ready(void);
-uint32_t ns_sta_encrypt(const uint8_t *hdr, uint32_t hdr_len, const uint8_t *payload,
-                        uint32_t payload_len, uint8_t *out, uint32_t cap);
+uint32_t ns_sta_encrypt_in_place(const uint8_t *hdr, uint32_t hdr_len, uint8_t *frame,
+                                 uint32_t payload_len, uint32_t cap);
 uint32_t ns_sta_decrypt(const uint8_t *frame, uint32_t frame_len, uint8_t *out, uint32_t cap);
 uint32_t ns_sta_get_tk(uint8_t *out);
 // Vendor HAL (libpp): program a hardware crypto key slot. Reversed signature:
@@ -123,12 +140,15 @@ uint32_t ns_tcp_tx_room(void);                                       // free sen
 uint32_t ns_tcp_tick(uint32_t now_ms, uint8_t *out, uint32_t cap); // stack RTO: emits a retransmit when it fires
 uint32_t ns_tcp_tx_pending(void);  // send side holds queued/unacked data (RTO + window live)
 uint32_t ns_tcp_window_ack(uint8_t *out, uint32_t cap); // window-update ACK after draining rx
+void ns_tcp_set_delay_ack(uint32_t on);                  // delayed ACKs (flush every pass)
+uint32_t ns_tcp_ack_flush(uint8_t *out, uint32_t cap);   // the selected slot's deferred ACK
 uint32_t ns_tcp_recv(uint8_t *out, uint32_t cap);
 uint32_t ns_tcp_rx_avail(void);  // received in-order bytes not yet read (ns_tcp_recv)
 void ns_tcp_listen(const uint8_t *src, uint16_t sport, uint32_t iss); // passive open (server)
 uint32_t ns_tcp_abort(uint8_t *out, uint32_t cap); // RST|ACK to the current peer (0 = none)
 uint32_t ns_tcp_seq_diag(uint32_t *out);           // bytes (acked, snd_nxt, high-water)
 uint32_t ns_tcp_state();
+uint32_t ns_tcp_done_why();  // why the selected connection went Done (tcp::DoneWhy)
 uint32_t ns_tcp_snd_una(); // oldest unacked seq — advances on peer ACK (TX forward progress)
 uint32_t ns_tcp_rcv_nxt(); // next expected seq — advances on peer data (RX forward progress)
 void ns_tcp_set_serving_live(uint32_t live); // arm graceful RST load-shedding (live WS session)
@@ -140,6 +160,7 @@ uint32_t ns_tcp_slots(void);
 void ns_tcp_select(uint32_t slot);
 uint32_t ns_tcp_tx_pending_any(void);       // ns_tcp_tx_pending over every slot
 uint32_t ns_tcp_slot_state(uint32_t slot);  // ns_tcp_state of a slot, leaving the selection
+uint32_t ns_tcp_slot_inflight(uint32_t slot);  // a slot's unacked bytes, leaving the selection
 // Vendor lower-MAC RX filter surface (libpp) — set a real STA accept policy so the
 // hardware crypto engine does per-address CCMP decrypt instead of promiscuous accept-all.
 void ic_set_rx_policy(uint32_t vif, uint32_t a1, uint32_t a2, uint32_t a3);
@@ -199,16 +220,53 @@ constexpr uintptr_t WIFI_MAC_INTR_MAP = 0x60010000;
 // known — these are just pre-scan placeholders (a Pi-OUI BSSID), overwritten before auth.
 uint8_t g_bssid[6] = {0xb8, 0x27, 0xeb, 0xbb, 0x8d, 0xf8};
 uint8_t g_chan = 6;
+// Mesh-only member (docs/design/mesh-discovery-invite.md §18): the mesh channel the radio
+// camps on, 0 when not camping. While set the board never scans for or joins an AP
+// (autonomous() is false) and g_chan is the mesh's. The mesh sets it (wifi_camp).
+uint8_t g_camp_ch = 0;
+void wifi_camp(uint8_t ch);
 uint8_t OUR_MAC[6];
-// 802.11 sequence numbers for every frame we build (seeded randomly each boot) and the
-// unanswered-Authentication guard: see join_guard.h for why both matter with a stable MAC.
-lm_join::SeqCounter g_seq;
+// Rejoin with a stable MAC after a reset (join_guard.h): the unanswered-auth and
+// association watches, the MAC ladder (factory -> alternate -> random) and the goodbye.
 lm_join::AuthWatch g_authw;
-bool g_mac_fallback = false;  // this boot gave up on the factory MAC (last resort)
+lm_join::ApWatch g_apw;      // an AP that vanishes without a deauth
+lm_join::ReturnWatch g_apback;  // ... and is heard again while we look for it
+bool g_ap_frame = false;     // the RX path saw a frame of our AP since g_apw's last poll
+lm_join::TsfWatch g_tsfw;    // an AP that restarted ...
+lm_join::LinkProof g_proof;  // ... or forgot us without saying so
+bool g_prov_check = false;   // a wired PROV for the network we are on waits for its verdict
+lm_join::AssocWatch g_assocw;
+lm_join::MacStep g_mac_step = lm_join::MacStep::kFactory;
+uint8_t g_factory_mac[6];
+bool g_goodbye_sent = false;  // this MAC's first disassoc + deauth of the boot went out
+uint32_t g_seq_jumps = 0;     // sequence-counter jumps while auth goes unanswered (this MAC)
+// The radio's next sequence number, carried across a soft reset (crash, watchdog, our own
+// restart) so the next boot continues past it (lm_join::carry_pack; garbage after a power
+// cut reads invalid). g_seq_cold: console WIFI COLD, the bench's power-cut stand-in.
+RTC_NOINIT_ATTR uint32_t s_seq_carry;
+bool g_seq_cold = false;
+// Console WIFI DEAF (HITL fast_rejoin's fault injection): the NEXT boot ignores the AP's
+// Authentication answers while on its factory MAC, as an AP still holding a stale station
+// for that MAC behaves (join_guard.h), so the MAC ladder can be timed on a bench AP that
+// lets go at once. One boot only (the record is cleared at bring-up).
+constexpr uint32_t kDeafMagic = 0xdeaf0c6u;
+RTC_NOINIT_ATTR uint32_t s_deaf_next_boot;
+bool g_deaf_factory = false;
+// Console WIFI M4LOSS, the same for the key handshake: the next boot's first message 4 "is
+// lost on the air" (every copy), so the AP repeats message 3.
+constexpr uint32_t kM4LossMagic = 0x4a4105u;  // in s_deaf_next_boot: one fault per boot
+bool g_m4_loss = false;
+// A new AP to join (other credentials, another BSSID): its own unanswered-auth clock,
+// and its own goodbye first (it may hold a stale station for this MAC too).
+static void join_target_changed() {
+  g_authw.new_ap();
+  g_goodbye_sent = false;
+  g_seq_jumps = 0;
+}
+// The Sequence Control field: written as 0, the radio FFI stamps the real number.
 static inline void put_seq(uint8_t *hdr) {
-  uint16_t sc = g_seq.next();
-  hdr[22] = (uint8_t)(sc & 0xff);
-  hdr[23] = (uint8_t)(sc >> 8);
+  hdr[22] = 0;
+  hdr[23] = 0;
 }
 // Active WiFi credentials for the WPA2 PMK, committed at runtime from BLE Improv, the
 // wired serial "PROV" command, or — at boot — the NVS store (netstack_restore_credentials,
@@ -247,6 +305,11 @@ uint32_t g_arp_next_ms = 0;
 int64_t g_rx_reap_us = 0;
 uint32_t g_rx_hw_us = 0;
 bool g_rx_hw_ok = false;
+int8_t g_rx_rssi = 0;  // that vector's RSSI
+// The incident ring's link view: when a frame from our AP (and its last beacon) arrived, and
+// the last RSSI an RX vector gave for one (only kept while the mesh is on or NTP is out).
+uint32_t g_inc_rx_ms = 0, g_inc_beacon_ms = 0;
+int8_t g_inc_rssi = 0;
 bool g_sntp_stamp = false;  // an NTP request is out: reap with the RX vector
 uint8_t g_sntp_rxv[92];     // that vector (p2p::RXV_LEN)
 const uint8_t GATEWAY[4] = {10, 42, 0, 1};
@@ -278,7 +341,7 @@ inline void wreg(uintptr_t a, uint32_t v) { *reinterpret_cast<volatile uint32_t 
 // is 0x600A_54E8+qid*0x74, dispatch on (s>>12)&0xf, low byte 0xC0 = TxSecKidErr).
 inline void dump_txstat(const char *tag) {
   auto rd = [](uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); };
-  Serial.printf("TXSTAT[%s] E0=%08x E4=%08x E8=%08x EC=%08x F0=%08x F4=%08x B8=%08x BC=%08x\n",
+  Console().printf("TXSTAT[%s] E0=%08x E4=%08x E8=%08x EC=%08x F0=%08x F4=%08x B8=%08x BC=%08x\n",
                 tag, rd(0x600A54E0), rd(0x600A54E4), rd(0x600A54E8), rd(0x600A54EC),
                 rd(0x600A54F0), rd(0x600A54F4), rd(0x600A54B8), rd(0x600A54BC));
 }
@@ -303,6 +366,7 @@ struct ApRec {
   char ssid[33];
   uint8_t bssid[6];
   uint8_t chan;
+  int8_t rssi;  // dBm, for the log: a marginal link shows here first
 };
 ApRec g_scan[24];
 uint8_t g_scan_n = 0;
@@ -334,21 +398,28 @@ void wifi_scan_cache() {
     g_scan[g_scan_n].ssid[32] = 0;
     memcpy(g_scan[g_scan_n].bssid, recs[i].bssid, 6);
     g_scan[g_scan_n].chan = recs[i].primary;
+    g_scan[g_scan_n].rssi = recs[i].rssi;
     g_scan_n++;
   }
   free(recs);
   esp_wifi_clear_ap_list();  // and any list the driver still holds (a no-op if none)
-  Serial.printf("[scan] err=%d found=%u AP(s)\n", (int)e, (unsigned)g_scan_n);
+  Console().printf("[scan] err=%d found=%u AP(s)\n", (int)e, (unsigned)g_scan_n);
   for (uint8_t i = 0; i < g_scan_n; i++)
-    Serial.printf("[scan]   ssid=\"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u\n", g_scan[i].ssid,
-                  g_scan[i].bssid[0], g_scan[i].bssid[1], g_scan[i].bssid[2], g_scan[i].bssid[3],
-                  g_scan[i].bssid[4], g_scan[i].bssid[5], g_scan[i].chan);
+    Console().printf("[scan]   ssid=\"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u rssi=%d\n",
+                  g_scan[i].ssid, g_scan[i].bssid[0], g_scan[i].bssid[1], g_scan[i].bssid[2],
+                  g_scan[i].bssid[3], g_scan[i].bssid[4], g_scan[i].bssid[5], g_scan[i].chan,
+                  (int)g_scan[i].rssi);
 }
 
 // Once g_ssid is known, find its cached AP and latch the real BSSID + channel + reprogram
 // the hardware. Without a match nothing is latched and the join waits for the background
 // rescan (below) to find the AP. Returns whether a scan match was applied.
 void mark_seen();  // the rejoin-policy clock (below): the network was just seen
+
+// Set when scan_latch_ap() finds no match for the committed SSID in the boot scan's
+// cache: the first background sweep then starts at once (first_scan_gap_ms) instead of
+// after the policy's first gap. Cleared when a sweep starts or the need goes away.
+bool g_boot_scan_missed = false;
 
 bool scan_latch_ap() {
   for (uint8_t i = 0; i < g_scan_n; i++) {
@@ -357,7 +428,7 @@ bool scan_latch_ap() {
       g_chan = g_scan[i].chan;
       esp_wifi_set_channel(g_chan, WIFI_SECOND_CHAN_NONE);
       mac_own_bssid();  // re-program the hardware BSSID register for the scanned AP
-      Serial.printf("[t=%lu] [scan] latched \"%s\" -> bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u\n", (unsigned long)millis(), g_ssid,
+      Console().printf("[t=%lu] [scan] latched \"%s\" -> bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u\n", (unsigned long)millis(), g_ssid,
                     g_bssid[0], g_bssid[1], g_bssid[2], g_bssid[3], g_bssid[4], g_bssid[5], g_chan);
       g_scan_matched = true;
       g_latch_known = true;
@@ -365,8 +436,9 @@ bool scan_latch_ap() {
       return true;
     }
   }
-  Serial.printf("[scan] no scan match for \"%s\" — not joining until the background rescan "
+  Console().printf("[scan] no scan match for \"%s\" — not joining until the background rescan "
                 "finds it\n", g_ssid);
+  g_boot_scan_missed = true;
   g_scan_matched = false;
   g_latch_known = false;  // g_bssid is whatever the previous network left there
   return false;
@@ -407,7 +479,7 @@ constexpr uint32_t kRejectReportHoldMs = 4000;
 uint32_t g_reject_report_ms = 0;
 bool g_force_sweep = false;   // console WIFI SCAN: one sweep now
 bool g_sweep_forced = false;  // the running sweep was forced (not scheduled)
-bool g_force_giveup = false;  // console WIFI GIVEUP: take the random-MAC fallback now
+bool g_force_giveup = false;  // console WIFI GIVEUP: take the next MAC-ladder step now
 uint32_t g_scan_blind = 0;    // console WIFI SCANMISS n: the next n sweeps hear nothing (HITL)
 
 // --- Rejoin policy (wifi_scan.h Policy; set by the app via netstack_set_wifi_policy) ----
@@ -439,6 +511,7 @@ void mark_seen() {
 // Whether the board may scan / join on its own right now.
 bool autonomous(uint32_t now_ms) {
   if (!g_radio_up || g_silent) return false;
+  if (g_camp_ch) return false;  // a mesh-only member never joins an AP (§18)
 #if defined(LM_MESH_SPIKE)
   if (g_mspike_hold) return false;
 #endif
@@ -457,7 +530,7 @@ bool autonomous(uint32_t now_ms) {
 void bgscan_tune(uint8_t ch) {
   esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
   uint8_t f[80];
-  size_t n = lm_wifi_scan::build_probe_req(f, sizeof f, OUR_MAC, g_ssid, g_seq.next());
+  size_t n = lm_wifi_scan::build_probe_req(f, sizeof f, OUR_MAC, g_ssid, 0);  // seq: the FFI's
   if (n) ns_mac_send(f, (uint32_t)n, 0);
 }
 
@@ -509,10 +582,11 @@ int build_auth(uint8_t *f) {
   f[n++] = 0x00; f[n++] = 0x00; f[n++] = 0x01; f[n++] = 0x00; f[n++] = 0x00; f[n++] = 0x00;
   return n;
 }
-// Deauthentication (reason 3: STA leaving). Sent once before the first auth of a boot:
-// with a stable (factory) MAC the AP may still hold the previous boot's association
-// for us; an explicit deauth clears it so the fresh auth/assoc/4-way starts clean (we
-// don't negotiate PMF, so the AP accepts this unprotected frame).
+// Deauthentication (reason 3: STA leaving). Sent before a planned restart, and before the
+// first auth of a boot: with a stable (factory) MAC the AP may still hold the previous
+// boot's association for us; an explicit deauth clears it so the fresh auth/assoc/4-way
+// starts clean (we never negotiate PMF, so the AP takes this unprotected frame; see
+// join_guard.h for when an AP still ignores it).
 int build_deauth(uint8_t *f) {
   int n = mgmt_hdr(f, 0xc0);
   f[n++] = 0x03; f[n++] = 0x00;
@@ -535,7 +609,14 @@ int build_assoc(uint8_t *f) {
   // committed (fallback or BLE) before we ever reach ASSOC, so it's always populated here.
   int sl = strlen(g_ssid); f[n++] = 0x00; f[n++] = (uint8_t)sl;
   memcpy(f + n, g_ssid, sl); n += sl;
-  const uint8_t r[] = {0x01, 0x08, 0x82, 0x84, 0x8b, 0x96, 0x12, 0x24, 0x48, 0x6c};
+  // Supported Rates + Extended Supported Rates: the full 802.11g set (1, 2, 5.5, 11, 6,
+  // 9, 12, 18 | 24, 36, 48, 54 Mb/s). An AP refuses a STA that lacks any rate in its
+  // BSSBasicRateSet with status 18 (ASSOC_DENIED_RATES), and an AP with 802.11b off
+  // makes 6/12/24 basic: macOS's host-AP mode (hitl-rig-mac-2's bench AP) did exactly
+  // that, "assoc status=18" on every try, while the old set (11b + 9/18/36/54) still
+  // passed on APs whose basic set is the 11b rates.
+  const uint8_t r[] = {0x01, 0x08, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24,
+                       0x32, 0x04, 0x30, 0x48, 0x60, 0x6c};
   memcpy(f + n, r, sizeof(r)); n += sizeof(r);
   // RSN IE: group=CCMP, pairwise=CCMP, AKM=PSK, caps=0 (no PMF). The group cipher
   // (bytes 00-0f-ac-04) MUST be one this stack actually implements — it is CCMP-only,
@@ -579,7 +660,7 @@ uint16_t ip_csum(const uint8_t *d, int len) {
 // UDP + BOOTP/DHCP. For REQUEST, `req_ip`/`server_id` (4 bytes each, else nullptr)
 // add the Requested-IP (50) and Server-Id (54) options. Returns the payload length.
 int build_dhcp(uint8_t *p, const uint8_t *mac, uint32_t xid, uint8_t msg_type,
-               const uint8_t *req_ip, const uint8_t *server_id) {
+               const uint8_t *req_ip, const uint8_t *server_id, uint16_t flags) {
   int n = 0;
   const uint8_t llc[] = {0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x08, 0x00};
   memcpy(p + n, llc, 8); n += 8;           // LLC/SNAP, EtherType IPv4
@@ -589,13 +670,13 @@ int build_dhcp(uint8_t *p, const uint8_t *mac, uint32_t xid, uint8_t msg_type,
   dhcp[d++] = 1; dhcp[d++] = 1; dhcp[d++] = 6; dhcp[d++] = 0; // op/htype/hlen/hops
   dhcp[d++] = xid >> 24; dhcp[d++] = xid >> 16; dhcp[d++] = xid >> 8; dhcp[d++] = xid;
   dhcp[d++] = 0; dhcp[d++] = 0;             // secs
-  // flags: request a BROADCAST reply (0x8000). Unleased, we have no configured IP, so a
-  // server that honors a unicast-reply request (RFC 2131 §4.1) would ARP for the offered
-  // yiaddr and unicast the OFFER — which we can't answer ARP for yet, so it never arrives
-  // (our ARP responder only knows g_offer_ip, still 0 at DISCOVER). Broadcast comes back
-  // group-addressed and is decrypted via the GTK path. lenient servers (dnsmasq) broadcast
-  // regardless, which is why unicast "worked" on the rig.
-  dhcp[d++] = 0x80; dhcp[d++] = 0x00;       // flags: broadcast reply
+  // flags (dhcp_request_flags): 0x8000 asks for a BROADCAST reply. Unleased, we have no
+  // configured IP; a server that honors a unicast-reply request (RFC 2131 §4.1) sends it
+  // to chaddr + yiaddr (dnsmasq injects the ARP entry), but one that ARPs for yiaddr first
+  // never gets an answer (our ARP responder only knows g_offer_ip, 0 at DISCOVER), so the
+  // broadcast request stays on every other try. A broadcast reply comes back
+  // group-addressed (GTK path, no MAC retries); a unicast one is ACKed and retried.
+  dhcp[d++] = flags >> 8; dhcp[d++] = flags & 0xff;
   memset(dhcp + d, 0, 16); d += 16;         // ciaddr/yiaddr/siaddr/giaddr
   memcpy(dhcp + d, mac, 6); memset(dhcp + d + 6, 0, 10); d += 16; // chaddr
   memset(dhcp + d, 0, 64 + 128); d += 192;  // sname + file
@@ -701,7 +782,7 @@ bool tx_hw_encrypt(const uint8_t *frame, int frame_len) {
     // After ppTxPkt: word0 bit29(0x20000000)=secure-branch-encrypt, bit30(0x40000000)=else
     // branch; word4[23:20]=HW queue (set by ppMapTxQueue, nonzero = mapped).
     auto rd = [](uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); };
-    Serial.printf("PPTX ret=%d w0 %08x->%08x w4=%08x hdrlen=%u qos24=%04x | hdrdesc0=%08x 54E8=%08x plcp[0..2]=%08x %08x %08x\n",
+    Console().printf("PPTX ret=%d w0 %08x->%08x w4=%08x hdrlen=%u qos24=%04x | hdrdesc0=%08x 54E8=%08x plcp[0..2]=%08x %08x %08x\n",
                   ret, w0_before, *reinterpret_cast<uint32_t *>(td + 0x00),
                   *reinterpret_cast<uint32_t *>(td + 0x10), *reinterpret_cast<uint16_t *>(e + 0x14),
                   *reinterpret_cast<uint16_t *>(e + 0x24), *reinterpret_cast<uint32_t *>(e + 0x3c),
@@ -720,7 +801,10 @@ constexpr int kTxPad = 8;                     // HW-TX header pad (ppTxPkt's sec
 constexpr int kTxL2 = kTxPad + 26;            // payload offset: after the QoS 802.11 header
 constexpr int kTxIp = kTxL2 + 8;              // IP packet offset: after LLC/SNAP
 constexpr uint32_t kTxIpCap = 1600;
-uint8_t g_txf[kTxIp + kTxIpCap];
+// Room after the largest payload for the CCMP MIC: the software-encrypt fallback (no
+// hardware key yet) protects the frame in place in g_txf, with no second buffer.
+constexpr int kTxMic = 8;
+uint8_t g_txf[kTxIp + kTxIpCap + kTxMic];
 uint8_t *tx_ip_slot() { return g_txf + kTxIp; }
 
 // Build + CCMP-encrypt + transmit a DHCP message (DISCOVER/REQUEST) to the AP.
@@ -809,6 +893,37 @@ uint32_t g_txr_retried = 0;    // ACKed after one or more retries
 uint32_t g_txr_failed = 0;     // every attempt went unACKed
 uint32_t g_txr_nocompl = 0;    // attempts with no completion reported in time
 uint32_t g_txr_max_us = 0;     // longest time spent on one frame, all attempts (since last stats)
+uint32_t g_txr_late = 0;       // completions first seen after the ACK wait's deadline (preempted poll)
+extern "C" uint32_t lm_prio_below_render() __attribute__((weak));
+extern "C" void lm_prio_restore(uint32_t prio) __attribute__((weak));
+// The first part of a frame's ACK wait that spins (see tx_send_acked): longer than an
+// attempt's airtime + ACK at 6 Mb/s and up.
+constexpr uint32_t kTxFastPollUs = 2000;
+// Poll queue 0 for the frame armed at `t0` until `limit_us` after it, spinning, or with
+// `nap` sleeping a tick between looks. The completion is checked BEFORE the deadline, every
+// pass: a poll that got the CPU back past its deadline still sees a frame that completed
+// meanwhile, instead of calling it lost and re-sending an MPDU the AP already ACKed.
+static bool tx_poll_done(uint32_t t0, uint32_t limit_us, uint32_t *pmd, bool nap = false) {
+  for (;;) {
+    if (ns_mac_tx_done(0, pmd)) return true;
+    if ((uint32_t)esp_timer_get_time() - t0 >= limit_us) return false;
+    if (nap) vTaskDelay(1);
+  }
+}
+// Sleep (ticks, rounded up) for a wait of `us`: the backoff between attempts.
+static void tx_nap_us(uint32_t us) {
+  const uint32_t until = (uint32_t)esp_timer_get_time() + us;
+  while ((int32_t)(until - (uint32_t)esp_timer_get_time()) > 0) vTaskDelay(1);
+}
+// tx_pace_before would wait longer than the fast window (or the mesh has a frame in flight).
+static bool tx_pace_long() {
+  if (g_mesh && ns_mesh_settle(g_mesh, esp_timer_get_time())) return true;
+  return (int32_t)(g_tx_busy_until_us - (uint32_t)esp_timer_get_time()) > (int32_t)kTxFastPollUs;
+}
+// The uplink's longest blip: the first attempt with no completion -> the next ACKed frame
+// (a hung queue, or the MAC holding frames back while BLE has the radio), last / max us.
+static uint32_t g_stall_since_us = 0;
+static uint32_t g_stall_us[2] = {0, 0};
 static void tx_send_acked(uint8_t *frame, uint32_t flen) {
   const uint32_t air = tx_airtime_1m_us(flen);
   // + ACK timeout, + up to ~10 ms the MAC can hold a frame back while BLE has the radio
@@ -829,44 +944,99 @@ static void tx_send_acked(uint8_t *frame, uint32_t flen) {
   } else {
     g_rc.plan(flen, chain, n);
   }
+  // CPU. The frame's first attempt (pacing, arm, and the first kTxFastPollUs of the ACK
+  // wait) spins at the caller's priority: an ACKed frame completes well inside it (sub-ms
+  // at the controller's rates), so render loses at most that much. Anything longer (a hold
+  // past the fast window: BLE has the radio, a slow rate; the retry backoffs; the retries'
+  // waits) SLEEPS a tick between looks, still at the caller's priority, so render keeps the
+  // CPU (#897: those waits spun at render's priority and made a heavy effect's frames late)
+  // and the frame's completion is seen within a tick. #897 had instead put the whole frame
+  // below render: under a heavy effect render (~75 % of the CPU) preempted the poll right
+  // after the arm, so each reply waited out a frame's compute (up to ~45 ms), often past
+  // the poll's deadline, and the ACKed frame was then counted lost and re-sent: the p99 of
+  // live_latency_netstack.
+  uint32_t prio = 0;
+  bool below = false;
   bool acked = false;
   for (int a = 1; a <= n && !acked; a++) {
     if (a > 1) {
-      const uint32_t until = (uint32_t)esp_timer_get_time() + 2000u * (a - 1) + (esp_random() % 1000u);
-      while ((int32_t)(until - (uint32_t)esp_timer_get_time()) > 0) {
-      }
+      tx_nap_us(2000u * (a - 1) + (esp_random() % 1000u));
       frame[1] |= 0x08;  // Retry bit
       flags |= 2u;       // keep the sequence number: the same MPDU
     }
+    if (!below && tx_pace_long() && lm_prio_below_render) prio = lm_prio_below_render(), below = true;
     tx_pace_before();
     const uint32_t t0 = (uint32_t)esp_timer_get_time();
     const uint8_t rate = chain[a - 1];
     if (!ns_mac_send_p2p(frame, flen, 0, rate, 0x14 /* set_rate's power */, flags)) break;
-    uint32_t pmd = 0, done = 0;
-    while ((uint32_t)esp_timer_get_time() - t0 < wait && !(done = ns_mac_tx_done(0, &pmd))) {
-    }
+    uint32_t pmd = 0;
+    bool done = tx_poll_done(t0, a == 1 && wait > kTxFastPollUs ? kTxFastPollUs : wait, &pmd, a > 1);
+    if (!done && a == 1 && wait > kTxFastPollUs) done = tx_poll_done(t0, wait, &pmd, true);
+    if (done && (uint32_t)esp_timer_get_time() - t0 > wait) g_txr_late++;
     g_tx_busy_until_us = (uint32_t)esp_timer_get_time() + (done ? 50u : air);
     if (!done) {
       // No completion in time: the MAC held the frame (BLE had the radio), which says
       // nothing about the rate, so it is not reported to the controller.
       g_txr_nocompl++;
+      if (g_stall_since_us == 0) g_stall_since_us = t0 | 1u;
       continue;
     }
     const bool ok = ns_p2p_tx_status(pmd) == 0;
     if (!g_tx_rate_fixed) g_rc.report(rate, ok);
     if (ok) {
+      if (g_stall_since_us != 0) {
+        const uint32_t blip = (uint32_t)esp_timer_get_time() - g_stall_since_us;
+        g_stall_us[0] = blip;
+        if (blip > g_stall_us[1]) g_stall_us[1] = blip;
+        g_stall_since_us = 0;
+      }
       acked = true;
       if (a == 1) g_txr_first++;
       else g_txr_retried++;
     }
   }
+  if (below && lm_prio_restore) lm_prio_restore(prio);
   if (!acked) g_txr_failed++;
   const uint32_t took = (uint32_t)esp_timer_get_time() - start;
   if (took > g_txr_max_us) g_txr_max_us = took;
 }
 
+// A management frame to the AP with an ACK expected, at 1 Mb/s, up to `tries` attempts
+// (the same MPDU: Retry bit, sequence number kept). True once the AP ACKed it. The plain
+// ns_mac_send is fire-and-forget: one lost Association Request cost the join a second,
+// and nothing said whether a frame the AP never answered had even reached it. Busy-waits
+// at most tries * (airtime + 12 ms).
+static bool mgmt_send_acked(uint8_t *f, uint32_t n, int tries) {
+  const uint32_t wait = tx_airtime_1m_us(n) + 12000u;
+  uint32_t flags = 1u;  // expect the AP's ACK
+  for (int a = 1; a <= tries; a++) {
+    if (a > 1) {
+      f[1] |= 0x08;  // Retry bit
+      flags |= 2u;   // keep the sequence number: the same MPDU
+    }
+    const uint32_t t0 = (uint32_t)esp_timer_get_time();
+    if (!ns_mac_send_p2p(f, n, 0, 0x00 /* 1 Mb/s */, 0x14 /* set_rate's power */, flags)) return false;
+    uint32_t pmd = 0;
+    if (tx_poll_done(t0, wait, &pmd) && ns_p2p_tx_status(pmd) == 0) return true;
+  }
+  return false;
+}
+
+// Goodbye to the AP for OUR_MAC's association: disassoc (reason 8) + deauth (reason 3),
+// each until ACKed (up to 3 attempts). Returns how many of the two the AP ACKed.
+static int send_goodbye() {
+  uint8_t f[32];
+  int n = build_disassoc(f);
+  int acked = mgmt_send_acked(f, (uint32_t)n, 3) ? 1 : 0;
+  n = build_deauth(f);
+  acked += mgmt_send_acked(f, (uint32_t)n, 3) ? 1 : 0;
+  return acked;
+}
+
+// Transmit one frame, at the caller's priority: the encryption and a frame's first attempt
+// spin, the longer waits sleep (tx_send_acked).
 uint32_t tx_l2(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label) {
-  if (plen < 0 || plen > (int)(sizeof g_txf - kTxL2)) return 0;
+  if (plen < 0 || plen > (int)(sizeof g_txf - kTxL2 - kTxMic)) return 0;
   if (payload != g_txf + kTxL2) memmove(g_txf + kTxL2, payload, plen);
   payload = g_txf + kTxL2;
   if (g_hwkey) {
@@ -880,7 +1050,7 @@ uint32_t tx_l2(const uint8_t *hdr, const uint8_t *payload, int plen, const char 
     frame[9] = 0x41;                     // ToDS + Protected
     frame[8 + 24] = 0x00; frame[8 + 25] = 0x00; // QoS control: TID 0, normal ack
     bool ok = tx_hw_encrypt(frame, 8 + 26 + plen);
-    if (label) Serial.printf("%s (HW-enc ppTxPkt %d B, ok=%d)\n", label, 8 + 26 + plen, ok);
+    if (label) Console().printf("%s (HW-enc ppTxPkt %d B, ok=%d)\n", label, 8 + 26 + plen, ok);
     return 8 + 26 + plen;
   }
   // Send as a QoS Data MPDU (subtype 0x88, 26-byte header + 2-byte QoS Control) so we
@@ -892,23 +1062,31 @@ uint32_t tx_l2(const uint8_t *hdr, const uint8_t *payload, int plen, const char 
   memcpy(qhdr, hdr, 24);
   qhdr[0] = 0x88;                     // QoS Data subtype (caller set 0x08)
   qhdr[24] = 0x00; qhdr[25] = 0x00;   // QoS Control: TID 0, normal ack
-  static uint8_t enc[1700];  // static: off the deep TLS-write stack (encrypt can't run in place)
-  uint32_t el = ns_sta_encrypt(qhdr, 26, payload, plen, enc, sizeof(enc));
+  // CCMP in place: the payload already sits at g_txf + kTxL2, which is exactly where the
+  // protected MPDU's body goes (26 B QoS header + 8 B CCMP header = kTxL2), so the header and
+  // CCMP header are written in front of it and the MIC into the kTxMic tail. The 8-byte
+  // HW-TX pad isn't used on this path; the MPDU starts at g_txf.
+  static_assert(kTxL2 == 26 + 8, "the CCMP body offset of a QoS Data frame");
+  uint8_t *enc = g_txf;
+  uint32_t el = ns_sta_encrypt_in_place(qhdr, 26, enc, plen, sizeof g_txf);
   if (el > 0) {
     tx_send_acked(enc, el);  // unicast to the AP (a1 = BSSID): ACK + MAC retries
     static int dbg = 0;
     if (dbg++ < 4) {
       auto rd = [](uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); };
       delayMicroseconds(400);
-      Serial.printf("NSDBG(good-tx) desc.w0=%08x status(54E0)=%08x plcp0(4D6C)=%08x\n",
+      Console().printf("NSDBG(good-tx) desc.w0=%08x status(54E0)=%08x plcp0(4D6C)=%08x\n",
                     ns_tx_desc_word0(0), rd(0x600A54E0), rd(0x600A4D6C));
     }
-    if (label) Serial.printf("%s (SW-enc %u B)\n", label, el);
+    if (label) Console().printf("%s (SW-enc %u B)\n", label, el);
   }
   return el;
 }
 
 uint32_t g_dhcp_xid = 0;  // per-DORA transaction id (random; reused DISCOVER->REQUEST)
+// DHCP client messages sent since the last lease: picks each one's flags
+// (dhcp_request_flags: broadcast, then unicast, alternating). Reset on a lease.
+uint32_t g_dhcp_attempt = 0;
 void send_dhcp(uint8_t msg_type, const uint8_t *req_ip, const uint8_t *server_id, const char *what) {
   // One transaction id for the whole DORA so the REQUEST correlates to the OFFER. It
   // MUST be random (RFC 2131 §4.4.1): a fixed constant, identical on every boot and
@@ -917,7 +1095,9 @@ void send_dhcp(uint8_t msg_type, const uint8_t *req_ip, const uint8_t *server_id
   if (msg_type == 1 || g_dhcp_xid == 0) esp_fill_random(&g_dhcp_xid, 4);
   const uint32_t xid = g_dhcp_xid;
   uint8_t payload[400];
-  int pn = build_dhcp(payload, OUR_MAC, xid, msg_type, req_ip, server_id);
+  // A RENEW (leased) keeps the broadcast request; an unleased DISCOVER/REQUEST alternates.
+  const uint16_t flags = g_leased ? 0x8000 : dhcp_request_flags(g_dhcp_attempt++);
+  int pn = build_dhcp(payload, OUR_MAC, xid, msg_type, req_ip, server_id, flags);
   uint8_t hdr[24]; // 802.11 data: ToDS=1 + Protected=1; a1=g_bssid a2=us a3=broadcast
   hdr[0] = 0x08; hdr[1] = 0x41; hdr[2] = 0x00; hdr[3] = 0x00;
   // a3 (the L2 destination in a ToDS frame) MUST be the real broadcast address for a DHCP
@@ -929,7 +1109,8 @@ void send_dhcp(uint8_t msg_type, const uint8_t *req_ip, const uint8_t *server_id
   const uint8_t bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
   memcpy(hdr + 4, g_bssid, 6); memcpy(hdr + 10, OUR_MAC, 6); memcpy(hdr + 16, bcast, 6);
   put_seq(hdr);
-  char lbl[32]; snprintf(lbl, sizeof(lbl), "DHCP %s sent", what);
+  char lbl[40];
+  snprintf(lbl, sizeof(lbl), "DHCP %s sent%s", what, flags ? "" : " (unicast reply)");
   tx_l2(hdr, payload, pn, lbl);
 }
 
@@ -1130,6 +1311,10 @@ int netstack_osc_stats(char *buf, size_t cap, bool *run_ended) {
                   (unsigned)g_tx_run_last_ms, improv_ble_central_connected() ? 1 : 0, (unsigned)g_coex_yields);
 }
 
+// Set by a rename (netstack_mdns_renamed, loop task); taken by the netstack loop.
+static volatile bool g_mdns_rename_pending = false;
+void netstack_mdns_renamed(void) { g_mdns_rename_pending = true; }
+
 namespace {
 
 // IGMPv2 Membership Report for 224.0.0.251 (TTL 1, Router Alert), so an IGMP-snooping
@@ -1150,6 +1335,15 @@ static void send_igmp_mdns_report() {
 }
 
 static uint32_t g_mdns_replies = 0, g_mdns_announces = 0;
+
+// Withdraw the name the last announcement carried (RFC 6762 §10.1), after a rename.
+static void send_mdns_goodbye() {
+  int n = lm_mdns_goodbye_reply(g_offer_ip, tx_ip_slot() + kUdpPayloadOff, kTxIpCap - kUdpPayloadOff);
+  if (n > 0) {
+    send_udp_slot(kMdnsGroup, 5353, 5353, n, 255, kMdnsMac);
+    Console().printf("[mdns] renamed: goodbye for the old name (%d B), re-announcing\n", n);
+  }
+}
 
 // Announce every record on the group (RFC 6762 §8.3); caller gates on no live wss.
 static void send_mdns_announce() {
@@ -1224,7 +1418,7 @@ void install_hw_key() {
   ic_rx_enable_bssid_check(0);
   g_trc = ic_get_trc(0, 0); // default TRC for the ppTxPkt HW-encrypt bridge (no assoc needed)
   g_hwkey = true;
-  Serial.printf("HW crypto (vendor enable): kv=%08x 4800=%08x 4810=%08x slot4w1=%08x trc=%p\n",
+  Console().printf("HW crypto (vendor enable): kv=%08x 4800=%08x 4810=%08x slot4w1=%08x trc=%p\n",
                 rd(0x600A4814), rd(0x600A4800), rd(0x600A4810), rd(0x600A5804 + SLOT * 40), g_trc);
 }
 
@@ -1241,7 +1435,7 @@ void handle_arp(const uint8_t *pt, int pl) {
   uint16_t oper = (arp[6] << 8) | arp[7];
   static uint32_t af = 0;
   if (af++ < 20)
-    Serial.printf("  ARP oper=%u who-has %u.%u.%u.%u (we=%u.%u.%u.%u) from %02x:%02x:%02x\n", oper,
+    Console().printf("  ARP oper=%u who-has %u.%u.%u.%u (we=%u.%u.%u.%u) from %02x:%02x:%02x\n", oper,
                   arp[24], arp[25], arp[26], arp[27], g_offer_ip[0], g_offer_ip[1], g_offer_ip[2],
                   g_offer_ip[3], arp[8], arp[9], arp[10]);
   // The router's MAC, from its reply to our who-has or from its own requests (wall-clock.md
@@ -1249,15 +1443,19 @@ void handle_arp(const uint8_t *pt, int pl) {
   if (g_router_known && (oper == 1 || oper == 2) && memcmp(arp + 14, g_router_ip, 4) == 0 &&
       (arp[8] | arp[9] | arp[10] | arp[11] | arp[12] | arp[13]) != 0 && !(arp[8] & 1)) {
     if (!g_router_mac_ok || memcmp(g_router_mac, arp + 8, 6) != 0)
-      Serial.printf("[arp] router %u.%u.%u.%u is at %02x:%02x:%02x:%02x:%02x:%02x (bssid %s)\n",
+      Console().printf("[arp] router %u.%u.%u.%u is at %02x:%02x:%02x:%02x:%02x:%02x (bssid %s)\n",
                     g_router_ip[0], g_router_ip[1], g_router_ip[2], g_router_ip[3], arp[8], arp[9],
                     arp[10], arp[11], arp[12], arp[13],
                     memcmp(arp + 8, g_bssid, 6) == 0 ? "same" : "differs");
     memcpy(g_router_mac, arp + 8, 6);
     g_router_mac_ok = true;
+    if (oper == 2 && memcmp(arp + 18, OUR_MAC, 6) == 0) {
+      g_proof.on_router_answer();
+      Console().println("  ARP: the router answered");
+    }
   }
   if (oper != 1 || memcmp(arp + 24, g_offer_ip, 4) != 0) return; // not a request for our IP
-  Serial.println("  ARP -> replying");
+  Console().println("  ARP -> replying");
   uint8_t payload[8 + 28];
   const uint8_t llc[] = {0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x08, 0x06};
   memcpy(payload, llc, 8);
@@ -1313,7 +1511,7 @@ static void stale_rst_resend() {
 static void reclaim_rst() {
   uint32_t sq[3] = {0, 0, 0};
   if (ns_tcp_seq_diag(sq))
-    Serial.printf("[reclaim] RST at sent=%lu (acked=%lu, high=%lu) bytes\n",
+    Console().printf("[reclaim] RST at sent=%lu (acked=%lu, high=%lu) bytes\n",
                   (unsigned long)sq[1], (unsigned long)sq[0], (unsigned long)sq[2]);
   g_stale_rst_len = ns_tcp_abort(g_stale_rst, sizeof g_stale_rst);
   if (g_stale_rst_len > 0) {
@@ -1326,9 +1524,9 @@ static void reclaim_rst() {
   }
 }
 
-// ARP who-has `tpa` (broadcast). The caller gates it like the gratuitous ARP: only while no
-// wss is up and group TX isn't held quiet.
-void send_arp_request(const uint8_t *tpa) {
+// ARP who-has `tpa`: broadcast, or to `to` alone. The caller gates a broadcast like the
+// gratuitous ARP: only while no wss is up and group TX isn't held quiet.
+void send_arp_request(const uint8_t *tpa, const uint8_t *to = nullptr) {
   uint8_t payload[8 + 28];
   const uint8_t llc[] = {0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x08, 0x06};
   memcpy(payload, llc, 8);
@@ -1344,7 +1542,7 @@ void send_arp_request(const uint8_t *tpa) {
   const uint8_t bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
   uint8_t hdr[24];
   hdr[0] = 0x08; hdr[1] = 0x41; hdr[2] = 0; hdr[3] = 0;
-  memcpy(hdr + 4, g_bssid, 6); memcpy(hdr + 10, OUR_MAC, 6); memcpy(hdr + 16, bcast, 6);
+  memcpy(hdr + 4, g_bssid, 6); memcpy(hdr + 10, OUR_MAC, 6); memcpy(hdr + 16, to ? to : bcast, 6);
   put_seq(hdr);
   tx_l2(hdr, payload, 8 + 28, "ARP who-has router");
 }
@@ -1391,7 +1589,7 @@ static void answer_icmp_echo(const uint8_t *ip, int avail) {
       sent = true;
       if (g_icmp_replied++ < 4) {
         const uint8_t *ic = ip + (ip[0] & 0x0f) * 4;
-        Serial.printf("[icmp] echo reply -> %u.%u.%u.%u seq=%u (%u B)\n", ip[12], ip[13],
+        Console().printf("[icmp] echo reply -> %u.%u.%u.%u seq=%u (%u B)\n", ip[12], ip[13],
                       ip[14], ip[15], (ic[6] << 8) | ic[7], (unsigned)n);
       }
     }
@@ -1403,7 +1601,7 @@ static void answer_icmp_echo(const uint8_t *ip, int avail) {
   static uint32_t last_log = 0;
   if (millis() - last_log > 5000) {
     last_log = millis();
-    Serial.printf("[icmp] replied=%u rate_limited=%u dropped=%u (last verdict %u)\n",
+    Console().printf("[icmp] replied=%u rate_limited=%u dropped=%u (last verdict %u)\n",
                   (unsigned)g_icmp_replied, (unsigned)g_icmp_limited, (unsigned)g_icmp_dropped,
                   (unsigned)v);
   }
@@ -1424,7 +1622,7 @@ void handle_l3(const uint8_t *pt, int pl) {
       send_eapol_encrypted(reply, (int)rl);
       g_rekey_serviced++;
     }
-    Serial.printf("[t=%lu] *** group-key rekey serviced #%u (code=%u reply=%u) ***\n",
+    Console().printf("[t=%lu] *** group-key rekey serviced #%u (code=%u reply=%u) ***\n",
                   (unsigned long)millis(), (unsigned)g_rekey_serviced, code, rl);
     return;
   }
@@ -1447,7 +1645,7 @@ void handle_l3(const uint8_t *pt, int pl) {
         sp = (l4[0] << 8) | l4[1];
         dp = (l4[2] << 8) | l4[3];
       }
-      Serial.printf("  IP proto=%u %u.%u.%u.%u:%u -> %u.%u.%u.%u:%u len=%d(pl=%d)\n", ip[9],
+      Console().printf("  IP proto=%u %u.%u.%u.%u:%u -> %u.%u.%u.%u:%u len=%d(pl=%d)\n", ip[9],
                     ip[12], ip[13], ip[14], ip[15], sp, ip[16], ip[17], ip[18], ip[19], dp,
                     (ip[2] << 8) | ip[3], pl);
     }
@@ -1460,7 +1658,7 @@ void handle_l3(const uint8_t *pt, int pl) {
       int dlen = iplen - ((ip[0] & 0x0f) * 4) - doff;
       static uint32_t tf = 0;
       if (tf++ < 24)
-        Serial.printf("  TCP %u.%u.%u.%u:%u->:%u flags=%02x seq=%08x dlen=%d st=%u\n",
+        Console().printf("  TCP %u.%u.%u.%u:%u->:%u flags=%02x seq=%08x dlen=%d st=%u\n",
                       ip[12], ip[13], ip[14], ip[15], (tcp[0] << 8) | tcp[1],
                       (tcp[2] << 8) | tcp[3], tcp[13],
                       (uint32_t)((tcp[4] << 24) | (tcp[5] << 16) | (tcp[6] << 8) | tcp[7]), dlen,
@@ -1477,7 +1675,7 @@ void handle_l3(const uint8_t *pt, int pl) {
   if (pl > 8 + 28 && ip[9] == 1) { // ICMP
     const uint8_t *ic = ip + ((ip[0] & 0x0f) * 4);
     if (ic[0] == 0) // echo reply
-      Serial.printf("*** PING REPLY from %u.%u.%u.%u seq=%u — IP round-trip over heapless WiFi ***\n",
+      Console().printf("*** PING REPLY from %u.%u.%u.%u seq=%u — IP round-trip over heapless WiFi ***\n",
                     ip[12], ip[13], ip[14], ip[15], (ic[6] << 8) | ic[7]);
     else if (ic[0] == 8 && g_leased) // echo request: answer it (policy + cap in icmp_echo.h)
       answer_icmp_echo(ip, pl - 8);
@@ -1536,7 +1734,7 @@ void handle_l3(const uint8_t *pt, int pl) {
           send_udp_slot(src_ip, 5353, sport, n, 255, nullptr);
         }
         if (g_mdns_replies++ < 8)
-          Serial.printf("[mdns] answered %u.%u.%u.%u:%u (%s, %d B)\n", src_ip[0], src_ip[1],
+          Console().printf("[mdns] answered %u.%u.%u.%u:%u (%s, %d B)\n", src_ip[0], src_ip[1],
                         src_ip[2], src_ip[3], sport, group ? "multicast" : "unicast", n);
       }
       return;
@@ -1556,18 +1754,18 @@ void handle_l3(const uint8_t *pt, int pl) {
           g_lease_secs = ((uint32_t)o[2] << 24) | (o[3] << 16) | (o[4] << 8) | o[5];
         o += 2 + o[1];
       }
-      Serial.printf("DHCP reply: type=%u yiaddr=%u.%u.%u.%u\n", mt, dh[16], dh[17], dh[18], dh[19]);
+      Console().printf("DHCP reply: type=%u yiaddr=%u.%u.%u.%u\n", mt, dh[16], dh[17], dh[18], dh[19]);
       if (mt == 2 && !g_have_offer && !g_leased) {
         memcpy(g_offer_ip, dh + 16, 4);
         g_have_offer = true;
-        Serial.printf("[t=%lu] *** DHCP OFFER received — L3 over heapless CCMP link ***\n", (unsigned long)millis());
+        Console().printf("[t=%lu] *** DHCP OFFER received — L3 over heapless CCMP link ***\n", (unsigned long)millis());
         send_dhcp(3, g_offer_ip, g_server_id, "REQUEST");
       } else if (mt == 6 && !g_leased && g_have_offer) {
         // NAK for the address we REQUESTed (the stale one a deauth left in g_offer_ip, or
         // one the server gave away meanwhile): back to a fresh DISCOVER instead of
         // re-REQUESTing it forever.
         g_have_offer = false;
-        Serial.printf("[t=%lu] [dhcp] NAK -> re-DISCOVER\n", (unsigned long)millis());
+        Console().printf("[t=%lu] [dhcp] NAK -> re-DISCOVER\n", (unsigned long)millis());
       } else if (mt == 5) {
         bool first = !g_leased;
         g_leased = true;
@@ -1590,7 +1788,7 @@ void handle_l3(const uint8_t *pt, int pl) {
           g_router_known = lo.has_router;
           if (lo.has_router) memcpy(g_router_ip, lo.router, 4);
           if (first)
-            Serial.printf("[dhcp] opts mask=%u.%u.%u.%u router=%s%u.%u.%u.%u dns=%u ntp=%u%s%u.%u.%u.%u\n",
+            Console().printf("[dhcp] opts mask=%u.%u.%u.%u router=%s%u.%u.%u.%u dns=%u ntp=%u%s%u.%u.%u.%u\n",
                           g_mask[0], g_mask[1], g_mask[2], g_mask[3], lo.has_router ? "" : "none/",
                           g_router_ip[0], g_router_ip[1], g_router_ip[2], g_router_ip[3], lo.n_dns,
                           lo.n_ntp, lo.n_ntp ? " first=" : " ", lo.ntp[0][0], lo.ntp[0][1],
@@ -1611,17 +1809,17 @@ void handle_l3(const uint8_t *pt, int pl) {
         // above already advanced to the new IP before this ACK. Guarded so a same-IP renewal
         // never churns the listener or drops a live wss.
         if (g_tcp_started && memcmp(g_offer_ip, g_listen_ip, 4) != 0) {
-          Serial.printf("[dhcp] IP changed %u.%u.%u.%u -> %u.%u.%u.%u — re-arming TCP listener\n",
+          Console().printf("[dhcp] IP changed %u.%u.%u.%u -> %u.%u.%u.%u — re-arming TCP listener\n",
                         g_listen_ip[0], g_listen_ip[1], g_listen_ip[2], g_listen_ip[3],
                         g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
           g_tcp_started = false;    // bind site rebinds ns_tcp_listen on the NEW g_offer_ip
           g_relisten_new_ip = true; // and clears the stale TLS/WS session (globals not in scope here)
         }
         if (first)
-          Serial.printf("[t=%lu] *** DHCP LEASE ACQUIRED — IP %u.%u.%u.%u over heapless WiFi ***\n",
+          Console().printf("[t=%lu] *** DHCP LEASE ACQUIRED — IP %u.%u.%u.%u over heapless WiFi ***\n",
                         (unsigned long)millis(), dh[16], dh[17], dh[18], dh[19]);
         else {
-          Serial.printf("[dhcp] lease RENEWED %u.%u.%u.%u (lease=%us)\n", dh[16], dh[17], dh[18],
+          Console().printf("[dhcp] lease RENEWED %u.%u.%u.%u (lease=%us)\n", dh[16], dh[17], dh[18],
                         dh[19], (unsigned)g_lease_secs);
           g_mdns_renewed = true;
         }
@@ -1656,7 +1854,7 @@ constexpr bool TLS_SERVER = true;
 // mbedTLS ABI: these are declared with the from-source mbedtls's own headers and config
 // (@embedded's mbedtls_src propagates MBEDTLS_CONFIG_FILE to every consumer, and the
 // prebuilt SDK's mbedtls headers are off the include path:
-// patches/embedded-mbedtls-propagate-config.patch). Before that this file silently got
+// @embedded nix/mbedtls_src.BUILD + nix/arduino_esp32.BUILD). Before that this file silently got
 // upstream's default config: a 344 B mbedtls_ssl_context against the library's 552 B, so
 // every init / setup / session reset overran g_ssl by 208 B into the next global (#444,
 // found by #440; root cause #468). //firmware/player_app:tls_abi_test reads each type's
@@ -1688,11 +1886,19 @@ struct Session {
   // The session is closing: ws_pump returned false (the peer's WS close / TLS
   // close_notify, a torn read, or a reply that couldn't be written) and our close_notify is
   // out, but the slot stays Established — ws_up still set — until the peer's FIN lands and
-  // the s==4/0 path re-listens. Load-shedding (serving_live) must stay DISARMED for that whole
+  // the s==4/0 path re-listens (or the goodbye reclaim does, kGoodbyeLingerMs on). Load-shedding (serving_live) must stay DISARMED for that whole
   // stretch: the client that just closed reconnects at once on a fresh port (the agent
   // bridge's reconnect, the post-WS cert-trust GET, a HITL driver's next session) and must
   // never be RST-refused. Set where the close starts; cleared by the next WS upgrade.
   bool ws_closing = false;
+  // ws_pump returned false: the TLS read failed or the session is closing. Never read this
+  // session's mbedtls context again until session_clear: after a failed read the context
+  // is unusable (when Espressif's dynamic RX buffer can't be allocated, e.g. a 16 KB record
+  // on a tight heap, it is left pointing at a header on a dead stack frame, and every
+  // further read parsed that as a record length: allocations of garbage sizes and a log
+  // line each loop until the peer's FIN). The serve loop drains and drops the TCP bytes
+  // instead, so the FIN still lands.
+  bool pump_done = false;
   // True once ws_pump has begun writing a RESPONSE on this slot — the WS 101 upgrade
   // OR the one-shot cert-trust-page GET. Distinguishes an actively-serving connection (which
   // must NOT be killed by the pre-WS 4s wedge gate while it finishes serving + closing) from
@@ -1700,6 +1906,14 @@ struct Session {
   // which the 4s gate must still reclaim). The post-WS 6s peer-gone gate covers a responding
   // connection instead. Cleared on every re-listen / reclaim (alongside ws_up).
   bool responding = false;
+  // Why this session is closing (lm_devlog::CloseReason, docs/design/device-log.md): named by
+  // the first site that decides to close it (close_note), recorded with the close
+  // (close_record, from session_clear) and cleared there. close_logged: its "[wss] closing"
+  // line is out already (log_ws_close, with the write details).
+  uint8_t close_why = 0;
+  bool close_logged = false;
+  bool close_derived = false;  // read off the TCP state (close_note_tcp), not named by a site
+  int32_t close_err = 0;
   // Session takeover (#444): an IDLE session is handed to a newcomer instead of refusing it
   // (policy, thresholds and rationale: session_takeover.h). One Policy per wss session.
   lm_takeover::Policy takeover;
@@ -1722,13 +1936,23 @@ struct Session {
   uint32_t txstuck_since = 0, last_una = 0;
   uint32_t quiet_since = 0, last_rx = 0;
   uint32_t close_since = 0, close_prog = 0;
+  uint32_t bye_since = 0;  // a closing WS session's wait for the peer's FIN (goodbye_overdue)
+  // When the peer last acknowledged (or nothing was outstanding): the incident ring's
+  // ms-since-ACK. una_seen = snd_una at that moment.
+  uint32_t una_seen = 0, una_ms = 0;
   uint32_t last_state = 99;
   int last_hstate = -1;
   // WS reassembly buffer. Clients shard anything over CHUNK_BYTES (4096) into UploadChunk
   // windows, so a single inbound frame never exceeds ~4KB + protobuf overhead — 6KB is ample.
   // Kept small on purpose: on the C6 all internal SRAM is DMA-capable, and oversized BSS here
   // starves the WiFi driver's DMA RX-buffer allocation (esp_wifi_init fails, beacons=0).
+#if defined(LM_NS_BIG_WINDOWS)
+  // A P4's front end (big TCP windows): several pipelined OTA chunks (4 KB each + overhead)
+  // can land in one pump; a frame is still at most a TLS record (6 KB).
+  uint8_t ws_rx[14336];
+#else
   uint8_t ws_rx[6144];
+#endif
   size_t ws_rxlen = 0;
 };
 Session g_sess[kSessions];
@@ -1769,7 +1993,7 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len) {
   ns_tcp_select((uint32_t)sess_index(s));
   uint32_t acc = tcp_send_all(buf, (uint32_t)len);
   if (acc == 0) return MBEDTLS_ERR_SSL_WANT_WRITE;  // window full; ACKs drain it, record retried
-  if (s->bio_tx++ < 24) Serial.printf("  bio_send len=%u took=%u\n", (unsigned)len, (unsigned)acc);
+  if (s->bio_tx++ < 24) Console().printf("  bio_send len=%u took=%u\n", (unsigned)len, (unsigned)acc);
   return (int)acc;
 }
 // Reads of a record header's size are all-or-nothing (tls_bio_rx.h): the ESP-IDF dynamic
@@ -1787,7 +2011,7 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len) {
   }
   uint32_t n = ns_tcp_recv(buf, (uint32_t)take);
   if (n == 0) return MBEDTLS_ERR_SSL_WANT_READ;
-  if (s->bio_rx++ < 24) Serial.printf("  bio_recv want=%u got=%u\n", (unsigned)len, n);
+  if (s->bio_rx++ < 24) Console().printf("  bio_recv want=%u got=%u\n", (unsigned)len, n);
   return (int)n;
 }
 
@@ -1802,18 +2026,87 @@ static void tls_session_reset() {
 }  // namespace
 // netstack_transport.h: told when a session that had a client ends (the C6 front end).
 void (*netstack_session_closed)(uint16_t session) = nullptr;
+
+// The device log's session-close store (devlog_keep.h, the app's devlog.h): the last
+// kCloseRing close records and a counter per reason, in RTC no-init RAM (they survive a
+// reset; a power-on clears them). Written from the netstack loop only; get_device_log reads
+// it on the same task. Weak: the OTA loader links this file but keeps no device log (its RTC
+// layout is not the app's), and records nothing.
+extern "C" lm_devlog::CloseStore *lm_devlog_closes() __attribute__((weak));
+static lm_devlog::CloseStore *closes() { return lm_devlog_closes ? lm_devlog_closes() : nullptr; }
+
 namespace {
+
+// Name why the served session is closing: the first site wins, until the close is recorded.
+static void close_note(uint8_t why, int32_t err) {
+  if (g_s->close_why != lm_devlog::kCloseNone) return;
+  g_s->close_why = why;
+  g_s->close_err = err;
+}
+
+// No site named it: what the TCP layer saw (the peer's FIN / RST, or the peer gone silent).
+// Before a re-listen replaces the connection.
+static void close_note_tcp() {
+  switch (ns_tcp_done_why()) {
+    case 1: close_note(lm_devlog::kClosePeerGone, 0); break;
+    case 2: close_note(lm_devlog::kCloseTcpRst, 0); break;
+    case 3: close_note(lm_devlog::kCloseTcpFin, 0); break;
+    default: return;
+  }
+  g_s->close_derived = true;
+}
+
+// Record the served session's close (session_clear): counted always; its record kept in the
+// ring when the session had a client (TLS up, WS up or serving a GET) or a site named the
+// reason. Nothing for a slot that never held a connection. One log line per close.
+// noinline: its line buffer stays off serve_slot's stack (stack_bound).
+__attribute__((noinline)) static void close_record(bool existed) {
+  Session *s = g_s;
+  const bool had = s->tls_hs || s->ws_up || s->responding;
+  const bool derived = s->close_derived;
+  if (!had && !existed && s->close_why == lm_devlog::kCloseNone) return;
+  lm_devlog::CloseStore *st = closes();
+  const uint32_t boot = st ? st->boot_count : 0;
+  lm_devlog::CloseRec r{};
+  r.reason = s->close_why;
+  r.session = (uint8_t)(sess_index(s) + 1);
+  r.was_ws_up = s->ws_up ? 1 : 0;
+  r.flags = (uint8_t)((s->tls_hs ? lm_devlog::kCloseFlagTls : 0) | (s->responding ? lm_devlog::kCloseFlagServing : 0) |
+                      (s->ws_closing ? lm_devlog::kCloseFlagClosing : 0) | (derived ? lm_devlog::kCloseFlagDerived : 0) |
+                      (boot & 15) << 4);
+  r.err = s->close_err;
+  r.uptime_ms = (uint32_t)millis();
+  // A one-shot GET (the manifest, the cert page) is counted only: an agent polling the
+  // manifest would otherwise flush the sessions that matter out of the ring.
+  const bool keep = (had || !derived) && r.reason != lm_devlog::kCloseServed;
+  if (st) lm_devlog::closes_record(st, r, keep);
+  // The incident ring (incident.h) keeps a snapshot of a close the client didn't ask for.
+  if (lm_incident_session_close) lm_incident_session_close(r.reason, r.err);
+  if (!s->close_logged)
+    Console().printf("[wss] closed: %s (%ld) session %u ws=%u tls=%u%s\n", lm_devlog::close_reason_name(r.reason),
+                     (long)r.err, (unsigned)r.session, (unsigned)r.was_ws_up, s->tls_hs ? 1u : 0u,
+                     keep ? "" : " (counted)");
+  s->close_why = lm_devlog::kCloseNone;
+  s->close_err = 0;
+  s->close_logged = false;
+  s->close_derived = false;
+}
 
 // Abandon the served session's TLS and WS state for a fresh listener: the reset every
 // re-listen / reclaim / deauth path does. A session that had a client is reported closed
 // (netstack_session_closed).
 static void session_clear() {
+  {
+    const uint32_t ts = ns_tcp_state();
+    close_record(ts == 2 || ts == 3 || ts == 4 || ts == 6);
+  }
   if (netstack_session_closed && (g_s->tls_hs || g_s->ws_up || g_s->responding))
     netstack_session_closed((uint16_t)(sess_index(g_s) + 1));
   tls_session_reset();
   g_s->tls_hs = false;
   g_s->ws_up = false;
   g_s->responding = false;
+  g_s->pump_done = false;
   g_s->ws_rxlen = 0;
 }
 
@@ -1835,9 +2128,12 @@ static bool any_client() {
 
 // session_clear() for every session (the link went away under all of them), leaving the
 // first selected.
-static void sessions_clear_all() {
+static void sessions_clear_all(uint8_t why, int32_t err) {
   for (int i = kSessions - 1; i >= 0; i--) {
     sess_select(&g_sess[i]);
+    const uint32_t ts = ns_tcp_state();
+    if (g_s->tls_hs || g_s->ws_up || g_s->responding || ts == 2 || ts == 3 || ts == 4 || ts == 6)
+      close_note(why, err);  // only a slot that held a connection had a close
     session_clear();
     g_s->bio_tx = g_s->bio_rx = 0;
   }
@@ -1859,7 +2155,7 @@ static bool tls_install_identity() {
   int r2 = key ? mbedtls_pk_parse_key(&g_pk, key, kl, nullptr, 0, tls_rng, nullptr) : -1;
   device_cert_release();
   if (r != 0 || r2 != 0) {
-    Serial.printf("[tls] device identity install failed: cert=%d key=%d\n", r, r2);
+    Console().printf("[tls] device identity install failed: cert=%d key=%d\n", r, r2);
     mbedtls_x509_crt_free(&g_srvcert);
     mbedtls_pk_free(&g_pk);
     mbedtls_x509_crt_init(&g_srvcert);
@@ -1882,7 +2178,7 @@ static bool tls_setup_session() {
     if (ss.setup) continue;
     int r3 = mbedtls_ssl_setup(ssl_of(&ss), &g_conf);
     if (r3 != 0) {
-      Serial.printf("[tls] mbedtls_ssl_setup failed -0x%04x; retrying\n", (unsigned)-r3);
+      Console().printf("[tls] mbedtls_ssl_setup failed -0x%04x; retrying\n", (unsigned)-r3);
       mbedtls_ssl_free(ssl_of(&ss));
       mbedtls_ssl_init(ssl_of(&ss));
       return false;
@@ -1895,13 +2191,14 @@ static bool tls_setup_session() {
   // TlsInfo's pin, so a client can pin this device's self-signed cert per device id.
   lm_publish_tls_info(device_cert_machine().state_name(), device_cert_sha256(),
                       device_cert_machine().persisted());
-  Serial.printf("TLS init: setup ok (per-device identity, sha256=%s, persisted=%d)\n",
+  Console().printf("TLS init: setup ok (per-device identity, sha256=%s, persisted=%d)\n",
                 device_cert_sha256(), device_cert_machine().persisted() ? 1 : 0);
   return true;
 }
 
 void tls_init() {
   tls_region_install();  // mbedtls allocates from its own region from here on
+  ns_tcp_set_delay_ack(1);  // delayed ACKs: fewer bare ACK frames on a lossy link (tcp.rs)
   for (mbedtls_ssl_context &c : g_ssl) mbedtls_ssl_init(&c);
   mbedtls_ssl_config_init(&g_conf);
   mbedtls_x509_crt_init(&g_srvcert);
@@ -1917,7 +2214,7 @@ void tls_init() {
     // ready: :443 opens with the lease
   } else if (!device_cert_ready()) {
     lm_publish_tls_info(device_cert_machine().state_name(), "", false);
-    Serial.printf("TLS init: device identity not ready (%s) — :443 held closed\n",
+    Console().printf("TLS init: device identity not ready (%s) — :443 held closed\n",
                   device_cert_machine().state_name());
   }
 }
@@ -1958,6 +2255,42 @@ constexpr uint32_t kRxStallUs = 50000;
 // image, LM_MESH_SPIKE, keeps its own path there while the mainline mesh is off.)
 #include "mesh_glue.h"
 
+// [loop] slow ns: where a netstack pass over 50 ms went (ctrldrop loopstall). Each mark
+// closes a fixed segment (a skipped mark's time falls into the next one); the destructor
+// prints them, in ms, only when the whole pass ran over (main.cpp's [loop] slow netstack
+// names the pass, this its parts). Its state is static, not in netstack_loop's frame: that
+// frame is on loopTask's deepest path (stack_bound_test; netstack_loop runs on loopTask
+// only), and the print is out of line.
+enum NsSeg : uint8_t { kSegBle, kSegBlePlayer, kSegRx, kSegMesh, kSegJoin, kSegTcp, kSegImprovDhcp, kSegSntp,
+                       kSegMisc, kSegServe, kSegN };
+__attribute__((noinline, cold)) static void ns_pass_slow_log(uint32_t total_us, const uint8_t *ms, uint32_t tail_ms) {
+  Log().printf("[loop] slow ns %lu ms: ble %u ble_player %u rx %u mesh %u join %u tcp %u improv_dhcp %u "
+               "sntp %u misc %u serve %u tail %lu\n",
+               (unsigned long)(total_us / 1000), ms[kSegBle], ms[kSegBlePlayer], ms[kSegRx], ms[kSegMesh],
+               ms[kSegJoin], ms[kSegTcp], ms[kSegImprovDhcp], ms[kSegSntp], ms[kSegMisc], ms[kSegServe],
+               (unsigned long)tail_ms);
+}
+struct NsPassState {
+  uint32_t t0, prev;
+  uint8_t ms[kSegN];  // (255: 255 ms or more)
+};
+static NsPassState g_ns_pass;
+struct NsPassProbe {
+  NsPassProbe() {
+    g_ns_pass.t0 = g_ns_pass.prev = (uint32_t)esp_timer_get_time();
+    memset(g_ns_pass.ms, 0, sizeof g_ns_pass.ms);
+  }
+  void mark(NsSeg seg) {
+    const uint32_t t = (uint32_t)esp_timer_get_time(), d = (t - g_ns_pass.prev) / 1000;
+    g_ns_pass.ms[seg] = (uint8_t)(d > 255 ? 255 : d);
+    g_ns_pass.prev = t;
+  }
+  ~NsPassProbe() {
+    const uint32_t end = (uint32_t)esp_timer_get_time(), t0 = g_ns_pass.t0;
+    if (end - t0 >= 50000) ns_pass_slow_log(end - t0, g_ns_pass.ms, (end - g_ns_pass.prev) / 1000);
+  }
+};
+
 // Stream out every slot's send window, as far as each peer's window allows; then the
 // served session's slot is selected again. (One slot on the players: just that one.)
 static void tcp_pump_all() {
@@ -1966,6 +2299,18 @@ static void tcp_pump_all() {
     uint32_t tn;
     while ((tn = ns_tcp_pump_tx((uint32_t)millis(), tx_ip_slot(), kTxIpCap)) > 0)
       send_ip(tx_ip_slot(), tn);
+  }
+  ns_tcp_select((uint32_t)sess_index(g_s));
+}
+
+// Send every slot's deferred ACK (ns_tcp_set_delay_ack) that no reply segment carried.
+// Called at the end of each serve pass and while tls_write_all spins, so an inbound
+// segment is never left unacknowledged past the pass that received it.
+static void tcp_ack_flush_all() {
+  for (int i = 0; i < kSessions; i++) {
+    ns_tcp_select((uint32_t)i);
+    uint32_t an = ns_tcp_ack_flush(tx_ip_slot(), kTxIpCap);
+    if (an > 0) send_ip(tx_ip_slot(), an);
   }
   ns_tcp_select((uint32_t)sess_index(g_s));
 }
@@ -1980,6 +2325,9 @@ static void tcp_tick_all() {
   ns_tcp_select((uint32_t)sess_index(g_s));
 }
 
+// A data frame from the AP was decrypted: it still uses this session's keys.
+static void note_link_proof() { g_proof.on_proof((uint32_t)millis()); }
+
 static void pump_link_once() {
   if (!g_rx_draining) g_rx_service_us = (uint32_t)esp_timer_get_time();
   uint32_t n = g_rx_draining ? 0 : link_recv(g_rxf, sizeof(g_rxf));
@@ -1991,17 +2339,23 @@ static void pump_link_once() {
     uint32_t pl = 0;
     for (uint32_t trim = 0; trim <= 4 && pl == 0; trim++)
       if (n > trim + 32) pl = ns_sta_decrypt(g_rxf, n - trim, g_rx_pt, sizeof(g_rx_pt));
-    if (pl) { note_rx_sa(g_rxf); handle_l3(g_rx_pt, pl); }
+    if (pl) { note_link_proof(); note_rx_sa(g_rxf); handle_l3(g_rx_pt, pl); }
   }
   // ALWAYS try to stream the send window out — whether or not a frame arrived. During a
   // TLS write-stall (snd_buf full) the only way it drains is ACKs freeing space + the RTO's
   // go-back-N resend; both need pump_tx to run every spin, not just when RX happens to land.
   tcp_pump_all();
+  tcp_ack_flush_all();  // a write stall must not hold back the ACKs of what we received
 }
 
 // Write all `len` bytes through TLS. On WANT_WRITE the send window is full — pump the link
 // so the peer's ACKs free space (and the RTO's go-back-N resend recovers a lost segment)
 // until the write can proceed.
+// The last tls_write_all failure (printed with the close reason): 1 = no ACK progress for
+// 3 s, else the mbedtls error; with how far the write got.
+static int g_tls_write_fail = 0;
+static uint32_t g_tls_write_off = 0, g_tls_write_len = 0;
+
 static bool tls_write_all(const uint8_t *buf, size_t len) {
   size_t off = 0;
   uint32_t stall_since = 0;
@@ -2026,8 +2380,12 @@ static bool tls_write_all(const uint8_t *buf, size_t len) {
       // reply-write spin ~8s, going deaf mid-sweep); 3s is still many RTO/backoff cycles.
       uint32_t now = (uint32_t)millis();
       if (stall_since == 0) stall_since = now == 0 ? 1 : now;
-      else if (now - stall_since > 3000) return false;  // peer truly vanished
+      else if (now - stall_since > 3000) {  // peer truly vanished
+        g_tls_write_fail = 1, g_tls_write_off = off, g_tls_write_len = len;
+        return false;
+      }
     } else {
+      g_tls_write_fail = w, g_tls_write_off = off, g_tls_write_len = len;
       return false;
     }
   }
@@ -2055,6 +2413,32 @@ static bool ws_send(uint8_t opcode, uint8_t *payload, size_t len, size_t headroo
 
 // Drive the WS layer once: pull TLS bytes, complete the upgrade, then dispatch any
 // complete frames. Returns false if the connection should be torn down.
+// Why ws_pump() returned false: the session's close reason (close_note, recorded with the
+// close by session_clear; lm_devlog::CloseReason). The device closing a live stream
+// otherwise leaves no trace in the serial log, nor in the device log.
+#define WS_CLOSE(why, err) (close_note((why), (int32_t)(err)), false)
+// A write that failed (tls_write_all): no ACK for 3 s, or an mbedtls error.
+#define WS_CLOSE_WRITE(len)                                                                     \
+  (g_tls_write_fail == 1 ? WS_CLOSE(lm_devlog::kCloseWriteStall, (len)) \
+                         : WS_CLOSE(lm_devlog::kCloseWriteError, g_tls_write_fail))
+
+// The closing line of a live session, with the failed write's details.
+// noinline: its line buffer stays off serve_slot's stack (stack_bound).
+__attribute__((noinline)) static void log_ws_close() {
+  Console().printf("[wss] closing: %s (%ld) session %d write_fail=%d at %u/%u tcp_tx_room=%u\n",
+                   lm_devlog::close_reason_name(g_s->close_why), (long)g_s->close_err, sess_index(g_s) + 1,
+                   g_tls_write_fail, (unsigned)g_tls_write_off, (unsigned)g_tls_write_len,
+                   (unsigned)ns_tcp_tx_room());
+  g_tls_write_fail = 0;
+  g_s->close_logged = true;
+}
+
+__attribute__((noinline, cold)) static void ws_frame_slow_log(uint32_t fd0, uint32_t fd1, uint32_t fd2, uint32_t in,
+                                                              int out, uint32_t prio) {
+  Log().printf("[loop] slow ws %lu ms: in %u B dispatch %lu, reply %d B write %lu prio %lu\n",
+               (unsigned long)((fd2 - fd0) / 1000), (unsigned)in, (unsigned long)((fd1 - fd0) / 1000), out,
+               (unsigned long)((fd2 - fd1) / 1000), (unsigned long)prio);
+}
 static bool ws_pump() {
   // Drain EVERY TLS record available this call, not one. mbedtls_ssl_read returns one record's
   // plaintext; a single WS frame (e.g. a set_texture) is ~one record, so reading one per loop()
@@ -2063,9 +2447,16 @@ static bool ws_pump() {
   // cycle). Loop until WANT_READ (nothing buffered in mbedtls AND nothing new on ns_tcp) so a
   // burst of streamed frames is applied in one iteration and the per-loop overhead amortizes.
   for (int iter = 0; iter < 128; iter++) {
+    // A frame (or an HTTP request) that outgrew the reassembly buffer: mbedtls_ssl_read of 0
+    // bytes would return 0 and look like the peer's close_notify.
+    if (g_s->ws_rxlen >= sizeof(g_s->ws_rx)) return WS_CLOSE(lm_devlog::kCloseTooBig, g_s->ws_rxlen);
     int r = mbedtls_ssl_read(cur_ssl(), g_s->ws_rx + g_s->ws_rxlen, sizeof(g_s->ws_rx) - g_s->ws_rxlen);
     if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return true;  // drained
-    if (r <= 0) return false;  // close_notify or error
+    if (r <= 0)  // close_notify or error
+      return WS_CLOSE(r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY ? lm_devlog::kClosePeerCloseNotify
+                      : r == MBEDTLS_ERR_SSL_ALLOC_FAILED                ? lm_devlog::kCloseAllocFail
+                                                                         : lm_devlog::kCloseTlsRead,
+                      r);
     g_s->ws_rxlen += r;
     NS_TRACE(g_ns_rx_stamps.decoded_us = ns_now_us());
 
@@ -2092,7 +2483,7 @@ static bool ws_pump() {
         g_s->responding = true;
         tls_write_all((const uint8_t *)hdr, hn);
         if (bn > 0) tls_write_all(body, (size_t)bn);
-        return false;
+        return WS_CLOSE(lm_devlog::kCloseServed, bn);
       }
       if (!ws_find_key((char *)g_s->ws_rx, key, sizeof key)) {
         // Not a WebSocket upgrade — this is the browser's plain GET / for the cert-trust
@@ -2119,7 +2510,8 @@ static bool ws_pump() {
         g_s->responding = true;  // serving a response now — exempt from the pre-WS 4s wedge gate
         tls_write_all((const uint8_t *)hdr, hn);
         tls_write_all((const uint8_t *)kCertPage, sizeof kCertPage - 1);
-        return false;  // one-shot: close after serving so the ~28 KB TLS session frees
+        // one-shot: close after serving so the ~28 KB TLS session frees
+        return WS_CLOSE(lm_devlog::kCloseServed, 0);
       }
       char accept[29];
       ws_accept_key(key, accept);
@@ -2127,13 +2519,13 @@ static bool ws_pump() {
       int n = snprintf(resp, sizeof resp,
                        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
                        "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept);
-      if (!tls_write_all((const uint8_t *)resp, n)) return false;
+      if (!tls_write_all((const uint8_t *)resp, n)) return WS_CLOSE_WRITE(n);
       g_s->ws_up = true;
       g_s->ws_up_ms = millis();
       g_s->ws_closing = false;
       g_s->takeover.on_session_start(millis());
       g_s->ws_rxlen = 0;  // the request body ends at the blank line; nothing after it yet
-      Serial.println("*** WS UPGRADED — LED Mapper protocol over heapless TLS ***");
+      Console().println("*** WS UPGRADED — LED Mapper protocol over heapless TLS ***");
       continue;  // keep draining: streamed frames may already be buffered behind the upgrade
     }
 
@@ -2142,7 +2534,7 @@ static bool ws_pump() {
       ws_frame_header h;
       int pr = ws_parse_frame_header(g_s->ws_rx, g_s->ws_rxlen, &h);
       if (pr > 0) break;       // need more bytes
-      if (pr < 0) return false;  // protocol violation
+      if (pr < 0) return WS_CLOSE(lm_devlog::kCloseWsProtocol, pr);  // protocol violation
       size_t total = h.header_len + (size_t)h.payload_len;
       if (g_s->ws_rxlen < total) break;  // full payload not in yet
       uint8_t *payload = g_s->ws_rx + h.header_len;
@@ -2157,7 +2549,14 @@ static bool ws_pump() {
         // lm_player_handle + persistence + device-side polling, identical to the vendor ws/wss
         // paths. Returns the reply length; reply bytes are in *reply (the app's tx buffer).
         const uint8_t *reply = nullptr;
+        const uint32_t fd0 = (uint32_t)esp_timer_get_time();
+        const uint32_t fprio = (uint32_t)uxTaskPriorityGet(nullptr);  // the slow-ws log's
         int tn = lm_ws_dispatch(payload, (size_t)h.payload_len, &reply);
+        if (lm_ws_greeting && g_leased) tn = lm_ws_greeting(payload, (size_t)h.payload_len, reply, tn, g_offer_ip);
+        const uint32_t fd1 = (uint32_t)esp_timer_get_time();
+        // < 0: the app asks to drop the session (netstack_transport.h): an upload window it
+        // could not take, the P4's reply undelivered over the link. The client resumes.
+        if (tn < 0) return WS_CLOSE(lm_devlog::kCloseAppDrop, tn);
         // A reply that can't be delivered means the peer vanished mid-write: tear the
         // connection down (return false) so the poll loop re-listens and frees the slot,
         // rather than silently dropping the reply and holding a dead ESTABLISHED slot.
@@ -2177,13 +2576,21 @@ static bool ws_pump() {
         }
         if (tn > 0 && reply &&
             !ws_send(WS_OP_BINARY, const_cast<uint8_t *>(reply), (size_t)tn, kWsSendHeadroom))
-          return false;
+          return WS_CLOSE_WRITE(tn);
+        {
+          // [loop] slow ws: a frame's dispatch or reply write over 50 ms (ctrldrop loopstall).
+          const uint32_t fd2 = (uint32_t)esp_timer_get_time();
+          if (fd2 - fd0 >= 50000) ws_frame_slow_log(fd0, fd1, fd2, (uint32_t)h.payload_len, tn, fprio);
+        }
         NS_TRACE(if (g_ns_reply_hook) g_ns_reply_hook(outcome));
         (void)outcome;
       } else if (h.opcode == WS_OP_PING) {
-        if (!ws_send(WS_OP_PONG, payload, h.payload_len, h.header_len)) return false;
+        if (!ws_send(WS_OP_PONG, payload, h.payload_len, h.header_len))
+          return WS_CLOSE(lm_devlog::kClosePongWrite, g_tls_write_fail);
       } else if (h.opcode == WS_OP_CLOSE) {
-        return false;
+        // The peer's close code (RFC 6455 §5.5.1: the first two payload bytes), if it sent one.
+        const int code = h.payload_len >= 2 ? (payload[0] << 8 | payload[1]) : 0;
+        return WS_CLOSE(lm_devlog::kClosePeerWsClose, code);
       }
       size_t rest = g_s->ws_rxlen - total;
       memmove(g_s->ws_rx, g_s->ws_rx + total, rest);
@@ -2236,12 +2643,18 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   // The mesh off (no block): this player still answers its own arms (get_mesh state{on: false},
   // mesh_send result{error: NO_MESH}; ns_mesh_app_off), so the app's mesh section stays hidden.
   if (!g_mesh || !ns_mesh_app) {
+    lm_mesh::push_listen();  // get_mesh says why it isn't listening (MeshState.listen)
     int32_t r = ns_mesh_app_off ? ns_mesh_app_off(in, (uint32_t)len, out, (uint32_t)cap) : -2;
     // -4: mesh_admin provision / leave (M7): the mesh comes on first, then handles it (a
     // join persists the state; leave erases it and turns the mesh off again).
     if (r != -4) return r;
     lm_mesh::BelowRender below;  // building the mesh (PR-40)
-    if (!lm_mesh::on()) {
+    // A new join is refused under the heap floor unless the app asked to join anyway
+    // (MeshProvision.force, after saying what may happen): then it warns like MESH ON force.
+    lm_mesh::g_on_force = ns_mesh_admin_force && ns_mesh_admin_force(in, (uint32_t)len);
+    const bool up = lm_mesh::on();
+    lm_mesh::g_on_force = false;
+    if (!up) {
       // Say why (NO_MEMORY with the bytes it needed, or UNSUPPORTED), as a mesh_admin
       // result: falling through to the player core answered a bare error{unsupported}.
       return ns_mesh_admin_refuse ? ns_mesh_admin_refuse(in, (uint32_t)len, out, (uint32_t)cap,
@@ -2255,8 +2668,28 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   // late (mesh_effect deck_b, #867: one 21 ms frame as the gateway sent the crossfade's op).
   // No deadline: the app's mesh_send waits on its reply, not on a handshake timer. A mesh_send's
   // inner (-3) is dispatched by the caller after this returns, at loopTask's own priority.
+  lm_mesh::push_low();  // get_mesh says when it runs under the heap floor (listen state 7)
   lm_mesh::BelowRender below;
-  return ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
+  const uint32_t sends = ns_mesh_get(g_mesh, 19);
+  const int32_t r =
+      ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
+  if (ns_mesh_get(g_mesh, 19) != sends) lm_mesh::send_now();  // the members first
+  return r;
+}
+// The kiosk's return to the show, relayed to the group a visitor played (D-720): the device
+// ms (millis()) it applies at here, `now` without a mesh.
+extern "C" int64_t lm_mesh_visitor_return(uint32_t group, uint32_t lead_ms) {
+  const int64_t now_us = esp_timer_get_time();
+  if (!g_mesh || !ns_mesh_visitor_return) return now_us / 1000;
+  return ns_mesh_visitor_return(g_mesh, group, lead_ms, now_us);
+}
+// Whether this fixture is in a mesh right now (the kiosk advert's mesh bit).
+extern "C" bool lm_mesh_on() { return g_mesh != nullptr; }
+// Our leased address (the mesh's caps broadcast: the app reaches a member it never saved).
+extern "C" bool lm_lan_ipv4(uint8_t out[4]) {
+  if (!g_leased) return false;
+  memcpy(out, g_offer_ip, 4);
+  return true;
 }
 extern "C" void lm_mesh_app_done(uint32_t status) {
   if (!g_mesh) return;
@@ -2283,7 +2716,7 @@ bool netstack_leased() { return g_leased; }
 
 void netstack_restore_credentials(const char *ssid, const char *pass) {
   if (!lm_wifi::valid(ssid, pass)) {
-    Serial.printf("[wifi] no stored credentials — waiting for Improv / wired PROV\n");
+    Console().printf("[wifi] no stored credentials — waiting for Improv / wired PROV\n");
     return;
   }
   strncpy(g_ssid, ssid, sizeof g_ssid - 1);
@@ -2295,7 +2728,7 @@ void netstack_restore_credentials(const char *ssid, const char *pass) {
   g_using_stored = true;
   g_persist.on_restored();
   g_last_good.remember(g_ssid, g_pass);  // stored = leased once: a fallback target
-  Serial.printf("[wifi] restored stored credentials (ssid=%s) -> joining\n", g_ssid);
+  Console().printf("[wifi] restored stored credentials (ssid=%s) -> joining\n", g_ssid);
 }
 // External linkage (g_rekey_serviced lives in the anonymous namespace above but is visible
 // in this TU): count of AP group-key rekeys serviced, surfaced in the status line.
@@ -2308,7 +2741,7 @@ static uint32_t g_loop_gap_max_us = 0;
 static uint32_t g_loop_last_us = 0;
 
 int netstack_net_stats(char *buf, size_t cap) {
-  uint32_t r[2] = {0, 0}, t[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  uint32_t r[2] = {0, 0}, t[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
   ns_mac_rx_stats(r);
   ns_tcp_stats(t);
   uint32_t gap = g_loop_gap_max_us;
@@ -2319,16 +2752,20 @@ int netstack_net_stats(char *buf, size_t cap) {
   ns_mac_rx_head_kept(hk);
   uint32_t side[2] = {0, 0};
   const uint32_t shed = ns_mac_rx_shed_count(side);
+  uint32_t unstick[6] = {0, 0, 0, 0, 0, 0};
+  ns_mac_tx_unsticks(unstick);
   return snprintf(buf, cap,
                   "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u csum=%u ring_hwm=%u ring_full=%u "
-                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u",
+                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus txr_late=%u rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u ack=%u/%u txq_unstick=%u/%u txq_rec_us=%u/%u txq_wait_us=%u/%u stall_us=%u/%u",
                   (unsigned)t[0], (unsigned)t[1], (unsigned)t[2], (unsigned)t[3], (unsigned)t[4],
                   (unsigned)t[5], (unsigned)t[6], (unsigned)t[7], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
                   (unsigned)g_txr_frames, (unsigned)g_txr_first, (unsigned)g_txr_retried,
-                  (unsigned)g_txr_failed, (unsigned)g_txr_nocompl, (unsigned)txr_max,
+                  (unsigned)g_txr_failed, (unsigned)g_txr_nocompl, (unsigned)txr_max, (unsigned)g_txr_late,
                   (unsigned)(g_tx_rate_fixed ? 0 : lm_rate::kRates[g_rc.last_best()].kbps),
                   (unsigned)(g_rc.prob(g_rc.last_best()) / 100), (unsigned)shed, (unsigned)side[0], (unsigned)side[1], (unsigned)hk[0], (unsigned)hk[1],
-                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold);
+                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold, (unsigned)t[8], (unsigned)t[9],
+                  (unsigned)unstick[0], (unsigned)unstick[1], (unsigned)unstick[2], (unsigned)unstick[3],
+                  (unsigned)unstick[4], (unsigned)unstick[5], (unsigned)g_stall_us[0], (unsigned)g_stall_us[1]);
 }
 
 // Bring up the heapless WiFi transport. Call from the app's setup() AFTER the shared player
@@ -2352,47 +2789,107 @@ bool netstack_console_inject(const char *line, size_t len) {
 
 static bool console_available() { return g_inject_at < g_inject_len || Serial.available() > 0; }
 
+// Bytes and lines the app has read off its USB-serial console (not injected ones), for the
+// status line: a wired PROV the host wrote but the app never read shows as no change here
+// (train 1226-452: the rig wrote it, the lamp never acted on it). 8 bytes of RAM.
+static uint32_t g_console_rx_bytes, g_console_rx_lines;
+
 static int console_read() {
   if (g_inject_at < g_inject_len) return (uint8_t)g_inject[g_inject_at++];
-  return Serial.read();
+  const int c = Serial.read();
+  if (c >= 0) {
+    ++g_console_rx_bytes;
+    if (c == '\n') ++g_console_rx_lines;
+  }
+  return c;
+}
+
+void netstack_console_rx(uint32_t *bytes, uint32_t *lines) {
+  *bytes = g_console_rx_bytes;
+  *lines = g_console_rx_lines;
+}
+
+// Leave the AP now (disassoc + deauth, each until ACKed): before a planned restart, going
+// offline, or a new network. `why` is for the log.
+static void leave_ap(const char *why) {
+  if (!g_ap_latched || !g_radio_up) return;
+  const int acked = send_goodbye();
+  Console().printf("[wifi] goodbye to the AP %s (disassoc+deauth, %d/2 ACKed)\n", why, acked);
 }
 
 void netstack_prepare_restart() {
-  // OTA-specific (docs/design/ota.md): before a PLANNED restart (the app <-> loader
-  // handoff, booting an installed app) say goodbye now — the same sequence-numbered
-  // disassoc + deauth the join guard (join_guard.h) sends after an unplanned reset — so
-  // the AP has already dropped us when the same MAC comes back, and the next boot's join
-  // doesn't wait on the guard.
-  if (g_ap_latched) {
-    uint8_t f[32];
-    for (int i = 0; i < 2; i++) {
-      int n = build_disassoc(f);
-      ns_mac_send(f, n, 0);
-      n = build_deauth(f);
-      ns_mac_send(f, n, 0);
-      delay(20);
-    }
-  }
+  // Before a PLANNED restart (the OTA app <-> loader handoff, booting an installed app, a
+  // resize or console restart) say goodbye while still associated, so the AP has dropped
+  // us when the same MAC comes back and the next boot's auth is answered at once
+  // (join_guard.h has the >30 s outage this prevents). And carry the sequence counter
+  // into the next boot past these frames.
+  leave_ap("before restart");
+  if (g_radio_up && !g_seq_cold) s_seq_carry = lm_join::carry_pack((uint16_t)ns_mac_tx_seq());
+  delay(30);  // let the log line drain before the reset
+}
+
+// A member about to restart for an update (ota_app.cpp, the handoff to the loader) tells its
+// gateway it is leaving, so the app's control through that gateway stops waiting for this
+// fixture's answers at once (ctrldrop C11). The note goes out with the next mesh tick, well
+// inside the 400 ms the handoff leaves before the restart.
+void netstack_mesh_leaving() {
+  if (g_mesh && ns_mesh_leaving) ns_mesh_leaving(g_mesh);
 }
 
 static void radio_bringup(bool at_boot);
 
+namespace {  // (declared with g_camp_ch)
+// Mesh-only member (§18): camp the radio on mesh channel `ch` (0: stop camping). Entering
+// says goodbye to the AP and drops the link (credentials kept, as offline mode does); a
+// channel change retunes at once. Leaving lets the join run again under the Wi-Fi policy.
+void wifi_camp(uint8_t ch) {
+  if (ch > 14) return;
+  if (ch && !g_camp_ch) {
+    const bool was_linked = g_ap_latched || g_leased;
+    if (was_linked) netstack_prepare_restart();
+    g_link_reset_pending = true;
+    bgscan_cancel();
+    Console().printf("[wifi] mesh-only: camping on ch %u%s (no AP; credentials kept)\n", ch,
+                     was_linked ? ", left the AP" : "");
+  } else if (!ch && g_camp_ch) {
+    g_scan_sched.kick((uint32_t)millis());
+    Console().printf("[wifi] mesh-only off: joining under the Wi-Fi policy\n");
+  }
+  if (ch && ch != g_chan) {
+    g_chan = ch;
+    esp_wifi_set_channel(g_chan, WIFI_SECOND_CHAN_NONE);
+  }
+  g_camp_ch = ch;
+}
+}  // namespace
+
 void netstack_setup() {
+  // The device log's close store: what the last reset left (devlog_keep.h), this boot counted.
+  if (const lm_devlog::CloseStore *c = closes())
+    Console().printf("[devlog] closes: %u recorded, boot %u\n", (unsigned)c->count, (unsigned)c->boot_count);
   // NON-BLOCKING serial: on the C6 USB-Serial-JTAG, Serial.write BLOCKS when the TX FIFO
   // fills with no host draining the port, which would wedge loopTask mid-association during
   // the HITL provisioning phase (the harness monitors serial only during flash). 0ms TX
-  // timeout drops instead of blocks so the stack runs headless. (The app routes its own logs
-  // through the non-blocking Log() ring; this covers our direct Serial.printf diagnostics.)
+  // timeout drops instead of blocks so the stack runs headless. This file's own logs go
+  // through Console() (the Log() ring once the drain task runs), not straight to Serial:
+  // a direct write at this 0 ms timeout is dropped whole, or spliced mid-line, whenever
+  // the HWCDC ring is full or the drain task holds the tx lock. That lost the Improv
+  // not-found report line that improv_fresh_join's serial check keys on (train 1219-65,
+  // c6-fa0324: the app got the error, the console never showed the line), as it lost the
+  // MAC identity line before #380 and the offline-mode line before #954.
   Serial.setTxTimeoutMs(0);
   uint8_t aesct[16];
   uint32_t aes = ns_aes_selftest(aesct);
-  Serial.printf("[netstack] AES self-test: enc=%d dec=%d ct=%02x%02x%02x%02x (want 69c4e0d8)\n",
+  Console().printf("[netstack] AES self-test: enc=%d dec=%d ct=%02x%02x%02x%02x (want 69c4e0d8)\n",
                 aes & 1, (aes >> 1) & 1, aesct[0], aesct[1], aesct[2], aesct[3]);
   if (g_policy.mode == lm_wifi_scan::kModeOffline) {
     // Offline mode (a forward-deployed unit with no AP): the Wi-Fi radio is never started
     // — no scans, no RF, no TLS server heap. BLE + the console stay up; switching the mode
     // back (or provisioning) brings the radio up in place (radio_bringup from the loop).
-    Serial.printf("[wifi] offline mode: radio off (BLE + console stay up for reconfiguration)\n");
+    // Through the Console() ring, not a direct Serial.printf (like the MAC identity line
+    // below): the wifi_cadence policy gate keys on this line, and a direct write at the
+    // 0 ms TX timeout set above is dropped whole while the boot log burst is draining.
+    Console().printf("[wifi] offline mode: radio off (BLE + console stay up for reconfiguration)\n");
     return;
   }
   radio_bringup(true);
@@ -2403,6 +2900,14 @@ void netstack_setup() {
 // loop task when the radio comes up at runtime).
 static void radio_bringup(bool at_boot) {
   if (g_radio_up) return;
+#if defined(LM_CHIP_ESP32C3)
+  // No Wi-Fi on the ESP32-C3 yet: everything after the vendor driver's start drives the C6's
+  // Wi-Fi MAC registers (firmware/netstack lmac.rs / regs.rs, 0x600A_xxxx), which sit at
+  // another address on the C3. So don't start the vendor driver either: with Bluetooth up its
+  // init fails, and then crashes in its own clean-up. BLE, Improv and the render loop run.
+  Console().printf("[netstack] esp32c3: Wi-Fi not ported, radio off\n");
+  return;
+#endif
   // The BT controller is already up (the app's improv_ble_begin ran first); hijack the MAC
   // last so our heapless RX/g_bssid/force-awake setup wins the shared radio config.
   //
@@ -2431,7 +2936,10 @@ static void radio_bringup(bool at_boot) {
   esp_wifi_set_storage(WIFI_STORAGE_RAM);
   esp_wifi_set_mode(WIFI_MODE_STA);
   esp_err_t serr = esp_wifi_start();
-  Serial.printf("[netstack] esp_wifi_init(min-bufs)=%d start=%d free=%u dma=%u\n", (int)werr,
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  cw::g_mac_ok = true;
+#endif
+  Console().printf("[netstack] esp_wifi_init(min-bufs)=%d start=%d free=%u dma=%u\n", (int)werr,
                 (int)serr, (unsigned)esp_get_free_heap_size(),
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA));
   // Station MAC: the chip's factory STA MAC (efuse), stable across reboots/updates so
@@ -2442,7 +2950,22 @@ static void radio_bringup(bool at_boot) {
   uint8_t rnd[4]; esp_fill_random(rnd, 4);
   bool factory = lm_sta_mac::choose(factory_mac, lm_sta_mac::random_mac_is_build_default(), rnd,
                                     OUR_MAC);
-  g_seq.seed((uint16_t)(rnd[3] | (rnd[0] << 8)));  // a new boot never reuses the last one's
+  memcpy(g_factory_mac, factory_mac, 6);
+  g_deaf_factory = s_deaf_next_boot == kDeafMagic;
+  g_m4_loss = s_deaf_next_boot == kM4LossMagic;
+  s_deaf_next_boot = 0;
+  if (g_deaf_factory) Console().printf("[join] WIFI DEAF: ignoring auth answers to the factory MAC this boot\n");
+  // Sequence numbers (join_guard.h): past the previous boot's after a soft reset, so an AP
+  // still holding that boot's station takes our goodbye and auth as new frames; random
+  // after a power cut (the radio FFI used to start every boot at 0).
+  {
+    uint16_t carry = 0;
+    const bool carried = lm_join::carry_unpack(s_seq_carry, &carry);
+    const uint16_t start = lm_join::boot_seq(carried, carry, (uint16_t)(rnd[3] | (rnd[0] << 8)));
+    ns_mac_set_tx_seq(start);
+    Console().printf("[join] tx seq starts at %u (%s)\n", (unsigned)start,
+                     carried ? "carried from the previous boot" : "random");
+  }
   // Through the Log() ring, not a direct Serial.printf: this is the board's identity line
   // (the stable_identity HITL gate keys on it), and a direct write at the 0 ms TX timeout
   // set above is dropped whole whenever the boot log burst is still draining (tx lock
@@ -2458,7 +2981,7 @@ static void radio_bringup(bool at_boot) {
   // so the netstack joins ANY rig's AP, not just the baked rig-3 one.
   wifi_scan_cache();
   esp_err_t lerr = esp_event_loop_delete_default();
-  Serial.printf("[netstack] vendor scan done; event loop released=%d free=%u\n", (int)lerr,
+  Console().printf("[netstack] vendor scan done; event loop released=%d free=%u\n", (int)lerr,
                 (unsigned)esp_get_free_heap_size());
   // Continuous STA RX with NO promiscuous, so the hardware crypto engine stays inline:
   // stop->start the MAC, configure the STA vif, and force it awake (pm_go_to_wake) so
@@ -2467,22 +2990,6 @@ static void radio_bringup(bool at_boot) {
   esp_wifi_set_ps(WIFI_PS_NONE);
   esp_wifi_set_channel(g_chan, WIFI_SECOND_CHAN_NONE);
   delay(150);
-#if defined(LM_CHIP_ESP32C3)
-  // ESP32-C3 bring-up milestone: everything ABOVE is the chip-agnostic vendor WiFi
-  // controller init (esp_wifi_init/start/scan), which comes up fine on the
-  // C3. Everything BELOW is the heapless-MAC HIJACK — it pokes the ESP32-C6 WiFi MAC
-  // register map directly (firmware/netstack lmac.rs / regs.rs at 0x600A_xxxx) and
-  // drives reversed C6 libpp externs. The C3's WiFi MAC lives at a DIFFERENT base, so
-  // running the hijack here would write to the wrong (or unmapped) peripherals and
-  // fault at boot. That register port is the remaining, deliberately-out-of-scope c3
-  // netstack work (see the PR); until it lands, stop after the controller is up so the
-  // image boots cleanly on real c3 silicon. The BLE/Improv path and the render loop
-  // still run; only the WiFi DATA path is disabled on the C3.
-  Serial.printf("[netstack] esp32c3: heapless MAC hijack not yet ported (C6 WiFi MAC "
-                "register map @0x600A_xxxx); WiFi data path disabled on c3, controller "
-                "up, skipping hijack+TLS.\n");
-  return;
-#endif
   wreg(WIFI_MAC_INTR_MAP, 0); // detach vendor ISR
   ns_mac_rx_install();
   uint32_t *req = static_cast<uint32_t *>(malloc(24));
@@ -2515,7 +3022,7 @@ static void radio_bringup(bool at_boot) {
   g_radio_up = true;
   if (!at_boot) {
     tls_init();
-    Serial.printf("[wifi] radio up (left offline mode)\n");
+    Console().printf("[wifi] radio up (left offline mode)\n");
     return;
   }
 
@@ -2527,7 +3034,7 @@ static void radio_bringup(bool at_boot) {
     if (n && rx[0] == 0x80) beacons++;
     delay(3);
   }
-  Serial.printf("[netstack] RX sanity (STA vif, promiscuous all-frames, SW CCMP): beacons=%u\n",
+  Console().printf("[netstack] RX sanity (STA vif, promiscuous all-frames, SW CCMP): beacons=%u\n",
                 beacons);
   tls_init();
 }
@@ -2598,6 +3105,12 @@ volatile bool g_coex_wifi_idle = false;
 // sweep running (a sweep wants every beacon on the channel). Recomputed every loop pass.
 volatile bool g_rx_shed_ok = false;
 static const uint32_t kImprovNotifyHoldMs = 1500;  // cap on BLE's radio priority per report
+// Cap on BLE's radio priority per player reply/push (a kiosk visitor, the app's offline link).
+// A small reply is LL-acked one or two connection events after it goes out; the cap bounds what
+// a burst (a sharded BLE upload) can take from Wi-Fi.
+static const uint32_t kPlayerNotifyHoldMs = 1000;
+// How often coex_timer_cb gives BLE one whole connection interval (see there).
+constexpr int64_t kBleSweepEveryUs = 1000000;
 static const uint32_t COEX_TICK_US = 4000;  // 4ms
 static void coex_timer_cb(void *) {
   static int mode = 0;  // 0 = MAC force-awake (WiFi), 1 = MAC asleep (BLE owns the slice)
@@ -2636,15 +3149,39 @@ static void coex_timer_cb(void *) {
     // queued mid-join (the wrong-password report during 4-way retries, the redirect right
     // after the lease) sat 0.5-3 s waiting for a serviced connection event (desk #75).
     want = 1;
+  } else if (player_ble_notify_hold(now, kPlayerNotifyHoldMs)) {
+    // The same for a player-service reply or push. A central waiting for a reply sends no
+    // data, so nothing re-anchors the event windows meanwhile; on the windows alone a kiosk
+    // visitor's replies (and the time-sync pongs) arrived later and later until the link hit
+    // its supervision timeout (disc 0x08) with every request answered in under 44 ms.
+    want = 1;
   } else if (g_creds_ready && !ns_pmk_ready()) {
     want = ((now % 20) < 16) ? 1 : 0;  // PMK derive (WiFi idle): ~80% to BLE, no alignment needed
   } else {
     uint32_t iv_u = improv_ble_conn_interval();  // 1.25ms units
-    uint32_t anchor = improv_ble_last_acl_ms();
-    if (iv_u >= 12 && anchor) {
-      uint32_t iv = iv_u + (iv_u >> 2);          // *1.25 -> ms (e.g. 40 units = 50ms)
-      uint32_t phase = (now - anchor) % iv;      // 0 == a predicted connection-event anchor
-      want = (phase <= 7 || (iv - phase) <= 7) ? 1 : 0;  // +-7ms window straddling the anchor
+    int64_t anchor_us = improv_ble_last_acl_us();
+    // Once a second, BLE gets one whole connection interval (plus margin) whatever the
+    // predicted phase. The windows below are anchored on the last INBOUND data packet;
+    // an idle central sends only empty packets, which never reach the host, so nothing
+    // re-anchors them and an error in the prediction is never corrected. One heard event
+    // a second keeps the link inside its supervision timeout (5-6 s on Android) instead
+    // of dropping an idle kiosk visitor (disc 0x08), for ~5% of the Wi-Fi airtime.
+    static int64_t sweep_at = 0, sweep_until = 0;
+    const int64_t now_us = esp_timer_get_time();
+    if (now_us - sweep_at >= kBleSweepEveryUs) {
+      sweep_at = now_us;
+      sweep_until = now_us + (iv_u ? (int64_t)iv_u * 1250 : 50000) + 4000;
+    }
+    if (now_us < sweep_until) {
+      want = 1;
+    } else if (iv_u >= 12 && anchor_us) {
+      // In microseconds with the EXACT interval: rounding it to whole ms (39 units = 48.75 ms
+      // -> 48 ms) moved the predicted anchors 0.75 ms per event, out of the +-7 ms window
+      // ~10 events (half a second) after the last inbound packet — exactly while a central
+      // waits for a reply and sends nothing to re-anchor them.
+      const int64_t iv = (int64_t)iv_u * 1250;
+      const int64_t phase = (now_us - anchor_us) % iv;  // 0 == a predicted anchor
+      want = (phase <= 7000 || (iv - phase) <= 7000) ? 1 : 0;  // +-7ms window straddling it
     } else {
       want = ((now % 16) < 4) ? 1 : 0;           // no phase lock yet: fine fixed duty-cycle
     }
@@ -2677,7 +3214,7 @@ static void drop_link_for_new_network() {
   g_rx_shed_ok = false;  // no shedding until the next lease (coex_timer_cb)
   g_have_offer = false;
   g_tcp_started = false;
-  if (TLS_SERVER) sessions_clear_all();
+  if (TLS_SERVER) sessions_clear_all(lm_devlog::kCloseLinkLost, 0);
   else g_s->bio_tx = g_s->bio_rx = 0;
 }
 
@@ -2685,10 +3222,16 @@ static void drop_link_for_new_network() {
 // board brings its radio up and goes back to auto (the app persists the change); a
 // manual board opens a join window. Credentials themselves are never dropped by a mode.
 static void on_provisioned() {
+  // New credentials end mesh-only (§18): the user wants this lamp on that network.
+  if (g_camp_ch) {
+    if (g_mesh) ns_mesh_set(g_mesh, 30, 0);
+    g_camp_ch = 0;
+    Console().printf("[wifi] provisioned while mesh-only -> joining the network\n");
+  }
   if (g_policy.mode == lm_wifi_scan::kModeOffline) {
     g_policy.mode = lm_wifi_scan::kModeAuto;
     g_policy_changed = true;
-    Serial.printf("[wifi] provisioned while offline -> mode auto\n");
+    Console().printf("[wifi] provisioned while offline -> mode auto\n");
   }
   if (g_silent) {
     g_silent = false;
@@ -2715,20 +3258,21 @@ void netstack_set_wifi_policy(const NetstackWifiPolicy *p) {
     // Go silent now: say goodbye to the AP, drop the link, stop sweeping, release the
     // MAC to sleep. The radio is fully off from the next boot (offline is persisted);
     // the board never reboots for it.
-    netstack_prepare_restart();
+    leave_ap("(offline mode)");
     g_link_reset_pending = true;
     bgscan_cancel();
     g_silent = true;
     pm_go_to_sleep();
-    Serial.printf("[wifi] offline mode: Wi-Fi silent now (no scans, no TX), radio off from the "
-                  "next boot; credentials kept\n");
+    // Console() ring (the policy gate keys on this line too; see netstack_setup).
+    Console().printf("[wifi] offline mode: Wi-Fi silent now (no scans, no TX), radio off from the "
+                     "next boot; credentials kept\n");
   } else if (from_offline && g_radio_up && g_silent) {
     g_silent = false;
     pm_go_to_wake();
-    Serial.printf("[wifi] leaving offline mode: rejoining\n");
+    Console().printf("[wifi] leaving offline mode: rejoining\n");
   } else if (from_offline && !g_radio_up) {
     // Booted offline (radio never started): bring it up in place now.
-    Serial.printf("[wifi] leaving offline mode: starting the radio\n");
+    Console().printf("[wifi] leaving offline mode: starting the radio\n");
     radio_bringup(false);
   }
   if (g_policy.mode != lm_wifi_scan::kModeManual) g_window_until = 0;
@@ -2736,7 +3280,7 @@ void netstack_set_wifi_policy(const NetstackWifiPolicy *p) {
 
 void netstack_wifi_rejoin() {
   if (g_policy.mode == lm_wifi_scan::kModeOffline) {
-    Serial.printf("[wifi] rejoin ignored: offline mode (switch the mode first)\n");
+    Console().printf("[wifi] rejoin ignored: offline mode (switch the mode first)\n");
     return;
   }
   if (g_policy.mode == lm_wifi_scan::kModeManual)
@@ -2744,7 +3288,7 @@ void netstack_wifi_rejoin() {
   if (!g_radio_up) radio_bringup(false);
   g_scan_sched.kick((uint32_t)millis());
   if (!g_scan_matched) g_force_sweep = true;
-  Serial.printf("[wifi] rejoin requested%s\n",
+  Console().printf("[wifi] rejoin requested%s\n",
                 g_policy.mode == lm_wifi_scan::kModeManual ? " (manual: 2 min join window)" : "");
 }
 
@@ -2767,6 +3311,10 @@ bool netstack_take_policy_change(NetstackWifiPolicy *out) {
 bool netstack_wifi_wants_network() { return autonomous((uint32_t)millis()) && g_seen_this_boot; }
 
 bool netstack_service_due() {
+  // BLE first (offline mode too): the HCI ring holds only a few packets, and an upload's
+  // writes without response arrive every connection event (credit flow control bounds them
+  // to what the ring holds, so a drain every kMidFramePollMs keeps the stream moving).
+  if (improv_ble_rx_pending()) return true;
   if (!g_radio_up) return false;
   bool rx = ns_mac_rx_pending() != 0;
   // An empty poll here is an empty-ring observation like netstack_loop's own (the trace
@@ -2831,15 +3379,18 @@ static void takeover_scan(bool live) {
   bool idle = g_s->takeover.idle(live, now, [] { return lm_ws_session_busy(); });
   ns_tcp_set_takeover_ok(idle ? 1u : 0u);
   if (!ns_tcp_take_takeover_request() || !idle) return;
-  Serial.printf("*** SERVER session %d idle %lus — taken over by a new client ***\n",
+  Console().printf("*** SERVER session %d idle %lus — taken over by a new client ***\n",
                 sess_index(g_s) + 1, (unsigned long)((now - g_s->takeover.last_msg_ms) / 1000));
   ns_tcp_set_serving_live(0u);
   ns_tcp_set_takeover_ok(0u);
+  close_note(lm_devlog::kCloseTakeover, 4001);
   uint8_t cf[kWsSendHeadroom + 2 + sizeof lm_takeover::kCloseReason];
   size_t n = lm_takeover::close_payload(cf + kWsSendHeadroom, sizeof cf - kWsSendHeadroom);
   ws_send(WS_OP_CLOSE, cf + kWsSendHeadroom, n, kWsSendHeadroom);  // best-effort
   mbedtls_ssl_close_notify(cur_ssl());
   g_s->takeover.begin_close(now);
+  // Its pattern or pause goes with it, unless a client on Bluetooth may be the one using it.
+  if (!(improv_ble_central_connected() && improv_ble_player_used())) lm_ws_session_handover();
 }
 
 // Once the takeover close is ACKed (or lingered), re-listen for the newcomer's SYN
@@ -2853,7 +3404,24 @@ static bool takeover_finish(bool slot_open) {
   g_s->ws_closing = false;
   g_s->bio_tx = g_s->bio_rx = 0;
   g_s->takeover.relistened();
-  Serial.println("*** SERVER re-listening for the new client ***");
+  Console().println("*** SERVER re-listening for the new client ***");
+  return true;
+}
+
+// A deauth / disassoc that should not drop the link (ap_drop.h): a reserved reason code (a
+// frame damaged on the air), or a group-addressed one while the AP still ACKs a null-data
+// frame from us (it still holds our association; a real drop answers that frame with a
+// unicast deauth). Counted and logged (the first 8, then every 64th); the link stays up.
+// A deauth / disassoc with a reserved reason code: a frame damaged on the air, not from our
+// AP (ap_drop.h). Counted and logged (the first 64, then every 64th); the link stays up.
+static uint32_t g_ap_drop_ignored = 0;
+static bool ap_drop_ignore(const uint8_t *rx, uint32_t n) {
+  if (lm_join::ap_drop_check(rx, n) == lm_join::ApDrop::kAct) return false;
+  const uint32_t k = g_ap_drop_ignored++;
+  if (k < 64 || k % 64 == 0)
+    Console().printf("[t=%lu] [wifi] ignored a %s (reason=%u len=%u: reserved reason, damaged on the air) n=%u\n",
+                     (unsigned long)millis(), rx[0] == 0xc0 ? "deauth" : "disassoc",
+                     (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0), (unsigned)n, (unsigned)(k + 1));
   return true;
 }
 
@@ -2868,7 +3436,7 @@ static void psk_reject_act(lm_join::PskRejectWatch::Action a) {
   if (a == A::kNone) return;
   uint32_t now_ms = (uint32_t)millis();
   if (a == A::kAbandon) {
-    Serial.printf("[t=%lu] [join] 4-way: M2 refused (M1 re-sent), session %lu rejected\n",
+    Console().printf("[t=%lu] [join] 4-way: M2 refused (M1 re-sent), session %lu rejected\n",
                   (unsigned long)now_ms, (unsigned long)g_psk_watch.rejected_sessions());
     return;
   }
@@ -2879,7 +3447,7 @@ static void psk_reject_act(lm_join::PskRejectWatch::Action a) {
   g_improv_join.forget();  // the corrected SendWifi is a fresh join, never a ride
   improv_supervision(kBleSupervisionMs);  // queued behind the error (the wait is over)
   g_reject_report_ms = g_fallback_pending ? 0 : (now_ms | 1);
-  Serial.printf("[t=%lu] [ble] \"%s\": password rejected (%lu sessions, %lu ms) — Improv "
+  Console().printf("[t=%lu] [ble] \"%s\": password rejected (%lu sessions, %lu ms) — Improv "
                 "UNABLE_TO_CONNECT\n", (unsigned long)now_ms, g_ssid,
                 (unsigned long)g_psk_watch.rejected_sessions(),
                 (unsigned long)(now_ms - g_psk_watch.started_ms()));
@@ -2891,7 +3459,7 @@ static void psk_reject_act(lm_join::PskRejectWatch::Action a) {
 // this boot), the Improv error stays (its lease is not the reported network joining), and
 // the caller drops the pending redirect. Effects keep running throughout.
 static void fall_back_to_last_good(uint32_t now_ms) {
-  Serial.printf("[t=%lu] [wifi] password for \"%s\" rejected -> back to \"%s\"\n",
+  Console().printf("[t=%lu] [wifi] password for \"%s\" rejected -> back to \"%s\"\n",
                 (unsigned long)now_ms, g_ssid, g_last_good.ssid());
   strncpy(g_ssid, g_last_good.ssid(), sizeof g_ssid - 1);
   strncpy(g_pass, g_last_good.pass(), sizeof g_pass - 1);
@@ -2904,7 +3472,7 @@ static void fall_back_to_last_good(uint32_t now_ms) {
   drop_link_for_new_network();
   g_scan_sched.due(false, 0);
   g_force_sweep = true;
-  g_authw.reset();
+  join_target_changed();
   ns_pmk_begin((const uint8_t *)g_ssid, strlen(g_ssid), (const uint8_t *)g_pass, strlen(g_pass));
 }
 
@@ -2922,11 +3490,18 @@ __attribute__((always_inline)) static inline void serve_slot() {
   // Edge-triggered so we issue exactly one HCI_Disconnect per wss session; a no-op if the
   // central already dropped. The host re-advertises on EV_DISCONN, so BLE stays connectable.
   bool wss_active = (s == 2 || s == 6);
-  if (wss_active && !g_s->was_active && improv_ble_central_connected()) {
+  // Only a central that never used the player service: a kiosk visitor (or the app's offline
+  // BLE link) is a live session, and tearing it down here dropped the visitor whenever the
+  // owner or an app connected over Wi-Fi (disc 0x16 during the TLS handshake).
+  if (wss_active && !g_s->was_active && improv_ble_central_connected() && !improv_ble_player_used()) {
     improv_ble_request_disconnect();
   }
   g_s->was_active = wss_active;
-  if (s != g_s->last_state) { Serial.printf("*** SERVER %d state -> %u ***\n", sess_index(g_s) + 1, s); g_s->last_state = s; }
+  {  // the incident ring's ms-since-ACK: the oldest unacked byte's wait (0 with none out)
+    const uint32_t una = ns_tcp_snd_una();
+    if (una != g_s->una_seen || ns_tcp_tx_room() >= 2048) g_s->una_seen = una, g_s->una_ms = millis();
+  }
+  if (s != g_s->last_state) { Console().printf("*** SERVER %d state -> %u ***\n", sess_index(g_s) + 1, s); g_s->last_state = s; }
   // Graceful load-shedding gate. Arm the tcp layer to fast-REJECT (RST|ACK) a SYN from a
   // DIFFERENT peer ONLY while this slot is a live, established, actively-serving session —
   // s==2 AND the WS/TLS session is up. Disarm otherwise (LISTEN, SynRcvd, pre-WS
@@ -2986,7 +3561,9 @@ __attribute__((always_inline)) static inline void serve_slot() {
         g_s->hs_since = millis() == 0 ? 1 : millis();
         g_s->hs_prog = prog;
       } else if (millis() - g_s->hs_since > 4000) {
-        Serial.println("*** SERVER handshake wedge (peer silent pre-WS) — reclaiming ***");
+        Console().println("*** SERVER handshake wedge (peer silent pre-WS) — reclaiming ***");
+        // err: -1 = no final ACK (SynRcvd), else the TLS handshake's state (its last step).
+        close_note(lm_devlog::kCloseHandshakeTimeout, s == 6 ? -1 : cur_ssl()->MBEDTLS_PRIVATE(state));
         // Reset the silent peer before taking its slot. A browser's preconnected socket
         // looks exactly like this (TLS done, no request yet); left alive on its side,
         // Chrome later sends the request into the dead connection, gets the listener's
@@ -3039,7 +3616,8 @@ __attribute__((always_inline)) static inline void serve_slot() {
         g_s->txstuck_since = millis() == 0 ? 1 : millis();
         g_s->last_una = una;
       } else if (millis() - g_s->txstuck_since > 6000) {
-        Serial.println("*** SERVER post-WS peer-gone (no ACK 6s) — reclaiming ***");
+        Console().println("*** SERVER post-WS peer-gone (no ACK 6s) — reclaiming ***");
+        close_note(lm_devlog::kClosePeerGone, (int32_t)(2048 - ns_tcp_tx_room()));  // err: bytes unacked
         // Reset the peer before re-listening, as the pre-WS reclaim does. Re-listening alone
         // left the client's socket half-open: a reply it never received (the uplink lost it)
         // stranded the app at "syncing clock" on a connection the device had already
@@ -3068,19 +3646,42 @@ __attribute__((always_inline)) static inline void serve_slot() {
   // closed socket answers with a RST (the slot re-listens), and a vanished host never
   // ACKs, so the peer-gone gate reclaims the slot 6 s later.
   {
-    if (s == 2 && TLS_SERVER && g_s->tls_hs && g_s->ws_up && ns_tcp_tx_room() >= 2048) {
+    if (s == 2 && TLS_SERVER && g_s->tls_hs && g_s->ws_up && !g_s->ws_closing) {
       uint32_t rx = ns_tcp_rcv_nxt();
       if (g_s->quiet_since == 0 || rx != g_s->last_rx) {
         g_s->quiet_since = millis() == 0 ? 1 : millis();
         g_s->last_rx = rx;
-      } else if (millis() - g_s->quiet_since > 15000) {
+        g_s->takeover.on_heard(millis());
+      } else if (millis() - g_s->quiet_since > lm_takeover::kPingEveryMs && ns_tcp_tx_room() >= 2048) {
+        // (Only the ping waits for the window: what we push to a quiet client must not keep
+        // restarting its clock, or it is never asked and can't answer.)
         uint8_t ping[kWsSendHeadroom + 1];
         ws_send(WS_OP_PING, ping + kWsSendHeadroom, 0, kWsSendHeadroom);
+        g_s->takeover.on_ping();
         g_s->quiet_since = millis() == 0 ? 1 : millis();
       }
     } else {
       g_s->quiet_since = 0;
     }
+  }
+  // Goodbye reclaim: a WS session that is closing (the peer's Close, or ours) hangs up by
+  // itself kGoodbyeLingerMs after its close_notify when the peer's FIN hasn't come. A client
+  // that sent its Close and was then frozen (a phone's background app), or that keeps the
+  // socket open, still ACKs from its kernel, so no gate here fired, and load-shedding is off
+  // while closing: every newcomer's SYN was dropped for as long as that client existed
+  // (~170 s in train 1227-519, heavy_effect_reachability). RST so its socket goes too.
+  if (lm_takeover::goodbye_overdue(g_s->bye_since, s == 2 && TLS_SERVER && g_s->ws_up && g_s->ws_closing, millis())) {
+    Console().println("*** SERVER goodbye, no FIN — reclaiming ***");
+    close_note(lm_devlog::kCloseReclaim, 0);  // (the close itself was named already)
+    reclaim_rst();
+    static uint32_t giss = 0x9000;
+    ns_tcp_listen(g_offer_ip, SERVER_PORT, giss + 0x100000u * (uint32_t)sess_index(g_s));
+    giss += 0x1000;
+    session_clear();
+    g_s->bio_tx = g_s->bio_rx = 0;
+    g_s->bye_since = 0;
+    g_s->last_state = 99;
+    s = ns_tcp_state();
   }
   // Served-and-closing reclaim. A one-shot GET (the agent's /.well-known/splanc.json
   // manifest, the cert-trust page) sets g_s->responding, writes its reply + close_notify and
@@ -3099,7 +3700,8 @@ __attribute__((always_inline)) static inline void serve_slot() {
         g_s->close_since = millis() == 0 ? 1 : millis();
         g_s->close_prog = prog;
       } else if (millis() - g_s->close_since > 8000) {
-        Serial.println("*** SERVER served-and-closing, no FIN 8s — reclaiming ***");
+        Console().println("*** SERVER served-and-closing, no FIN 8s — reclaiming ***");
+        close_note(lm_devlog::kCloseReclaim, 0);  // (a served GET was named kCloseServed already)
         static uint32_t ciss = 0x7000;
         ns_tcp_listen(g_offer_ip, SERVER_PORT, ciss + 0x100000u * (uint32_t)sess_index(g_s));
         ciss += 0x1000;
@@ -3116,7 +3718,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
   if (s == 2 && TLS_SERVER) { // Established: drive the TLS handshake, then read+echo
     if (!g_s->tls_hs) {
       int hs = cur_ssl()->MBEDTLS_PRIVATE(state);
-      if (hs != g_s->last_hstate) { Serial.printf("  TLS hs state -> %d\n", hs); g_s->last_hstate = hs; }
+      if (hs != g_s->last_hstate) { Console().printf("  TLS hs state -> %d\n", hs); g_s->last_hstate = hs; }
       // Strictly below render (D-460, as PR-40 did for the mesh's crypto): the server's
       // ECDHE + ECDSA steps (~0.5-0.8 s of CPU on a C6) shared render's priority while
       // netstack_data_plane_active() raised the loop for a new client, and time-sliced
@@ -3130,18 +3732,35 @@ __attribute__((always_inline)) static inline void serve_slot() {
         lm_mesh::BelowRender below(true);
         r = mbedtls_ssl_handshake(cur_ssl());
       }
+      if (lm_incident_loop_excuse) lm_incident_loop_excuse();  // an ECDHE step runs long by design
       if (r == 0) {
         g_s->tls_hs = true;
-        Serial.printf("*** TLS HANDSHAKE COMPLETE (%s) ***\n", mbedtls_ssl_get_ciphersuite(cur_ssl()));
+        Console().printf("*** TLS HANDSHAKE COMPLETE (%s) ***\n", mbedtls_ssl_get_ciphersuite(cur_ssl()));
       } else if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) {
-        Serial.printf("*** TLS handshake err -0x%04x ***\n", (unsigned)-r);
+        Console().printf("*** TLS handshake err -0x%04x ***\n", (unsigned)-r);
+        close_note(r == MBEDTLS_ERR_SSL_ALLOC_FAILED ? lm_devlog::kCloseAllocFail : lm_devlog::kCloseHandshakeFail, r);
         tls_session_reset();
         g_s->bio_tx = g_s->bio_rx = 0;
       }
     } else if (PLAYER_MODE && g_s->takeover.closing()) {
       // Taking over: the old session is closing; don't read or dispatch it any more.
+    } else if (PLAYER_MODE && g_s->pump_done) {
+      // Closing after ws_pump failed (pump_done): no more TLS reads, but drain and drop what
+      // TCP holds (the rest of the record that failed, anything after it), so the peer's
+      // FIN, queued behind those bytes, lands and the s==4/0 path re-listens. The bytes are
+      // dropped into this session's own ws_rx, which nothing reads again until
+      // session_clear: no static sink (every byte of .bss comes out of the boot heap that
+      // sizes the LED buffers, and 1024+1024 sits within ~350 B of its limit).
+      g_s->ws_rxlen = 0;
+      while (ns_tcp_recv(g_s->ws_rx, sizeof g_s->ws_rx) > 0) {
+      }
+      uint8_t wack[80];
+      uint32_t wn = ns_tcp_window_ack(wack, sizeof wack);
+      if (wn > 0) send_ip(wack, wn);
     } else if (PLAYER_MODE) {
       if (!ws_pump()) {
+        g_s->pump_done = true;
+        if (g_s->ws_up) log_ws_close();
         // Peer torn/ungraceful, OR a one-shot GET / (the cert-trust page) that ws_pump
         // served and asked to close. Send close_notify and let the clean FIN drive the
         // s==4/0 re-listen path below. An earlier revision re-listened INLINE here for
@@ -3173,7 +3792,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
       uint8_t rb[600];
       int r = mbedtls_ssl_read(cur_ssl(), rb, sizeof(rb));
       if (r > 0) {
-        Serial.printf("*** TLS RX %d B — echoing ***\n", r);
+        Console().printf("*** TLS RX %d B — echoing ***\n", r);
         int off = 0;
         while (off < r) {
           int w = mbedtls_ssl_write(cur_ssl(), rb + off, r - off);
@@ -3186,15 +3805,16 @@ __attribute__((always_inline)) static inline void serve_slot() {
     uint8_t rb[600];
     uint32_t rn = ns_tcp_recv(rb, sizeof(rb));
     if (rn > 0) {
-      Serial.printf("*** SERVER RX %u B — echoing ***\n", rn);
+      Console().printf("*** SERVER RX %u B — echoing ***\n", rn);
       tcp_send_all(rb, rn);
     }
   } else if (s == 4 || s == 0) { // Done/Closed: re-arm the listener for the next client
+    close_note_tcp();  // unless a site named the close: the peer's FIN / RST, or it went silent
     static uint32_t niss = 0x4000;
     ns_tcp_listen(g_offer_ip, SERVER_PORT, niss + 0x100000u * (uint32_t)sess_index(g_s));
     niss += 0x1000;
     if (TLS_SERVER) session_clear();
-    Serial.println("*** SERVER re-listening ***");
+    Console().println("*** SERVER re-listening ***");
   }
 }
 
@@ -3245,9 +3865,32 @@ __attribute__((noinline)) static void sntp_service(bool up) {
   if (lm_sntp_take_round()) {
     char line[320];
     if (lm_sntp_status_line(now, reinterpret_cast<uint8_t *>(line), sizeof line) > 0)
-      Serial.printf("[t=%lu] %s\n", (unsigned long)millis(), line);
+      Console().printf("[t=%lu] %s\n", (unsigned long)millis(), line);
   }
 }
+
+#if defined(LM_MESH_DEVKEY)
+// Test-only TX fault hooks (the dev image only; HITL txq_hang repro for the hung-queue
+// recovery, tx::txq_prepare): hold the TX engine off the air with the CCA override for a
+// while (WIFI TXHOLD <ms>), or for a short stall inside one call with a frame armed
+// (WIFI TXWEDGE [ms]). WIFI TXQ prints queue 0's registers.
+static bool g_txhold = false;
+static uint32_t g_txhold_until = 0;
+static volatile uint32_t &txreg(uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); }
+static void txq_dump(const char *why) {
+  Console().printf("[txq] %s plcp0=%08x state_a=%08x state_b=%08x cca=%08x pmd=%08x\n", why,
+                   (unsigned)txreg(0x600A4D6C), (unsigned)txreg(0x600A4CB0), (unsigned)txreg(0x600A4CB8),
+                   (unsigned)txreg(0x600A4C5C), (unsigned)txreg(0x600A54E8));
+}
+static void txhold_poll() {
+  if (g_txhold && (int32_t)(millis() - g_txhold_until) >= 0) {
+    g_txhold = false;
+    txq_dump("hold end");
+    txreg(0x600A4C5C) = txreg(0x600A4C5C) & 0x3fffffffu;
+    Console().printf("[t=%lu] [wifi] console: TX hold released\n", (unsigned long)millis());
+  }
+}
+#endif
 
 void netstack_loop() {
   {
@@ -3256,6 +3899,10 @@ void netstack_loop() {
       g_loop_gap_max_us = now_us - g_loop_last_us;
     g_loop_last_us = now_us;
   }
+#if defined(LM_MESH_DEVKEY)
+  txhold_poll();
+#endif
+  NsPassProbe probe;
   static St st = AUTH;
   static uint32_t t = 0;
   static bool inited = false;
@@ -3267,6 +3914,9 @@ void netstack_loop() {
     drop_link_for_new_network();
   }
   g_authenticating = st == AUTH;
+  // Where the next boot's sequence numbers start after a soft reset (join_guard.h): one
+  // RTC store per pass; frames sent since the last one are covered by kCarryMargin.
+  if (g_radio_up && !g_seq_cold) s_seq_carry = lm_join::carry_pack((uint16_t)ns_mac_tx_seq());
   // Start the high-frequency coex tick once (defined above; the vendor PM lever it calls is only
   // declared after netstack_setup, so arm it here on the first loop rather than in setup).
   static esp_timer_handle_t coex_timer = nullptr;
@@ -3281,10 +3931,12 @@ void netstack_loop() {
   // Service the heapless BLE host (drain the controller's HCI queue, run the Improv
   // GATT state machine). No-op after onboarding once the central disconnects.
   improv_ble_poll();
+  probe.mark(kSegBle);
   // Drain + reply to any player-protocol frame received over the BLE transport
   // (offline configuration). Must follow improv_ble_poll, which pumps the HCI
   // packets that feed the RX reassembler.
   player_ble_poll();
+  probe.mark(kSegBlePlayer);
   // NB: WiFi/BT coex arbitration runs on its own high-frequency esp_timer (coex_timer_cb), not here
   // — the ~22ms loop period was too coarse to time the BLE-yield slices. See coex_timer_cb.
   // Advance the incremental PMK derivation a small chunk per loop (once creds arrive). 64 HMAC-
@@ -3333,19 +3985,25 @@ void netstack_loop() {
   g_rx_service_us = (uint32_t)esp_timer_get_time();
   while (g_radio_up && drained++ < 32 && (n = link_recv(rx, kRxFrameCap)) > 0) {
   NS_TRACE(g_ns_rx_stamps.reap_us = ns_now_us());
+  if (n >= 16 && memcmp(rx + 10, g_bssid, 6) == 0) {
+    g_ap_frame = true;
+    if (rx[0] == 0x80 && n >= 32 && st == DONE &&
+        g_tsfw.on_beacon(g_bssid, rx[26] | (rx[27] << 8) | (rx[28] << 16) | ((uint32_t)rx[29] << 24)))
+      g_proof.on_ap_restart();
+  }
   bgscan_on_frame(rx, n);  // a background sweep listens to every BSS (wifi_scan.h)
   // Broad DONE-state RX trace: what frames actually reach our ring post-link?
   static uint32_t allf = 0;
   if (st == DONE && n >= 10 && allf < 30) {
     allf++;
-    Serial.printf("  rx fc=%02x%02x a1=%02x:%02x:%02x len=%u\n", rx[0], rx[1], rx[4], rx[5], rx[6], n);
+    Console().printf("  rx fc=%02x%02x a1=%02x:%02x:%02x len=%u\n", rx[0], rx[1], rx[4], rx[5], rx[6], n);
   }
   // Diagnostic: after we enter FOURWAY, log every frame from the AP addressed to us
   // (any FC), so we can see whether M3 (a data frame) actually reaches our ring.
   static uint32_t apf = 0;
   if (st == FOURWAY && n >= 16 && memcmp(rx + 4, OUR_MAC, 6) == 0 &&
       (memcmp(rx + 10, g_bssid, 6) == 0 || memcmp(rx + 16, g_bssid, 6) == 0)) {
-    if (apf++ < 12) Serial.printf("  AP->us fc=%02x%02x len=%u\n", rx[0], rx[1], n);
+    if (apf++ < 12) Console().printf("  AP->us fc=%02x%02x len=%u\n", rx[0], rx[1], n);
   }
   // Accept frames addressed to us (A1 == our MAC) OR group-addressed (A1 I/G bit set:
   // broadcast/multicast), as long as they come from our AP (A2 == BSSID) — or, for the
@@ -3359,7 +4017,12 @@ void netstack_loop() {
   bool a1_group = (rx[4] & 0x01) != 0;
   if (n >= 24 && (a1_us || a1_group) &&
       (memcmp(rx + 10, g_bssid, 6) == 0 || memcmp(rx + 16, g_bssid, 6) == 0)) {
-    if (rx[0] == 0xb0 && st == AUTH) { // auth resp
+    g_inc_rx_ms = millis();  // the incident ring's link clocks (incident_ring.h)
+    if (rx[0] == 0x80) g_inc_beacon_ms = g_inc_rx_ms;
+    if (g_rx_hw_ok) g_inc_rssi = g_rx_rssi;
+    if (rx[0] == 0xb0 && st == AUTH && g_deaf_factory && g_mac_step == lm_join::MacStep::kFactory) {
+      // WIFI DEAF (fault injection): this answer "never arrived".
+    } else if (rx[0] == 0xb0 && st == AUTH) { // auth resp
       uint16_t status = rx[28] | (rx[29] << 8);
       g_authw.on_auth_response();
       g_improv_scan.on_ap_answered();  // it's on the air: no Improv not-found report
@@ -3373,25 +4036,31 @@ void netstack_loop() {
         mark_seen();
       }
       if (status == 0) {
-        int a = build_assoc(f); ns_mac_send(f, a, 0); st = ASSOC; t = millis();
-        Serial.printf("[t=%lu] auth ok -> assoc\n", (unsigned long)millis());
+        int a = build_assoc(f);
+        mgmt_send_acked(f, (uint32_t)a, 3);
+        st = ASSOC;
+        t = millis();
+        g_assocw.start((uint32_t)t);
+        Console().printf("[t=%lu] auth ok -> assoc\n", (unsigned long)millis());
       } else {
         static uint32_t arl = 0;
-        if (arl++ < 8) Serial.printf("[t=%lu] auth refused status=%u\n", (unsigned long)millis(), status);
+        if (arl++ < 8) Console().printf("[t=%lu] auth refused status=%u\n", (unsigned long)millis(), status);
       }
     } else if (rx[0] == 0x10 && st == ASSOC) { // assoc resp
       uint16_t status = rx[26] | (rx[27] << 8);
-      Serial.printf("assoc status=%u\n", status);
-      if (status == 0) { st = FOURWAY; t = millis(); Serial.println("ASSOCIATED -> 4-way"); }
+      Console().printf("assoc status=%u\n", status);
+      if (status == 0) { st = FOURWAY; t = millis(); Console().println("ASSOCIATED -> 4-way"); }
     } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st == AUTH) {
       // The AP tearing down (its view of) our old association while we try to re-auth:
       // log it (rate-limited) — it says the AP heard us and dropped the stale station.
       static uint32_t adl = 0;
       if (adl++ < 8)
-        Serial.printf("[t=%lu] [join] AP %s (reason=%u) while authenticating\n", (unsigned long)millis(),
+        Console().printf("[t=%lu] [join] AP %s (reason=%u) while authenticating\n", (unsigned long)millis(),
                       rx[0] == 0xc0 ? "deauth" : "disassoc",
                       (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0));
-    } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st != AUTH) { // deauth / disassoc from our AP
+    } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st != AUTH && !ap_drop_ignore(rx, n)) {
+      // deauth / disassoc from our AP (one damaged on the air, a reserved reason code, is
+      // ignored above: ap_drop.h)
       // The AP dropped us mid-session (missed beacons under heavy FULL-perf render load,
       // an AP inactivity/keepalive timeout, roaming, or RF). Nothing used to handle this:
       // `st` stayed DONE, so TX kept going into the void and RX was dead — we never
@@ -3402,8 +4071,10 @@ void netstack_loop() {
       // re-auth/assoc/4-way is quick — and reset the now-dead lease + TCP/TLS/WS so the
       // server re-listens on the fresh link.
       uint16_t reason = (n >= 26) ? (uint16_t)(rx[24] | (rx[25] << 8)) : 0;
-      Serial.printf("[t=%lu] *** WiFi %s (reason=%u) — re-joining ***\n",
+      Console().printf("[t=%lu] *** WiFi %s (reason=%u) — re-joining ***\n",
                     (unsigned long)millis(), rx[0] == 0xc0 ? "DEAUTH" : "DISASSOC", reason);
+      if (lm_incident_capture && st == DONE)  // before the sessions are cleared: they're in it
+        lm_incident_capture(lm_incident::kWifiLost, rx[0] == 0xc0 ? "deauth" : "disassoc", 0, (uint8_t)reason);
       // Mid-4-way (reason 15 = handshake timeout, 2/23 = an AP that refuses outright):
       // evidence for the wrong-password watch (psk_reject.h). The re-join below is the
       // same either way; a report also tells the Improv central.
@@ -3414,7 +4085,7 @@ void netstack_loop() {
       g_leased = false;
       g_rx_shed_ok = false;  // no shedding until the next lease (coex_timer_cb)
       g_tcp_started = false;
-      if (TLS_SERVER) sessions_clear_all();
+      if (TLS_SERVER) sessions_clear_all(lm_devlog::kCloseLinkLost, (int32_t)reason);
       else g_s->bio_tx = g_s->bio_rx = 0;
     } else if ((rx[0] & 0x0c) == 0x08 && st == FOURWAY) { // EAPOL data
       const uint8_t *eb; int el = eapol_body(rx, n, &eb);
@@ -3427,7 +4098,7 @@ void netstack_loop() {
             // M1; the AP retransmits EAPOL-M1 until we answer, by which point the PMK is ready.
             static uint32_t waitlog = 0;
             if (millis() - waitlog > 500) { waitlog = millis();
-              Serial.printf("[t=%lu] 4-way: PMK deriving, deferring M2 (AP retransmits M1)\n", (unsigned long)millis()); }
+              Console().printf("[t=%lu] 4-way: PMK deriving, deferring M2 (AP retransmits M1)\n", (unsigned long)millis()); }
             continue;
           }
           uint8_t sn[32]; esp_fill_random(sn, 32);
@@ -3438,14 +4109,17 @@ void netstack_loop() {
         int exact = 4 + ((e[2] << 8) | e[3]); if (exact > 0 && exact <= elen) elen = exact;
         uint16_t kinfo = (e[5] << 8) | e[6]; // 802.1X(4) + desc_type(1) then key_info BE
         uint32_t dg = ns_wpa_diag(e, elen);
-        Serial.printf("4-way: diag=%02x (parse=%u mic=%u install=%u ack=%u secure=%u micok=%u)\n",
+        Console().printf("4-way: diag=%02x (parse=%u mic=%u install=%u ack=%u secure=%u micok=%u)\n",
                       dg & 0xff, dg & 1, (dg >> 1) & 1, (dg >> 2) & 1, (dg >> 3) & 1,
                       (dg >> 4) & 1, (dg >> 5) & 1);
         uint8_t reply[160];
         uint32_t r = ns_wpa_on_eapol(e, elen, reply, sizeof(reply));
         uint32_t code = r >> 16, rl = r & 0xffff;
-        Serial.printf("4-way: EAPOL %dB key_info=%04x -> code=%u reply=%u\n", elen, kinfo, code, rl);
-        if (code >= 1 && rl > 0) {
+        Console().printf("4-way: EAPOL %dB key_info=%04x -> code=%u reply=%u\n", elen, kinfo, code, rl);
+        if (code == 2 && g_m4_loss) {
+          g_m4_loss = false;
+          Console().printf("[join] WIFI M4LOSS: not sending message 4\n");
+        } else if (code >= 1 && rl > 0) {
           int dl = build_eapol_data(f, reply, rl);
           ns_mac_send(f, dl, 0);
           delayMicroseconds(500);
@@ -3473,8 +4147,31 @@ void netstack_loop() {
         if (code == 2) g_psk_watch.on_m3();  // the AP took our M2: the password is right
         if (code == 2) {
           st = DONE;
-          Serial.printf("[t=%lu] *** 4-WAY COMPLETE — CCMP KEYS INSTALLED, LINK UP ***\n", (unsigned long)millis());
+          g_authw.on_joined();  // a later drop without a goodbye: auth unanswered = stale station
+          Console().printf("[t=%lu] *** 4-WAY COMPLETE — CCMP KEYS INSTALLED, LINK UP ***\n", (unsigned long)millis());
           install_hw_key(); // program HW slot so auto-ACK + HW decrypt coexist
+        }
+      }
+    } else if ((rx[0] & 0x0c) == 0x08 && !(rx[1] & 0x40) && st == DONE && !g_hwkey &&
+               memcmp(rx + 4, OUR_MAC, 6) == 0 && memcmp(rx + 10, g_bssid, 6) == 0) {
+      // Data in clear from our AP to us: the AP has no keys yet, so it never got our message
+      // 4 and repeats message 3 (hostapd: after 0.1 s, then every 1 s). Unanswered, it ends
+      // the session 3 s later (deauth reason 15) and the join starts over.
+      const uint8_t *eb;
+      const int el = eapol_body(rx, n, &eb);
+      if (el > 4) {
+        const int exact = 4 + ((eb[2] << 8) | eb[3]);
+        uint8_t reply[160];
+        const uint32_t rl =
+            ns_wpa_on_m3_again(eb, (uint32_t)(exact > 0 && exact <= el ? exact : el), reply, sizeof(reply));
+        if (rl > 0) {
+          const int dl = build_eapol_data(f, reply, (int)rl);
+          for (int k = 0; k < 3; k++) {
+            if (k) delay(3);
+            ns_mac_send(f, dl, 0);
+          }
+          Console().printf("[t=%lu] [join] the AP repeated message 3: message 4 sent again\n",
+                        (unsigned long)millis());
         }
       }
     } else if ((rx[0] & 0x0c) == 0x08 && (rx[1] & 0x40) && st == DONE) {
@@ -3494,27 +4191,35 @@ void netstack_loop() {
       }
       static uint32_t pf = 0;
       if (pf++ < 8)
-        Serial.printf("  prot AP->us fc=%02x%02x len=%u ccmp@24=[%02x %02x %02x %02x] decrypt=%u\n",
+        Console().printf("  prot AP->us fc=%02x%02x len=%u ccmp@24=[%02x %02x %02x %02x] decrypt=%u\n",
                       rx[0], rx[1], n, rx[24], rx[25], rx[26], rx[27], pl);
+      if (pl) note_link_proof();
       note_rx_sa(rx);
       handle_l3(pt, pl);
     } else if ((rx[0] & 0x0c) == 0x08 && !(rx[1] & 0x40) && st == DONE && g_hwkey && n > 32) {
       // HW-decrypted data frame from the AP (Protected bit cleared, CCMP header
       // stripped by hardware): the LLC/SNAP + L3 payload follows the 24-byte header.
       static uint32_t hwf = 0;
-      if (hwf++ < 6) Serial.printf("  HW-DECRYPTED fc=%02x%02x len=%u llc=[%02x %02x .. %02x %02x]\n",
+      if (hwf++ < 6) Console().printf("  HW-DECRYPTED fc=%02x%02x len=%u llc=[%02x %02x .. %02x %02x]\n",
                                    rx[0], rx[1], n, rx[24], rx[25], rx[30], rx[31]);
+      note_link_proof();
       note_rx_sa(rx);
       handle_l3(rx + 24, n - 24);
     }
   }
   } // end RX drain loop
   g_rx_draining = false;
+  probe.mark(kSegRx);
   NS_TRACE(if (n == 0) g_ns_rx_stamps.empty_poll_us = ns_now_us());
 #if defined(LM_MESH_SPIKE)
   mesh_spike_tick();
 #endif
+  // Discovery steps aside while a BLE central sets the lamp up (#1360; mesh_disc_pause.h):
+  // before the pass, so a paused mesh isn't serviced.
+  lm_mesh::discovery_central(improv_ble_central_connected(), improv_ble_phone_used() || any_client());
+  lm_mesh::discovery_retry();  // a discovery that found no room tries again (bounded backoff)
   if (g_mesh) lm_mesh::service(st == DONE);
+  probe.mark(kSegMesh);
 
   // Commit WiFi credentials before associating. Two runtime provisioning paths, no baked creds:
   //  (1) BLE Improv — the provisioner writes wifi-settings over GATT (handled below); and
@@ -3549,12 +4254,18 @@ void netstack_loop() {
           lm_wifi::Provision pa = lm_wifi::on_provision(g_creds_ready, g_leased, g_ssid, g_pass,
                                                         nssid, npass);
           if (pa == lm_wifi::Provision::kKeepJoined) {
-            Serial.printf("[t=%lu] [wire] PROV received (ssid=%s) — already joined, link kept; "
-                          "PROV re-received at IP %u.%u.%u.%u\n", (unsigned long)millis(),
-                          nssid, g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
+            // ... unless the link is dead and that is why they were sent: LinkProof answers
+            // below, within milliseconds on a live one.
+            g_proof.check((uint32_t)millis());
+            g_prov_check = true;
+            Console().printf("[t=%lu] [wire] PROV received (ssid=%s) — already joined, checking the link\n",
+                          (unsigned long)millis(), nssid);
           } else if (pa == lm_wifi::Provision::kKeepJoining) {
-            Serial.printf("[t=%lu] [wire] PROV received (ssid=%s) — already joining that "
+            Console().printf("[t=%lu] [wire] PROV received (ssid=%s) — already joining that "
                           "network, join continues\n", (unsigned long)millis(), nssid);
+            // Looking for it less and less often by now: look at once.
+            if (st == AUTH && !g_scan_matched && g_scan_sched.armed() && !g_hop.active())
+              g_scan_sched.hurry((uint32_t)millis());
           } else {
             strncpy(g_ssid, nssid, sizeof g_ssid - 1);
             strncpy(g_pass, npass, sizeof g_pass - 1);
@@ -3571,10 +4282,11 @@ void netstack_loop() {
             st = AUTH;             // restart the join from AUTH (mirrors the BLE take path)
             inited = false;        // the 4-way re-inits for the new AP / PMK
             drop_link_for_new_network();
+            join_target_changed();  // as an Improv write: a fresh auth clock + goodbye (#2215)
             on_provisioned();
             ns_pmk_begin((const uint8_t *)g_ssid, strlen(g_ssid), (const uint8_t *)g_pass,
                          strlen(g_pass));
-            Serial.printf("[t=%lu] [wire] PROV received (ssid=%s) -> associating\n",
+            Console().printf("[t=%lu] [wire] PROV received (ssid=%s) -> associating\n",
                           (unsigned long)millis(), g_ssid);
           }
 #if defined(LM_MESH_SPIKE)
@@ -3584,67 +4296,188 @@ void netstack_loop() {
         } else if (plen >= 5 && lm_mesh::console(pbuf)) {
           // the mesh console (mesh_glue.h)
 #endif
+        } else if (plen >= 6 && strncmp(pbuf, "STALL ", 6) == 0) {
+          // STALL <ms>: hold loopTask for that long (fault injection, the telemetry's HITL
+          // test, #1424). The render task keeps running; at most 3 s (the task watchdog).
+          uint32_t ms = strtoul(pbuf + 6, nullptr, 0);
+          if (ms > 3000) ms = 3000;
+          Console().printf("[stall] holding loopTask %lu ms\n", (unsigned long)ms);
+          const int64_t t0 = esp_timer_get_time();
+          while (esp_timer_get_time() - t0 < (int64_t)ms * 1000) {
+          }
+          Console().printf("[stall] released\n");
+        } else if (plen >= 8 && strncasecmp(pbuf, "INCIDENT", 8) == 0 && lm_incident_console) {
+          lm_incident_console(pbuf + 8);  // the incident ring (incident.h): LIST | TEST | PANIC
+        } else if (plen >= 4 && strncasecmp(pbuf, "MINI", 4) == 0) {
+          // The splanc.mini board driver (mini_board.cpp): MINI STATUS / RAIL / PORT / PD ...
+          netstack_console_hook(pbuf, plen);
         } else if (plen >= 5 && strncasecmp(pbuf, "kiosk", 5) == 0) {
           // Kiosk mode (kiosk_ffi.rs): "kiosk off" (the recovery path) / "kiosk status".
           netstack_console_hook(pbuf, plen);
         } else if (plen >= 6 && strncasecmp(pbuf, "CLOCK ", 6) == 0) {
           // The wall clock (clock_ffi.rs): CLOCK STATUS / CLOCK RESTART, main.cpp's hook.
           netstack_console_hook(pbuf, plen);
+#if defined(LM_MESH_DEVKEY)
+        } else if (plen >= 4 && strncasecmp(pbuf, "SAFE", 4) == 0) {
+          // Dev images: arm a start fault (main.cpp safe_console, HITL safe_start_gate).
+          netstack_console_hook(pbuf, plen);
+#endif
+        } else if (plen >= 5 && strncasecmp(pbuf, "BOARD", 5) == 0) {
+          // Which board this is (board_id.h): BOARD [xiao-c6|default], main.cpp's hook.
+          netstack_console_hook(pbuf, plen);
         } else if (plen >= 5 && strncmp(pbuf, "WIFI ", 5) == 0) {
           // Link diagnostics on the console (the HITL wifi_cadence gate drives each
           // recovery path on demand to time the LED output across it):
+          //   WIFI MAC     print the station's MAC in use (it may change per boot)
           //   WIFI SCAN    run one background sweep now
           //   WIFI DHCP    drop the lease and re-DISCOVER (the DHCP retry path)
-          //   WIFI GIVEUP  re-join through the random-MAC fallback (stable-address loss)
+          //   WIFI GIVEUP  re-join on the next MAC of the ladder (alternate, then random)
+          //   WIFI DEAF    the next boot ignores auth answers on its factory MAC (an AP
+          //                holding a stale station): times the MAC ladder (fast_rejoin)
+          //   WIFI M4LOSS  the next boot loses its first message 4 of the key handshake
+          //                (fast_rejoin): the AP repeats message 3
+          //   WIFI COLD    carry no sequence number into the next boot: with a chip reset,
+          //                the bench's stand-in for a power cut (HITL fast_rejoin)
           //   WIFI TXRATE <code>|auto  pin the data TX rate (wifi_phy_rate_t) / adapt (default)
           //   WIFI TXRC           print the rate controller's per-rate table
           //   WIFI TXTRIES <n>    data TX attempts per frame (1-15, default 7)
+          //   WIFI DELACK 0|1     delayed TCP ACKs (default on)
           //   WIFI SCANMISS <n>  the next n sweeps hear nothing (0 clears): the HITL
           //                improv_fresh_join gate's "AP not seen by the first sweeps"
+          //   WIFI SPOOF ...  (dev image) a deauth / disassoc as if from our AP (HITL ap_drop)
           // Anything else goes to the app's console hook (Wi-Fi policy: WIFI MODE …).
           const char *arg = pbuf + 5;
           uint32_t nowc = (uint32_t)millis();
-          if (strcmp(arg, "SCAN") == 0) {
+          if (strcmp(arg, "MAC") == 0) {
+            Console().printf("[wifi] mac %02x:%02x:%02x:%02x:%02x:%02x\n", OUR_MAC[0], OUR_MAC[1], OUR_MAC[2],
+                             OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
+          } else if (strcmp(arg, "SCAN") == 0) {
             g_force_sweep = true;
-            Serial.printf("[t=%lu] [wifi] console: sweep requested\n", (unsigned long)nowc);
+            Console().printf("[t=%lu] [wifi] console: sweep requested\n", (unsigned long)nowc);
           } else if (strcmp(arg, "DHCP") == 0) {
             drop_link_for_new_network();
-            Serial.printf("[t=%lu] [wifi] console: lease dropped -> re-DISCOVER\n",
+            Console().printf("[t=%lu] [wifi] console: lease dropped -> re-DISCOVER\n",
                           (unsigned long)nowc);
           } else if (strcmp(arg, "TXRATE auto") == 0) {
             g_tx_rate_fixed = false;
             g_rc.reset();
-            g_txr_frames = g_txr_first = g_txr_retried = g_txr_failed = g_txr_nocompl = 0;
-            Serial.printf("[t=%lu] [wifi] console: data TX rate adaptive\n", (unsigned long)nowc);
+            g_txr_frames = g_txr_first = g_txr_retried = g_txr_failed = g_txr_nocompl = g_txr_late = 0;
+            Console().printf("[t=%lu] [wifi] console: data TX rate adaptive\n", (unsigned long)nowc);
           } else if (strncmp(arg, "TXRATE ", 7) == 0) {
             g_tx_rate = (uint8_t)strtoul(arg + 7, nullptr, 0);
             g_tx_rate_fixed = true;
-            g_txr_frames = g_txr_first = g_txr_retried = g_txr_failed = g_txr_nocompl = 0;
-            Serial.printf("[t=%lu] [wifi] console: data TX rate code 0x%x\n", (unsigned long)nowc,
+            g_txr_frames = g_txr_first = g_txr_retried = g_txr_failed = g_txr_nocompl = g_txr_late = 0;
+            Console().printf("[t=%lu] [wifi] console: data TX rate code 0x%x\n", (unsigned long)nowc,
                           (unsigned)g_tx_rate);
           } else if (strcmp(arg, "TXRC") == 0) {
-            Serial.printf("[rc] %s, best %u kb/s\n", g_tx_rate_fixed ? "pinned" : "adaptive",
+            Console().printf("[rc] %s, best %u kb/s\n", g_tx_rate_fixed ? "pinned" : "adaptive",
                           (unsigned)lm_rate::kRates[g_rc.last_best()].kbps);
             for (int i = 0; i < lm_rate::kNumRates; i++)
-              Serial.printf("[rc]   %5u kb/s  p=%3u.%02u%%  attempts=%u\n",
+              Console().printf("[rc]   %5u kb/s  p=%3u.%02u%%  attempts=%u\n",
                             (unsigned)lm_rate::kRates[i].kbps, (unsigned)(g_rc.prob(i) / 100),
                             (unsigned)(g_rc.prob(i) % 100), (unsigned)g_rc.tried(i));
+          } else if (strncmp(arg, "DELACK ", 7) == 0) {
+            ns_tcp_set_delay_ack(arg[7] == '1' ? 1u : 0u);
+            Console().printf("[t=%lu] [wifi] console: delayed ACK %s\n", (unsigned long)nowc,
+                          arg[7] == '1' ? "on" : "off");
           } else if (strncmp(arg, "TXTRIES ", 8) == 0) {
             uint32_t n = strtoul(arg + 8, nullptr, 10);
             g_tx_tries = (uint8_t)(n < 1 ? 1 : n > 15 ? 15 : n);
-            Serial.printf("[t=%lu] [wifi] console: data TX attempts %u\n", (unsigned long)nowc,
+            Console().printf("[t=%lu] [wifi] console: data TX attempts %u\n", (unsigned long)nowc,
                           (unsigned)g_tx_tries);
           } else if (strncmp(arg, "SCANMISS ", 9) == 0) {
             g_scan_blind = (uint32_t)strtoul(arg + 9, nullptr, 10);
-            Serial.printf("[t=%lu] [wifi] console: the next %lu sweep(s) hear nothing\n",
+            Console().printf("[t=%lu] [wifi] console: the next %lu sweep(s) hear nothing\n",
                           (unsigned long)nowc, (unsigned long)g_scan_blind);
+          } else if (strcmp(arg, "M4LOSS") == 0) {
+            s_deaf_next_boot = kM4LossMagic;
+            Console().printf("[t=%lu] [wifi] console: the next boot loses its first message 4\n", (unsigned long)millis());
+          } else if (strcmp(arg, "DEAF") == 0) {
+            s_deaf_next_boot = kDeafMagic;
+            Console().printf("[t=%lu] [wifi] console: the next boot ignores auth answers to the "
+                             "factory MAC\n", (unsigned long)nowc);
+#if defined(LM_MESH_DEVKEY)
+          } else if (strncmp(arg, "SPOOF ", 6) == 0) {
+            // DEV ONLY (HITL ap_drop): WIFI SPOOF deauth|disassoc <mac> <reason>
+            // sends one deauth / disassoc to <mac> as if from our AP (A2 = A3 = its BSSID),
+            // unicast (the target ACKs it). A reserved reason (0, or past 66) stands for a frame
+            // damaged on the air (ap_drop.h, #1793). Unicast only: a group-addressed one would
+            // reach every lamp on the rig's AP. And only to a lamp this one hears in its own
+            // mesh (ns_mesh_knows_mac: the HITL run's mesh, formed with that run's key), so
+            // never to another test's lamp or anyone else's device.
+            char kind[10] = {0};
+            unsigned m[6] = {0}, reason = 0;
+            int got = sscanf(arg + 6, "%9s %x:%x:%x:%x:%x:%x %u", kind, &m[0], &m[1], &m[2], &m[3], &m[4], &m[5],
+                             &reason);
+            const bool deauth = strcmp(kind, "deauth") == 0, disassoc = strcmp(kind, "disassoc") == 0;
+            uint8_t to[6];
+            for (int i = 0; i < 6; i++) to[i] = uint8_t(m[i]);
+            if (got < 8 || !(deauth || disassoc) || (m[0] & 1) || reason > 0xffff) {
+              Console().printf("[t=%lu] [wifi] console: SPOOF deauth|disassoc <unicast mac> <reason>\n",
+                               (unsigned long)nowc);
+            } else if (!g_mesh || !ns_mesh_knows_mac || !ns_mesh_knows_mac(g_mesh, to)) {
+              Console().printf("[t=%lu] [wifi] console: SPOOF refused: %02x:%02x:%02x:%02x:%02x:%02x is no lamp "
+                               "this one hears in its mesh\n",
+                               (unsigned long)nowc, m[0], m[1], m[2], m[3], m[4], m[5]);
+            } else {
+              uint8_t f[26] = {uint8_t(deauth ? 0xc0 : 0xa0), 0x00};
+              memcpy(f + 4, to, 6);
+              memcpy(f + 10, g_bssid, 6);
+              memcpy(f + 16, g_bssid, 6);
+              f[24] = uint8_t(reason);
+              f[25] = uint8_t(reason >> 8);
+              // Until the target ACKs it (up to 4 attempts): a frame lost on the air would read
+              // as "the lamp ignored a genuine deauth" (ap_drop run 12261731).
+              const bool acked = mgmt_send_acked(f, sizeof f, 4);
+              Console().printf("[t=%lu] [wifi] console: spoofed %s to %02x:%02x:%02x:%02x:%02x:%02x reason=%u "
+                               "submit=1 acked=%u\n",
+                               (unsigned long)millis(), kind, m[0], m[1], m[2], m[3], m[4], m[5], reason, acked ? 1u : 0u);
+            }
+          } else if (strncmp(arg, "TXHOLD ", 7) == 0) {
+            uint32_t ms = strtoul(arg + 7, nullptr, 10);
+            ms = ms < 1 ? 1 : ms > 60000 ? 60000 : ms;
+            txq_dump("hold start");
+            txreg(0x600A4C5C) = (txreg(0x600A4C5C) & 0x3fffffffu) | 0xc0000000u;
+            g_txhold = true;
+            g_txhold_until = nowc + ms;
+            Console().printf("[t=%lu] [wifi] console: TX held off the air for %lu ms\n", (unsigned long)nowc,
+                             (unsigned long)ms);
+          } else if (strncmp(arg, "TXWEDGE", 7) == 0) {
+            // A short stall: a null-data frame to the AP (ACK expected) armed on queue 0 while the TX
+            // engine is held off the air for <ms> (default 20) inside this call, so nothing
+            // else arms meanwhile; then released. Long enough, the MAC's TX timeout fires
+            // and leaves the queue as train 336's was (state_a bit 16).
+            uint32_t ms = arg[7] == ' ' ? strtoul(arg + 8, nullptr, 10) : 20;
+            ms = ms < 1 ? 1 : ms > 5000 ? 5000 : ms;
+            uint8_t f[24] = {0x48, 0x01};
+            memcpy(f + 4, g_bssid, 6);
+            memcpy(f + 10, OUR_MAC, 6);
+            memcpy(f + 16, g_bssid, 6);
+            txreg(0x600A4C5C) = (txreg(0x600A4C5C) & 0x3fffffffu) | 0xc0000000u;
+            ns_mac_send_p2p(f, sizeof f, 0, 0x0B /* 6 Mb/s */, 0x14, 1 /* ACK expected */);
+            const int64_t until = esp_timer_get_time() + (int64_t)ms * 1000;
+            while (esp_timer_get_time() < until) {
+            }
+            txreg(0x600A4C5C) = txreg(0x600A4C5C) & 0x3fffffffu;
+            delayMicroseconds(500);
+            txq_dump("wedge after");
+            Console().printf("[t=%lu] [wifi] console: TX wedge %lu ms, timeout=%u\n", (unsigned long)millis(),
+                             (unsigned long)ms, (unsigned)((txreg(0x600A4CB0) >> 16) & 1));
+          } else if (strcmp(arg, "TXQ") == 0) {
+            txq_dump("now");
+#endif
+          } else if (strcmp(arg, "COLD") == 0) {
+            g_seq_cold = true;
+            s_seq_carry = 0;
+            Console().printf("[t=%lu] [wifi] console: no sequence carry into the next boot\n",
+                             (unsigned long)nowc);
           } else if (strcmp(arg, "GIVEUP") == 0) {
             st = AUTH;
             inited = false;
             t = 0;
             drop_link_for_new_network();
             g_force_giveup = true;
-            Serial.printf("[t=%lu] [wifi] console: re-joining via the random-MAC fallback\n",
+            Console().printf("[t=%lu] [wifi] console: re-joining on the next MAC of the ladder\n",
                           (unsigned long)nowc);
           } else {
             netstack_console_hook(pbuf, plen);
@@ -3667,7 +4500,7 @@ void netstack_loop() {
     if (st_now != diag_last_state) {
       // disc=0x.. : the HCI reason of the last disconnect (0x08 supervision timeout,
       // 0x13 central closed, 0x22 LL response timeout, 0x28 instant passed).
-      Serial.printf("[t=%lu] [ble] link state=%lu connected=%d leased=%d disc=0x%02lx\n",
+      Console().printf("[t=%lu] [ble] link state=%lu connected=%d leased=%d disc=0x%02lx\n",
                     (unsigned long)millis(), (unsigned long)st_now,
                     improv_ble_central_connected(), g_leased ? 1 : 0,
                     (unsigned long)ns_ble_last_disc_reason());
@@ -3677,16 +4510,25 @@ void netstack_loop() {
   {
     uint32_t ack_ms;
     if (improv_ble_take_notify_ack_ms(&ack_ms)) {  // HITL metric: send -> central has it
-      Serial.printf("[t=%lu] [ble] improv notify acked in %lu ms\n", (unsigned long)millis(),
+      Console().printf("[t=%lu] [ble] improv notify acked in %lu ms\n", (unsigned long)millis(),
                     (unsigned long)ack_ms);
       g_reject_report_ms = 0;  // the central has the wrong-password report: join again
+    }
+    // The link's connection interval as the central applied it (the coex windows' period).
+    static uint32_t iv_last = 0;
+    uint32_t iv = improv_ble_conn_interval();
+    if (iv != iv_last) {
+      if (iv)
+        Console().printf("[t=%lu] [ble] conn interval %lu units (%lu us)\n", (unsigned long)millis(),
+                      (unsigned long)iv, (unsigned long)iv * 1250);
+      iv_last = iv;
     }
     // The link's supervision timeout as the central applied it (connect, or a request).
     static uint32_t sup_last = 0;
     uint32_t sup = ns_ble_supervision_10ms();
     if (sup != sup_last) {
       if (sup)
-        Serial.printf("[t=%lu] [ble] supervision timeout %lu ms\n", (unsigned long)millis(),
+        Console().printf("[t=%lu] [ble] supervision timeout %lu ms\n", (unsigned long)millis(),
                       (unsigned long)sup * 10);
       sup_last = sup;
     }
@@ -3711,9 +4553,9 @@ void netstack_loop() {
     bool ok = lm_store_wifi_credentials(g_ssid, g_pass);
     g_persist.on_written(ok, (uint32_t)millis());
     if (ok)
-      Serial.printf("[t=%lu] [wifi] credentials stored (ssid=%s)\n", (unsigned long)millis(), g_ssid);
+      Console().printf("[t=%lu] [wifi] credentials stored (ssid=%s)\n", (unsigned long)millis(), g_ssid);
     else
-      Serial.printf("[t=%lu] [wifi] storing credentials FAILED (ssid=%s) — will retry\n",
+      Console().printf("[t=%lu] [wifi] storing credentials FAILED (ssid=%s) — will retry\n",
                     (unsigned long)millis(), g_ssid);
   }
   // The committed network isn't reachable where we last looked: missing from the boot scan
@@ -3745,7 +4587,7 @@ void netstack_loop() {
     if (!g_hop.active() && g_radio_up && !g_silent && st == AUTH && !g_scan_matched &&
         g_improv_scan.take_retry(now_ms, retry_gap)) {
       g_force_sweep = true;
-      Serial.printf("[t=%lu] [ble] \"%s\" not seen yet — Improv retry sweep %lu (%lu s into "
+      Console().printf("[t=%lu] [ble] \"%s\" not seen yet — Improv retry sweep %lu (%lu s into "
                     "the join; reported unreachable after %lu s)%s\n", (unsigned long)now_ms,
                     g_ssid, (unsigned long)(g_improv_scan.misses() + 1),
                     (unsigned long)((now_ms - g_improv_scan.started_ms()) / 1000),
@@ -3754,16 +4596,19 @@ void netstack_loop() {
     }
     bool forced = g_force_sweep && !g_hop.active() && g_radio_up && !g_silent;
     g_force_sweep = false;
-    uint32_t first_gap = lm_wifi_scan::policy_delay_ms(g_policy, 0, unseen_s());
+    if (!wanted) g_boot_scan_missed = false;  // joined, leased or Improv: nothing to rush
+    uint32_t first_gap = lm_wifi_scan::first_scan_gap_ms(
+        lm_wifi_scan::policy_delay_ms(g_policy, 0, unseen_s()), g_boot_scan_missed);
     if (forced || (!g_hop.active() && g_scan_sched.due(wanted, now_ms, first_gap))) {
       g_rx_shed_ok = false;  // the sweep wants every beacon (before its first hop)
       g_hop.start();
       g_coex_wifi_idle = false;  // the sweep needs the radio from its first hop
       g_sweep_forced = forced;
+      g_boot_scan_missed = false;
       // (A forced sweep is the Improv fresh join's live scan, its retries, or the console's
       // WIFI SCAN — not a verdict on the AP: the old label called the fresh join's first
       // sweep "not answering auth" before a single auth had gone out.)
-      Serial.printf("[t=%lu] [wifi] \"%s\" %s — background scan %u (effect keeps running)\n",
+      Console().printf("[t=%lu] [wifi] \"%s\" %s — background scan %u (effect keeps running)\n",
                     (unsigned long)now_ms, g_ssid,
                     forced                 ? "forced sweep"
                     : g_scan_matched       ? "not answering auth"
@@ -3777,15 +4622,15 @@ void netstack_loop() {
     } else if (hs == lm_wifi_scan::ChannelHop::Step::kDone && g_sweep_forced && st != AUTH) {
       // A diagnostic sweep while associated: report, change nothing about the link.
       if (g_scan_blind) g_scan_blind--;
-      Serial.printf("[t=%lu] [wifi] background scan (forced): \"%s\" %s\n", (unsigned long)now_ms,
+      Console().printf("[t=%lu] [wifi] background scan (forced): \"%s\" %s\n", (unsigned long)now_ms,
                     g_ssid, g_hop.found() ? "seen" : "not seen");
       esp_wifi_set_channel(g_chan, WIFI_SECOND_CHAN_NONE);
     } else if (hs == lm_wifi_scan::ChannelHop::Step::kDone) {
       if (g_scan_blind) g_scan_blind--;
       if (!g_sweep_forced) {
         g_scan_sched.on_scan_done(
-            now_ms, lm_wifi_scan::policy_delay_ms(g_policy, g_scan_sched.attempt() + 1, unseen_s(),
-                                                  &g_scan_decayed));
+            now_ms, g_apback.scan_gap(lm_wifi_scan::policy_delay_ms(
+                        g_policy, g_scan_sched.attempt() + 1, unseen_s(), &g_scan_decayed)));
       }
       if (g_hop.found()) {
         const uint8_t *b = g_hop.found_bssid();
@@ -3798,14 +4643,14 @@ void netstack_loop() {
         g_latch_known = true;
         mark_seen();
         mac_own_bssid();
-        if (moved) g_authw.reset();  // a new AP/channel: its own unanswered-auth clock
-        Serial.printf("[t=%lu] [wifi] background scan found \"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x "
+        if (moved) join_target_changed();  // a new AP/channel: its own clock + goodbye
+        Console().printf("[t=%lu] [wifi] background scan found \"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x "
                       "ch=%u%s — joining\n", (unsigned long)now_ms, g_ssid, g_bssid[0], g_bssid[1],
                       g_bssid[2], g_bssid[3], g_bssid[4], g_bssid[5], g_chan,
                       moved ? "" : " (unchanged)");
       } else {
         g_scan_matched = false;
-        Serial.printf("[t=%lu] [wifi] background scan: \"%s\" not found; next in %lu s%s (BLE "
+        Console().printf("[t=%lu] [wifi] background scan: \"%s\" not found; next in %lu s%s (BLE "
                       "Improv stays up to re-provision)\n", (unsigned long)now_ms, g_ssid,
                       g_scan_sched.armed()
                           ? (unsigned long)((g_scan_sched.next_ms() - now_ms) / 1000)
@@ -3834,7 +4679,7 @@ void netstack_loop() {
         improv_ble_set_join_error(IMPROV_JOIN_FAILURE_NOT_FOUND);
         improv_supervision(kBleSupervisionMs);  // queued behind the error
         g_improv_join.forget();  // the app's retry SendWifi is a fresh join, never a ride
-        Serial.printf("[t=%lu] [ble] \"%s\" not found in %lu sweeps over %lu s (directed probe "
+        Console().printf("[t=%lu] [ble] \"%s\" not found in %lu sweeps over %lu s (directed probe "
                       "incl.) — Improv error UNABLE_TO_CONNECT; creds kept, background rescan "
                       "continues\n", (unsigned long)now_ms, g_ssid,
                       (unsigned long)g_improv_scan.misses(),
@@ -3867,70 +4712,164 @@ void netstack_loop() {
                         !g_reject_report_ms;
   g_coex_wifi_idle = st == AUTH && !g_hop.active() && !may_auth;
   if (st == AUTH && may_auth && ns_pmk_ready() && !g_hop.active() && millis() - t > 200) {
-    static bool deauthed = false;  // once per boot, to this AP (see build_deauth)
     uint32_t now_ms = (uint32_t)millis();
-    bool stable = !lm_sta_mac::random_mac_is_build_default() && !g_mac_fallback;
-    bool resend = deauthed && g_authw.resend_due(now_ms);
-    if (stable && (!deauthed || resend)) {
-      // Goodbye for any association the AP still holds for our MAC (a reset never sends
-      // one): disassoc + deauth, each with a fresh sequence number (join_guard.h). On a
-      // re-send, first jump the sequence counter out of any "already seen" window.
-      if (resend) g_seq.jump();
-      int d = build_disassoc(f);
-      ns_mac_send(f, d, 0);
-      d = build_deauth(f);
-      ns_mac_send(f, d, 0);
-      if (!deauthed) {
-        Serial.printf("[t=%lu] deauth sent to clear any stale association for our MAC\n",
-                      (unsigned long)now_ms);
+    // The MAC ladder (join_guard.h): factory, then the device's alternate, then random. A
+    // random MAC is new to every AP: nothing stale to say goodbye to or to fall back from.
+    const bool ladder = !lm_sta_mac::random_mac_is_build_default() &&
+                        g_mac_step != lm_join::MacStep::kRandom;
+    const bool resend = g_goodbye_sent && g_authw.resend_due(now_ms);
+    if (ladder && (!g_goodbye_sent || resend)) {
+      // Goodbye for any association the AP still holds for this MAC (a reset never sends
+      // one): disassoc + deauth. On a re-send, first jump the sequence counter (half the
+      // space, then quarters) past any number the AP considers already seen.
+      if (resend) ns_mac_set_tx_seq(lm_join::jumped((uint16_t)ns_mac_tx_seq(), g_seq_jumps++));
+      const unsigned seq = (unsigned)ns_mac_tx_seq();
+      const int acked = send_goodbye();
+      if (!g_goodbye_sent) {
+        Console().printf("[t=%lu] deauth sent to clear any stale association for our MAC "
+                         "(seq %u, %d/2 ACKed)\n", (unsigned long)now_ms, seq, acked);
       } else {
-        Serial.printf("[t=%lu] [join] no auth response after %lu tries (%lu ms) — re-sending "
-                      "disassoc+deauth, seq -> %u\n", (unsigned long)now_ms,
-                      (unsigned long)g_authw.tries(), (unsigned long)g_authw.waited_ms(now_ms),
-                      (unsigned)((g_seq.peek() + 1024) & 0x0fff));
+        Console().printf("[t=%lu] [join] no auth response after %lu tries (%lu ms, %lu ACKed by "
+                         "the AP) — re-sending disassoc+deauth, seq -> %u (%d/2 ACKed)\n",
+                         (unsigned long)now_ms, (unsigned long)g_authw.tries(),
+                         (unsigned long)g_authw.waited_ms(now_ms), (unsigned long)g_authw.acked(),
+                         seq, acked);
       }
-      deauthed = true;
+      g_goodbye_sent = true;
     }
     // Only when a scan actually saw the AP: an absent AP (powered off, still booting) isn't
     // ignoring our MAC, so it must not cost the board its stable MAC/IP once it is back.
-    if (stable && g_scan_matched && (g_force_giveup || g_authw.give_up(now_ms, g_mac_fallback))) {
+    if (ladder && g_scan_matched && (g_force_giveup || g_authw.fall_back(now_ms))) {
       g_force_giveup = false;
-      // Last resort: this AP won't talk to the factory MAC (it is still holding a stale
-      // station for it). Join as a per-boot random MAC instead — a new lease/IP, but online.
-      uint8_t rnd[4];
-      esp_fill_random(rnd, 4);
-      lm_sta_mac::random_mac(rnd, OUR_MAC);
-      g_mac_fallback = true;
+      const uint32_t waited = g_authw.waited_ms(now_ms);
+      const uint32_t tries = g_authw.tries(), acked = g_authw.acked();
+      // This AP won't talk to this MAC (it is still holding a stale station for it): the
+      // next rung. The alternate MAC is stable, so the AP's DHCP gives it its own lease back.
+      g_mac_step = lm_join::next_step(g_mac_step);
+      if (g_mac_step == lm_join::MacStep::kAlternate) {
+        lm_join::alternate_mac(g_factory_mac, OUR_MAC);
+      } else {
+        uint8_t rnd[4];
+        esp_fill_random(rnd, 4);
+        lm_sta_mac::random_mac(rnd, OUR_MAC);
+      }
       mac_own_bssid();
-      g_authw.reset();
-      Serial.printf("[t=%lu] [join] no auth response for %lu ms — falling back to random MAC "
-                    "%02x:%02x:%02x:%02x:%02x:%02x for this boot\n", (unsigned long)now_ms,
-                    (unsigned long)lm_join::kGiveUpMs, OUR_MAC[0], OUR_MAC[1], OUR_MAC[2],
-                    OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
+      g_authw.new_mac();
+      g_goodbye_sent = false;  // the new MAC's own goodbye: a previous boot may have ended on it
+      g_seq_jumps = 0;
+      Console().printf("[t=%lu] [join] no auth response for %lu ms (%lu tries, %lu ACKed by the AP) "
+                       "— switching to %s MAC %02x:%02x:%02x:%02x:%02x:%02x for this boot\n",
+                       (unsigned long)now_ms, (unsigned long)waited, (unsigned long)tries,
+                       (unsigned long)acked, lm_join::step_name(g_mac_step), OUR_MAC[0],
+                       OUR_MAC[1], OUR_MAC[2], OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
     }
-    g_authw.on_auth_sent(now_ms);
-    t = millis(); int a = build_auth(f); ns_mac_send(f, a, 0);
+    // ACK-expected, one attempt (re-sent every 200 ms anyway): the count says whether an
+    // unanswered auth reached the AP at all.
+    t = millis();
+    int a = build_auth(f);
+    const bool auth_acked = mgmt_send_acked(f, (uint32_t)a, 1);
+    g_authw.on_auth_sent(now_ms, auth_acked);
   }
 
-  // Join watchdog: auth is re-sent every 200ms above, but the Association Request and the
-  // 4-way go out ONCE. A single lost Association Request/Response (seen on the Mac Internet
-  // Sharing AP: "auth ok -> assoc" then silence) or a stalled 4-way used to park the join in
-  // ASSOC/FOURWAY forever. Re-drive it from AUTH (the PMK is cached, so it's quick).
-  if ((st == ASSOC && millis() - t > 1000) || (st == FOURWAY && millis() - t > 4000)) {
-    Serial.printf("[t=%lu] join stalled in %s — re-joining from auth\n", (unsigned long)millis(),
+  // Join watchdog: auth is re-sent every 200ms above. A lost Association Request/Response
+  // (seen on the Mac Internet Sharing AP: "auth ok -> assoc" then silence) or a stalled
+  // 4-way used to park the join in ASSOC/FOURWAY forever. The Association Request is
+  // re-sent each second, up to three (join_guard.h AssocWatch: restarting from auth after
+  // one second, with its disassoc + deauth, kept tearing down an association a slow AP was
+  // still building); then, as for a stalled 4-way, re-drive the join from AUTH (the PMK is
+  // cached, so it's quick).
+  bool assoc_stalled = false;
+  if (st == ASSOC) {
+    const lm_join::AssocWatch::Action aa = g_assocw.poll((uint32_t)millis());
+    assoc_stalled = aa == lm_join::AssocWatch::Action::kRestart;
+    if (aa == lm_join::AssocWatch::Action::kResend) {
+      int a = build_assoc(f);
+      const bool acked = mgmt_send_acked(f, (uint32_t)a, 3);
+      Console().printf("[t=%lu] [join] no association response in %lu ms — re-sending (%lu/%lu%s)\n",
+                       (unsigned long)millis(), (unsigned long)lm_join::kAssocResendMs,
+                       (unsigned long)g_assocw.tries(), (unsigned long)lm_join::kAssocTries,
+                       acked ? "" : ", not ACKed");
+    }
+  }
+  if (assoc_stalled || (st == FOURWAY && millis() - t > 4000)) {
+    Console().printf("[t=%lu] join stalled in %s — re-joining from auth\n", (unsigned long)millis(),
                   st == ASSOC ? "assoc" : "4-way");
     if (st == FOURWAY) psk_reject_act(g_psk_watch.on_session_end(false, (uint32_t)millis()));
     st = AUTH;
     inited = false;
     t = 0;
   }
+  // An AP that vanished without a deauth (join_guard.h ApWatch): ask it, then look for the
+  // network again as for one the last scan didn't see, whatever address it comes back with.
+  {
+    const uint32_t now_ms = (uint32_t)millis();
+    const bool heard = ns_mac_ap_heard() || g_ap_frame;
+    g_ap_frame = false;
+    const lm_join::ApWatch::Action wa =
+        g_apw.poll(now_ms, st == DONE && g_radio_up && !g_silent && !g_hop.active(), heard);
+    if (wa == lm_join::ApWatch::Action::kAsk) {
+      memset(f, 0, 24);
+      f[0] = 0x48;  // Null (no data), ToDS
+      f[1] = 0x01;
+      memcpy(f + 4, g_bssid, 6);
+      memcpy(f + 10, OUR_MAC, 6);
+      memcpy(f + 16, g_bssid, 6);
+      if (mgmt_send_acked(f, 24, 1)) g_apw.on_answer();
+    } else if (wa == lm_join::ApWatch::Action::kLost) {
+      Console().printf("[t=%lu] *** WiFi SILENT: nothing from the AP for %lu ms — looking for \"%s\" ***\n",
+                       (unsigned long)now_ms, (unsigned long)g_apw.quiet_ms(now_ms), g_ssid);
+      if (lm_incident_capture) lm_incident_capture(lm_incident::kWifiLost, "silent", 0, 0);
+      st = AUTH;
+      inited = false;
+      t = 0;
+      g_scan_matched = false;
+      drop_link_for_new_network();
+      g_apback.on_lost(now_ms);
+    }
+    if (g_apback.poll(now_ms, st == AUTH && !g_scan_matched && g_scan_sched.armed() && !g_hop.active(),
+                      st == DONE, heard)) {
+      Console().printf("[t=%lu] [wifi] the lost AP is heard again: scanning now\n", (unsigned long)now_ms);
+      g_scan_sched.hurry(now_ms);
+    }
+    // An AP that is there but may have forgotten us (LinkProof): ask the router through it,
+    // then join again, at the address it still beacons with.
+    const uint32_t tsf = ns_mac_ap_tsf();
+    if (st != DONE) {
+      g_tsfw.reset();
+    } else if (tsf && g_tsfw.on_beacon(g_bssid, tsf)) {
+      g_proof.on_ap_restart();
+    }
+    const lm_join::LinkProof::Action pa =
+        g_proof.poll(now_ms, st == DONE && g_leased, g_radio_up && !g_silent && !g_hop.active(),
+                     g_router_known && g_router_mac_ok);
+    if (pa == lm_join::LinkProof::Action::kAsk) {
+      send_arp_request(g_router_ip, g_router_mac);
+    } else if (pa == lm_join::LinkProof::Action::kLost) {
+      Console().printf("[t=%lu] *** WiFi STALE: the AP no longer passes our frames on (%lu ms) — re-joining ***\n",
+                       (unsigned long)now_ms, (unsigned long)g_proof.quiet_ms(now_ms));
+      if (lm_incident_capture) lm_incident_capture(lm_incident::kWifiLost, "stale", 0, 0);
+      st = AUTH;
+      inited = false;
+      t = 0;
+      drop_link_for_new_network();
+    }
+    if (g_prov_check && !g_proof.checking()) {
+      g_prov_check = false;
+      if (st == DONE && g_leased)
+        Console().printf("[t=%lu] [wire] PROV (ssid=%s) — the link works, kept; "
+                      "PROV re-received at IP %u.%u.%u.%u\n", (unsigned long)now_ms, g_ssid,
+                      g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
+    }
+  }
   // Stream out any send-window segments the just-processed ACKs now allow (the send
   // window pipelines many segments in flight rather than one-per-RTT).
+  probe.mark(kSegJoin);
   tcp_pump_all();
   // TCP retransmission is the STACK's job: ns_tcp owns its RTO and ns_tcp_tick(now) emits a
   // retransmit when it fires. The app just provides the clock + carries the bytes — a
   // correctness backstop for genuine loss, not something the app should hand-roll.
   tcp_tick_all();
+  probe.mark(kSegTcp);
   // BLE Improv: the harness writes wifi-settings over GATT. Commit those creds + START
   // associating, then answer with the redirect URL once leased (Improv result FIRST, then
   // PROVISIONED — spec order) so a no-override e2e completes its provisioning phase.
@@ -3968,7 +4907,7 @@ void netstack_loop() {
         redirect_last_ms = 0;
         ble_creds_pending = true;
         if (!g_leased) improv_ble_set_state(IMPROV_STATE_PROVISIONING);
-        Serial.printf("[t=%lu] [ble] wifi-settings re-received (ssid=%s) — riding the fresh join "
+        Console().printf("[t=%lu] [ble] wifi-settings re-received (ssid=%s) — riding the fresh join "
                       "started %lu ms ago (%s)\n", (unsigned long)now_ms, s,
                       (unsigned long)(now_ms - g_improv_join.started_ms()),
                       g_leased ? "leased: re-answering redirect" : "still joining");
@@ -3976,7 +4915,7 @@ void netstack_loop() {
         // Tear down the association we hold (or are building): disassoc + deauth to the AP
         // we're latched to, so it drops us before the new auth (same AP or not).
         bool was_linked = st != AUTH;
-        if (g_ap_latched && was_linked) netstack_prepare_restart();
+        if (g_ap_latched && was_linked) leave_ap("(new credentials)");
         strncpy(g_ssid, s, sizeof g_ssid - 1);
         strncpy(g_pass, p, sizeof g_pass - 1);
         g_ssid[sizeof g_ssid - 1] = 0;
@@ -4003,7 +4942,7 @@ void netstack_loop() {
         g_force_sweep = true;
         g_improv_scan.on_fresh_join(now_ms);  // an SSID no sweep sees is reported (wifi_scan.h)
         g_psk_watch.on_fresh_join(now_ms);    // so is a password the AP rejects (psk_reject.h)
-        g_authw.reset();  // a fresh join gets a fresh unanswered-auth clock
+        join_target_changed();  // a fresh join: a fresh unanswered-auth clock + goodbye
         // Start deriving the PMK NOW (off the hot path), overlapped with auth/assoc, so it's
         // ready by the 4-way and we never freeze the loop (which would drop the BLE link
         // mid-join). Same creds as committed: the PMK (derived, or deriving) is already theirs.
@@ -4020,7 +4959,7 @@ void netstack_loop() {
         // 6 s back.
         improv_supervision(kImprovWaitSupervisionMs);
         g_reject_report_ms = 0;
-        Serial.printf("[t=%lu] [ble] wifi-settings received (ssid=%s%s) -> fresh join: %sscan "
+        Console().printf("[t=%lu] [ble] wifi-settings received (ssid=%s%s) -> fresh join: %sscan "
                       "now, associating + PROVISIONING\n", (unsigned long)now_ms, s,
                       same_creds ? ", same as committed" : "",
                       was_linked ? "link dropped, " : "");
@@ -4042,7 +4981,7 @@ void netstack_loop() {
       // The AP showed up after we reported it not found: clear the Improv error. With the
       // central still connected the redirect below does it (PROVISIONED + result); with
       // it gone, set the same state now so a central that reconnects reads success.
-      Serial.printf("[t=%lu] [ble] \"%s\" joined after a failure report — clearing the "
+      Console().printf("[t=%lu] [ble] \"%s\" joined after a failure report — clearing the "
                     "Improv error\n", (unsigned long)millis(), g_ssid);
       if (!improv_ble_central_connected()) {
         char url[40];
@@ -4062,14 +5001,17 @@ void netstack_loop() {
     if (ble_creds_pending && g_leased && improv_ble_central_connected()) {
       uint32_t now = millis();
       if (redirect_first_ms == 0) redirect_first_ms = now;
-      if (now - redirect_first_ms < 12000 && (redirect_last_ms == 0 || now - redirect_last_ms >= 400)) {
+      // Re-sent only once the previous copy is LL-acked (wifi_creds.h redirect_send_due):
+      // a blind re-send into a link the central has silently left drained the DMA heap.
+      if (lm_wifi::redirect_send_due(redirect_first_ms, redirect_last_ms, now,
+                                     improv_ble_notify_hold(now, UINT32_MAX))) {
         char url[40];
         snprintf(url, sizeof url, "http://%u.%u.%u.%u/", g_offer_ip[0], g_offer_ip[1],
                  g_offer_ip[2], g_offer_ip[3]);
         improv_ble_send_redirect(url);
         improv_ble_set_state(IMPROV_STATE_PROVISIONED);
         if (redirect_last_ms == 0) {
-          Serial.printf("[t=%lu] [ble] PROVISIONED -> redirect %s (retrying until central acks)\n",
+          Console().printf("[t=%lu] [ble] PROVISIONED -> redirect %s (retrying until central acks)\n",
                         (unsigned long)now, url);
           // The join is over: 6 s again, queued behind the redirect (the central reads it
           // first), so a central that leaves without a disconnect the board hears does not
@@ -4095,7 +5037,7 @@ void netstack_loop() {
     t = millis();
     if (g_have_offer && ++s_req_tries > 8) {
       g_have_offer = false;
-      Serial.printf("[t=%lu] [dhcp] no ACK for the REQUEST -> re-DISCOVER\n",
+      Console().printf("[t=%lu] [dhcp] no ACK for the REQUEST -> re-DISCOVER\n",
                     (unsigned long)millis());
     }
     if (g_have_offer) send_dhcp(3, g_offer_ip, g_server_id, "REQUEST");
@@ -4104,7 +5046,10 @@ void netstack_loop() {
       send_dhcp(1, nullptr, nullptr, "DISCOVER");
     }
   }
-  if (g_leased) s_req_tries = 0;
+  if (g_leased) {
+    s_req_tries = 0;
+    g_dhcp_attempt = 0;  // the next unleased run starts with a broadcast request again
+  }
   // DHCP T1 renewal: once leased, renew at half the lease so a short-lease commercial AP
   // never lets our binding lapse — otherwise the AP reclaims the IP and we go silently
   // unreachable a lease-time after provisioning (the CoolerKids drop). Reuse the broadcast
@@ -4118,17 +5063,19 @@ void netstack_loop() {
     // the renewal until the wss is idle is safe.
     if (age >= g_lease_secs / 2 && !any_ws_up() && millis() - g_last_renew_ms > 5000) {
       g_last_renew_ms = millis();
-      Serial.printf("[dhcp] T1 renew (age=%us/%us)\n", (unsigned)age, (unsigned)g_lease_secs);
+      Console().printf("[dhcp] T1 renew (age=%us/%us)\n", (unsigned)age, (unsigned)g_lease_secs);
       send_dhcp(3, g_offer_ip, g_server_id, "RENEW");
     }
     if (age >= g_lease_secs) { // expired with no ACK — fall back to a fresh DORA
-      Serial.println("[dhcp] lease EXPIRED — re-DISCOVER");
+      Console().println("[dhcp] lease EXPIRED — re-DISCOVER");
       g_leased = false;
       g_rx_shed_ok = false;  // no shedding until the next lease (coex_timer_cb)
       g_have_offer = false;
     }
   }
+  probe.mark(kSegImprovDhcp);
   sntp_service(st == DONE && g_leased);
+  probe.mark(kSegSntp);
   // Gratuitous-ARP announce, ONLY while no wss client is connected. A peer that joins
   // the AP after us (the phone joining amd-rig-ap after the C6 leased) can't resolve us
   // via our unreliable responder round-trip on a plain AP, so re-announce every ~3s so it
@@ -4142,35 +5089,32 @@ void netstack_loop() {
       garp_ms = millis();
       send_gratuitous_arp();
     }
-    // mDNS: join the group + announce on a (new) lease — three announcements 1 s apart
-    // (RFC 6762 §8.3), then refresh every 60 s (an IGMP-snooping AP ages out a silent
-    // member in ~260 s) — all only while idle, like the gratuitous ARP.
-    static uint32_t mdns_ms = 0, mdns_sent = 0;
-    static uint8_t mdns_ip[4] = {0};
-    if (memcmp(mdns_ip, g_offer_ip, 4) != 0) {
-      // New address (first lease, or a re-DISCOVER / renewal that moved us): restart the
-      // 3-announcement burst so browsers (the bridge) learn the new A record promptly.
-      if (mdns_ip[0] != 0)
-        Serial.printf("[mdns] IP changed %u.%u.%u.%u -> %u.%u.%u.%u — re-announcing\n",
-                      mdns_ip[0], mdns_ip[1], mdns_ip[2], mdns_ip[3], g_offer_ip[0],
-                      g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
-      memcpy(mdns_ip, g_offer_ip, 4);
-      mdns_sent = 0;
-      mdns_ms = 0;
-    } else if (g_mdns_renewed) {
-      g_mdns_renewed = false;
-      if (mdns_sent >= 3) {
-        mdns_sent = 2;  // one more announcement on the next idle tick
-        mdns_ms = 0;
-      }
+    // mDNS: join the group + announce on every (re)join — three announcements 1 s apart
+    // (RFC 6762 §8.3), then refresh every 60 s — all only while idle, like the gratuitous
+    // ARP (mdns_schedule.h). A re-join with the same address restarts the burst too (#2213).
+    static lm_mdns::Schedule mdns;
+    const lm_mdns::Schedule::Restart why = mdns.on_lease(g_leased, g_offer_ip, g_mdns_renewed);
+    if (g_leased) g_mdns_renewed = false;
+    if (why != lm_mdns::Schedule::kNone)
+      Console().printf("[mdns] %s %u.%u.%u.%u: re-announcing\n",
+                       why == lm_mdns::Schedule::kRejoined ? "re-joined" : "new address", g_offer_ip[0],
+                       g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
+    // A rename: goodbye for the old name, then the burst again under the new one (RFC
+    // 6762 §8.4). Group-addressed, so it waits for idle (and no group-TX quiet window)
+    // like the rest; meanwhile a query is answered (unicast, during a wss) with the new
+    // name already.
+    bool renamed = false;
+    if (g_mdns_rename_pending && st == DONE && g_leased && idle && !group_tx_quiet()) {
+      g_mdns_rename_pending = false;
+      renamed = true;
+      mdns.restart();
     }
-    if (st == DONE && g_leased && idle && !group_tx_quiet() &&
-        millis() - mdns_ms > (mdns_sent < 3 ? 1000u : 60000u)) {
-      mdns_ms = millis();
+    if (st == DONE && g_leased && idle && !group_tx_quiet() && (renamed || mdns.due(millis()))) {
       send_igmp_mdns_report();
+      if (renamed) send_mdns_goodbye();
       send_mdns_announce();
-      if (mdns_sent++ == 0)
-        Serial.printf("[mdns] announcing _splanc._tcp on %u.%u.%u.%u\n", g_offer_ip[0],
+      if (mdns.sent(millis()))
+        Console().printf("[mdns] announcing _splanc._tcp on %u.%u.%u.%u\n", g_offer_ip[0],
                       g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
     }
   }
@@ -4194,7 +5138,7 @@ void netstack_loop() {
     static uint32_t gate_log_ms = 0;
     if (st == DONE && g_leased && millis() - gate_log_ms > 5000) {
       gate_log_ms = millis();
-      Serial.printf("[tls] :443 held closed — device identity %s\n",
+      Console().printf("[tls] :443 held closed — device identity %s\n",
                     device_cert_machine().state_name());
     }
   }
@@ -4217,11 +5161,11 @@ void netstack_loop() {
       // wss defers DHCP renewal (renewal is gated on !any_ws_up()), so an IP change with a
       // session still up is a realistic case, not just an edge one.
       if (g_relisten_new_ip) {
-        if (TLS_SERVER) sessions_clear_all();
+        if (TLS_SERVER) sessions_clear_all(lm_devlog::kCloseIpChanged, 0);
         else g_s->bio_tx = g_s->bio_rx = 0;
         g_relisten_new_ip = false;
       }
-      Serial.printf("*** TCP LISTEN on %u.%u.%u.%u:%u — heapless server ***\n",
+      Console().printf("*** TCP LISTEN on %u.%u.%u.%u:%u — heapless server ***\n",
                     g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3], SERVER_PORT);
     } else {
       static int pc = 0;
@@ -4229,8 +5173,8 @@ void netstack_loop() {
       else {
         uint8_t syn[80];
         uint32_t n = ns_tcp_connect(g_offer_ip, GATEWAY, 5001, 7777, 0x2000, syn, sizeof(syn));
-        Serial.printf("TCP connect: pc=%d n=%u\n", pc, n);
-        if (n > 0) { send_ip(syn, n); g_tcp_started = true; Serial.println("TCP SYN -> 10.42.0.1:7777"); }
+        Console().printf("TCP connect: pc=%d n=%u\n", pc, n);
+        if (n > 0) { send_ip(syn, n); g_tcp_started = true; Console().println("TCP SYN -> 10.42.0.1:7777"); }
       }
     }
   }
@@ -4241,22 +5185,58 @@ void netstack_loop() {
     static uint32_t ka = 0;
     if (millis() - ka > 4000) { ka = millis(); send_ping(g_offer_ip, 200); }
     stale_rst_resend();
+    probe.mark(kSegMisc);
     for (Session &ss : g_sess) {
       sess_select(&ss);
       serve_slot();
     }
+    probe.mark(kSegServe);
     sess_select(&g_sess[0]);
+    tcp_ack_flush_all();  // after the replies: a deferred ACK rode one, or goes out bare now
   } else if (st == DONE && g_tcp_started) {
     // Client mode (original outbound echo test).
     if (ns_tcp_state() == 2 && !g_tcp_requested) {
       const char *req = "HELLO-FROM-HEAPLESS\n";
       if (tcp_send_all((const uint8_t *)req, strlen(req)) > 0) {
         g_tcp_requested = true;
-        Serial.println("TCP ESTABLISHED — request sent");
+        Console().println("TCP ESTABLISHED — request sent");
       }
     }
     uint8_t rb[256];
     uint32_t rn = ns_tcp_recv(rb, sizeof(rb) - 1);
-    if (rn > 0) { rb[rn] = 0; Serial.printf("*** TCP RX (%u B): %s ***\n", rn, (char *)rb); }
+    if (rn > 0) { rb[rn] = 0; Console().printf("*** TCP RX (%u B): %s ***\n", rn, (char *)rb); }
+  }
+}
+
+// The incident ring's view of this transport (incident.h): the wss sessions, the Wi-Fi link
+// and the mesh. Plain reads, no slot selection, so any task and the panic handler may call it.
+void lm_incident_fill_net(lm_incident::Record *r, bool panic) {
+  (void)panic;
+  const uint32_t now = (uint32_t)millis();
+  r->tls_slots = tls_region_stats().slots_used;
+  for (int i = 0; i < kSessions && i < 2; i++) {
+    const Session &ss = g_sess[i];
+    uint8_t st = (uint8_t)(ns_tcp_slot_state((uint32_t)i) & 7);
+    if (ss.tls_hs) st |= lm_incident::kSessTls;
+    if (ss.ws_up) st |= lm_incident::kSessWs;
+    if (ss.ws_closing) st |= lm_incident::kSessClosing;
+    if (ss.responding) st |= lm_incident::kSessResponding;
+    const uint16_t inflight = lm_incident::ms16(ns_tcp_slot_inflight((uint32_t)i));
+    const uint16_t since_ack = lm_incident::ms16(ss.una_ms ? now - ss.una_ms : 0xffffu);
+    if (i == 0) r->s0_state = st, r->s0_inflight = inflight, r->s0_ms_since_ack = since_ack;
+    else r->s1_state = st, r->s1_inflight = inflight, r->s1_ms_since_ack = since_ack;
+  }
+  r->rssi = g_inc_rssi;
+  r->channel = g_chan;
+  r->bssid_suffix = (uint16_t)(g_bssid[4] << 8 | g_bssid[5]);
+  r->ms_since_beacon = lm_incident::ms16(g_inc_beacon_ms ? now - g_inc_beacon_ms : 0xffffu);
+  r->ms_since_rx = lm_incident::ms16(g_inc_rx_ms ? now - g_inc_rx_ms : 0xffffu);
+  if (g_leased && !g_authenticating) r->flags |= lm_incident::kFlagJoined;
+  if (g_mesh && ns_mesh_get) {
+    r->flags |= lm_incident::kFlagMeshOn;
+    r->mesh_role = (uint8_t)ns_mesh_get(g_mesh, 12);
+    const uint32_t nb = ns_mesh_get(g_mesh, 13), q = ns_mesh_get(g_mesh, 14);
+    r->mesh_members = (uint8_t)(nb > 255 ? 255 : nb);
+    r->mesh_queue = (uint8_t)(q > 255 ? 255 : q);
   }
 }

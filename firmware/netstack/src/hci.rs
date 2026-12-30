@@ -24,6 +24,20 @@ const OP_LE_SET_EVENT_MASK: u16 = 0x2001;
 const OP_LE_READ_BUF_SIZE: u16 = 0x2002;
 const OP_LE_READ_LOCAL_FEAT: u16 = 0x2003;
 const OP_LE_SET_RANDOM_ADDR: u16 = 0x2005;
+const OP_LE_SET_SCAN_PARAMS: u16 = 0x200B;
+const OP_LE_SET_SCAN_ENABLE: u16 = 0x200C;
+const OP_LE_CREATE_CONN: u16 = 0x200D;
+const OP_LE_CREATE_CONN_CANCEL: u16 = 0x200E;
+/// A mesh link's connection interval (1.25 ms units): 50 ms (mesh-discovery-invite.md §7).
+pub const MESH_CONN_INTERVAL: u16 = 40;
+/// A mesh link's supervision timeout (10 ms units): 4 s.
+pub const MESH_SUPERVISION: u16 = 400;
+const OP_LE_SET_DATA_LEN: u16 = 0x2022;
+const OP_LE_SET_PHY: u16 = 0x2032;
+
+/// Link upgrades the host asks the controller for on a live connection (BleHost::link_cmds).
+pub const LINK_DLE: u8 = 1; // LE Set Data Length: 251-octet LL PDUs (no LL instant)
+pub const LINK_2M: u8 = 2; // LE Set PHY: prefer 2M both ways (an LL instant; only when needed)
 
 // Event codes.
 const EV_CMD_COMPLETE: u8 = 0x0E;
@@ -32,6 +46,57 @@ const EV_DISCONN: u8 = 0x05;
 const EV_LE_META: u8 = 0x3E;
 const LE_CONN_COMPLETE: u8 = 0x01;
 const LE_CONN_UPDATE_COMPLETE: u8 = 0x03;
+/// LE Advertising Report (a scan heard an advert).
+pub const LE_ADV_REPORT: u8 = 0x02;
+/// The scan window (0.625 ms units): 30 ms, one advertising channel per window.
+pub const SCAN_WINDOW: u16 = 48;
+
+/// The scan interval (0.625 ms units) for a duty of `permille`, or 0 for none: the window
+/// every `window / duty`, clamped to the spec's 10.24 s.
+pub const fn scan_interval(permille: u16) -> u16 {
+    if permille == 0 {
+        return 0;
+    }
+    let iv = SCAN_WINDOW as u32 * 1000 / permille as u32;
+    if iv > 0x4000 {
+        0x4000
+    } else if iv < SCAN_WINDOW as u32 {
+        SCAN_WINDOW
+    } else {
+        iv as u16
+    }
+}
+
+/// How long until the next scan window opens (ms), from a random word.
+///
+/// The lamp hears no Wi-Fi during those tens of milliseconds, and the access point may give up
+/// on a frame before they end. A client whose connection request falls there asks again about
+/// 1 s later (the first retransmission timeout of every common TCP), then after more whole
+/// seconds. With a period of exactly 1 s it met the same deaf moment every time: a lamp that
+/// answered everything else could not be connected to. So the gap is random, 1 s on average,
+/// and never near 1 s: 650-880 or 1120-1350 ms. The 1 s retry of a missed request always
+/// falls between two of them, and no other retry timing can stay in step.
+const fn scan_gap_ms(rnd: u32) -> u32 {
+    let r = rnd % (2 * GAP_SPAN);
+    if r < GAP_SPAN {
+        650 + r
+    } else {
+        1120 + r - GAP_SPAN
+    }
+}
+const GAP_SPAN: u32 = 231;
+/// Between the two bands (ms): no window opens this long after the last one.
+const GAP_BAR: (u32, u32) = (900, 1120);
+/// How a connection attempt listens for the peer's advert, (window, interval) in 0.625 ms
+/// units. The lamp hears no Wi-Fi in a window. Full: all the time. The link is up soonest
+/// (0.54 s at most in 58 attempts on rig-4, -24 to -73 dBm), for a lamp that hears no mesh on Wi-Fi
+/// and wants a parent, or, for a second at most, to deliver an invite.
+pub const CONNECT_FULL: (u16, u16) = (SCAN_WINDOW, SCAN_WINDOW);
+/// Gentle: a frame's quick radio retries reach past the window, so no Wi-Fi is lost, but the link
+/// takes longer (3.2 s at most in 60). For reading a nearby lamp's hello, where nobody waits.
+pub const CONNECT_GENTLE: (u16, u16) = (6, 24);
+const LE_DATA_LEN_CHANGE: u8 = 0x07;
+const LE_PHY_UPDATE_COMPLETE: u8 = 0x0C;
 
 fn cmd(op: u16, params: &[u8], out: &mut Buf<64>) -> usize {
     out.clear();
@@ -59,6 +124,10 @@ pub enum HostState {
     AdvEnableSent,
     Advertising,
     Connected(u16),
+    /// A mesh link as central (mesh-discovery-invite.md §7): advertising stopped for it,
+    /// then LE Create Connection outstanding.
+    AdvOffForConnect,
+    Connecting,
 }
 
 pub struct BleHost {
@@ -88,6 +157,52 @@ pub struct BleHost {
     /// A live-refresh LE Set Scan Response Data is outstanding (its Command Complete
     /// is consumed here, not by the bring-up sequencer).
     scan_rsp_inflight: bool,
+    /// The advertising data changed (the mesh presence beacon, docs/design/
+    /// mesh-discovery-invite.md §5.1) after bring-up sent it: re-send LE Set Advertising
+    /// Data with advertising left on, as for the scan response.
+    adv_dirty: bool,
+    adv_inflight: bool,
+    /// Scanning (mesh discovery): the scan interval the mesh wants (0.625 ms units, the
+    /// window is fixed at [`SCAN_WINDOW`]; 0 = no scanning), the interval the controller holds,
+    /// whether it scans, and an LE scan command in flight. The controller opens a window when
+    /// scanning starts and then one per interval; `scan_tick` restarts it at random gaps
+    /// ([`scan_gap_ms`]), always before the interval (twice the mean gap) is over.
+    scan_want: u16,
+    scan_params: u16,
+    scan_on: bool,
+    scan_inflight: bool,
+    /// The last `scan_tick` (ms, wrapping), when the current window opened, the gap to the next
+    /// one, and a restart due now.
+    scan_now: u32,
+    scan_at: u32,
+    scan_gap: u32,
+    scan_again: bool,
+    /// Link-layer data length of the current link (LE Data Length Change: max TX / RX
+    /// octets per LL PDU; 27 until DLE is negotiated, 0 when not connected). Telemetry.
+    dle_tx: u16,
+    dle_rx: u16,
+    /// PHY of the current link (LE PHY Update Complete: 1 = 1M, 2 = 2M, 3 = Coded; 1
+    /// until an update, 0 when not connected). Telemetry.
+    phy_tx: u8,
+    phy_rx: u8,
+    /// Link upgrades still to send (LINK_* bits) on the current connection, one HCI
+    /// command at a time (`link_cmd_inflight` until its Command Complete / Status).
+    link_cmds: u8,
+    link_cmd_inflight: bool,
+    /// The last link-upgrade command's outcome: (LINK_* bit << 8) | HCI status. Telemetry.
+    link_status: u16,
+    /// A mesh link to make as central (the advertiser's address), not yet commanded, and how
+    /// the attempt listens: (window, interval) in 0.625 ms units.
+    connect_to: Option<[u8; 6]>,
+    connect_scan: (u16, u16),
+    /// Cancel the outstanding LE Create Connection.
+    cancel: bool,
+    /// This lamp is the central of the current (or attempted) connection.
+    central: bool,
+    /// The current connection's peer address.
+    peer: [u8; 6],
+    /// Connection attempts that ended without a link (refused, failed or cancelled).
+    pub connect_failed: u32,
 }
 
 impl BleHost {
@@ -103,7 +218,53 @@ impl BleHost {
             last_disc_reason: 0,
             scan_rsp_dirty: false,
             scan_rsp_inflight: false,
+            adv_dirty: false,
+            adv_inflight: false,
+            scan_want: 0,
+            scan_params: 0,
+            scan_on: false,
+            scan_inflight: false,
+            scan_now: 0,
+            scan_at: 0,
+            scan_gap: 0,
+            scan_again: false,
+            dle_tx: 0,
+            dle_rx: 0,
+            phy_tx: 0,
+            phy_rx: 0,
+            link_cmds: 0,
+            link_cmd_inflight: false,
+            link_status: 0,
+            connect_to: None,
+            connect_scan: CONNECT_FULL,
+            cancel: false,
+            central: false,
+            peer: [0; 6],
+            connect_failed: 0,
         }
+    }
+
+    /// The last DLE / PHY command's outcome, (LINK_* bit << 8) | HCI status (0 = none yet).
+    pub fn link_cmd_status(&self) -> u16 {
+        self.link_status
+    }
+
+    /// Ask for link upgrades (LINK_* bits) on the current connection; `poll_cmd` sends
+    /// them. Ignored when not connected (a new connection starts with none queued).
+    pub fn request_link(&mut self, bits: u8) {
+        if matches!(self.state, HostState::Connected(_)) {
+            self.link_cmds |= bits;
+        }
+    }
+
+    /// (max TX octets, max RX octets) per LL PDU on the current link (0s if not connected).
+    pub fn data_len(&self) -> (u16, u16) {
+        (self.dle_tx, self.dle_rx)
+    }
+
+    /// (TX PHY, RX PHY) of the current link: 1 = 1M, 2 = 2M, 3 = Coded (0s if not connected).
+    pub fn phy(&self) -> (u8, u8) {
+        (self.phy_tx, self.phy_rx)
     }
 
     /// Negotiated connection interval in 1.25 ms units (0 if not connected).
@@ -131,9 +292,96 @@ impl BleHost {
     /// Set the advertising payload (AD structures) — e.g. flags + complete local
     /// name. Bounded to the 31-byte legacy limit.
     pub fn set_adv(&mut self, ad: &[u8]) {
-        self.adv_len = ad.len().min(31);
-        self.adv[1..1 + self.adv_len].copy_from_slice(&ad[..self.adv_len]);
-        self.adv[0] = self.adv_len as u8; // HCI adv-data length field
+        let n = ad.len().min(31);
+        if self.adv_len == n && self.adv[1..1 + n] == ad[..n] {
+            return; // unchanged: no HCI traffic
+        }
+        self.adv = [0; 32];
+        self.adv_len = n;
+        self.adv[1..1 + n].copy_from_slice(&ad[..n]);
+        self.adv[0] = n as u8; // HCI adv-data length field
+        // Before the bring-up reaches LE Set Advertising Data it sends this buffer anyway;
+        // from then on a change is re-sent live (`poll_cmd`), like the scan response.
+        self.adv_dirty = !matches!(
+            self.state,
+            HostState::Init
+                | HostState::ResetSent
+                | HostState::EvtMaskSent
+                | HostState::LeMaskSent
+                | HostState::BufSizeSent
+                | HostState::FeatSent
+                | HostState::RandAddrSent
+                | HostState::AdvParamsSent
+        );
+    }
+
+    /// Whether an advertising-data change is still waiting to reach the controller.
+    pub fn adv_pending(&self) -> bool {
+        self.adv_dirty || self.adv_inflight
+    }
+
+    /// Scan for adverts (mesh discovery) at `permille` of the time (a [`SCAN_WINDOW`] window
+    /// every interval), or stop (0). Takes effect through `poll_cmd` once the host is up
+    /// (advertising or connected), never during the bring-up sequence.
+    pub fn set_scan(&mut self, permille: u16) {
+        self.scan_want = scan_interval(permille);
+    }
+
+    /// Open the next scan window when its time has come: call often, before `poll_cmd`, with a
+    /// random word. A duty with windows too close for a gap (over 25 %) is left to the controller.
+    pub fn scan_tick(&mut self, now_ms: u32, rnd: u32) {
+        self.scan_now = now_ms;
+        if !self.scan_on || self.scan_inflight || self.scan_want < 4 * SCAN_WINDOW {
+            return;
+        }
+        // The gaps are for a mean of 1 s; other duties scale them.
+        let scaled = |ms: u32| ms * self.scan_want as u32 / 1600;
+        let open = now_ms.wrapping_sub(self.scan_at);
+        // A busy loop comes late: never into the second it must stay clear of.
+        let barred = open > scaled(GAP_BAR.0) && open < scaled(GAP_BAR.1);
+        if open >= self.scan_gap && !barred {
+            self.scan_gap = scaled(scan_gap_ms(rnd));
+            self.scan_again = true;
+        }
+    }
+
+    /// Connect to `addr` (an advertiser's static random address, as its reports carry it) as
+    /// central, for a mesh link. Advertising stops first (one connection per lamp). Ignored
+    /// unless advertising. `scan`: [`CONNECT_FULL`] or [`CONNECT_GENTLE`].
+    pub fn connect(&mut self, addr: [u8; 6], scan: (u16, u16)) -> bool {
+        if self.state != HostState::Advertising || self.connect_to.is_some() {
+            return false;
+        }
+        self.connect_to = Some(addr);
+        self.connect_scan = scan;
+        true
+    }
+
+    /// Give up a connection attempt (or one not yet commanded).
+    pub fn cancel_connect(&mut self) {
+        if self.connect_to.take().is_none() && self.state == HostState::Connecting {
+            self.cancel = true;
+        }
+    }
+
+    /// A connection attempt is pending or in progress.
+    pub fn connecting(&self) -> bool {
+        self.connect_to.is_some() || matches!(self.state, HostState::AdvOffForConnect | HostState::Connecting)
+    }
+
+    /// This lamp is the central of the current connection (a mesh link it made).
+    pub fn is_central(&self) -> bool {
+        self.central && matches!(self.state, HostState::Connected(_))
+    }
+
+    /// The current connection's peer address.
+    pub fn peer(&self) -> [u8; 6] {
+        self.peer
+    }
+
+    /// Whether the controller is scanning (as last commanded).
+    pub fn scanning(&self) -> bool {
+        self.scan_on
     }
 
     /// Set the scan-response payload — AD structures returned to an active scanner
@@ -176,19 +424,116 @@ impl BleHost {
     /// for legacy advertising the spec lets the host change the data while enabled
     /// (the controller uses it from the next advertising event), which avoids an
     /// Enable(0)/Enable(1) gap in which the board is undiscoverable.
+    /// A host-initiated command (scan response or advertising refresh, scan, link upgrade)
+    /// awaits its completion. The host keeps ONE such command in flight: the controller's
+    /// command credits are few, and a completion is matched to its command by opcode only.
+    fn cmd_busy(&self) -> bool {
+        self.scan_rsp_inflight || self.adv_inflight || self.scan_inflight || self.link_cmd_inflight
+    }
+
     pub fn poll_cmd(&mut self, out: &mut Buf<64>) -> usize {
+        if self.state != HostState::Init && self.cmd_busy() {
+            return 0;
+        }
         match self.state {
             HostState::Init => {
                 self.state = HostState::ResetSent;
                 cmd(OP_RESET, &[], out)
             }
-            HostState::Advertising if self.scan_rsp_dirty && !self.scan_rsp_inflight => {
+            HostState::Advertising if self.scan_rsp_dirty => {
                 self.scan_rsp_dirty = false;
                 self.scan_rsp_inflight = true;
                 cmd(OP_LE_SET_SCAN_RSP, &self.scan_rsp[..32], out)
             }
+            HostState::Advertising if self.adv_dirty => {
+                self.adv_dirty = false;
+                self.adv_inflight = true;
+                cmd(OP_LE_SET_ADV_DATA, &self.adv[..32], out)
+            }
+            HostState::Connected(h) if self.link_cmds != 0 => {
+                let hb = h.to_le_bytes();
+                self.link_cmd_inflight = true;
+                if self.link_cmds & LINK_DLE != 0 {
+                    self.link_cmds &= !LINK_DLE;
+                    // 251 octets, 2120 us (the 1M airtime of 251 octets; the LL scales it on 2M).
+                    cmd(OP_LE_SET_DATA_LEN, &[hb[0], hb[1], 251, 0, 0x48, 0x08], out)
+                } else {
+                    self.link_cmds &= !LINK_2M;
+                    // all_phys 0 (we state both), TX + RX prefer 2M, no coded options.
+                    cmd(OP_LE_SET_PHY, &[hb[0], hb[1], 0x00, 0x02, 0x02, 0x00, 0x00], out)
+                }
+            }
+            HostState::Advertising if self.connect_to.is_some() => {
+                if self.scan_on {
+                    // Not scanning while initiating (the controller may refuse both).
+                    self.scan_on = false;
+                    self.scan_inflight = true;
+                    return cmd(OP_LE_SET_SCAN_ENABLE, &[0x00, 0x00], out);
+                }
+                self.state = HostState::AdvOffForConnect;
+                cmd(OP_LE_SET_ADV_ENABLE, &[0x00], out)
+            }
+            HostState::Connecting if self.cancel => {
+                self.cancel = false;
+                cmd(OP_LE_CREATE_CONN_CANCEL, &[], out)
+            }
+            HostState::Advertising | HostState::Connected(_) => self.poll_scan(out),
             _ => 0,
         }
+    }
+
+    /// LE Create Connection to `addr`: the initiator listens `scan` = (window, interval),
+    /// random peer and own addresses, the mesh link's interval and supervision timeout.
+    fn create_conn(addr: [u8; 6], scan: (u16, u16), out: &mut Buf<64>) -> usize {
+        let mut p = [0u8; 25];
+        p[0..2].copy_from_slice(&scan.1.to_le_bytes());
+        p[2..4].copy_from_slice(&scan.0.to_le_bytes());
+        p[4] = 0x00; // no filter accept list
+        p[5] = 0x01; // peer: random address
+        p[6..12].copy_from_slice(&addr);
+        p[12] = 0x01; // own: random address
+        p[13..15].copy_from_slice(&MESH_CONN_INTERVAL.to_le_bytes());
+        p[15..17].copy_from_slice(&MESH_CONN_INTERVAL.to_le_bytes());
+        // latency 0 (p[17..19]); supervision; CE lengths 0.
+        p[19..21].copy_from_slice(&MESH_SUPERVISION.to_le_bytes());
+        cmd(OP_LE_CREATE_CONN, &p, out)
+    }
+
+    /// A connection attempt ended without a link: advertise again.
+    fn connect_ended(&mut self, out: &mut Buf<64>) -> usize {
+        self.connect_failed += 1;
+        self.central = false;
+        self.state = HostState::AdvEnableSent;
+        cmd(OP_LE_SET_ADV_ENABLE, &[0x01], out)
+    }
+
+    /// One LE scan command toward what the mesh wants: stop; or new parameters (stopped
+    /// first: the controller refuses them while scanning) then start. Passive, random own
+    /// address, accept all, no duplicate filtering (each window reports what it hears, so a
+    /// device's RSSI and liveness stay current).
+    fn poll_scan(&mut self, out: &mut Buf<64>) -> usize {
+        let want = self.scan_want;
+        if (want == 0 || self.scan_params != want || self.scan_again) && self.scan_on {
+            self.scan_again = false;
+            self.scan_inflight = true;
+            self.scan_on = false;
+            return cmd(OP_LE_SET_SCAN_ENABLE, &[0x00, 0x00], out);
+        }
+        if want == 0 || (self.scan_params == want && self.scan_on) {
+            return 0;
+        }
+        self.scan_inflight = true;
+        if self.scan_params != want {
+            self.scan_params = want;
+            // Twice the mean gap: `scan_tick` opens the next window first.
+            let iv = if want >= 4 * SCAN_WINDOW { (2 * want).min(0x4000) } else { want };
+            let (iv, w) = (iv.to_le_bytes(), SCAN_WINDOW.to_le_bytes());
+            return cmd(OP_LE_SET_SCAN_PARAMS, &[0x00, iv[0], iv[1], w[0], w[1], 0x01, 0x00], out);
+        }
+        self.scan_on = true;
+        self.scan_again = false;
+        self.scan_at = self.scan_now;
+        cmd(OP_LE_SET_SCAN_ENABLE, &[0x01, 0x00], out)
     }
 
     /// Advance on a received HCI event; returns the next command to send (if any)
@@ -207,11 +552,60 @@ impl BleHost {
                     self.scan_rsp_inflight = false;
                     return 0;
                 }
+                if op == OP_LE_SET_ADV_DATA && self.adv_inflight {
+                    self.adv_inflight = false;
+                    return 0;
+                }
+                if op == OP_LE_SET_SCAN_PARAMS || op == OP_LE_SET_SCAN_ENABLE {
+                    // Scan commands are never bring-up steps. A refused enable (status != 0)
+                    // leaves the controller as it was: try again on the next change.
+                    let ok = params.len() >= 4 && params[3] == 0;
+                    if op == OP_LE_SET_SCAN_PARAMS && !ok {
+                        self.scan_params = 0;
+                    } else if !ok {
+                        self.scan_on = !self.scan_on;
+                    }
+                    self.scan_inflight = false;
+                    return 0;
+                }
+                if op == OP_LE_SET_DATA_LEN || op == OP_LE_SET_PHY {
+                    self.link_cmd_inflight = false;
+                    let st = params.get(3).copied().unwrap_or(0xff) as u16;
+                    self.link_status = (if op == OP_LE_SET_DATA_LEN { LINK_DLE } else { LINK_2M } as u16) << 8 | st;
+                    return 0;
+                }
                 self.after_complete(op, out)
+            }
+            // [status][num_cmds][opcode:2]: LE Set PHY answers with a status (the PHY Update
+            // Complete event follows when the LL procedure ends).
+            EV_CMD_STATUS if params.len() >= 4 => {
+                let op = u16::from_le_bytes([params[2], params[3]]);
+                if op == OP_LE_CREATE_CONN && params[0] != 0 && self.state == HostState::Connecting {
+                    // Refused: it never completes. Advertise again.
+                    return self.connect_ended(out);
+                }
+                if op == OP_LE_SET_DATA_LEN || op == OP_LE_SET_PHY {
+                    self.link_cmd_inflight = false;
+                    let which = if op == OP_LE_SET_DATA_LEN { LINK_DLE } else { LINK_2M };
+                    self.link_status = (which as u16) << 8 | params[0] as u16;
+                }
+                0
             }
             EV_CMD_STATUS => 0,
             EV_LE_META if !params.is_empty() && params[0] == LE_CONN_COMPLETE && params.len() >= 4 => {
+                if params[1] != 0 {
+                    // Failed or cancelled (0x02): only an attempt of ours completes this way.
+                    return if self.state == HostState::Connecting { self.connect_ended(out) } else { 0 };
+                }
                 let handle = u16::from_le_bytes([params[2], params[3]]) & 0x0fff;
+                // A phone may connect between our advertising-off and the create: the attempt
+                // is moot (one connection per lamp).
+                self.connect_to = None;
+                self.cancel = false;
+                self.central = params.len() >= 5 && params[4] == 0x00;
+                if params.len() >= 12 {
+                    self.peer.copy_from_slice(&params[6..12]);
+                }
                 self.state = HostState::Connected(handle);
                 // Capture the negotiated connection interval (params[12..14], 1.25 ms units) so the
                 // coex arbiter can predict connection-event anchors and yield the radio to BLE only
@@ -229,6 +623,30 @@ impl BleHost {
                 }
                 if params.len() >= 18 {
                     self.conn_supervision = u16::from_le_bytes([params[16], params[17]]);
+                }
+                // A new link starts at the spec defaults until the LL negotiates more. Ask for
+                // 251-octet PDUs at once: a data-length update has no LL instant, so unlike a
+                // connection or PHY update it can't fail under coex (a 244-byte ATT write then
+                // rides one LL PDU instead of ten).
+                (self.dle_tx, self.dle_rx, self.phy_tx, self.phy_rx) = (27, 27, 1, 1);
+                self.link_cmds = LINK_DLE;
+                self.link_cmd_inflight = false;
+                0
+            }
+            EV_LE_META
+                if !params.is_empty() && params[0] == LE_DATA_LEN_CHANGE && params.len() >= 11 =>
+            {
+                // [sub][handle:2][max_tx_octets:2][max_tx_time:2][max_rx_octets:2][max_rx_time:2]
+                self.dle_tx = u16::from_le_bytes([params[3], params[4]]);
+                self.dle_rx = u16::from_le_bytes([params[7], params[8]]);
+                0
+            }
+            EV_LE_META
+                if !params.is_empty() && params[0] == LE_PHY_UPDATE_COMPLETE && params.len() >= 6 =>
+            {
+                // [sub][status][handle:2][tx_phy][rx_phy]
+                if params[1] == 0 {
+                    (self.phy_tx, self.phy_rx) = (params[4], params[5]);
                 }
                 0
             }
@@ -250,6 +668,10 @@ impl BleHost {
                 }
                 self.conn_interval = 0;
                 self.conn_supervision = 0;
+                (self.dle_tx, self.dle_rx, self.phy_tx, self.phy_rx) = (0, 0, 0, 0);
+                self.link_cmds = 0;
+                self.link_cmd_inflight = false;
+                self.central = false;
                 if self.scan_rsp_dirty {
                     // Renamed while connected: load the new scan response first, then
                     // the bring-up tail (ScanRspSent -> Adv Enable) resumes advertising.
@@ -277,8 +699,10 @@ impl BleHost {
             }
             (HostState::EvtMaskSent, _) => {
                 self.state = HostState::LeMaskSent;
-                // LE event mask: Connection Complete (bit0) .. LTK Request (bit4).
-                cmd(OP_LE_SET_EVENT_MASK, &[0x1f, 0, 0, 0, 0, 0, 0, 0], out)
+                // LE event mask: Connection Complete (bit0) .. LTK Request (bit4), Data
+                // Length Change (bit6) and PHY Update Complete (bit11): what the link
+                // negotiated (DLE, 2M) is logged with the upload throughput.
+                cmd(OP_LE_SET_EVENT_MASK, &[0x5f, 0x08, 0, 0, 0, 0, 0, 0], out)
             }
             (HostState::LeMaskSent, _) => {
                 // Read the controller's ACL buffer sizes + LE features, as the
@@ -327,6 +751,19 @@ impl BleHost {
                 self.state = HostState::Advertising;
                 0
             }
+            (HostState::AdvOffForConnect, OP_LE_SET_ADV_ENABLE) => match self.connect_to.take() {
+                Some(addr) => {
+                    self.state = HostState::Connecting;
+                    self.central = true;
+                    Self::create_conn(addr, self.connect_scan, out)
+                }
+                None => {
+                    // Cancelled before it was sent: advertise again.
+                    self.state = HostState::AdvEnableSent;
+                    cmd(OP_LE_SET_ADV_ENABLE, &[0x01], out)
+                }
+            },
+            (HostState::Connecting, OP_LE_CREATE_CONN_CANCEL) => 0, // LE Connection Complete 0x02 follows
             _ => 0,
         }
     }
@@ -359,6 +796,33 @@ impl BleHost {
     }
 }
 
+/// One advertising report (LE Advertising Report, single-report form: the only one the C6
+/// controller sends): who advertised, how loud, and its AD bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdvReport<'a> {
+    /// 0 ADV_IND, 1 ADV_DIRECT_IND, 2 ADV_SCAN_IND, 3 ADV_NONCONN_IND, 4 SCAN_RSP.
+    pub kind: u8,
+    pub addr_type: u8,
+    /// LE byte order, as on the air.
+    pub addr: [u8; 6],
+    pub data: &'a [u8],
+    pub rssi: i8,
+}
+
+/// Parse an LE Advertising Report from an LE Meta event's parameters (`[sub][num][...]`,
+/// without the event code and length). `None` for anything else or anything malformed.
+pub fn parse_adv_report(params: &[u8]) -> Option<AdvReport<'_>> {
+    if params.len() < 12 || params[0] != LE_ADV_REPORT || params[1] != 1 {
+        return None;
+    }
+    let len = params[10] as usize;
+    let data = params.get(11..11 + len)?;
+    let rssi = *params.get(11 + len)? as i8;
+    let mut addr = [0u8; 6];
+    addr.copy_from_slice(&params[4..10]);
+    Some(AdvReport { kind: params[2], addr_type: params[3], addr, data, rssi })
+}
+
 impl Default for BleHost {
     fn default() -> Self {
         Self::new()
@@ -375,13 +839,38 @@ pub const NAME_AD_MAX: usize = 29;
 /// [`NAME_AD_MAX`] bytes at a UTF-8 character boundary and marked Shortened
 /// (0x08), so it never overflows the 31-byte payload nor ends in half a character.
 pub fn name_ad(name: &[u8], out: &mut [u8; 31]) -> usize {
+    name_ad_max(name, NAME_AD_MAX, out)
+}
+
+/// The kiosk marker in the scan response (docs/design/kiosk-mode.md "Finding a kiosk"): a
+/// Manufacturer Specific Data AD with the reserved test company id 0xFFFF, then 'K' and the
+/// flags byte (bit0 kiosk on, bit1 the QR's pass is required, bit2 busy: a visitor is
+/// connected, bit3 visitors control the mesh group). 6 bytes.
+pub const KIOSK_AD: [u8; 5] = [0x05, 0xFF, 0xFF, 0xFF, b'K'];
+
+/// The scan response: the kiosk marker when `kiosk` is non-zero, then the name (shortened
+/// to what is left of the 31 bytes). Returns its length.
+pub fn scan_rsp(name: &[u8], kiosk: u8, out: &mut [u8; 31]) -> usize {
+    let mut o = 0;
+    if kiosk != 0 {
+        out[..KIOSK_AD.len()].copy_from_slice(&KIOSK_AD);
+        out[KIOSK_AD.len()] = kiosk;
+        o = KIOSK_AD.len() + 1;
+    }
+    let mut n = [0u8; 31];
+    let k = name_ad_max(name, 31 - o - 2, &mut n);
+    out[o..o + k].copy_from_slice(&n[..k]);
+    o + k
+}
+
+fn name_ad_max(name: &[u8], max: usize, out: &mut [u8; 31]) -> usize {
     if name.is_empty() {
         return 0;
     }
-    let (n, ty) = if name.len() <= NAME_AD_MAX {
+    let (n, ty) = if name.len() <= max {
         (name.len(), 0x09)
     } else {
-        let mut n = NAME_AD_MAX;
+        let mut n = max;
         // Back off continuation bytes (10xxxxxx) so the cut lands on a char start.
         while n > 0 && name[n] & 0xC0 == 0x80 {
             n -= 1;
@@ -521,6 +1010,22 @@ mod tests {
     }
 
     #[test]
+    fn scan_rsp_carries_the_kiosk_marker() {
+        let mut out = [0u8; 31];
+        // No kiosk: just the name.
+        let n = scan_rsp(b"Coil lamp", 0, &mut out);
+        assert_eq!(&out[..n], b"\x0a\x09Coil lamp");
+        // A kiosk: the marker first, then the name.
+        let n = scan_rsp(b"Coil lamp", 0b1011, &mut out);
+        assert_eq!(&out[..6], &[0x05, 0xFF, 0xFF, 0xFF, b'K', 0b1011]);
+        assert_eq!(&out[6..n], b"\x0a\x09Coil lamp");
+        // A long name is shortened to fit beside it.
+        let n = scan_rsp(&[b'a'; 32], 1, &mut out);
+        assert_eq!(n, 31);
+        assert_eq!((out[6], out[7]), (24, 0x08));
+    }
+
+    #[test]
     fn name_ad_cuts_on_utf8_boundary() {
         // 28 ASCII bytes + a 3-byte char straddles the 29-byte budget: drop the char.
         let mut name = [b'x'; 31];
@@ -586,6 +1091,10 @@ mod tests {
         let conn = [H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x00, 0x40, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         h.on_event(&conn, &mut out);
         assert_eq!(h.conn_handle(), Some(0x40));
+        // The connection's data-length upgrade goes first.
+        assert!(h.poll_cmd(&mut out) > 0);
+        assert_eq!(opcode(&out), OP_LE_SET_DATA_LEN);
+        h.on_event(&cmd_complete(OP_LE_SET_DATA_LEN), &mut out);
         let (ad, n) = name_rsp(b"Renamed");
         h.set_scan_rsp(&ad[..n]);
         // Connected: nothing is sent, the link is untouched.
@@ -622,6 +1131,124 @@ mod tests {
     }
 
     #[test]
+    fn a_mesh_link_is_made_as_central_and_advertising_resumes_after() {
+        let mut h = BleHost::new();
+        bring_up(&mut h);
+        let mut out: Buf<64> = Buf::new();
+        let peer = [1, 2, 3, 4, 5, 0xc6];
+        assert!(h.connect(peer, CONNECT_GENTLE));
+        assert!(!h.connect(peer, CONNECT_GENTLE), "one attempt at a time");
+        // Advertising stops first (one connection per lamp), then the create goes.
+        assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_SET_ADV_ENABLE));
+        assert_eq!(out.as_slice()[4], 0x00);
+        assert_eq!(h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out) > 0, true);
+        assert_eq!(opcode(&out), OP_LE_CREATE_CONN);
+        let p = &out.as_slice()[4..];
+        assert_eq!((&p[6..12], p[5], p[12]), (&peer[..], 1, 1));
+        assert_eq!((u16::from_le_bytes([p[13], p[14]]), u16::from_le_bytes([p[19], p[20]])), (MESH_CONN_INTERVAL, MESH_SUPERVISION));
+        assert!(h.connecting());
+        // Connected as central (role 0): the peer's address is kept.
+        let mut conn = [0u8; 22];
+        conn[..10].copy_from_slice(&[H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x00, 0x43, 0x00, 0x00, 0x01, 0]);
+        conn[9..15].copy_from_slice(&peer);
+        h.on_event(&conn, &mut out);
+        assert!(h.is_central() && !h.connecting());
+        assert_eq!((h.conn_handle(), h.peer()), (Some(0x43), peer));
+        // The link's DLE goes as on any connection; on disconnect, advertising resumes.
+        assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_SET_DATA_LEN));
+        h.on_event(&complete_ok(OP_LE_SET_DATA_LEN), &mut out);
+        h.on_event(&[H4_EVT, EV_DISCONN, 0x04, 0x00, 0x43, 0x00, 0x13], &mut out);
+        assert_eq!(opcode(&out), OP_LE_SET_ADV_ENABLE);
+        assert!(!h.is_central());
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_attempt_advertises_again() {
+        let mut h = BleHost::new();
+        bring_up(&mut h);
+        let mut out: Buf<64> = Buf::new();
+        h.connect([9; 6], CONNECT_FULL);
+        h.poll_cmd(&mut out);
+        h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+        h.cancel_connect();
+        assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_CREATE_CONN_CANCEL));
+        h.on_event(&complete_ok(OP_LE_CREATE_CONN_CANCEL), &mut out);
+        let failed = [H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(h.on_event(&failed, &mut out) > 0);
+        assert_eq!(opcode(&out), OP_LE_SET_ADV_ENABLE);
+        assert_eq!((h.connect_failed, h.connecting()), (1, false));
+        // Refused outright (a command status error): the same.
+        h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+        h.connect([9; 6], CONNECT_FULL);
+        h.poll_cmd(&mut out);
+        h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+        assert!(h.on_event(&[H4_EVT, EV_CMD_STATUS, 0x04, 0x0c, 0x01, 0x0d, 0x20], &mut out) > 0);
+        assert_eq!((h.connect_failed, h.state), (2, HostState::AdvEnableSent));
+    }
+
+    #[test]
+    fn scan_and_link_upgrades_share_one_command_slot() {
+        let mut h = BleHost::new();
+        bring_up(&mut h);
+        let mut out: Buf<64> = Buf::new();
+        h.set_scan(30);
+        assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_SET_SCAN_PARAMS));
+        // A phone connects while the scan parameters are in flight: its DLE waits.
+        let conn = [H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x00, 0x42, 0x00, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        h.on_event(&conn, &mut out);
+        assert_eq!(h.poll_cmd(&mut out), 0);
+        h.on_event(&complete_ok(OP_LE_SET_SCAN_PARAMS), &mut out);
+        // The link upgrade goes before the scan resumes, then the scan waits for its completion.
+        assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_SET_DATA_LEN));
+        assert_eq!(h.poll_cmd(&mut out), 0);
+        h.on_event(&cmd_complete(OP_LE_SET_DATA_LEN), &mut out);
+        assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_SET_SCAN_ENABLE));
+        h.request_link(LINK_2M);
+        assert_eq!(h.poll_cmd(&mut out), 0);
+        h.on_event(&complete_ok(OP_LE_SET_SCAN_ENABLE), &mut out);
+        assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_SET_PHY));
+    }
+
+    fn opcode_of(h: &mut BleHost, out: &mut Buf<64>) -> Option<u16> {
+        (h.poll_cmd(out) > 0).then(|| opcode(out))
+    }
+
+    #[test]
+    fn link_upgrades_one_command_at_a_time() {
+        let mut h = BleHost::new();
+        bring_up(&mut h);
+        let mut out: Buf<64> = Buf::new();
+        // 2M is never asked for before a connection.
+        h.request_link(LINK_2M);
+        assert_eq!(h.poll_cmd(&mut out), 0);
+        let conn = [H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x00, 0x41, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        h.on_event(&conn, &mut out);
+        assert_eq!((h.data_len(), h.phy()), ((27, 27), (1, 1)));
+        // DLE on connect: handle 0x41, 251 octets, 2120 us.
+        assert!(h.poll_cmd(&mut out) > 0);
+        assert_eq!(opcode(&out), OP_LE_SET_DATA_LEN);
+        assert_eq!(&out.as_slice()[4..], &[0x41, 0x00, 251, 0, 0x48, 0x08]);
+        h.request_link(LINK_2M);
+        assert_eq!(h.poll_cmd(&mut out), 0); // waits for the DLE command's completion
+        h.on_event(&cmd_complete(OP_LE_SET_DATA_LEN), &mut out);
+        assert!(h.poll_cmd(&mut out) > 0);
+        assert_eq!(opcode(&out), OP_LE_SET_PHY);
+        assert_eq!(&out.as_slice()[4..], &[0x41, 0x00, 0x00, 0x02, 0x02, 0x00, 0x00]);
+        let status = [H4_EVT, EV_CMD_STATUS, 0x04, 0x00, 0x01, 0x32, 0x20];
+        h.on_event(&status, &mut out);
+        assert_eq!(h.poll_cmd(&mut out), 0);
+        // The controller reports what the LL negotiated.
+        let dle = [H4_EVT, EV_LE_META, 0x0b, LE_DATA_LEN_CHANGE, 0x41, 0x00, 251, 0, 0x48, 0x08, 251, 0, 0x48, 0x08];
+        h.on_event(&dle, &mut out);
+        let phy = [H4_EVT, EV_LE_META, 0x06, LE_PHY_UPDATE_COMPLETE, 0x00, 0x41, 0x00, 2, 2];
+        h.on_event(&phy, &mut out);
+        assert_eq!((h.data_len(), h.phy()), ((251, 251), (2, 2)));
+        let disc = [H4_EVT, EV_DISCONN, 0x04, 0x00, 0x41, 0x00, 0x13];
+        h.on_event(&disc, &mut out);
+        assert_eq!((h.data_len(), h.phy()), ((0, 0), (0, 0)));
+    }
+
+    #[test]
     fn disconnect_without_rename_just_reenables() {
         let mut h = BleHost::new();
         bring_up(&mut h);
@@ -648,5 +1275,146 @@ mod tests {
         h.on_event(&cmd_complete(OP_LE_SET_ADV_DATA), &mut out);
         assert_eq!(opcode(&out), OP_LE_SET_SCAN_RSP);
         assert_eq!(&out.as_slice()[5..5 + n], &ad[..n]);
+    }
+
+    fn complete_ok(op: u16) -> [u8; 7] {
+        [H4_EVT, EV_CMD_COMPLETE, 0x04, 0x01, op as u8, (op >> 8) as u8, 0x00]
+    }
+
+    #[test]
+    fn adv_data_refreshes_live_and_only_on_change() {
+        let mut h = BleHost::new();
+        h.set_adv(&[0x02, 0x01, 0x06]);
+        bring_up(&mut h);
+        let mut out: Buf<64> = Buf::new();
+        assert_eq!(h.poll_cmd(&mut out), 0, "nothing changed");
+        h.set_adv(&[0x02, 0x01, 0x06]);
+        assert!(!h.adv_pending(), "same data: no HCI traffic");
+        // The mesh beacon appears: one LE Set Advertising Data, advertising left on.
+        h.set_adv(&[0x02, 0x01, 0x06, 0x09, 0xFF, 0xFF, 0xFF, b'P', 1, 2, 3, 4, 5]);
+        assert!(h.poll_cmd(&mut out) > 0);
+        assert_eq!(opcode(&out), OP_LE_SET_ADV_DATA);
+        assert_eq!(out.as_slice()[4], 13, "the length byte");
+        assert_eq!(h.poll_cmd(&mut out), 0, "one in flight");
+        h.on_event(&complete_ok(OP_LE_SET_ADV_DATA), &mut out);
+        assert!(!h.adv_pending());
+        assert_eq!(h.state, HostState::Advertising);
+    }
+
+    /// The lamp's scan as the controller runs it, driven by a loop of `pass(rng)` ms: when each
+    /// window opened over `ms`.
+    fn scan_windows(seed: u32, ms: u32, pass: impl Fn(u32) -> u32) -> Vec<u32> {
+        let mut h = BleHost::new();
+        bring_up(&mut h);
+        h.set_scan(30);
+        let (mut out, mut rng, mut t, mut at): (Buf<64>, u32, u32, Vec<u32>) = (Buf::new(), seed, u32::MAX - 5_000, Vec::new());
+        let t0 = t;
+        while t.wrapping_sub(t0) < ms {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            h.scan_tick(t, rng >> 8);
+            if h.poll_cmd(&mut out) > 0 {
+                let op = opcode(&out);
+                if op == OP_LE_SET_SCAN_ENABLE && out.as_slice()[4] == 1 {
+                    at.push(t.wrapping_sub(t0));
+                }
+                h.on_event(&complete_ok(op), &mut out);
+            }
+            t = t.wrapping_add(pass(rng >> 12));
+        }
+        at
+    }
+
+    /// A client whose request fell into a scan window, and that asks again on whole seconds
+    /// (1 s later first, as every common TCP does), used to meet a window every time: the lamp
+    /// answered everything else and could not be connected to. Now its first retry gets through.
+    #[test]
+    fn a_client_locked_to_the_scan_connects_on_its_first_retry() {
+        // An ordinary loop, and one a TLS handshake or a flash write holds for up to 300 ms.
+        for (what, stall) in [("loop", 0), ("stalls", 8)] {
+            let at = scan_windows(7, 2_000_000, |r| if stall > 0 && r % 40 < stall { 22 + r % 280 } else { 5 + r % 20 });
+            let (mut late, mut missed) = (0, 0);
+            for (i, w) in at.iter().enumerate().take(at.len() - 12) {
+                let deaf = |t: u32| at[i..i + 12].iter().any(|&o| t >= o && t < o + 30);
+                for phase in (0..30).step_by(3) {
+                    let t = w + phase;
+                    assert!(deaf(t));
+                    // Linux's timer and the air add up to ~40 ms.
+                    for slack in [0, 16, 28, 40] {
+                        missed += 1;
+                        late += deaf(t + 1000 + slack) as u32;
+                    }
+                }
+            }
+            // A stall inside the restart itself (between its two commands) can still be late.
+            assert!(if stall == 0 { late == 0 } else { late * 100 < missed }, "{what}: {late} of {missed}");
+            // It listens as much as before: one window a second.
+            let mean = (at[at.len() - 1] - at[0]) / (at.len() as u32 - 1);
+            assert!((950..=1150).contains(&mean), "{what}: a window every {mean} ms");
+        }
+    }
+
+    #[test]
+    fn scan_gaps_stay_clear_of_one_second() {
+        for r in 0..1000 {
+            let g = scan_gap_ms(r);
+            assert!((650..=880).contains(&g) || (1120..=1350).contains(&g), "{g}");
+        }
+    }
+
+    #[test]
+    fn scanning_is_duty_cycled_by_the_controller() {
+        assert_eq!((scan_interval(0), scan_interval(30), scan_interval(100), scan_interval(1000), scan_interval(1)), (0, 1600, 480, 48, 0x4000));
+        let mut h = BleHost::new();
+        let mut out: Buf<64> = Buf::new();
+        h.set_scan(30);
+        assert_eq!(h.poll_cmd(&mut out), 1 + 3, "the bring-up Reset first, never a scan");
+        bring_up(&mut h);
+        assert!(h.poll_cmd(&mut out) > 0);
+        // passive, interval 3200 (2 s: `scan_tick` opens the next window after ~1 s), window 48
+        // (30 ms), random own address, accept all.
+        assert_eq!((opcode(&out), &out.as_slice()[4..]), (OP_LE_SET_SCAN_PARAMS, &[0x00, 0x80, 0x0C, 0x30, 0x00, 0x01, 0x00][..]));
+        assert_eq!(h.poll_cmd(&mut out), 0, "one in flight");
+        h.on_event(&complete_ok(OP_LE_SET_SCAN_PARAMS), &mut out);
+        assert_eq!(h.state, HostState::Advertising, "not a bring-up step");
+        assert!(h.poll_cmd(&mut out) > 0);
+        assert_eq!((opcode(&out), &out.as_slice()[4..]), (OP_LE_SET_SCAN_ENABLE, &[1u8, 0][..]));
+        h.on_event(&complete_ok(OP_LE_SET_SCAN_ENABLE), &mut out);
+        assert!(h.scanning());
+        assert_eq!(h.poll_cmd(&mut out), 0, "steady");
+        // Boost: stop, new interval, start.
+        h.set_scan(100);
+        h.poll_cmd(&mut out);
+        assert_eq!((opcode(&out), &out.as_slice()[4..]), (OP_LE_SET_SCAN_ENABLE, &[0u8, 0][..]));
+        h.on_event(&complete_ok(OP_LE_SET_SCAN_ENABLE), &mut out);
+        h.poll_cmd(&mut out);
+        assert_eq!((opcode(&out), out.as_slice()[5], out.as_slice()[6]), (OP_LE_SET_SCAN_PARAMS, 0xC0, 0x03));
+        h.on_event(&complete_ok(OP_LE_SET_SCAN_PARAMS), &mut out);
+        h.poll_cmd(&mut out);
+        h.on_event(&complete_ok(OP_LE_SET_SCAN_ENABLE), &mut out);
+        assert!(h.scanning());
+        // A control session opens: stop. Refused: the host asks again.
+        h.set_scan(0);
+        h.poll_cmd(&mut out);
+        assert_eq!((opcode(&out), &out.as_slice()[4..]), (OP_LE_SET_SCAN_ENABLE, &[0u8, 0][..]));
+        let mut refused = complete_ok(OP_LE_SET_SCAN_ENABLE);
+        refused[6] = 0x0C;
+        h.on_event(&refused, &mut out);
+        assert!(h.scanning());
+        assert!(h.poll_cmd(&mut out) > 0);
+        h.on_event(&complete_ok(OP_LE_SET_SCAN_ENABLE), &mut out);
+        assert!(!h.scanning());
+        assert_eq!(h.poll_cmd(&mut out), 0);
+    }
+
+    #[test]
+    fn adv_reports_parse() {
+        // [sub 02][num 1][ADV_IND][random][addr 6][len 3][data][rssi -60]
+        let p = [0x02, 0x01, 0x00, 0x01, 1, 2, 3, 4, 5, 0xC6, 3, 0x02, 0x01, 0x06, 0xC4];
+        let r = parse_adv_report(&p).unwrap();
+        assert_eq!((r.kind, r.addr_type, r.addr, r.data, r.rssi), (0, 1, [1, 2, 3, 4, 5, 0xC6], &[0x02, 0x01, 0x06][..], -60));
+        assert!(parse_adv_report(&p[..p.len() - 1]).is_none(), "truncated");
+        let mut two = p;
+        two[1] = 2;
+        assert!(parse_adv_report(&two).is_none(), "multi-report form not sent by the C6");
     }
 }

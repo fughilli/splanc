@@ -23,6 +23,9 @@
 #   secrets.HITL_WIFI_PASS   provisioned onto. Unset by default: the DUT is
 #                            provisioned onto the rig's OWN AP (creds served by
 #                            the daemon), so no external WiFi is needed.
+#   secrets.BRIDGE_TEST_KEY    the bridge test key: an SSH private key that opens only the
+#                            HITL bridge DUT (pi-bridge-1), for bridge_mesh_join, in the
+#                            scheduled runs on main only (D-967; step "Bridge test key").
 #
 # When HITL runs. The rigs are a scarce shared bench (queues ran 70+ deep when every
 # PR push ran the full suite), so on pull_request it runs ONLY for a PR labelled
@@ -43,8 +46,10 @@
 # fails the job even if a retry passed elsewhere; it is never re-queued or skipped.
 # A failed flash or provisioning of the DUT fails the test (never a SKIP). A test that
 # passes only on a retry is FLAKY: the job passes, but it warns and lists the flake.
-# A test in pi/hitl/ci/quarantine.toml runs and reports but doesn't gate, unless its
-# rig was down.
+# A test in pi/hitl/ci/quarantine.toml runs only in the workflow_dispatch runs (the
+# 6-hourly scheduled run on main, or a dispatch with the `quarantined` input on), where
+# it reports but doesn't gate unless its rig was down. PR, push and merge-queue runs
+# skip it, so a known-broken test costs no board time there.
 #
 # Which tests run. push to main and workflow_dispatch run the whole pool. A
 # pull_request or merge_group runs only the pool tests its diff can affect
@@ -54,7 +59,13 @@
 # catalogs, the path-selected phone and web-OTA lanes). If anything is unsure — no
 # diff, Target Determinator fails, the map doesn't parse — every test runs. A diff
 # that can't reach any HITL test runs none, and the job passes without touching the
-# bench. The step summary lists every test with why it ran or didn't.
+# bench. A merge train's diff is taken against the train it was built on, which passes
+# and merges first (pi/hitl/ci/README.md, "Merge trains"). The step summary lists every test with why it ran or didn't. The five long
+# soak tests ([soak] in pi/hitl/ci/overrides.toml) additionally run on a PR / merge
+# train only when its diff touches the DUT image they flash (firmware/ and what Bazel
+# builds into it) or the soak itself; push and workflow_dispatch keep the full suite.
+# A push to main whose tree a merge train's run already tested skips the suite (see
+# the train_gate job).
 name: HITL tests
 on:
   # Runs on `hitl`-labelled PRs (full flash + improv + ws against a real rig),
@@ -83,6 +94,15 @@ on:
         description: 'Target a specific rig base URL (else pick a free one from HITL_SERVERS)'
         required: false
         default: ''
+      quarantined:
+        # Owner decision: PR, push and merge-queue runs skip the quarantined tests
+        # (pi/hitl/ci/quarantine.toml); the 6-hourly scheduled dispatch on main runs and
+        # reports them, non-gating. Dispatch a PR branch with this on to verify a fix
+        # before un-quarantining.
+        description: 'Run the quarantined HITL tests (pi/hitl/ci/quarantine.toml)'
+        type: boolean
+        required: false
+        default: true
   # NOTE: the periodic "warm the perf-drift dashboards + catch between-merge flakes"
   # run is NO LONGER a GitHub `schedule:` cron — GitHub drops/heavily delays
   # scheduled runs on this repo (last seen 2.7-5.6h late, then skipped entirely). It
@@ -123,8 +143,16 @@ jobs:
     # secrets / tailnet) labelled `hitl`; on a `labeled` event only when the label
     # added is `hitl` (or the hitl-android/-ios lane opt-ins, which re-run the suite
     # with those lanes on), so tagging an unrelated label doesn't re-run the bench.
+    #
+    # A push to main first waits on train_gate (below): when the merge train that
+    # landed this commit already ran the suite on the identical tree, the post-merge
+    # suite is skipped (the job shows "skipped"; the run still concludes success).
+    # train_gate is skipped for every other event, and `!cancelled()` lets this job
+    # run past a skipped/failed gate (a broken gate runs the suite, never skips it).
+    needs: [train_gate]
     if: >-
-      github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'hitl') && (github.event.action != 'labeled' || contains(fromJSON('["hitl", "hitl-android", "hitl-ios"]'), github.event.label.name)))
+      !cancelled() && (needs.train_gate.result != 'success' || needs.train_gate.outputs.run != 'false') &&
+      (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'hitl') && (github.event.action != 'labeled' || contains(fromJSON('["hitl", "hitl-android", "hitl-ios"]'), github.event.label.name))))
     runs-on: ubuntu-latest
     # The repo default (read) plus issues: write, for the "File HITL flakes" step
     # (D-647). A job-level block replaces the default for every scope, hence
@@ -133,6 +161,9 @@ jobs:
       contents: read
       actions: read
       issues: write
+      # A merge train's job re-reads its own PR's labels while it runs (the class file
+      # in "Discover and run the HITL test suite").
+      pull-requests: read
     # The hard ceiling for the whole run (GitHub's maximum). Reservation waits are
     # progress-driven (see HITL_DEADLINE / HITL_HOLD_MAX below), so this — not a fixed
     # per-reservation timeout — is what bounds a run in a burst.
@@ -160,6 +191,9 @@ jobs:
       # (hitl_client + serial_capture) and saves it here; uploaded below as the
       # hitl-serial-logs artifact. A failing attempt also prints the log's tail inline.
       HITL_SERIAL_LOG_DIR: ${{ github.workspace }}/hitl-serial-logs
+      # The suite's mesh gangs record their rig picks here, so a burst of gangs that
+      # all start at once spreads over the rigs (mesh_gang.ledger_backlog).
+      HITL_PICK_LEDGER: ${{ github.workspace }}/hitl-picks.ledger
       # The journeys the iOS rep runs (on any free `ios-phone` unit: mac-mini,
       # hitl-rig-mac-2, ...). Overridable via HITL environment vars; see
       # //pi/hitl/phone:ios_journeys.
@@ -170,17 +204,36 @@ jobs:
       SERVER: ${{ github.event.inputs.server }}
       # Reservation scheduling class on the rigs (hitl-reserve priority classes;
       # reservations QUEUE and never preempt — a class only reorders the queue).
-      # merge-critical = the merge queue's merge_group runs and the post-merge run on
-      # main; everything else CI (labelled PRs, the Mac's periodic dispatch) = pr-ci.
-      # Humans/agents outside CI default to dev. Older rig daemons ignore it (FIFO).
-      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || github.event_name == 'push') && 'merge-queue' || 'pr-ci' }}
+      # One rule: the class says who is waiting for this run.
+      #   merge-queue — a merge waits: the merge queue's merge_group runs and the
+      #     merge-train PRs (mergetrain/* heads, the queue runner's batches). A
+      #     SPECULATIVE train (label hitl-speculative: mergetrain.py sets it while a
+      #     train ahead of it has not passed) is not next to merge, so it is pr-ci, and
+      #     the chain head never queues behind its own followers (D-933); the class file
+      #     below promotes it when it becomes the head.
+      #   pr-ci — a person waits: a labelled PR.
+      #   dev — nobody waits: the run on main after a merge (the trains already gated
+      #     it; a `nohitl` train's merge or a merge outside the trains still runs the
+      #     suite here, and a failure still turns main red) and the Mac's periodic
+      #     workflow_dispatch runs, which are repeat samples for flakiness (D-787:
+      #     "they should not block dev work"). The daemon's dev aging (60 min) still
+      #     gives them a turn, and the client's dev back-off is capped at 30 min, both
+      #     inside HITL_QUEUE_BUDGET_MIN. A dev hold the pool rigs release for waiting
+      #     CI (--dev-hold-limit 30m; mean holds are 3-11 min) ends as rig-lost, which
+      #     the verdict re-runs and excuses, not as a failure.
+      #     Exception while hitl-rig-5 is out: one full run a day is pr-ci
+      #     (pi/hitl/ci/full_run_class.py; ends by itself when the rig is back).
+      # Humans/agents outside CI default to dev too. Older rig daemons ignore it (FIFO).
+      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || (startsWith(github.head_ref, 'mergetrain/') && !contains(github.event.pull_request.labels.*.name, 'hitl-speculative'))) && 'merge-queue' || github.event_name == 'pull_request' && 'pr-ci' || 'dev' }}
       # Max time ONE test may HOLD a unit once active (the harness SIGTERMs itself and
       # releases). Replaces the old per-test 3600 s Bazel bound on the hold, now that
       # the Bazel timeout is raised to let tests wait in a progressing queue.
       HITL_HOLD_MAX: '3600'
       # Minutes after the suite starts by which a test must have gotten its unit
-      # (HITL_DEADLINE below); leaves the rest of the 360 min job for the body.
-      HITL_QUEUE_BUDGET_MIN: '240'
+      # (HITL_DEADLINE below). The rest of the 360 min job is for the longest hold (60)
+      # and for the steps before and after the suite (up to 8 min measured). At 240 a merge
+      # train failed on a retry whose board was due right at the deadline (2026-12-30, #2447).
+      HITL_QUEUE_BUDGET_MIN: '280'
       # Optional Grafana Cloud Loki push of the run's pass/fail (FUG-117). Unset
       # in the HITL environment = the push step no-ops; see
       # pi/hitl/observability/README.md ("Reporting from GitHub").
@@ -197,7 +250,7 @@ jobs:
 
       # The paths this run's change touched, for the test selection and the phone-lane
       # gates. pull_request: the merge commit vs its first parent (the base branch tip
-      # it merged onto). merge_group: the group's head vs its base_sha — the union of
+      # it merged onto), or for a merge train vs the train it was built on. merge_group: the group's head vs its base_sha — the union of
       # every PR in the group. push: before..sha. No list (e.g. a new branch, a failed
       # fetch) makes the selection fail safe and run everything.
       - name: Changed files
@@ -206,11 +259,18 @@ jobs:
           EVENT: ${{ github.event_name }}
           MG_BASE: ${{ github.event.merge_group.base_sha }}
           PUSH_BEFORE: ${{ github.event.before }}
+          # A merge train is compared with the train it was built on (train_base.py).
+          # Through the environment: the body is text, never part of the script.
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           out="$RUNNER_TEMP/hitl-changed.txt"
           base=""
           case "$EVENT" in
-            pull_request) base=$(git rev-parse HEAD^1 2>/dev/null || true) ;;
+            pull_request)
+              base=$(python3 pi/hitl/ci/train_base.py || true)
+              [ -n "$base" ] || base=$(git rev-parse HEAD^1 2>/dev/null || true) ;;
             merge_group) base="$MG_BASE" ;;
             push) base="$PUSH_BEFORE" ;;
           esac
@@ -227,14 +287,17 @@ jobs:
             echo "no changed-file list for this $EVENT event"
           fi
 
-      # Free ~20-30GB of runner disk before the heavy Nix/Bazel build (FUG-76):
+      # Free ~30GB of runner disk before the heavy Nix/Bazel build (FUG-76):
       # ubuntu-latest gives only ~14GB free on /, but the flash-bundle build pulls
       # in the esp32c6 image (mbedtls + Arduino core from source) which — with the
-      # /nix store + Bazel disk cache — exhausts it. Deletes the ~25GB of unused
-      # preinstalled SDKs (Android, .NET, GHC, …) in place; caches under ~/.cache
-      # are untouched. Same step as the test.yaml jobs.
-      - name: Free runner disk space
-        uses: justinthelaw/maximize-github-runner-space@v0.10.0
+      # /nix store + Bazel disk cache — exhausts it. The unused preinstalled SDKs
+      # (Android, .NET, GHC, CodeQL, …) are deleted in the BACKGROUND, overlapping
+      # the Nix/cache restores and the test selection; the `wait` step before the
+      # suite joins it (it was ~3.2 min in the foreground). Same as test.yaml.
+      - name: Free runner disk space (background)
+        uses: ./.github/actions/free-disk
+        with:
+          mode: start
 
       # Same Nix + Bazel toolchain and caching as the firmware job — the
       # flash-bundle pulls in the esp32c6 image (mbedtls + Arduino core from
@@ -248,19 +311,33 @@ jobs:
           primary-key: nix-${{ runner.os }}-firmware-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-firmware-
           gc-max-store-size-linux: 5G
+          # Restore-only: test.yaml's firmware job saves this store on main pushes.
+          # Saving it here too (2 GB per train/PR ref) overflowed the 10 GB cache budget.
+          save: false
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
         with:
           bazelisk-cache: true
           repository-cache: true
+          # CI runners have 4 vCPUs / 16 GB; the repo .bazelrc caps dev containers.
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
 
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only: test.yaml's firmware job saves `bazel-disk-fw-*` on every main push.
+      # This job's own saves were PR/train-scoped (usable by no other run) and, with
+      # everyone else's, overflowed the 10 GB repo budget: it restored a cache on 37% of
+      # runs, and the 3.3k-action pre-build took ~9-10 min instead of ~2 (ciperf).
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
-          key: bazel-disk-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
-          restore-keys: bazel-disk-${{ runner.os }}-
+          key: bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
+            bazel-disk-fw-${{ runner.os }}-
+            bazel-disk-${{ runner.os }}-
 
       # Target Determinator's per-revision results (the hashed configured graph of the
       # HITL tests). push runs save main's, so a PR or merge group based on a recent
@@ -278,6 +355,10 @@ jobs:
         id: select
         env:
           EVENT: ${{ github.event_name }}
+          SKIP_QUARANTINED: ${{ github.event_name != 'workflow_dispatch' || inputs.quarantined == false }}
+          # overrides.toml [scheduled] tests need the bridge key, which only the scheduled
+          # workflow_dispatch runs on main get (step "Bridge test key" below).
+          SKIP_SCHEDULED_ONLY: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' }}
           BASE: ${{ steps.changes.outputs.base }}
           CHANGED: ${{ steps.changes.outputs.files }}
           TD_VERSION: v0.34.0
@@ -298,6 +379,12 @@ jobs:
             workflow_dispatch) force="workflow_dispatch: the full suite" ;;
           esac
           rm -f "$t/td.err"
+          # The tree under test. Target Determinator checks out $BASE to analyse it and
+          # back again; when bazel rewrites MODULE.bazel.lock on the base (a stale lock),
+          # its way back aborts on the dirty file and leaves the BASE tree checked out:
+          # the selection (and every test after it) then ran against main's BUILD files
+          # (train 1222-283: "no such target //pi/hitl/harness:mesh_invite", new in #1151).
+          head=$(git rev-parse HEAD)
           if [ -n "$BASE" ]; then
             # push runs it too (result unused) so main's per-commit results get cached.
             td="$t/target-determinator"
@@ -321,12 +408,49 @@ jobs:
           else
             echo "no base revision" > "$t/td.err"
           fi
+          # Back on the tree under test, whatever Target Determinator left (its lockfile
+          # churn is ignored for the analysis: -ignore-file above).
+          if [ "$(git rev-parse HEAD)" != "$head" ] || ! git diff --quiet HEAD; then
+            echo "target-determinator left $(git rev-parse --short HEAD) (dirty: $(git diff --name-only HEAD | paste -sd' ' -)); restoring $head"
+            git checkout -q --force "$head"
+          fi
+          if [ "$(git rev-parse HEAD)" != "$head" ]; then
+            echo "::error::the HITL lane is not on the tree under test ($(git rev-parse HEAD) != $head)"
+            exit 1
+          fi
+          # Quarantined tests run only in the scheduled (workflow_dispatch) runs.
+          skipq=""
+          if [ "$SKIP_QUARANTINED" = "true" ]; then skipq="pi/hitl/ci/quarantine.toml"; fi
+          skips=""
+          if [ "$SKIP_SCHEDULED_ONLY" = "true" ]; then skips=1; fi
+          # The DUT image the long soak tests flash: main-repo sources + BUILD/.bzl files
+          # of their //firmware/... data deps (owner decision 2026-12-17: the soaks gate
+          # only diffs that touch it; see [soak] in pi/hitl/ci/overrides.toml). Only
+          # needed when the selection can narrow (pull_request / merge_group). No list
+          # (query failed) => the soak stage keeps them.
+          image=""
+          if [ -z "$force" ] && [ -n "$BASE" ]; then
+            soaks=$(python3 pi/hitl/ci/hitl_select.py --print-soak-tests | paste -sd+ -)
+            if [ -n "$soaks" ] && timeout 900 bazel query --keep_going --output=label \
+                "let img = filter('^//firmware/', labels(data, $soaks)) in kind('source file', deps(\$img)) + buildfiles(deps(\$img))" \
+                > "$t/image-labels.txt" 2> "$t/image-query.log"; then
+              # //pkg:path/file -> pkg/path/file (//:file -> file); external repos dropped.
+              sed -n 's#^//\([^:]*\):\(.*\)$#\1/\2#p' "$t/image-labels.txt" | sed 's#^/##' > "$t/image-files.txt"
+              image="$t/image-files.txt"
+              echo "DUT image: $(wc -l < "$image") main-repo files"
+            else
+              echo "DUT image query failed (soak tests stay in):"; tail -n 5 "$t/image-query.log"
+            fi
+          fi
           python3 pi/hitl/ci/hitl_select.py \
             --pool "$t/hitl-pool.txt" \
+            ${image:+--image-files "$image"} \
             ${CHANGED:+--changed-files "$CHANGED"} \
             --impacted "$t/td.txt" --impact-error "$t/td.err" \
             --impact-universe "$t/hitl-universe.txt" \
             --force-all "$force" --base "$BASE" --head "$GITHUB_SHA" \
+            ${skips:+--skip-scheduled-only} \
+            ${skipq:+--skip-quarantined "$skipq"} \
             --out-json "$t/hitl-selection.json" --out-pool "$t/hitl-selected.txt" \
             --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
@@ -419,6 +543,36 @@ jobs:
           authkey: ${{ secrets.TS_AUTHKEY }}
           args: --accept-routes
 
+      - name: Wait for the disk cleanup
+        uses: ./.github/actions/free-disk
+        with:
+          mode: wait
+
+      # D-967 (owner: "Add the key to CI"): the bridge test key, which opens only the HITL
+      # bridge DUT (never another Pi), for //pi/hitl/harness:bridge_mesh_join, which reaches
+      # the bridge as root over SSH. Only
+      # the scheduled workflow_dispatch runs on main get it: never a pull request (fork or
+      # not), a push or a merge train, and the selection skips that test there (overrides.toml
+      # [scheduled], --skip-scheduled-only). The key goes from the secret into a private
+      # file under RUNNER_TEMP (never echoed; Actions masks the value too), the tests see
+      # only its path (BRIDGE_DEPLOY_KEY, forwarded by name with --test_env), and the file is
+      # removed after the suite. With the secret unset, bridge_mesh_join fails with
+      # "the bridge deploy key is not at ..." and this step says which secret to add.
+      - name: Bridge test key (scheduled runs on main only)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          KEY: ${{ secrets.BRIDGE_TEST_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error title=BRIDGE_TEST_KEY is not set:://pi/hitl/harness:bridge_mesh_join will fail: add the bridge test key (the private key that opens only the HITL bridge) as the secret BRIDGE_TEST_KEY, in the repository or the HITL environment"
+            exit 0
+          fi
+          umask 077
+          f="$RUNNER_TEMP/bridge-test-key"
+          printf '%s\n' "$KEY" > "$f"
+          chmod 600 "$f"
+          echo "BRIDGE_DEPLOY_KEY=$f" >> "$GITHUB_ENV"
+          echo "bridge test key written to a private file for this run"
       # Discover the on-hardware suite the same way the unit lane once did — query
       # the `hitl` tag over tests(//...) — and `bazel test` the set. The targets
       # are py_tests tagged ["manual","hitl"] (//pi/hitl/harness), each of which
@@ -439,6 +593,16 @@ jobs:
       # -c opt so the firmware build matches the firmware CI job.
       - name: Discover and run the HITL test suite
         id: run_hitl
+        # The rack PoE switch's web UI login, for the bridge DUT's recovery ladder
+        # (pi/hitl/harness/bridge_recovery.py -> poe_switch.py: power-cycles port 1 only).
+        # Forwarded into the tests by NAME below (--test_env=TPLINK_USER), so the values
+        # never appear on a command line, in the BEP file or in a log; poe_switch never
+        # prints them. Unset => the PoE step records an error and the ladder ends rig-down.
+        env:
+          TPLINK_USER: ${{ secrets.TPLINK_USER }}
+          TPLINK_PASS: ${{ secrets.TPLINK_PASS }}
+          GH_TOKEN: ${{ github.token }}
+          TRAIN_PR: ${{ startsWith(github.head_ref, 'mergetrain/') && github.event.pull_request.number || '' }}
         # FUG-84: serialize Bazel's repository-rule evaluation for this build.
         # The flash-bundle realizes several Nix-provided toolchains (ESP32-C6 +
         # Arduino core) through rules_nixpkgs *repository rules*, each of which
@@ -455,6 +619,26 @@ jobs:
         # the (fast, no-compile) loading/fetch phase is serialized; the firmware
         # *compile* still runs in parallel (execution phase, --jobs=3).
         run: |
+          # A merge train's class can change while its suite is queued: a speculative
+          # train (pr-ci, label hitl-speculative) becomes the chain head when the train
+          # ahead lands, and a head goes back to speculative if mergetrain.py re-forms
+          # the chain. Keep "<class> <unix time>" current in a file every 30 s; each
+          # request reads it (hitl_client.priority_from_file), and a missing or stale
+          # (> 120 s) file falls back to HITL_PRIORITY, the class the job started with.
+          # The writer stops with the job (it is a child of this step's shell).
+          export HITL_PRIORITY_FILE=""
+          if [ -n "$TRAIN_PR" ]; then
+            export HITL_PRIORITY_FILE="$RUNNER_TEMP/hitl-priority"
+            (
+              while :; do
+                if labels=$(gh api "repos/${{ github.repository }}/pulls/$TRAIN_PR" --jq '.labels[].name' 2>/dev/null); then
+                  if grep -qx 'hitl-speculative' <<<"$labels"; then c=pr-ci; else c=merge-queue; fi
+                  echo "$c $(date +%s)" > "$HITL_PRIORITY_FILE.tmp" && mv "$HITL_PRIORITY_FILE.tmp" "$HITL_PRIORITY_FILE"
+                fi
+                sleep 30
+              done
+            ) &
+          fi
           # The selected pool tests (the select step discovered the `hitl`-tagged set and
           # kept those this change can affect; push/dispatch keep all of them).
           all=$(cat "$RUNNER_TEMP/hitl-selected.txt")
@@ -478,7 +662,7 @@ jobs:
             # Queue waits are progress-driven, not fixed: hitl_client waits while the
             # rig queue drains and gives up only on a stall / unhealthy rig / the
             # HITL_DEADLINE ceiling. So the per-test (eternal) Bazel timeout is raised
-            # from 3600 s to 5 h — the queue wait counts against it — while
+            # from 3600 s to 5 h 40 min — the queue wait counts against it — while
             # HITL_HOLD_MAX keeps a hung test from holding a board past an hour.
             # --flaky_test_attempts=3: reservations QUEUE (never preempt) — a test holds
             # its DUT until it releases — but a DUT's own bring-up can still flake per
@@ -487,8 +671,10 @@ jobs:
             # flash on the retry usually clears it. Bazel re-runs only FAILED tests, so a
             # real regression still fails all 3 attempts and gates while a transient
             # per-boot wedge recovers. (Every target passes deterministically in isolation.)
-            bazel test $t \
+            # OB (optional): a second output base, for a lane that runs beside the pool.
+            bazel ${OB:+--output_base=$OB} test $t \
               -c opt \
+              ${OB:+--experimental_convenience_symlinks=ignore} \
               --experimental_worker_for_repo_fetching=off \
               --loading_phase_threads=1 \
               --disk_cache="$HOME/.cache/bazel-disk" \
@@ -496,8 +682,9 @@ jobs:
               --jobs="$n" \
               --local_test_jobs="$n" \
               --flaky_test_attempts=3 \
-              --test_timeout=-1,-1,-1,18000 \
+              --test_timeout=-1,-1,-1,20400 \
               --test_env=HITL_PRIORITY \
+              --test_env=HITL_PRIORITY_FILE \
               --test_env=HITL_DEADLINE \
               --test_env=HITL_HOLD_MAX \
               --test_env=HITL_SERVERS \
@@ -505,7 +692,11 @@ jobs:
               --test_env=HITL_WIFI_PASS \
               --test_env=HITL_OWNER \
               --test_env=HITL_SERIAL_LOG_DIR \
+              --test_env=HITL_PICK_LEDGER \
               --test_env=HITL_EXCLUDE_HOSTS \
+              --test_env=TPLINK_USER \
+              --test_env=TPLINK_PASS \
+              --test_env=BRIDGE_DEPLOY_KEY \
               --test_env=GITHUB_SHA \
               --build_event_json_file="$BEP" \
               "${server_arg[@]}"
@@ -526,6 +717,14 @@ jobs:
           # gives up queueing at this epoch, so a burst can't run the job into its
           # 360 min timeout with nothing reported.
           export HITL_DEADLINE=$(( $(date +%s) + HITL_QUEUE_BUDGET_MIN * 60 ))
+          # While hitl-rig-5 is out, one scheduled full run a day books as pr-ci (it ends by
+          # itself when that rig serves boards again: pi/hitl/ci/full_run_class.py).
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] &&
+            t=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at) &&
+            c=$(python3 pi/hitl/ci/full_run_class.py --default "$HITL_PRIORITY" \
+              --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --created "$t"); then
+            export HITL_PRIORITY="$c"
+          fi
           echo "HITL class=$HITL_PRIORITY; reservation deadline $(date -u -d @"$HITL_DEADLINE" +%H:%MZ)"
           rc=0
           # The verdict (pi/hitl/ci/hitl_verdict.py) reads the run's build events and
@@ -560,8 +759,148 @@ jobs:
           # each holds 2-3 DUTs of ONE rig (mesh_gang.py: all or none, so concurrent
           # mesh tests can't deadlock). mesh_app_e2e drives the real app in Chromium.
           if echo "$all" | grep -q ':mesh_app_e2e$'; then install_chromium_libs mesh_app_e2e; fi
-          echo "::group::HITL tests (GATING)"
+          # The phone lanes (Android/iOS journeys) use their own phones and benches, not
+          # the C6 pool, so they run ALONGSIDE the pool instead of after it (D-786: they
+          # added 6-15 min to most runs). Their test env differs from the pool's
+          # (HITL_SERVERS must not reach them), so they can't share one bazel test; they
+          # run in a second output base, started only after this base has realized every
+          # Nix toolchain and built their targets, so two bazels never fetch through Nix
+          # at once (FUG-84) and the second one builds from the disk cache. Their output
+          # is printed after the pool's; their testlogs are copied into this base's
+          # bazel-testlogs for the evidence/outputs steps below. With no pool test they
+          # run here in the main base, as before.
+          android=""; ios=""
+          if [ "${{ steps.android_gate.outputs.run_android }}" = "true" ]; then
+            android=$(bazel query 'attr(tags, "hitl_android", tests(//...))')
+            if [ -z "$android" ]; then echo "no hitl_android-tagged tests found"; exit 1; fi
+          fi
+          if [ "${{ steps.ios_gate.outputs.run_ios }}" = "true" ]; then
+            ios=$(bazel query 'attr(tags, "hitl_ios", tests(//...))')
+            if [ -z "$ios" ]; then echo "no hitl_ios-tagged tests found"; exit 1; fi
+          fi
+          run_phone_lanes() {
+            local prc=0
+            # The Android phone-HITL journeys (any free `android-phone` unit: the tagged
+            # rigs + amd-rig's :8088 phone daemon, see phone_pool.py). Separate from the
+            # pool run: NOT the $HITL_SERVERS list and NOT the `--server` dispatch
+            # input, so we do NOT forward server_arg here.
+            # Gated by the android_gate step (scheduled → always; PR/push → opt-in). The
+            # `hitl_android` tag (underscore) is deliberately NOT matched by the `\bhitl\b`
+            # pool query, so this never rides along on an ordinary PR.
+            if [ "${{ steps.android_gate.outputs.run_android }}" = "true" ]; then
+              echo "::group::Android phone-HITL journeys (any android-phone unit, GATING when run)"
+              echo "collected Android tests:"; echo "$android"
+              na=$(echo "$android" | wc -w)
+              # --flaky_test_attempts=2: one re-flash/re-provision retry absorbs a per-boot
+              #   wedge or a transient BLE-chooser / WiFi-join hiccup; a real regression
+              #   still fails both attempts and gates.
+              # The lane's Android units (amd-rig:8088's Samsung, hitl-rig-mac-2's two
+              # Motorolas, run in the Mac's session from this Linux runner) are shared
+              # by every train and main push, so a test can queue behind others. Like the pool
+              # lane, the wait is progress-driven (hitl_client gives up when its queue
+              # position stops dropping, or at HITL_DEADLINE), so the eternal Bazel
+              # timeout is raised to 5 h 40 min and HITL_HOLD_MAX bounds the hold instead.
+              bazel ${phone_ob:+--output_base=$phone_ob} test $android \
+                -c opt \
+                ${phone_ob:+--experimental_convenience_symlinks=ignore} \
+                --experimental_worker_for_repo_fetching=off \
+                --loading_phase_threads=1 \
+                --disk_cache="$HOME/.cache/bazel-disk" \
+                --test_output=all \
+                --jobs="$na" \
+                --local_test_jobs="$na" \
+                --flaky_test_attempts=2 \
+                --test_timeout=-1,-1,-1,20400 \
+                --test_env=HITL_DEADLINE \
+                --test_env=HITL_HOLD_MAX \
+                --test_env=HITL_EXTRA_SERVERS \
+                --test_env=HITL_ANDROID_PIN \
+                --test_env=HITL_PRIORITY \
+                --test_env=HITL_PRIORITY_FILE \
+                --test_env=HITL_OWNER \
+                --test_env=HITL_SERIAL_LOG_DIR \
+                --test_env=HITL_PICK_LEDGER \
+                --test_env=GITHUB_SHA || prc=1
+              echo "::endgroup::"
+            else
+              echo "Android phone-HITL journeys skipped this run (see the android_gate step)."
+            fi
+
+            # The iOS phone-HITL journeys (any free `ios-phone` unit). Like Android: chosen
+            # by type across the tagged rigs (phone_pool.py), gated by ios_gate, and
+            # tagged `hitl_ios` so the `\bhitl\b` pool query never collects it.
+            if [ "${{ steps.ios_gate.outputs.run_ios }}" = "true" ]; then
+              echo "::group::iOS phone-HITL journeys (any ios-phone unit, GATING when run)"
+              echo "collected iOS tests:"; echo "$ios"
+              ni=$(echo "$ios" | wc -w)
+              # --flaky_test_attempts=2: one retry absorbs a transient sign/install/launch
+              #   or reservation hiccup; a real regression fails both attempts and gates.
+              bazel ${phone_ob:+--output_base=$phone_ob} test $ios \
+                -c opt \
+                ${phone_ob:+--experimental_convenience_symlinks=ignore} \
+                --experimental_worker_for_repo_fetching=off \
+                --loading_phase_threads=1 \
+                --disk_cache="$HOME/.cache/bazel-disk" \
+                --test_output=all \
+                --jobs="$ni" \
+                --local_test_jobs="$ni" \
+                --flaky_test_attempts=2 \
+                --test_env=HITL_EXTRA_SERVERS \
+                --test_env=HITL_IOS_JOURNEYS \
+                --test_env=HITL_IOS_BLE_MODE \
+                --test_env=HITL_IOS_FLASH_C6 \
+                --test_env=HITL_PRIORITY \
+                --test_env=HITL_PRIORITY_FILE \
+                --test_env=HITL_OWNER \
+                --test_env=HITL_SERIAL_LOG_DIR \
+                --test_env=HITL_PICK_LEDGER \
+                --test_env=GITHUB_SHA || prc=1
+              echo "::endgroup::"
+            else
+              echo "iOS phone-HITL journeys skipped this run (see the ios_gate step)."
+            fi
+            return $prc
+          }
+          # The web-OTA journey (//pi/hitl/harness:web_ota_journey, tagged `hitl_web`):
+          # the update driven through the real web app in headless Chromium. Runs only
+          # when the selection's override map picks it (rule web-ota-journey). REPORT-ONLY
+          # for now — it has no CI history yet, so a failure warns instead of gating.
+          # With pool tests it runs BESIDE the pool, after the phone lanes in the same
+          # second output base: run after the pool it added 5.7 min p50 (26 min p90) to
+          # the gate's critical path for a result that gates nothing (ciperf).
           t="$RUNNER_TEMP"
+          web="${{ steps.select.outputs.web_tests }}"
+          run_web_lane() {
+            echo "::group::web-OTA journey (REPORT-ONLY)"
+            install_chromium_libs "web-OTA journey"
+            BEP="$t/hitl-bep-web.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$web" \
+              || echo "::warning title=web-OTA journey failed (report-only)::$web"
+            echo "::endgroup::"
+          }
+          # Phones (gating) then web (report-only): only the phones decide the status.
+          run_side_lanes() {
+            local prc=0
+            if [ -n "$android$ios" ]; then run_phone_lanes || prc=1; fi
+            if [ -n "$web" ]; then OB="$phone_ob" run_web_lane; fi
+            return $prc
+          }
+          phone_ob=""
+          phone_pid=""
+          if [ -n "$all" ] && [ -n "$android$ios$web" ]; then
+            phone_ob="$HOME/.cache/bazel-phone-ob"
+            echo "::group::Build the pool and side-lane targets (before the lanes run side by side)"
+            bazel build $all $android $ios $web \
+              -c opt \
+              --experimental_worker_for_repo_fetching=off \
+              --loading_phase_threads=1 \
+              --disk_cache="$HOME/.cache/bazel-disk" \
+              || echo "::warning::pre-build failed; the test runs below report it"
+            echo "::endgroup::"
+            run_side_lanes > "$RUNNER_TEMP/hitl-phone-lanes.log" 2>&1 &
+            phone_pid=$!
+            echo "side lanes (phones: ${android:+android }${ios:+ios }${web:+web}) running alongside the pool (pid $phone_pid, output base $phone_ob)"
+          fi
+          echo "::group::HITL tests (GATING)"
           if [ -n "$all" ]; then
             echo "$all" | tr ' ' '\n' | sed '/^$/d' > "$t/hitl-targets.txt"
             BEP="$t/hitl-bep-1.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$all" && e1=0 || e1=$?
@@ -571,94 +910,45 @@ jobs:
           fi
           echo "::endgroup::"
           if [ -n "$all" ]; then
+            # The rigs' suspended units (hitl-reserve health checks), named in the
+            # verdict with why and since when. Best effort: an unreachable rig shows
+            # as such, and the tests that needed it already failed as rig down.
+            timeout 60 python3 pi/hitl/harness/hitl_client.py health --json \
+              > "$t/hitl-fleet-health.json" 2>/dev/null || echo '[]' > "$t/hitl-fleet-health.json"
             python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}" \
               --json-out "$t/hitl-verdict.json" --flakes-out "$t/hitl-flakes.json" \
+              --junit-out "$t/hitl-verdict-junit.xml" --artifact dut_git_sha="$GITHUB_SHA" \
+              --fleet-health "$t/hitl-fleet-health.json" \
               --summary "$GITHUB_STEP_SUMMARY" || rc=1
           fi
 
-          # The web-OTA journey (//pi/hitl/harness:web_ota_journey, tagged `hitl_web`):
-          # the update driven through the real web app in headless Chromium. Runs only
-          # when the selection's override map picks it (rule web-ota-journey). REPORT-ONLY
-          # for now — it has no CI history yet, so a failure warns instead of gating.
-          web="${{ steps.select.outputs.web_tests }}"
-          if [ -n "$web" ]; then
-            echo "::group::web-OTA journey (REPORT-ONLY)"
-            install_chromium_libs "web-OTA journey"
-            BEP="$t/hitl-bep-web.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$web" \
-              || echo "::warning title=web-OTA journey failed (report-only)::$web"
-            echo "::endgroup::"
-          fi
+          # No pool test: the web lane runs here, in this output base (report-only).
+          if [ -z "$all" ] && [ -n "$web" ]; then run_web_lane; fi
 
-          # The Android phone-HITL journeys (any free `android-phone` unit: the tagged
-          # rigs + amd-rig's :8088 phone daemon, see phone_pool.py). Separate from the
-          # pool run above: NOT the $HITL_SERVERS list and NOT the `--server` dispatch
-          # input, so we do NOT forward server_arg here.
-          # Gated by the android_gate step (scheduled → always; PR/push → opt-in). The
-          # `hitl_android` tag (underscore) is deliberately NOT matched by the `\bhitl\b`
-          # query above, so this never rides along on an ordinary PR.
-          if [ "${{ steps.android_gate.outputs.run_android }}" = "true" ]; then
-            echo "::group::Android phone-HITL journeys (any android-phone unit, GATING when run)"
-            android=$(bazel query 'attr(tags, "hitl_android", tests(//...))')
-            echo "collected Android tests:"; echo "$android"
-            if [ -z "$android" ]; then echo "no hitl_android-tagged tests found"; exit 1; fi
-            na=$(echo "$android" | wc -w)
-            # --flaky_test_attempts=2: one re-flash/re-provision retry absorbs a per-boot
-            #   wedge or a transient BLE-chooser / WiFi-join hiccup; a real regression
-            #   still fails both attempts and gates.
-            bazel test $android \
-              -c opt \
-              --experimental_worker_for_repo_fetching=off \
-              --loading_phase_threads=1 \
-              --disk_cache="$HOME/.cache/bazel-disk" \
-              --test_output=all \
-              --jobs="$na" \
-              --local_test_jobs="$na" \
-              --flaky_test_attempts=2 \
-              --test_env=HITL_EXTRA_SERVERS \
-              --test_env=HITL_ANDROID_PIN \
-              --test_env=HITL_PRIORITY \
-              --test_env=HITL_OWNER \
-              --test_env=HITL_SERIAL_LOG_DIR \
-              --test_env=GITHUB_SHA || rc=1
+          if [ -n "$phone_pid" ]; then
+            wait "$phone_pid" || rc=1
+            echo "::group::Side lanes (phones, web-OTA; ran alongside the pool)"
+            cat "$RUNNER_TEMP/hitl-phone-lanes.log"
             echo "::endgroup::"
-          else
-            echo "Android phone-HITL journeys skipped this run (see the android_gate step)."
-          fi
-
-          # The iOS phone-HITL journeys (any free `ios-phone` unit). Like Android: chosen
-          # by type across the tagged rigs (phone_pool.py), gated by ios_gate, and
-          # tagged `hitl_ios` so the `\bhitl\b` pool query above never collects it.
-          if [ "${{ steps.ios_gate.outputs.run_ios }}" = "true" ]; then
-            echo "::group::iOS phone-HITL journeys (any ios-phone unit, GATING when run)"
-            ios=$(bazel query 'attr(tags, "hitl_ios", tests(//...))')
-            echo "collected iOS tests:"; echo "$ios"
-            if [ -z "$ios" ]; then echo "no hitl_ios-tagged tests found"; exit 1; fi
-            ni=$(echo "$ios" | wc -w)
-            # --flaky_test_attempts=2: one retry absorbs a transient sign/install/launch
-            #   or reservation hiccup; a real regression fails both attempts and gates.
-            bazel test $ios \
-              -c opt \
-              --experimental_worker_for_repo_fetching=off \
-              --loading_phase_threads=1 \
-              --disk_cache="$HOME/.cache/bazel-disk" \
-              --test_output=all \
-              --jobs="$ni" \
-              --local_test_jobs="$ni" \
-              --flaky_test_attempts=2 \
-              --test_env=HITL_EXTRA_SERVERS \
-              --test_env=HITL_IOS_JOURNEYS \
-              --test_env=HITL_IOS_BLE_MODE \
-              --test_env=HITL_IOS_FLASH_C6 \
-              --test_env=HITL_PRIORITY \
-              --test_env=HITL_OWNER \
-              --test_env=HITL_SERIAL_LOG_DIR \
-              --test_env=GITHUB_SHA || rc=1
-            echo "::endgroup::"
-          else
-            echo "iOS phone-HITL journeys skipped this run (see the ios_gate step)."
+            # Their testlogs (test.xml, outputs.zip, attempts) into this base's, where the
+            # evidence and test-outputs steps look.
+            ptl=$(bazel --output_base="$phone_ob" info -c opt bazel-testlogs 2>/dev/null || true)
+            mtl=$(readlink -f bazel-testlogs || true)
+            if [ -n "$ptl" ] && [ -d "$ptl" ] && [ -n "$mtl" ] && [ -d "$mtl" ]; then
+              cp -a "$ptl/." "$mtl/" || echo "::warning::could not copy the phone lanes' testlogs"
+            fi
+            bazel --output_base="$phone_ob" shutdown || true
+          elif [ -n "$android$ios" ]; then
+            run_phone_lanes || rc=1
           fi
           exit $rc
 
+      # The bridge test key's file goes as soon as the suite is done, pass or fail.
+      - name: Remove the bridge test key
+        if: always() && env.BRIDGE_DEPLOY_KEY != ''
+        run: |
+          shred -u "$BRIDGE_DEPLOY_KEY" 2>/dev/null || rm -f "$BRIDGE_DEPLOY_KEY"
+          echo "BRIDGE_DEPLOY_KEY=" >> "$GITHUB_ENV"
       # The raw JUnit evidence (each test's final attempt, test.xml only) for the
       # published combined report (traceability-site.yaml). Resolved here, once:
       # the HITL tests ran with -c opt, and the `bazel run` of the report below
@@ -677,8 +967,20 @@ jobs:
             exit 0
           fi
           echo "HITL_TESTLOGS=$testlogs" >> "$GITHUB_ENV"
+          rm -rf "$GITHUB_WORKSPACE/hitl-traceability-evidence"  # this run's evidence only
           cd "$testlogs"
-          find . -name test.xml -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/hitl-traceability-evidence/{}" \;
+          # test.xml is each test's final attempt; test_attempts/attempt_N.xml are the
+          # earlier ones (rr merges them: a retry-recovered pass reads flaky; rig
+          # trouble is recorded as skipped by CheckPlan and never counts as flaky).
+          find . \( -name test.xml -o -path '*/test_attempts/attempt_*.xml' \) \
+            -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/hitl-traceability-evidence/{}" \;
+          # The lane's own per-test verdict (rig down = fail, flake classified, quarantine
+          # applied), one case per requested test claiming PR-36 (D-938 T9). Next to the
+          # testlogs, not in them (no Bazel test wrote it); read as //pi/hitl/ci:hitl_verdict.
+          if [ -s "$RUNNER_TEMP/hitl-verdict-junit.xml" ]; then
+            install -D -m 0644 "$RUNNER_TEMP/hitl-verdict-junit.xml" \
+              "$GITHUB_WORKSPACE/hitl-traceability-evidence/pi/hitl/ci/hitl_verdict/test.xml"
+          fi
           echo "collected $(find "$GITHUB_WORKSPACE/hitl-traceability-evidence" -name test.xml 2>/dev/null | wc -l) test.xml from $testlogs"
 
       # Every HITL test's undeclared outputs ($TEST_UNDECLARED_OUTPUTS_DIR: the DUT
@@ -752,6 +1054,17 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # hitl-autochan (pi/hitl/autochan) weighs each rig's DUT link health in its
+      # channel plan: push this run's per-rig duplicate-segment and retry rates,
+      # parsed from the serial logs above, to every rig's agent (:8089). Main and
+      # merge-queue runs only, so an unlanded firmware change can't skew the plan.
+      # Best-effort: a rig without the agent just refuses the connection.
+      - name: Push DUT link health to hitl-autochan
+        if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group')
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python3 pi/hitl/autochan/linkhealth.py --serial-dir hitl-serial-logs --push
+
       # D-647: every flake (a test that passed only on a retry) is filed as a GitHub
       # issue, one per test (title "HITL flaky: <label>", label hitl-flaky); a repeat
       # is a comment on the open issue. Only main and merge-queue runs file
@@ -776,19 +1089,25 @@ jobs:
           if-no-files-found: warn
 
       # Requirements traceability of the on-hardware run (FUG-89): the HITL
-      # harness records each phase as a JUnit case tagged with the PRs it verifies
-      # (level hitl) and stamped with the firmware bundle + DUT commit
-      # (GITHUB_SHA, forwarded above). Only each test's final attempt counts here
-      # (`**/test.xml`): a --flaky_test_attempts retry that passed is what gated.
+      # harness records each check as a JUnit case verifying one PR (level hitl),
+      # stamped with the firmware bundle + DUT commit (GITHUB_SHA, forwarded
+      # above). Read from the collected evidence (final attempts plus the earlier
+      # attempts of retried tests, merged by rr, and the lane's own verdict cases),
+      # the same files the published combined report gets. `--lane hitl`: members
+      # of software targets read "out of lane" here, not missing.
       # The software-suite report comes from test.yaml's traceability-report job.
       - name: HITL traceability report
         if: always() && env.HITL_TESTLOGS != ''
         run: |
+          bazel query 'attr(tags, "\bhitl\b", tests(//...))' > "$RUNNER_TEMP/hitl-lane.txt"
+          # rr reads the target from a path under a directory named testlogs
+          ln -sfn "$GITHUB_WORKSPACE/hitl-traceability-evidence" "$RUNNER_TEMP/testlogs"
           bazel run @rules_requirements//python:rr \
             --disk_cache="$HOME/.cache/bazel-disk" -- report \
             --model "$GITHUB_WORKSPACE/requirements" \
-            --evidence "$HITL_TESTLOGS/**/test.xml" \
+            --evidence "$RUNNER_TEMP/testlogs" \
             --current-build dut_git_sha="$GITHUB_SHA" \
+            --lane hitl --lane-targets "$RUNNER_TEMP/hitl-lane.txt" \
             --title "splanc HITL traceability" \
             --queue-out "$GITHUB_WORKSPACE/hitl-traceability-queue.json" \
             --json "$GITHUB_WORKSPACE/hitl-traceability-report.json" \
@@ -838,6 +1157,34 @@ jobs:
         with:
           path: ~/.cache/target-determinator/results
           key: td-results-${{ github.sha }}
+
+  # Post-merge gate for push to main (merge trains, D-932). The suite already ran on this
+  # exact tree if a merge train landed the commit, so repeating it only takes boards from
+  # the next trains. pi/hitl/ci/train_gate.py works that out from the train PRs themselves
+  # with this workflow's token (nothing has to post a status) and runs the suite on any
+  # doubt. workflow_dispatch (the Mac's periodic main runs) never comes here and always
+  # runs everything.
+  train_gate:
+    name: Merge-train gate
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+      - name: Did a merge train already test this tree?
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 pi/hitl/ci/train_gate.py
 
   # (Kept AFTER hitl_tests: test_ci_orchestration parses the first job's steps.)
   # An unlabelled PR's marker: a ~5 s job whose check is named "HITL not requested",

@@ -424,6 +424,18 @@ pub fn envelope(style: u8, on: bool, from: f32, t: f32) -> (f32, Option<f32>) {
     }
 }
 
+/// The light level (0..1) in Q16, 65536 = full.
+pub fn level_q16(level: f32) -> u32 {
+    let v = level * 65536.0 + 0.5;
+    if v <= 0.0 {
+        0
+    } else if v >= 65536.0 {
+        65536
+    } else {
+        v as u32
+    }
+}
+
 fn level_q8(level: f32) -> u16 {
     let v = level * LEVEL_ONE as f32 + 0.5;
     if v <= 0.0 {
@@ -468,6 +480,9 @@ pub struct Frame {
     pub render: bool,
     /// Output scale, Q8 (256 = full), on top of the user brightness.
     pub level_q8: u16,
+    /// The same output scale in Q16 (65536 = full): the fine level a low-brightness
+    /// fade needs (the player's temporal dithering keeps the steps Q8 loses).
+    pub level_q16: u32,
     /// Deck-B crossfade override (EFFECT transitions), else None.
     pub crossfade: Option<f32>,
     /// The `power` uniform: the light level (0..1).
@@ -649,6 +664,7 @@ impl Machine {
                 return Frame {
                     render: true,
                     level_q8: LEVEL_ONE,
+                    level_q16: 65536,
                     crossfade: None,
                     power: 1.0,
                     progress: 1.0,
@@ -660,6 +676,7 @@ impl Machine {
                 return Frame {
                     render: false,
                     level_q8: 0,
+                    level_q16: 0,
                     crossfade: None,
                     power: 0.0,
                     progress: 1.0,
@@ -676,6 +693,7 @@ impl Machine {
             return Frame {
                 render: true,
                 level_q8: level_q8(level),
+                level_q16: level_q16(level),
                 crossfade: None,
                 power: level,
                 progress: 0.0,
@@ -696,6 +714,7 @@ impl Machine {
             return Frame {
                 render: on,
                 level_q8: if on { LEVEL_ONE } else { 0 },
+                level_q16: if on { 65536 } else { 0 },
                 crossfade: None,
                 power: if on { 1.0 } else { 0.0 },
                 progress: 1.0,
@@ -723,6 +742,7 @@ impl Machine {
         Frame {
             render: true,
             level_q8: level_q8(level),
+            level_q16: level_q16(level),
             crossfade: xf,
             power,
             progress: t,

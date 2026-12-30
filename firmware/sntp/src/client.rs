@@ -12,10 +12,21 @@
 //! accepted sample; otherwise the round fails as unconfirmed (one LAN spoofer
 //! can't move the clock on its own).
 //!
+//! **Loss.** A request with no answer after [`NTP_TIMEOUT_US`] is sent once
+//! more (a new origin cookie) before the server counts as silent: one lost
+//! datagram on the air or the internet is not a failed round.
+//!
 //! **Backoff.** After a good round: 64 s, then doubling up to 1 h. After a
-//! failed round: 15 s, doubling up to 5 min (a kiss-o'-death waits 5 min). A
+//! failed round: 15 s, doubling up to 5 min (a kiss-o'-death waits 5 min); but
+//! a round that failed only because the second server stayed silent
+//! (unconfirmed) is tried again after [`UNCONFIRMED_RETRY_S`], up to
+//! [`UNCONFIRMED_QUICK`] times in a row: a fresh lamp has no clock until a
+//! round confirms one, and every minute without it misses schedules. A
 //! random 0..1/8 of the interval is added so a room of lamps doesn't poll in
-//! lockstep.
+//! lockstep. A good round on a new network whose error bound is over
+//! [`FINE_ERR_US`] (a slow round trip at boot) is followed by another after
+//! [`COARSE_RETRY_S`], up to [`COARSE_QUICK`] times, so the clock gets a fine
+//! sample within seconds instead of a minute (the clock takes the better one).
 //!
 //! The caller drives it on one task: [`Client::poll`] until it returns `None`
 //! (each `Some` is a datagram to send), [`Client::on_udp`] for every datagram
@@ -41,6 +52,8 @@ pub const DNS_TIMEOUT_US: i64 = 1_500_000;
 pub const DNS_TRIES: u8 = 3;
 /// NTP replies are waited for this long after the last request, µs.
 pub const NTP_TIMEOUT_US: i64 = 2 * SEC;
+/// Requests per server per round: the first and one resend.
+pub const NTP_SENDS: u8 = 2;
 /// A reply whose round trip exceeds this is refused, µs.
 pub const MAX_DELAY_US: i64 = 1_500_000;
 /// Two servers agree when their offsets differ by at most their error bounds
@@ -56,6 +69,17 @@ pub const SYNCED_MAX_S: u32 = 3600;
 /// Backoff while failing: the first retry and the cap, s.
 pub const FAIL_FIRST_S: u32 = 15;
 pub const FAIL_MAX_S: u32 = 300;
+/// After an unconfirmed round (one answer, the other server silent): the quick
+/// retry, s, and how many in a row before the normal backoff.
+pub const UNCONFIRMED_RETRY_S: u32 = 3;
+pub const UNCONFIRMED_QUICK: u8 = 2;
+/// A sample less certain than this (µs) leaves the lamp out of step with the
+/// others: on a new network the next round follows after [`COARSE_RETRY_S`].
+pub const FINE_ERR_US: i64 = 50_000;
+/// The wait after a coarse good round, s.
+pub const COARSE_RETRY_S: u32 = 3;
+/// Quick rounds after coarse ones per network (until a fine sample).
+pub const COARSE_QUICK: u8 = 2;
 /// The wait after a kiss-o'-death, s.
 pub const KOD_WAIT_S: u32 = 300;
 
@@ -281,6 +305,7 @@ struct Target {
     cookie: u64,
     t1: i64,
     sent: bool,
+    sends: u8,
     result: Option<Result<(Exchange, u8, i64), Fail>>,
 }
 
@@ -307,10 +332,16 @@ pub struct Client {
     deadline: i64,
     sport: u16,
     floor: RxFloor,
-    /// The synced backoff interval, s (0: no good round on this network yet).
+    /// The synced backoff interval, s (0: no good round on this network yet, or
+    /// only coarse ones followed by a quick round).
     interval_s: u32,
     /// The last accepted sample: (UTC − mono, at mono).
     last_offset: Option<(i64, i64)>,
+    /// Quick retries after unconfirmed rounds since the last good round.
+    quick: u8,
+    /// Quick rounds left after coarse good rounds on this network (0 once a
+    /// fine sample came).
+    coarse_left: u8,
     outcome: Option<Outcome>,
     rng: u32,
     pub stats: Stats,
@@ -338,6 +369,8 @@ impl Client {
             floor: RxFloor::new(),
             interval_s: 0,
             last_offset: None,
+            quick: 0,
+            coarse_left: COARSE_QUICK,
             outcome: None,
             rng: if seed == 0 { 0x9e37_79b9 } else { seed },
             stats: Stats {
@@ -442,6 +475,8 @@ impl Client {
         self.abort_round();
         self.interval_s = 0;
         self.stats.fails_in_row = 0;
+        self.quick = 0;
+        self.coarse_left = COARSE_QUICK;
         self.phase = self.idle_phase();
         self.next_at = now + SEC;
     }
@@ -457,6 +492,8 @@ impl Client {
         self.abort_round();
         self.interval_s = 0;
         self.stats.fails_in_row = 0;
+        self.quick = 0;
+        self.coarse_left = COARSE_QUICK;
         self.phase = self.idle_phase();
         self.next_at = now + FIRST_DELAY_US;
     }
@@ -510,6 +547,7 @@ impl Client {
                 cookie: 0,
                 t1: 0,
                 sent: false,
+                sends: 0,
                 result: None,
             });
             return true;
@@ -655,7 +693,7 @@ impl Client {
     }
 
     fn service_ntp(&mut self, now: i64, out: &mut [u8]) -> Option<Tx> {
-        let first = !self.targets.iter().flatten().any(|t| t.sent);
+        let first = !self.targets.iter().flatten().any(|t| t.sends > 0);
         let cookie = ((self.rand() as u64) << 32) | self.rand() as u64;
         if let Some(t) = self.targets.iter_mut().flatten().find(|t| !t.sent) {
             let len = ntp::build_request(out, cookie);
@@ -668,6 +706,7 @@ impl Client {
             t.cookie = cookie;
             t.t1 = now;
             t.sent = true;
+            t.sends += 1;
             let dst = t.ip;
             self.deadline = now + NTP_TIMEOUT_US;
             self.stats.ntp_requests += 1;
@@ -679,6 +718,20 @@ impl Client {
             });
         }
         let done = self.targets.iter().flatten().all(|t| t.result.is_some());
+        if !done && now >= self.deadline {
+            // Unanswered: ask once more (a late reply to the first request no longer
+            // matches the cookie and is a stray).
+            let mut again = false;
+            for t in self.targets.iter_mut().flatten() {
+                if t.result.is_none() && t.sends < NTP_SENDS {
+                    t.sent = false;
+                    again = true;
+                }
+            }
+            if again {
+                return self.service_ntp(now, out);
+            }
+        }
         if done || now >= self.deadline {
             self.finish_round(now);
         }
@@ -818,25 +871,40 @@ impl Client {
         match outcome {
             Outcome::Synced(s) => {
                 self.last_offset = Some((s.unix_us - s.at_mono_us, s.at_mono_us));
-                self.interval_s = if self.interval_s == 0 {
-                    SYNCED_FIRST_S
+                // A coarse sample on a new network: ask again in a few seconds, and
+                // leave the backoff where it was (the quick round is not a step of it).
+                let repoll = s.err_us > FINE_ERR_US && self.coarse_left > 0;
+                if repoll {
+                    self.coarse_left -= 1;
                 } else {
-                    (self.interval_s.saturating_mul(2)).min(SYNCED_MAX_S)
-                };
+                    if s.err_us <= FINE_ERR_US {
+                        self.coarse_left = 0;
+                    }
+                    self.interval_s = if self.interval_s == 0 {
+                        SYNCED_FIRST_S
+                    } else {
+                        (self.interval_s.saturating_mul(2)).min(SYNCED_MAX_S)
+                    };
+                }
                 self.stats.synced += 1;
                 self.stats.fails_in_row = 0;
+                self.quick = 0;
                 self.stats.last_server = s.server;
                 self.stats.last_delay_us = s.delay_us;
                 self.stats.last_sync_mono_us = Some(now);
-                let iv = self.interval_s;
+                let iv = if repoll { COARSE_RETRY_S } else { self.interval_s };
                 self.next_at = now + iv as i64 * SEC + self.jitter_us(iv);
             }
             Outcome::Failed(f) => {
                 self.stats.failed += 1;
                 self.stats.fails_in_row = self.stats.fails_in_row.saturating_add(1);
                 self.stats.last_fail = Some(f);
-                let shift = (self.stats.fails_in_row - 1).min(8);
+                let shift = self.stats.fails_in_row.saturating_sub(1 + self.quick as u32).min(8);
                 let mut wait = (FAIL_FIRST_S << shift).min(FAIL_MAX_S);
+                if f == Fail::Unconfirmed && self.quick < UNCONFIRMED_QUICK {
+                    self.quick += 1;
+                    wait = UNCONFIRMED_RETRY_S;
+                }
                 if let Fail::Kod(_) = f {
                     self.stats.kod += 1;
                     wait = wait.max(KOD_WAIT_S);

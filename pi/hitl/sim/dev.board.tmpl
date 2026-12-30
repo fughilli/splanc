@@ -1,0 +1,15 @@
+phone: Wireless.ScriptedBlePeer @ sysbus 0x21000000
+    file: "$phone"
+strip: Scripted.ScriptedGpioPeer @ none
+    file: "$ws2812"
+    numberOfGpios: 1
+strip1: Scripted.ScriptedGpioPeer @ none
+    file: "$ws2812"
+    numberOfGpios: 1
+
+gpio:
+    20 -> strip@0
+    14 -> strip1@0
+
+flashdev:
+    jedecId: 0x464016

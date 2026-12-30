@@ -51,7 +51,7 @@ LAG_RE = re.compile(r"\[fps\] effect lagging: running at (\d+) fps")
 # Defaults (overridable from the driver).
 MIN_FRAME_RATE = 1.0  # frames/s the slow effect must still average (it runs ~5-15 fps)
 CONTROL_P50_S = 3.0  # median control round trip under the slow effect (tunnel included)
-CONTROL_MAX_S = 15.0  # no single control round trip may take longer
+CONTROL_MAX_S = 4.5  # no single control round trip may take longer
 # Background-scan log lines (a start + a result per sweep) in a ~100 s outage: sweeps
 # at ~5, 15, 37 and 78 s on the 5 s -> 60 s backoff, so >= 2 sweeps = 4 lines.
 MIN_SCAN_LINES = 4

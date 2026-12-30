@@ -53,7 +53,8 @@ AUTO_CYCLE_SECONDS = 8.0  # page dwell when nobody is pressing buttons
 MANUAL_HOLD_SECONDS = 30.0  # a joystick page change pauses auto-cycling this long
 DETAIL_IDLE_SECONDS = 300.0  # an untouched fixture detail goes back to the list
 # Three stages: active (bright) -> passive (dimmed) -> the screensaver (dimmed gliders,
-# one per online fixture; gliders.py), which a pairing code on screen holds off.
+# one per online fixture; gliders.py; with none online, render_oled.saver_card's
+# wandering "press any key" card), which a pairing code on screen holds off.
 DIM_AFTER_SECONDS = 120.0  # passive: contrast drops after this long without input/changes
 SAVER_AFTER_SECONDS = 1800.0  # the screensaver, after this long — only when no code is up
 SHIFT_PERIOD_SECONDS = 60.0  # burn-in: move the whole image by a pixel this often

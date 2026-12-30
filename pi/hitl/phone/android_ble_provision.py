@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import os
 import re
 import subprocess
 import sys
 import time
+import urllib.request
 from dataclasses import dataclass
 
 
@@ -42,6 +44,10 @@ class Node:
     clickable: bool
     password: bool
     bounds: tuple[int, int, int, int]  # x1,y1,x2,y2
+    # uiautomator's `enabled`: a greyed-out button is still `clickable`, so a confirm
+    # button is only tappable when it is ALSO enabled (the chooser's Pair stays
+    # disabled until a device row is selected).
+    enabled: bool = True
 
     @property
     def center(self) -> tuple[int, int]:
@@ -78,9 +84,18 @@ def parse_nodes(xml: str) -> list[Node]:
                 clickable=attrs.get("clickable") == "true",
                 password=attrs.get("password") == "true",
                 bounds=(int(b.group(1)), int(b.group(2)), int(b.group(3)), int(b.group(4))),
+                enabled=attrs.get("enabled", "true") != "false",
             )
         )
     return out
+
+
+def update_screen_later(nodes: list[Node]) -> Node | None:
+    """The "Later" button of Android's own "Please restart now" screen, which can come up
+    over any app once a system update is ready; None on every other screen."""
+    if not any(n.text.strip().lower() == "restart now" for n in nodes):
+        return None
+    return next((n for n in nodes if n.text.strip().lower() == "later"), None)
 
 
 def find_chooser_row(nodes: list[Node], name_match: str) -> Node | None:
@@ -90,6 +105,25 @@ def find_chooser_row(nodes: list[Node], name_match: str) -> Node | None:
     cands = [n for n in nodes if key in n.text.lower() or key in n.desc.lower()]
     cands.sort(key=lambda n: (not n.clickable, -n.area))
     return cands[0] if cands else None
+
+
+# The chooser's confirm button labels: an EXACT, clickable "Pair"/"Connect"/"Add", never
+# the dialog title "<origin> wants to pair" (a non-clickable TextView that a substring
+# match would wrongly grab, leaving the chooser open).
+CHOOSER_CONFIRM_LABELS = ("pair", "connect", "add")
+# Row taps before giving up on the chooser selecting our device, and how long each tap
+# may take to enable the confirm button (polled, so a quick selection isn't slowed).
+CHOOSER_SELECT_TRIES = 3
+CHOOSER_SELECT_SETTLE_S = 3.0
+CHOOSER_SELECT_POLL_S = 0.5
+
+
+def find_chooser_confirm(
+    nodes: list[Node], labels: tuple[str, ...] = CHOOSER_CONFIRM_LABELS
+) -> Node | None:
+    """The chooser's confirm button (enabled or not): clickable, labelled exactly one of
+    `labels`."""
+    return next((n for n in nodes if n.clickable and n.text.strip().lower() in labels), None)
 
 
 def find_network_row(nodes: list[Node], ssid: str) -> Node | None:
@@ -202,6 +236,103 @@ def parse_keyguard_locked(dumpsys_window: str) -> bool | None:
     return "true" in states if states else None
 
 
+# Chrome 158 (hitl-rig-mac-2's moto-qr, 2026-12) no longer puts web content in a
+# `uiautomator dump`: the dump holds Chrome's toolbar and an empty "Web View", while the
+# page (checked over DevTools) shows "Tap to connect". Chrome 131 still exposes it, and
+# so do older builds. When the dump misses a label, find it in the page over the
+# DevTools socket instead (adb forward to chrome_devtools_remote, which USB debugging
+# already allows) and map its centre into the WebView's on-screen bounds, so the tap
+# stays a real `input tap`. The DOM side mirrors find_labelled: exact label first, then
+# contains; tappable first, then the smallest match (a wrapper's text contains its
+# button's).
+_FIND_JS = r"""(() => {
+  const key = %s.trim().toLowerCase();
+  const label = (e) => ((e.getAttribute('aria-label') || e.innerText || e.value || '') + '')
+    .trim().toLowerCase();
+  const shown = (e) => { const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const all = [...document.querySelectorAll('body *')].filter(shown);
+  let c = all.filter((e) => label(e) === key);
+  if (!c.length) c = all.filter((e) => label(e).includes(key));
+  if (!c.length) return null;
+  const tap = (e) => e.matches('button, a, input, label, [role=button], [tabindex], [onclick]') ? 1 : 0;
+  const area = (e) => { const r = e.getBoundingClientRect(); return r.width * r.height; };
+  c.sort((a, b) => (tap(b) - tap(a)) || (area(a) - area(b)));
+  const e = c[0];
+  e.scrollIntoView({block: 'center', inline: 'center'});
+  const r = e.getBoundingClientRect();
+  return {text: label(e).slice(0, 80), clickable: !!tap(e), x1: r.left, y1: r.top,
+          x2: r.right, y2: r.bottom, w: window.innerWidth, h: window.innerHeight,
+          dpr: window.devicePixelRatio};
+})()"""
+
+
+def page_bottom(nodes: list[Node], webview: tuple[int, int, int, int]) -> int:
+    """Where the page ends on screen: the top of Chrome's bottom toolbar when it shows
+    one (the topmost dump node in the lower half of the view; Chrome 158 A/B-tests a
+    bottom bar with Home / Gemini / New tab / tabs), else the view's bottom. With
+    web content kept out of the dump, every node there is Chrome's own UI."""
+    x1, y1, x2, y2 = webview
+    mid = (y1 + y2) // 2
+    below = [
+        n.bounds[1]
+        for n in nodes
+        if n.bounds != webview
+        and mid < n.bounds[1] < y2
+        and n.bounds[0] >= x1
+        and n.bounds[2] <= x2
+    ]
+    return min(below, default=y2)
+
+
+def web_to_screen(
+    webview: tuple[int, int, int, int], hit: dict, bottom: int | None = None
+) -> tuple[int, int, int, int]:
+    """The DOM rect `hit` (CSS px; the page's innerWidth x innerHeight viewport and
+    devicePixelRatio) in screen px. `webview` is the dump's "Web View" node, which on
+    Chrome 158 also holds Chrome's toolbars (always one above the page, sometimes one
+    below), so the page's origin is the top-left of a viewport-sized box ending at
+    `bottom` (page_bottom), not the node's top."""
+    x1, _y1, _x2, y2 = webview
+    s = float(hit.get("dpr") or 1.0)
+    top = (y2 if bottom is None else bottom) - hit["h"] * s
+    return (
+        round(x1 + hit["x1"] * s),
+        round(top + hit["y1"] * s),
+        round(x1 + hit["x2"] * s),
+        round(top + hit["y2"] * s),
+    )
+
+
+def pick_page(tabs: list[dict], prefer: tuple[str, ...] = ()) -> dict | None:
+    """The DevTools target to read: the first page whose URL starts with one of `prefer`
+    (in order), else one on the adb-reversed localhost app, else any page."""
+    pages = [t for t in tabs if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+    for p in (*prefer, "http://localhost:"):
+        hits = [t for t in pages if t.get("url", "").startswith(p)]
+        if hits:
+            return hits[0]
+    return pages[0] if pages else None
+
+
+def webview_bounds(nodes: list[Node]) -> tuple[int, int, int, int] | None:
+    """Screen bounds of Chrome's page view in a dump (the largest WebView node)."""
+    views = [n for n in nodes if n.cls.endswith("WebView") or n.desc == "Web View"]
+    views.sort(key=lambda n: -n.area)
+    return views[0].bounds if views else None
+
+
+def cert_page_accepted(host: str, href: str, text: str) -> bool:
+    """A DevTools read of the cert tab (location.href, body text) shows the host's own
+    page: its "Certificate accepted" landing, or any https://<host> document that isn't
+    Chrome's warning (which loads as chrome-error://chromewebdata/)."""
+    t = text.lower()
+    if "certificate accepted" in t:
+        return True
+    warning = "your connection is not private" in t or "net::err_cert" in t
+    return href.lower().startswith(f"https://{host.lower()}") and not warning
+
+
 class AndroidBleProvisioner:
     """Drives one real-BLE provisioning on a USB Android device via adb + uiautomator."""
 
@@ -224,15 +355,23 @@ class AndroidBleProvisioner:
         return self._adb("shell", *args, **kw)  # type: ignore[arg-type]
 
     def dump(self) -> list[Node]:
-        """Fetch + parse the current view tree (retry: dump can transiently fail)."""
+        """Fetch + parse the current view tree (retry: dump can transiently fail). A system
+        update's restart screen is put off first: it isn't what the caller looks for, and
+        a restart would end the run."""
+        nodes: list[Node] = []
         for _ in range(4):
             self._shell("uiautomator", "dump", "/sdcard/ui.xml", timeout=20)
             xml = self._shell("cat", "/sdcard/ui.xml", capture=True, timeout=20)
             nodes = parse_nodes(xml)
+            later = update_screen_later(nodes)
+            if later:
+                print("[android] system update screen: tapping Later", flush=True)
+                self.tap(*later.center)
+                continue
             if nodes:
                 return nodes
             time.sleep(0.5)
-        return []
+        return nodes
 
     def tap(self, x: int, y: int) -> None:
         self._shell("input", "tap", str(x), str(y))
@@ -270,9 +409,106 @@ class AndroidBleProvisioner:
             return n
         return None
 
+    def _devtools(self, expression: str, prefer: tuple[str, ...] = ()) -> object:
+        """Evaluate `expression` in Chrome's page over DevTools (the first page whose URL
+        starts with one of `prefer`, else the localhost app, else any page); None if the
+        socket, the page or the websockets module isn't there."""
+        try:
+            from websockets.sync.client import connect
+        except ImportError:
+            return None
+        try:
+            port = self._adb(
+                "forward", "tcp:0", "localabstract:chrome_devtools_remote", capture=True
+            ).strip()
+        except Exception:  # noqa: BLE001  (no adb / no device: the dump path decides)
+            return None
+        if not port.isdigit():
+            return None
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=5) as r:
+                page = pick_page(json.load(r), prefer)
+            if not page:
+                return None
+            with connect(page["webSocketDebuggerUrl"], open_timeout=5, max_size=None) as ws:
+                ws.send(
+                    json.dumps(
+                        {
+                            "id": 1,
+                            "method": "Runtime.evaluate",
+                            "params": {"expression": expression, "returnByValue": True},
+                        }
+                    )
+                )
+                deadline = time.time() + 10
+                while time.time() < deadline:
+                    msg = json.loads(ws.recv(timeout=max(0.1, deadline - time.time())))
+                    if msg.get("id") == 1:
+                        return msg.get("result", {}).get("result", {}).get("value")
+        except Exception:  # noqa: BLE001  (best-effort fallback; the dump path decides)
+            return None
+        finally:
+            self._adb("forward", "--remove", f"tcp:{port}")
+        return None
+
+    def web_find(self, nodes: list[Node], text: str, prefer: tuple[str, ...] = ()) -> Node | None:
+        """`text` in the page itself, as a tappable on-screen Node (see _FIND_JS)."""
+        view = webview_bounds(nodes)
+        if not view:
+            return None
+        hit = self._devtools(_FIND_JS % json.dumps(text), prefer)
+        if not isinstance(hit, dict) or not hit.get("w") or not hit.get("h"):
+            return None
+        time.sleep(0.3)  # scrollIntoView may have moved it: the rect is post-scroll
+        return Node(
+            text=hit.get("text", text),
+            desc="",
+            cls="devtools",
+            clickable=bool(hit.get("clickable")),
+            password=False,
+            bounds=web_to_screen(view, hit, page_bottom(nodes, view)),
+        )
+
     def tap_node(self, n: Node) -> None:
         x, y = n.center
         self.tap(x, y)
+
+    def select_in_chooser(
+        self,
+        name_match: str,
+        labels: tuple[str, ...] = CHOOSER_CONFIRM_LABELS,
+        tries: int = CHOOSER_SELECT_TRIES,
+        settle_s: float = CHOOSER_SELECT_SETTLE_S,
+    ) -> tuple[Node | None, str]:
+        """Select our row in the open OS Bluetooth chooser until its confirm button is
+        ENABLED. Returns (the enabled confirm button, "") for the caller to tap, or
+        (None, why).
+
+        A tap on the row doesn't always select it (the live list re-lays-out as scan
+        results arrive), and then Pair stays greyed out. A disabled Pair is still
+        `clickable` in the dump, so tapping it "succeeds" and the page waits forever on
+        a chooser that never closed (#1450). So: tap the row, poll for Pair to enable
+        for up to `settle_s`, and re-tap the row at most `tries` times."""
+        confirm: Node | None = None
+        for _ in range(max(1, tries)):
+            row = find_chooser_row(self.dump(), name_match)
+            if not row:
+                return None, f"{name_match!r} is no longer in the Bluetooth chooser"
+            self.tap_node(row)
+            deadline = time.monotonic() + settle_s
+            while True:
+                time.sleep(CHOOSER_SELECT_POLL_S)
+                confirm = find_chooser_confirm(self.dump(), labels)
+                if confirm is not None and confirm.enabled:
+                    return confirm, ""
+                if time.monotonic() >= deadline:
+                    break
+        if confirm is None:
+            return None, "no Pair/Connect button in the chooser after picking the DUT"
+        return None, (
+            f"the chooser row {name_match!r} didn't select: {confirm.text.strip()!r} stayed "
+            f"disabled after {max(1, tries)} taps on the row"
+        )
 
     def grant_scan_permissions(self, package: str = "") -> None:
         """Grant the browser the location permission BLE scanning needs. Android gates
@@ -286,6 +522,10 @@ class AndroidBleProvisioner:
         for perm in (
             "android.permission.ACCESS_FINE_LOCATION",
             "android.permission.ACCESS_COARSE_LOCATION",
+            # Android 12+ "Nearby devices" (no-ops that fail harmlessly on older
+            # releases). Re-granted here because a browser reset (pm clear) drops them.
+            "android.permission.BLUETOOTH_SCAN",
+            "android.permission.BLUETOOTH_CONNECT",
         ):
             try:
                 self._shell("pm", "grant", package, perm)
@@ -336,7 +576,14 @@ class AndroidBleProvisioner:
         def locked() -> bool | None:
             return parse_keyguard_locked(self._shell("dumpsys", "window", capture=True, timeout=25))
 
+        # Wake the display first, keyguard or not: phone_target's teardown sleeps the
+        # screen after every run (KEYCODE_SLEEP), and a phone with no lock screen (the
+        # hitl-rig-mac-2 Motorolas) reports the keyguard down while dozing, so without
+        # this the steps ran against a dark screen whose dump has no app text at all.
+        # KEYCODE_WAKEUP is a no-op on an awake screen (KEYCODE_POWER would toggle it).
+        self._shell("input", "keyevent", "KEYCODE_WAKEUP")
         if locked() is not True:
+            time.sleep(0.5)  # let the window come back before the caller's first dump
             return True
         pin = os.environ.get("HITL_ANDROID_PIN", "")
         for _attempt in range(2):
@@ -492,9 +739,18 @@ class AndroidBleProvisioner:
             f"https://{host}/",
         )
         time.sleep(8)
+        # The cert tab's DevTools page: the host's own document once trusted, Chrome's
+        # error page (the interstitial) before. Read when the dump can't see the page
+        # (Chrome 158; see _FIND_JS).
+        tab = (f"https://{host}", "chrome-error://")
+
+        def accepted() -> bool:
+            nodes = self.dump()
+            return self._cert_accepted(host, nodes) or self._cert_accepted_page(host, tab)
+
         # Already trusted? the landing page says "Certificate accepted" (netstack test
         # firmware), or Chrome is showing a production player's page past the warning.
-        if self._cert_accepted(host, self.dump()):
+        if accepted():
             return True
 
         # Chrome's interstitial renders "Advanced" then a "Proceed to <host> (unsafe)"
@@ -502,14 +758,15 @@ class AndroidBleProvisioner:
         # WebView), so match by TEXT and tap the node center. Expand Advanced only if the
         # Proceed link isn't already showing (the interstitial may open expanded).
         def by_text(prefix: str):
-            return next(
-                (
-                    n
-                    for n in self.dump()
-                    if n.area > 0 and n.text.strip().lower().startswith(prefix)
-                ),
+            nodes = self.dump()
+            hit = next(
+                (n for n in nodes if n.area > 0 and n.text.strip().lower().startswith(prefix)),
                 None,
             )
+            if hit:
+                return hit
+            web = self.web_find(nodes, prefix, tab)
+            return web if web and web.text.strip().lower().startswith(prefix) else None
 
         for _ in range(5):
             if by_text("proceed"):
@@ -527,13 +784,30 @@ class AndroidBleProvisioner:
         # on the interstitial, and a contended device can refuse the page load.
         for _ in range(12):
             time.sleep(1)
-            if self._cert_accepted(host, self.dump()):
+            if accepted():
                 return True
             proc = by_text("proceed")
             if proc:
                 self.tap_node(proc)
         print("[cert] certificate landing page did not confirm acceptance", file=sys.stderr)
         return False
+
+    def _cert_accepted_page(self, host: str, tab: tuple[str, ...]) -> bool:
+        """The cert tab's page over DevTools says Chrome is past the warning: the netstack
+        landing page's "Certificate accepted", or any document served from the host
+        itself (the interstitial is a chrome-error:// document)."""
+        page = self._devtools(
+            "JSON.stringify({href: location.href, text: (document.body ? "
+            "document.body.innerText : '').slice(0, 300)})",
+            tab,
+        )
+        if not isinstance(page, str):
+            return False
+        try:
+            info = json.loads(page)
+        except ValueError:
+            return False
+        return cert_page_accepted(host, info.get("href", ""), info.get("text", ""))
 
     @staticmethod
     def _cert_accepted(host: str, nodes) -> bool:
@@ -660,23 +934,9 @@ class AndroidBleProvisioner:
         if not row:
             print(f"[ble-ui] {name_match!r} never appeared in the chooser", file=sys.stderr)
             return False
-        self.tap_node(row)
-        time.sleep(1.5)  # let the row selection enable the confirm button
-        # confirm button: an EXACT, clickable "Pair"/"Connect"/"Add" — NOT the dialog
-        # title "<origin> wants to pair" (a non-clickable TextView that a substring
-        # match would wrongly grab, leaving the chooser open).
-        confirm = next(
-            (
-                n
-                for n in self.dump()
-                if n.clickable and n.text.strip().lower() in ("pair", "connect", "add")
-            ),
-            None,
-        )
-        if not confirm:
-            print(
-                "[ble-ui] no clickable Pair/Connect button after selecting the row", file=sys.stderr
-            )
+        confirm, why = self.select_in_chooser(name_match)
+        if confirm is None:
+            print(f"[ble-ui] {why}", file=sys.stderr)
             return False
         self.tap_node(confirm)
         print(f"[ble-ui] selected {name_match!r} + tapped {confirm.text.strip()!r}", flush=True)
@@ -684,6 +944,8 @@ class AndroidBleProvisioner:
 
 
 def main() -> int:
+    from dut_ble_name import dut_ble_name
+
     ap = argparse.ArgumentParser(description=__doc__)
     # The default mode is the full Web-Bluetooth provisioning flow (back-compat); the
     # `join-wifi` / `accept-cert` modes expose the two other adb-UI steps the android
@@ -699,7 +961,7 @@ def main() -> int:
     ap.add_argument("--password", default="")
     ap.add_argument(
         "--name-match",
-        default=os.environ.get("HITL_DUT_BLE_NAME", ""),
+        default=dut_ble_name(),
         help="fragment identifying the DUT in the chooser (e.g. E2F5EF / 'Led Widget CE0824')",
     )
     ap.add_argument("--host", default="", help="device host (accept-cert mode): https://<host>/")

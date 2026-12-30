@@ -7,6 +7,9 @@
  * paths. Screens read/mutate through this module only.
  */
 
+import { currentSelection, saveSelection, type ActiveSelection } from "./activeSelection";
+import { parseUnfinishedUpdate, parseWifiSetup, type UnfinishedUpdate, type WifiSetup } from "./lampRecovery";
+
 export interface KnownDevice {
   id: string;
   /** Last-known LAN address as a wss URL (wss://host[:port]/ws). */
@@ -50,13 +53,29 @@ export interface KnownDevice {
    * device's Wi-Fi record is merged into it on a Bluetooth connect, so falling back
    * to Bluetooth never loses the way back to Wi-Fi (#444). Absent on wss records. */
   lanUrl?: string;
+  /** The last address of a lamp now saved under its own `.local` name. A phone may stop
+   * finding that name, so this one is still tried (net/redial.ts). */
+  lastAddr?: string;
   /** ISO time a wss session last reached `welcome` at this record's LAN address
    * (wssUrl, or lanUrl for a Bluetooth record): its certificate was trusted in this
    * browser. A later failure there is then far likelier a busy or unreachable device
    * than a cert to trust (net/client.ts trustedBefore). */
   wssOkAt?: string;
+  /** The lamp's next start brings a new certificate, as far as the app knows (it couldn't read
+   * its storage): the failure after it is the certificate, not a lamp that is off. Until the
+   * next welcome. */
+  certNew?: true;
+  /** This app gave the lamp its Wi-Fi (store/lampRecovery.ts). */
+  wifiSetup?: WifiSetup;
+  /** An update that was started and not seen to finish (store/lampRecovery.ts). */
+  unfinishedUpdate?: UnfinishedUpdate;
   /** ISO timestamp of the last successful connection. */
   lastSeen: string;
+}
+
+/** An address that only resolves by mDNS. */
+export function isLocalName(url: string): boolean {
+  return labelForUrl(url).replace(/:\d+$/, "").toLowerCase().endsWith(".local");
 }
 
 /** Whether a URL is a synthetic Bluetooth key (`ble:<id>`), not a LAN address. */
@@ -134,7 +153,14 @@ function normalize(d: Partial<KnownDevice> & { id: string; wssUrl: string }): Kn
     ...(d.fwVersion !== undefined ? { fwVersion: d.fwVersion } : {}),
     ...(d.captureStride !== undefined ? { captureStride: d.captureStride } : {}),
     ...(d.lanUrl ? { lanUrl: d.lanUrl } : {}),
+    ...(d.lastAddr ? { lastAddr: d.lastAddr } : {}),
     ...(d.wssOkAt ? { wssOkAt: d.wssOkAt } : {}),
+    ...(d.certNew ? { certNew: true as const } : {}),
+    ...((): Pick<KnownDevice, "wifiSetup" | "unfinishedUpdate"> => {
+      const s = parseWifiSetup(d.wifiSetup);
+      const u = parseUnfinishedUpdate(d.unfinishedUpdate);
+      return { ...(s ? { wifiSetup: s } : {}), ...(u ? { unfinishedUpdate: u } : {}) };
+    })(),
     ...((): Pick<KnownDevice, "captureChannels"> => {
       const cc = sanitizeChannelCaptures(d.captureChannels);
       return cc ? { captureChannels: cc } : {};
@@ -228,6 +254,17 @@ function moveDeviceData(from: string, to: string): void {
   }
 }
 
+/** The record for `wssUrl`: the one under its URL id, else the one most recently seen
+ * there (a record re-addressed to it by readdress keeps its MAC id; a record moved
+ * aside by displace keeps its old address too, but was seen there before). */
+function recordAt(list: KnownDevice[], wssUrl: string): KnownDevice | undefined {
+  const byId = list.find((d) => d.id === idForUrl(wssUrl));
+  if (byId) return byId;
+  let best: KnownDevice | undefined;
+  for (const d of list) if (d.wssUrl === wssUrl && (!best || d.lastSeen > best.lastSeen)) best = d;
+  return best;
+}
+
 /** The host[:port] of a device's LAN address (for the detail view). */
 export function deviceHost(dev: KnownDevice): string {
   try {
@@ -303,7 +340,7 @@ class DeviceStore {
     let list = read();
     const id = idForUrl(wssUrl);
     const now = new Date().toISOString();
-    let existing = list.find((d) => d.id === id);
+    let existing = recordAt(list, wssUrl);
     if (existing && expect) {
       const otherName =
         !!expect.name && existing.named && !existing.pendingName && existing.label !== expect.name;
@@ -392,6 +429,8 @@ class DeviceStore {
       if (!d.folder && dup.folder) d.folder = dup.folder;
       if (!d.bleId && dup.bleId) d.bleId = dup.bleId;
       if (!d.pendingName && dup.pendingName) d.pendingName = dup.pendingName;
+      if (dup.wifiSetup && dup.wifiSetup.at > (d.wifiSetup?.at ?? 0)) d.wifiSetup = dup.wifiSetup;
+      if (dup.unfinishedUpdate && !d.unfinishedUpdate) d.unfinishedUpdate = dup.unfinishedUpdate;
       // Capture settings set while reached over another path (e.g. LAN at home,
       // then BLE on site) belong to the same physical fixture.
       if (d.captureStride === undefined && dup.captureStride !== undefined) d.captureStride = dup.captureStride;
@@ -414,6 +453,14 @@ class DeviceStore {
     write(dups.length ? list.filter((x) => !dups.includes(x)) : list);
     const active = this.activeId();
     if (active && dups.some((x) => x.id === active)) this.setActive(id);
+    else if (active === id && cur.bleMac) {
+      // The active lamp's MAC (or name) just became known or changed: the durable
+      // selection carries it, so it survives this record's id changing later.
+      const saved = currentSelection();
+      if (!saved || saved.id !== id || !saved.mac || !sameMac(saved.mac, cur.bleMac) || saved.label !== cur.label) {
+        this.saveSelection(id);
+      }
+    }
     this.emit();
   }
 
@@ -421,8 +468,16 @@ class DeviceStore {
    * this browser (see KnownDevice.wssOkAt). */
   markWssOk(wssUrl: string): void {
     if (isBleKey(wssUrl)) return;
-    this.mutate(idForUrl(wssUrl), (d) => {
+    this.mutate(this.idAt(wssUrl), (d) => {
       d.wssOkAt = new Date().toISOString();
+      delete d.certNew;
+    });
+  }
+
+  /** The lamp said that its next start brings a new certificate (KnownDevice.certNew). */
+  expectNewCert(id: string): void {
+    this.mutate(id, (d) => {
+      d.certNew = true;
     });
   }
 
@@ -436,9 +491,84 @@ class DeviceStore {
    * by the resulting wss URL. */
   setBleId(wssUrl: string, bleId: string): void {
     if (!bleId) return;
-    this.mutate(idForUrl(wssUrl), (d) => {
+    this.mutate(this.idAt(wssUrl), (d) => {
       d.bleId = bleId;
     });
+  }
+
+  /** This app just gave the lamp at `wssUrl` its Wi-Fi. */
+  setWifiSetup(wssUrl: string, setup: WifiSetup): void {
+    if (!setup.by) return;
+    this.mutate(this.idAt(wssUrl), (d) => {
+      d.wifiSetup = setup;
+    });
+  }
+
+  /** An update was handed to the lamp's updater, or (null) the lamp runs its firmware. */
+  setUnfinishedUpdate(id: string, update: UnfinishedUpdate | null): void {
+    if (!update && !this.get(id)?.unfinishedUpdate) return;
+    this.mutate(id, (d) => {
+      if (update) d.unfinishedUpdate = update;
+      else delete d.unfinishedUpdate;
+    });
+  }
+
+  /** Where the lamp saved under its own name is now (it said so itself), or (null) no longer:
+   * another lamp answered at its last address. */
+  setLastAddr(id: string, url: string | null): void {
+    const d = this.get(id);
+    if (!d || !isLocalName(d.wssUrl) || (d.lastAddr ?? null) === url) return;
+    this.mutate(id, (x) => {
+      if (url) x.lastAddr = url;
+      else delete x.lastAddr;
+    });
+    if (this.activeId() === id) this.saveSelection(id);
+  }
+
+  /** The id of the record saved at `wssUrl`: its URL id, or the MAC id of a record
+   * re-addressed there (readdress). */
+  private idAt(wssUrl: string): string {
+    return recordAt(read(), wssUrl)?.id ?? idForUrl(wssUrl);
+  }
+
+  /**
+   * The device came back at another address (a new DHCP lease after a power cut, F3)
+   * and its welcome there carried this record's MAC (net/redial.ts verified it): point
+   * the record at `wssUrl`. The record moves to its MAC id, which no address can take
+   * later, with its per-id settings, and stays the active / last device. Any other
+   * record saved at `wssUrl` was a fixture that has left that address (the welcome
+   * there was this device's): it moves aside like in applyWelcome. `trusted`: the
+   * welcome came over a browser WebSocket, so this browser trusts the certificate at
+   * the new address (wssOkAt). Returns the record (null when unknown or MAC-less).
+   */
+  readdress(id: string, wssUrl: string, trusted: boolean): KnownDevice | null {
+    let list = read();
+    const d = list.find((x) => x.id === id);
+    if (!d || !d.bleMac || isBleKey(d.wssUrl) || isBleKey(wssUrl)) return null;
+    for (const other of list.filter((x) => x !== d && x.wssUrl === wssUrl)) {
+      list = other.bleMac && sameMac(other.bleMac, d.bleMac) ? list.filter((x) => x !== other) : displace(list, other);
+    }
+    const newId = idForMac(d.bleMac);
+    if (newId !== id) {
+      // A leftover record already under this MAC id is the same device: this one wins.
+      list = list.filter((x) => x === d || x.id !== newId);
+      moveDeviceData(id, newId);
+      d.id = newId;
+    }
+    const now = new Date().toISOString();
+    if (!isLocalName(wssUrl)) delete d.lastAddr;
+    else if (!isLocalName(d.wssUrl)) d.lastAddr = d.wssUrl;
+    d.wssUrl = wssUrl;
+    d.lastSeen = now;
+    if (trusted) d.wssOkAt = now;
+    else delete d.wssOkAt;
+    write(list);
+    if (newId !== id) {
+      if (localStorage.getItem(ACTIVE_KEY) === id) localStorage.setItem(ACTIVE_KEY, newId);
+      if (localStorage.getItem(LAST_KEY) === id) localStorage.setItem(LAST_KEY, newId);
+    }
+    this.emit();
+    return d;
   }
 
   setActive(id: string | null): void {
@@ -447,7 +577,47 @@ class DeviceStore {
       localStorage.setItem(ACTIVE_KEY, id);
       localStorage.setItem(LAST_KEY, id);
     }
+    this.saveSelection(id);
     this.emit();
+  }
+
+  /** Persist the selection durably, by identity (store/activeSelection.ts, F5): the
+   * record id plus the lamp's MAC, so a restart finds the same lamp even if its record
+   * id changed since. Re-saved when the active lamp's MAC becomes known. */
+  private saveSelection(id: string | null): void {
+    const d = id ? this.get(id) : undefined;
+    void saveSelection({ id, mac: d?.bleMac ?? "", label: d?.label ?? "", url: d?.wssUrl ?? "", lastAddr: d?.lastAddr ?? "" });
+  }
+
+  /** The saved record a selection points at: by its id, else (the id changed: a MAC
+   * merge, a record moved to its MAC id, or the device list lost a later write) the
+   * record with its MAC. Never any other lamp: undefined when neither matches. */
+  resolveSelection(sel: Pick<ActiveSelection, "id" | "mac">): { dev: KnownDevice; by: "id" | "mac" } | undefined {
+    const list = read();
+    const byId = sel.id ? list.find((d) => d.id === sel.id) : undefined;
+    // An id whose record now holds ANOTHER lamp (its address was taken over) is not it.
+    if (byId && (!sel.mac || !byId.bleMac || sameMac(byId.bleMac, sel.mac))) return { dev: byId, by: "id" };
+    if (!sel.mac) return undefined;
+    const byMac = list
+      .filter((d) => d.bleMac && sameMac(d.bleMac, sel.mac))
+      .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))[0];
+    return byMac ? { dev: byMac, by: "mac" } : undefined;
+  }
+
+  /** The selected lamp's record was lost with the device list and is made anew from the
+   * selection. It also knows who the lamp is and, saved under its name, its last address:
+   * without those a name this phone doesn't find would be the only way to it. */
+  rebuild(sel: Pick<ActiveSelection, "mac" | "label" | "url" | "lastAddr">): KnownDevice {
+    const dev = this.upsert(sel.url, sel.label || undefined);
+    return (
+      this.mutate(dev.id, (d) => {
+        if (sel.mac && !d.bleMac) d.bleMac = sel.mac;
+        if (sel.lastAddr && isLocalName(d.wssUrl)) {
+          d.lastAddr = sel.lastAddr;
+          d.wssOkAt ??= new Date().toISOString(); // it was reached there (readdress)
+        }
+      }) ?? dev
+    );
   }
 
   /** Set the display name. Shown immediately (optimistic) and queued as a

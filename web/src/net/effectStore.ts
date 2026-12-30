@@ -85,7 +85,9 @@ export function storeErrorText(e: unknown): string {
   if (code === "store_no_space") return "the device is low on flash (room is kept for a map) — delete a stored effect first";
   if (code === "not_found") return "that effect isn't stored on the device any more";
   if (code === "no_store") return "the device's effect store is unavailable";
+  if (code === "no_memory") return "the device doesn't have enough free memory right now, so nothing was changed. Try again, or lower its LED count";
   if (code === "effect_too_large") return "the effect is too large for this device";
+  if (code === "upload_busy") return "the lamp couldn't take this effect just now and kept the one it plays";
   if (code === "bad_fxb") return "the device rejected the effect";
   if (code === "fxb_too_new") return "this effect needs newer firmware — update the device first";
   if (code === "kiosk_locked") return "the device is locked — unlock it first";

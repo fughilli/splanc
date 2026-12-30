@@ -8,11 +8,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  fixtureHasNoMap,
   MAX_NAME_BYTES,
   PENDING_TTL_MS,
   normalizeFixtureName,
   pendingMatches,
   setupSteps,
+  fixtureIsNew,
   shouldOfferSetup,
 } from "../src/store/newFixture";
 import { clampLedCount, countProbeBlocks, orderProbeBlocks } from "../src/hardware/setupProbe";
@@ -42,14 +44,14 @@ test("a pending name goes to the flashed board by MAC, or to the next fixture", 
   assert.equal(pendingMatches(null, "x", now), false);
 });
 
-test("setup is offered once, only for a fixture known to have no map, from calm screens", () => {
-  const base = { deviceId: "dev1", hasMap: false, seen: false, route: "/effects" };
+test("setup is offered once, only for a fixture known to be new, from calm screens", () => {
+  const base = { deviceId: "dev1", isNew: true, seen: false, route: "/effects" };
   assert.equal(shouldOfferSetup(base), true);
   assert.equal(shouldOfferSetup({ ...base, route: "" }), true);
   assert.equal(shouldOfferSetup({ ...base, route: "/onboard" }), true);
   assert.equal(shouldOfferSetup({ ...base, seen: true }), false);
-  assert.equal(shouldOfferSetup({ ...base, hasMap: true }), false);
-  assert.equal(shouldOfferSetup({ ...base, hasMap: null }), false); // can't tell: don't nag
+  assert.equal(shouldOfferSetup({ ...base, isNew: false }), false);
+  assert.equal(shouldOfferSetup({ ...base, isNew: null }), false); // can't tell: don't nag
   assert.equal(shouldOfferSetup({ ...base, deviceId: null }), false);
   assert.equal(shouldOfferSetup({ ...base, route: "/capture" }), false);
   assert.equal(shouldOfferSetup({ ...base, route: "/effects/edit/x" }), false);
@@ -99,4 +101,47 @@ test("LED counts clamp to the board's per-output limit", () => {
 
 test("Improv Identify packet: command 0x02, no data, checksum", () => {
   assert.deepEqual([...buildIdentify()], [0x02, 0x00, 0x02]);
+});
+
+test("a lamp somebody already set up is not new, whatever this phone knows of it", async () => {
+  type Lamp = Parameters<typeof fixtureIsNew>[0];
+  const lamp = (o: { name?: string; counts?: number[]; mapped?: boolean; noHw?: boolean } = {}): Lamp =>
+    ({
+      welcome: { type: "welcome", deviceName: o.name ?? "Led Widget A1B2C3", features: ["mesh"] },
+      peekStoredMap: () =>
+        o.mapped ? Promise.resolve({ totalLen: 900 }) : Promise.reject(Object.assign(new Error("no map"), { code: "no_map" })),
+      getHardwareConfig: () =>
+        o.noHw
+          ? Promise.reject(new Error("timed out"))
+          : Promise.resolve({ channels: (o.counts ?? [0, 0]).map((ledCount, channel) => ({ channel, ledCount })) }),
+    }) as unknown as Lamp;
+  assert.equal(await fixtureIsNew(lamp(), false), true, "fresh from the box");
+  assert.equal(await fixtureIsNew(lamp({ counts: [100, 0] }), false), false, "LED count saved");
+  assert.equal(await fixtureIsNew(lamp({ name: "Board 3" }), false), false, "has a name");
+  assert.equal(await fixtureIsNew(lamp({ mapped: true }), false), false, "has a map");
+  assert.equal(await fixtureIsNew(lamp({ noHw: true }), false), null, "no answer: don't guess");
+  // The name typed while flashing or adding it is part of setting it up, not a sign that it's done.
+  assert.equal(await fixtureIsNew(lamp({ name: "Porch" }), true), true);
+  assert.equal(await fixtureIsNew(lamp({ name: "Porch", counts: [30] }), true), false);
+});
+
+test("a lamp in a safe start is never taken for a new fixture", async () => {
+  const noMap = () => Promise.reject(Object.assign(new Error("no stored map to dump"), { code: "no_map" }));
+  const fake = (welcome: unknown, peek: () => Promise<{ totalLen: number }>) =>
+    ({ welcome, peekStoredMap: peek }) as unknown as Parameters<typeof fixtureHasNoMap>[0];
+  // A normal start that answers no_map: a new fixture.
+  assert.equal(await fixtureHasNoMap(fake({ type: "welcome" }, noMap)), true);
+  // A safe start: it doesn't load its map, so whatever it answers, don't guess (no setup offer).
+  const safe = { type: "welcome", safeStart: { reason: "CRASH_LOOP", off: ["leds"], failedStarts: 3 } };
+  assert.equal(await fixtureHasNoMap(fake(safe, noMap)), null);
+  let asked = false;
+  await fixtureHasNoMap(
+    fake(safe, () => {
+      asked = true;
+      return Promise.resolve({ totalLen: 0 });
+    }),
+  );
+  assert.equal(asked, false);
+  // A stored map: not new.
+  assert.equal(await fixtureHasNoMap(fake({ type: "welcome" }, () => Promise.resolve({ totalLen: 900 }))), false);
 });

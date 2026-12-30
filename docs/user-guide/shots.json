@@ -25,7 +25,10 @@
   {
     "id": "map-workspace",
     "route": "#/maps",
-    "click": ".map-row",
+    "clicks": [
+      ".map-row",
+      ".k-sheet >> text=Open map details"
+    ],
     "waitMs": 2000
   },
   {
@@ -35,8 +38,7 @@
   {
     "id": "effect-editor",
     "route": "#/effects/edit/builtin-rainbow-sweep",
-    "waitMs": 2800,
-    "demo": "effect"
+    "waitMs": 2800
   },
   {
     "id": "effect-editor-disassembly",
@@ -44,8 +46,7 @@
     "clicks": [
       ".fxlayout-tablist >> text=Disassembly"
     ],
-    "waitMs": 1200,
-    "demo": "effect"
+    "waitMs": 1200
   },
   {
     "id": "effect-editor-device",
@@ -53,13 +54,19 @@
     "clicks": [
       ".fxlayout-tablist >> text=Device"
     ],
-    "waitMs": 1000,
-    "demo": "effect"
+    "waitMs": 1000
   },
   {
     "id": "show-mode",
     "route": "#/show",
-    "demo": "device"
+    "clicks": [
+      ".show-row:has-text(\"Texture map\") .show-cue-b",
+      ".show-row:has-text(\"Rainbow sweep\") .show-cue-a",
+      ".k-confirm button:has-text(\"Cue to A\")",
+      ".show-xfader-grab",
+      ".show-fixture:has-text(\"Tree of Light\")"
+    ],
+    "waitMs": 1200
   },
   {
     "id": "device-management",

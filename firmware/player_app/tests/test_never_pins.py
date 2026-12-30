@@ -1,0 +1,59 @@
+"""The pins a setting may never take: one list in three places, and never a board's default."""
+
+import os
+import re
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+APP = os.path.dirname(HERE)
+
+
+def read(path: str) -> str:
+    with open(os.path.join(APP, path), encoding="utf-8") as f:
+        return f.read()
+
+
+def numbers(text: str) -> set[int]:
+    return {int(n) for n in re.findall(r"\d+", re.sub(r"//.*", "", text))}
+
+
+def header(name: str) -> set[int]:
+    m = re.search(name + r"\[\] = \{(.*?)\};", read("never_pins.h"), re.S)
+    assert m, name
+    return numbers(m[1])
+
+
+def board(path: str) -> dict[int, str]:
+    pins = re.findall(r"gpio:\s*(\d+)\s+safety:\s*PIN_SAFETY_(\w+)", read(path))
+    return {int(g): s for g, s in pins}
+
+
+class NeverPins(unittest.TestCase):
+    def test_p4_header_board_list_and_ethernet_agree(self):
+        never = header("kNeverP4")
+        avoid = {g for g, s in board("board_caps_p4.textproto").items() if s == "AVOID"}
+        self.assertEqual(never, avoid)
+        m = re.search(
+            r"NEVER_GPIOS: \[i32; (\d+)\] = \[(.*?)\]",
+            read(os.path.join("..", "netout", "src", "config.rs")),
+        )
+        self.assertEqual(never, numbers(m[2]))
+        self.assertEqual(int(m[1]), len(never))
+        self.assertTrue({14, 15, 16, 17, 18, 19, 54} <= never, "the wires to the C6")
+
+    def test_c6_usb_and_flash(self):
+        never = header("kNeverC6")
+        self.assertEqual(never, {12, 13} | set(range(24, 31)))
+
+    def test_no_recommended_pin_is_taken_away(self):
+        for name, caps in (
+            ("kNeverC6", "board_caps.textproto"),
+            ("kNeverP4", "board_caps_p4.textproto"),
+        ):
+            good = {g for g, s in board(caps).items() if s == "RECOMMENDED"}
+            self.assertTrue(good)
+            self.assertFalse(good & header(name))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,15 +9,21 @@
 // network": on the P4 the radio is the front end's business.
 //
 // At boot the P4 checks that the C6 runs the front-end image it carries, by the ELF
-// SHA-256 in the C6's HELLO, and flashes it over SDIO when it doesn't (//firmware/p4/c6flash).
+// SHA-256 in the C6's HELLO, and updates it through the C6's flasher app when it doesn't
+// (docs/design/c6-sdio-dfu.md §2; //firmware/p4/c6flash:c6dfu_client). It never touches a C6
+// that hasn't been migrated onto the flasher layout (a factory ESP-Hosted C6, an old front
+// end): that is c6migrate's job, by hand, until the migration is proven on hardware.
 #include <driver/sdmmc_host.h>
 #include <esp_serial_slave_link/essl.h>
 #include <esp_serial_slave_link/essl_sdio.h>
 #include <freertos/task.h>
 #include <sdmmc_cmd.h>
 
-#include "firmware/p4/c6flash/c6_bundle_frontend_res.h"
+#include "carried_bundle.h"
 #include "firmware/p4/c6flash/c6_flasher.h"
+#include "firmware/p4/c6flash/c6_sdio_ready.h"
+#include "firmware/p4/c6flash/c6dfu_client.h"
+#include <nvs.h>
 #include <esp_expression_with_stack.h>  // a staged shared effect loads on a stack of its own
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
@@ -33,11 +39,18 @@
 #include "firmware/p4/link/link_codec.h"
 #include "firmware/p4/link/link_mesh.h"
 #include "netstack_transport.h"
+#include "firmware/player_app/incident.h"
+#include "firmware/player_app/net_arena.h"
+#include "p4_health.h"
 #include "player_ffi.h"
 
 extern "C" void lm_link_identity(const char *mac, const char *name);  // main.cpp
 // main.cpp: the front end's LK_FE_* features (its HELLO), for the Welcome's features.
 extern "C" void lm_link_frontend_features(uint32_t bits);
+// main.cpp: the front end's image (the first 4 bytes of its ELF SHA-256) and whether it is
+// the one this P4 carries, for the Welcome's features ("fe:<hex>", "fe_stale"): the app says
+// when a lamp's C6 front end is out of date instead of failing quietly.
+extern "C" void lm_link_frontend_image(const uint8_t *sha4, int current);
 // main.cpp (mesh_glue.h's contract): a control the mesh relayed to this fixture, dispatched
 // as the member's (0 ok, else *code), and the status a member broadcasts.
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code);
@@ -45,10 +58,12 @@ extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_
 // main.cpp (mesh_blob.rs's contract on a C6 player; here the front end's mesh asks over the
 // link, LK_MESH_REQ): stage a shared effect for the render task, its outcome, forget it, the
 // persisted deck-A frame, and the time base (op 0: get, try-lock).
-extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, const uint8_t **replaced);
+extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, int64_t since_us,
+                                 const uint8_t **replaced);
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame);
 extern "C" void lm_mesh_staged_cancel();
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap);
+extern "C" uint32_t lm_mesh_effect_unread();
 extern "C" int32_t lm_mesh_tb(int32_t op, int64_t *epoch_ms, int64_t shift_ms);
 // main.cpp (LM_LINK): one player message from a front-end session, gated as connection
 // `src` (the P4's kiosk unlock is per session); the mesh's time base applied in one go
@@ -56,6 +71,8 @@ extern "C" int32_t lm_mesh_tb(int32_t op, int64_t *epoch_ms, int64_t shift_ms);
 extern "C" int lm_link_dispatch(uint32_t src, const uint8_t *in, size_t len, const uint8_t **reply);
 extern "C" void lm_link_timebase(bool set, int64_t epoch_ms, int32_t shift_ms, bool align);
 extern "C" uint32_t lm_link_fx_gen();
+// main.cpp: the P4's telemetry record for a HEARTBEAT (#1424): its length (0: none).
+extern "C" uint32_t lm_link_telemetry(uint8_t *out, uint32_t cap) __attribute__((weak));
 
 namespace {
 
@@ -63,17 +80,37 @@ namespace {
 // (the C6's WS buffer); a whole 1024-LED map is ~45 KB. PSRAM, so it costs no L2MEM.
 constexpr size_t kMsgCap = 64 * 1024;
 constexpr int64_t kHeartbeatUs = 100 * 1000;
+// A HEARTBEAT carries the telemetry record this often (#1424).
+constexpr int64_t kTelemetryUs = 1000 * 1000;
+int64_t g_tm_sent_us = 0;
 // Three missed host heartbeats and the link counts as down (§4.1).
 constexpr int64_t kLinkTimeoutUs = 350 * 1000;
-// Silent this long and the SDIO link is reopened (netstack_loop).
+// Silent this long and the SDIO link is reopened (netstack_loop), when the bus says the
+// front end went away (SDIO errors: the C6 restarted, its slave stopped answering).
 constexpr int64_t kLinkLostUs = 2 * 1000 * 1000;
+// Silent with no SDIO errors, the C6's slave still answers: the front end runs but says
+// nothing (its loop blocked). Reopening the link then would desynchronise it for good (the
+// host's ESSL counters restart at 0, the slave's don't), so the link is kept that long, then
+// the C6 is reset (when it is ours) and the link reopened from scratch on both sides.
+constexpr int64_t kWedgedUs = 10 * 1000 * 1000;
+// A lost link again this soon after the last reopen: that reopen didn't take (the slave had
+// kept running). The next one resets the C6 first.
+constexpr int64_t kFlapUs = 30 * 1000 * 1000;
+// Our own loop away this long (a long dispatch, Ethernet coming up): the front end's
+// silence is counted from when it was back, not from its last frame.
+constexpr int64_t kSelfStallUs = 500 * 1000;
 
 bool g_up = false;  // the SDIO link is open
 SemaphoreHandle_t g_tx_mux = nullptr;
-uint8_t *g_tx_wire = nullptr;  // LK_HEADER + LK_MTU
+// The link's two DMA buffers: one frame out, and the stream the host reads (kStreamCap, up to
+// five frames ESSL joined). Static, so no LED count, effect or later allocation can take them
+// (docs/design/ram-budget.md, "Reserves"); p4_internal_ram_budget_test counts them with the
+// image's static RAM. Cache-line aligned for the SDMMC DMA.
+constexpr size_t kStreamCap = 5 * (LK_HEADER + LK_MTU);
+alignas(64) uint8_t g_tx_wire[LK_HEADER + LK_MTU];
 uint16_t g_tx_seq[2] = {0, 0};
 
-uint8_t *g_rx_wire = nullptr;  // kStreamCap
+alignas(64) uint8_t g_rx_wire[kStreamCap];
 uint8_t *g_msg = nullptr;  // PLAYER / MESH reassembly (kMsgCap)
 size_t g_msg_len = 0;
 bool g_msg_overflow = false;
@@ -92,6 +129,10 @@ int64_t g_upload_seen_us = 0;
 constexpr int64_t kUploadIdleUs = 3 * 1000 * 1000;
 int64_t g_host_seen_us = 0;
 int64_t g_hb_sent_us = 0;
+int64_t g_back_us = 0;          // our loop came back from a stall (kSelfStallUs)
+uint32_t g_err_at_seen = 0;     // g_stats.bus_err at the front end's last frame
+int64_t g_relinked_us = 0;      // the last time the link was torn down
+bool g_quiet_logged = false;    // "front end quiet" said for this silence
 
 // The front end's sessions as kiosk connections (kiosk_ffi.rs: unlock is per connection): wss
 // session 1, the BLE central, wss sessions 2 and 3. Any other id (the host bridge's) counts
@@ -132,17 +173,44 @@ Staged g_staged[kStagedMax] = {};
 int g_n_staged = 0;
 // The load runs at the frame's start on the render task, on a stack deep enough for a load
 // (the render task's 5 KB is not; the C6 players use the mesh's tick stack): allocated on
-// the first staged share, kept.
-constexpr size_t kLoadStack = 16 * 1024;
+// a staged share, given back when none is left (load_stack_drop). Sized like the held load's (main.cpp kHeldLoadStack), which
+// runs the same lm_fx_staged_apply: stack_bound_p4.json "mesh_load" bounds it. Internal RAM:
+// a load can read flash (a due schedule frame's set_effect bakes a map source from littlefs,
+// gm_read), which a PSRAM stack must not.
+constexpr size_t kLoadStack = 7168;
+// Taken only while this much of the internal heap is free, so it never takes what has to
+// succeed beside it (p4_internal_ram_budget.json "running_needs"). Without it a share loads
+// when it arrives instead of at its time (logged once).
+constexpr size_t kLoadStackFree = 16 * 1024;
+bool g_load_stack_logged = false;
 uint8_t *g_load_stack = nullptr;
 SemaphoreHandle_t g_load_lock = nullptr;
 uint32_t (*g_load_fn)(void) = nullptr;
 uint32_t g_load_ret = 0;
 void load_trampoline() { g_load_ret = g_load_fn(); }
 
+portMUX_TYPE g_load_mux = portMUX_INITIALIZER_UNLOCKED;  // g_load_stack against the render task
+bool g_load_busy = false;                                // it is on that stack
+
+// Nothing is staged any more: the stack goes back (loop task, every pass; the next one if the
+// render task hasn't left it yet). Kept, it was 7 KB the Vive tracker lacked to start beside
+// Ethernet on a large lamp.
+void load_stack_drop() {
+  if (!g_load_stack) return;
+  taskENTER_CRITICAL(&g_load_mux);
+  uint8_t *s = g_load_busy ? nullptr : g_load_stack;
+  if (s) g_load_stack = nullptr;
+  taskEXIT_CRITICAL(&g_load_mux);
+  heap_caps_free(s);
+}
+
 struct {
   uint32_t rx_frames, rx_noise, rx_bytes, tx_frames, tx_bytes, too_big, dispatched;
   uint32_t sdio_err, relinks;  // failed ESSL calls; links torn down + reopened (SDIO)
+  // Failed reads of the slave's registers (essl_get_rx_data_size): the card itself not
+  // answering. A send that finds the C6's receive buffers full is not one (a busy front end).
+  uint32_t bus_err;
+  uint32_t c6_resets;          // C6 resets the lost link took (kWedgedUs, kFlapUs)
   uint32_t staged, stage_late, stage_refused, tb_applied, time_pings;
   uint32_t torn;  // partial messages thrown away (the next one's fragments didn't continue it)
 } g_stats;
@@ -158,12 +226,21 @@ essl_handle_t g_essl = nullptr;
 size_t g_stream_len = 0;
 uint8_t g_c6_sha[32];
 bool g_c6_sha_valid = false;
+uint8_t g_c6_features = 0;  // LK_FE_* from its HELLO (LK_FE_DFU: it obeys LK_OP_DFU)
+uint8_t g_c6_link_ver = 0;  // the link protocol version in the front end's HELLO
 int64_t g_polled_us = 0;
+volatile bool g_force_c6_reset = false;  // link_force_c6_reset
 
 void sdio_close() {
   if (g_essl) essl_sdio_deinit_dev(g_essl);
   g_essl = nullptr;
   sdmmc_host_deinit();
+  // sdmmc_card_init (SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF) allocates the card's aligned DMA
+  // buffer and nothing in IDF frees it; the next open's memset of g_card would lose it. Every
+  // relink, and every open retry that got past card init, leaked one (the link reserve ran
+  // dry after a C6 update's four retries).
+  heap_caps_free(g_card.host.dma_aligned_buffer);
+  g_card.host.dma_aligned_buffer = nullptr;
 }
 
 // Card init, then ESSL. The C6's SDIO hardware answers card init before its firmware
@@ -171,6 +248,9 @@ void sdio_close() {
 // too early never gets ready: redo the whole sequence until ESSL answers, for up to
 // `timeout_ms` (a first boot generates its TLS key first).
 bool sdio_open_once() {
+  // What the SDIO host and ESSL allocate (and free again in sdio_close) comes out of the
+  // link's reserve, never the shared heap the LED buffers left (net_arena.h).
+  NetArenaScope reserve(lm_arena::kLink);
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();
   host.slot = SDMMC_HOST_SLOT_1;
   host.max_freq_khz = SDMMC_FREQ_DEFAULT;
@@ -191,8 +271,10 @@ bool sdio_open_once() {
   }
   memset(&g_card, 0, sizeof g_card);
   essl_sdio_config_t cfg = {&g_card, (int)kC6RxBuf};
-  if (sdmmc_card_init(&host, &g_card) == ESP_OK && essl_sdio_init_dev(&g_essl, &cfg) == ESP_OK &&
-      essl_init(g_essl, 300) == ESP_OK) {
+  // c6_sdio_fn1_ready first: essl_init alone never returns on a C6 that doesn't start its
+  // SDIO slave (a hung front end), and the player could then never recover it (§2.2).
+  if (sdmmc_card_init(&host, &g_card) == ESP_OK && c6_sdio_fn1_ready(&g_card, 300) &&
+      essl_sdio_init_dev(&g_essl, &cfg) == ESP_OK && essl_init(g_essl, 300) == ESP_OK) {
     return true;
   }
   sdio_close();
@@ -215,7 +297,6 @@ bool sdio_open(int timeout_ms = 8000) {
   return false;
 }
 
-constexpr size_t kStreamCap = 5 * (LK_HEADER + LK_MTU);
 
 void on_frame(const lk_header &h, const uint8_t *p);
 
@@ -230,7 +311,10 @@ void sdio_rx() {
   xSemaphoreTake(g_tx_mux, portMAX_DELAY);
   const esp_err_t se = essl_get_rx_data_size(g_essl, &avail, 10);
   xSemaphoreGive(g_tx_mux);
-  if (se != ESP_OK) g_stats.sdio_err++;
+  if (se != ESP_OK) {
+    g_stats.sdio_err++;
+    g_stats.bus_err++;
+  }
   if (se != ESP_OK || avail == 0) return;
   for (;;) {
     size_t got = 0;
@@ -296,7 +380,7 @@ void send_msg(uint8_t type, uint16_t session, const uint8_t *data, size_t len) {
 }
 
 void send_link(uint8_t op, const uint8_t *body, size_t n) {
-  uint8_t p[48];
+  uint8_t p[1 + LK_STATUS_EXT_LEN + 1 + LK_TM_MAX];  // the longest: a HEARTBEAT with its telemetry
   p[0] = op;
   if (n > sizeof p - 1) n = sizeof p - 1;
   if (n) memcpy(p + 1, body, n);
@@ -397,9 +481,20 @@ void send_heartbeat() {
   s.tb_shift_total = g_tb_applied.shift_total;
   s.fx_gen = lm_link_fx_gen();
   s.has_ext = true;
-  uint8_t b[LK_STATUS_EXT_LEN];
+  uint8_t b[LK_STATUS_EXT_LEN + 1 + LK_TM_MAX];
   lk_status_pack(&s, b);
-  send_link(LK_OP_HEARTBEAT, b, sizeof b);
+  size_t n = LK_STATUS_EXT_LEN;
+  // The telemetry record, once a second (#1424): the front end answers its mesh's reads of it.
+  const int64_t now = esp_timer_get_time();
+  if (lm_link_telemetry && now - g_tm_sent_us >= kTelemetryUs) {
+    const uint32_t tn = lm_link_telemetry(b + LK_TM_OFF + 1, LK_TM_MAX);
+    if (tn) {
+      g_tm_sent_us = now;
+      b[LK_TM_OFF] = 1;  // telemetry_record.h kRecordLayout
+      n = LK_TM_OFF + 1 + tn;
+    }
+  }
+  send_link(LK_OP_HEARTBEAT, b, n);
 }
 
 void heartbeat_if_unlock_changed() {
@@ -431,11 +526,20 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
       uint32_t replaced_id = 0;
       if (len > LK_STAGE_HDR && g_n_staged < kStagedMax) {
         if (!g_load_stack) {
-          g_load_stack = static_cast<uint8_t *>(heap_caps_malloc(kLoadStack, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-          g_load_lock = g_load_stack ? xSemaphoreCreateMutex() : nullptr;
+          const size_t free_now = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+          if (free_now >= kLoadStackFree) {
+            g_load_stack = static_cast<uint8_t *>(heap_caps_malloc(kLoadStack, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+          }
+          if (g_load_stack && !g_load_lock) g_load_lock = xSemaphoreCreateMutex();
           if (g_load_stack && !g_load_lock) {
             free(g_load_stack);
             g_load_stack = nullptr;
+          }
+          if (!g_load_stack && !g_load_stack_logged) {
+            g_load_stack_logged = true;
+            printf("[mesh] no room for the %u B load stack (%u B internal RAM free, needs %u): shared effects "
+                   "load when they arrive, not at their time\n",
+                   (unsigned)kLoadStack, (unsigned)free_now, (unsigned)kLoadStackFree);
           }
         }
         const uint32_t id = lk_get32(msg + 1), at = lk_get32(msg + 5);
@@ -447,7 +551,7 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
         } else {
           memcpy(copy, msg + LK_STAGE_HDR, n);
           const uint8_t *replaced = nullptr;
-          r = (int8_t)lm_mesh_stage(copy, (uint32_t)n, at, &replaced);
+          r = (int8_t)lm_mesh_stage(copy, (uint32_t)n, at, esp_timer_get_time(), &replaced);
           if (r == 1) {
             for (int i = 0; i < g_n_staged; i++) {
               if (replaced && g_staged[i].copy == replaced) {
@@ -481,7 +585,14 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
       const uint32_t n = lm_mesh_effect_file(nullptr, 0);
       uint8_t *b = n ? static_cast<uint8_t *>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
       const uint32_t got = b ? lm_mesh_effect_file(b, n) : 0;
-      send_msg(LK_REPLY, session, b, got == n ? got : 0);
+      // fx.pb there but not readable now (no heap): one byte, never an effect frame (an
+      // envelope is longer), so the C6 asks again instead of taking it as "no effect".
+      static const uint8_t kUnread = 0;
+      if ((n == 0 && lm_mesh_effect_unread()) || got != n) {
+        send_msg(LK_REPLY, session, &kUnread, 1);
+      } else {
+        send_msg(LK_REPLY, session, b, got);
+      }
       free(b);
       return;
     }
@@ -494,7 +605,10 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
 // A staged load the render task did (or refused): this chip's copy goes, the front end
 // hears which. Loop task; lm_mesh_staged_take is a try-lock (asked again next pass).
 void poll_staged() {
-  if (g_n_staged == 0) return;
+  if (g_n_staged == 0) {
+    load_stack_drop();
+    return;
+  }
   const uint8_t *f = nullptr;
   const uint32_t r = lm_mesh_staged_take(&f);
   if (r == 0) return;
@@ -513,6 +627,8 @@ void poll_staged() {
 void on_frame(const lk_header &h, const uint8_t *p) {
   g_stats.rx_frames++;
   g_host_seen_us = esp_timer_get_time();
+  g_err_at_seen = g_stats.bus_err;
+  g_quiet_logged = false;
   switch (h.type) {
     case LK_PLAYER:
     case LK_MESH:
@@ -571,9 +687,16 @@ void on_frame(const lk_header &h, const uint8_t *p) {
         // The front end's HELLO: version, MTU, then its image's ELF SHA-256.
         if (h.len >= LK_HELLO_FEATURES_AT) {
           memcpy(g_c6_sha, p + LK_HELLO_SHA_AT, 32);
+          g_c6_link_ver = p[1];
           g_c6_sha_valid = true;
+          g_c6_features = h.len > LK_HELLO_FEATURES_AT ? p[LK_HELLO_FEATURES_AT] : 0;
           // Its features (older front ends send none): the Welcome names them.
           lm_link_frontend_features(h.len > LK_HELLO_FEATURES_AT ? p[LK_HELLO_FEATURES_AT] : 0);
+          if (!(g_c6_features & LK_FE_FLASHER)) {  // the flasher isn't a front end: not reported
+            const uint8_t *want =
+                c6_bundle_app_sha(carried_bundle());
+            lm_link_frontend_image(g_c6_sha, want && memcmp(g_c6_sha, want, 32) == 0);
+          }
         }
         // Answer it: the front end counts the P4 as up only while it hears from it
         // (frontend_p4_up, 350 ms), and answers player messages itself otherwise. A
@@ -648,21 +771,216 @@ bool netstack_osc_send(const uint8_t *data, size_t len) {
   return true;
 }
 
+// Whether this board's C6 is ours (it has said HELLO as the flasher, or as a front end
+// that takes LK_OP_DFU): only then may the P4 reset it again after boot, strap it or write
+// it (one plain reset at boot is for any C6). Kept in NVS, so a C6 that hangs after a P4
+// reboot is still recovered. A factory ESP-Hosted C6 never sets it: the P4 leaves it alone
+// (c6migrate migrates it). An older front end (no LK_FE_DFU) is updated the way its board
+// allows (c6_update_older); after that its HELLO sets it, or c6_is_bodged() covers it.
+// Read once from NVS; c6_mark_ours() updates it, so a C6 learned during this boot gets the
+// recovery below (resets, the strap) without waiting for the next one.
+static int g_c6_ours = -1;
+static bool c6_is_ours() {
+  int &cached = g_c6_ours;
+  if (cached >= 0) return cached != 0;
+  nvs_handle_t h;
+  uint8_t v = 0;
+  if (nvs_open("c6dfu", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u8(h, "ours", &v);
+    nvs_close(h);
+  }
+  cached = v;
+  return v != 0;
+}
+
+static void c6dfu_nvs_set_u8(const char *key, uint8_t v) {
+  nvs_handle_t h;
+  if (nvs_open("c6dfu", NVS_READWRITE, &h) == ESP_OK) {
+    nvs_set_u8(h, key, v);
+    nvs_commit(h);
+    nvs_close(h);
+  }
+}
+
+static void c6_mark_ours() {
+  if (c6_is_ours()) return;
+  g_c6_ours = 1;
+  c6dfu_nvs_set_u8("ours", 1);
+  printf("[link] this C6 runs our flasher layout: the P4 may update and recover it from now on\n");
+}
+
+// Whether this board has the IO9 wire to its C6 (the bodge: C6 IO9 -> P4 GPIO4), learned when
+// the C6's ROM downloader answered through it. Firmware 1.18/1.19 updated the C6 only that
+// way, so every P4 lamp in the field that ran our front end has the wire, on Arduino's
+// huge_app layout (no flasher). Kept in NVS from before the first write, so a C6 whose app0
+// a power cut tore is written again through the ROM at the next boot (c6_flash_huge_app).
+static int g_c6_bodged = -1;
+static bool c6_is_bodged() {
+  if (g_c6_bodged >= 0) return g_c6_bodged != 0;
+  nvs_handle_t h;
+  uint8_t v = 0;
+  if (nvs_open("c6dfu", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u8(h, "bodged", &v);
+    nvs_close(h);
+  }
+  g_c6_bodged = v;
+  return v != 0;
+}
+
+static void c6_mark_bodged() {
+  if (c6_is_bodged()) return;
+  g_c6_bodged = 1;
+  c6dfu_nvs_set_u8("bodged", 1);
+  printf("[link] this board has the C6's IO9 wire: the P4 may update and recover its C6 through the ROM\n");
+}
+
+// An older front end (no LK_FE_DFU) that this P4 already tried to update and couldn't, by
+// its image and the one this P4 carries: tried once per pair, so a board with no way in
+// (no flasher, no IO9 wire) isn't strapped and reset at every boot. A new P4 image tries
+// again.
+static uint32_t older_key(const uint8_t *running, const uint8_t *want) {
+  return (uint32_t)running[0] << 24 | (uint32_t)running[1] << 16 | (uint32_t)want[0] << 8 | want[1];
+}
+static bool older_tried(uint32_t key) {
+  nvs_handle_t h;
+  uint32_t v = 0;
+  if (nvs_open("c6dfu", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u32(h, "older", &v);
+    nvs_close(h);
+  }
+  return v == key;
+}
+static void older_mark_tried(uint32_t key) {
+  nvs_handle_t h;
+  if (nvs_open("c6dfu", NVS_READWRITE, &h) == ESP_OK) {
+    nvs_set_u32(h, "older", key);
+    nvs_commit(h);
+    nvs_close(h);
+  }
+}
+
+// Bring a C6 of ours onto the front end this P4 carries, through its flasher app (§2):
+//   C6_VIA_FLASHER   the flasher already runs (its HELLO);
+//   C6_VIA_COMMAND   the front end (LK_FE_DFU) is told to restart into it, on the open link;
+//   C6_VIA_STRAP     no front end answers: SDIO D2 held across an EN pulse (a stuck app).
+// Or, on a bodged board on the 1.18/1.19 layout (c6_is_bodged), without the flasher:
+//   C6_VIA_ROM       the IO9 strap into the C6's ROM downloader; the front end into
+//                    huge_app's app0 (c6_flash_huge_app), as firmware 1.18/1.19 did.
+// The link is closed on return; 0 once the new front end has been booted.
+enum C6Via { C6_VIA_FLASHER, C6_VIA_COMMAND, C6_VIA_STRAP, C6_VIA_ROM };
+static int c6_update(C6Via via) {
+  const C6Bundle bundle = carried_bundle();
+  if (!c6_bundle_app_sha(bundle)) {
+    printf("[link] no front end to install: this P4 doesn't hold the bundle it carries (see [c6] bundle)\n");
+    return -1;
+  }
+  if (via == C6_VIA_ROM) {
+    g_up = false;
+    sdio_close();
+    const size_t free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    // The link's idle receive buffer is the bounce buffer (no internal allocation mid-boot).
+    // The wire is remembered as soon as the ROM answers, before anything is written, so a
+    // write a power cut tears is done again at the next boot.
+    const int rc = c6_flash_huge_app(kWaveshareP4Wifi6Bodged, bundle, printf, g_rx_wire, kStreamCap, c6_mark_bodged);
+    g_stream_len = 0;
+    if (c6_flash_no_downloader(rc)) printf("[link] no ROM downloader through IO9: this board has no wire\n");
+    printf("[link] C6 update through the ROM %s (%d); internal RAM free %u -> %u\n", rc == 0 ? "done" : "failed", rc,
+           (unsigned)free0, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    return rc;
+  }
+  if (via == C6_VIA_COMMAND && g_essl) {
+    // send_msg sends nothing on a link that isn't up, and a front end about to be replaced
+    // never got that far (rig-5 board B: the command was silently dropped).
+    g_up = true;
+    send_link(LK_OP_DFU, nullptr, 0);
+    vTaskDelay(pdMS_TO_TICKS(300));  // the front end erases otadata and restarts
+  }
+  g_up = false;
+  sdio_close();
+  if (via == C6_VIA_STRAP) {
+    printf("[link] no front end: holding the SDIO D2 strap across a C6 reset (its flasher)\n");
+    c6dfu_strap_reset(kWaveshareP4Wifi6);
+  }
+  // The link's buffers (internal DMA, idle while the link is down) are the update's SDIO
+  // buffers: no internal allocation in the middle of boot, which fragmented internal RAM on
+  // big fixtures (firmware-v1.19.0: a 1620-LED lamp's first boot after the update could not
+  // create the tracker's queue).
+  const size_t free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+               big0 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  c6dfu_lend_buffers(g_tx_wire, LK_HEADER + LK_MTU, g_rx_wire, kStreamCap);
+  C6DfuInfo info = {};
+  int rc = c6dfu_open(kWaveshareP4Wifi6, 10000, &info, printf);
+  if (rc == 0) rc = c6dfu_install(bundle, printf);
+  if (rc) {
+    c6dfu_close();
+    printf("[link] C6 update failed (%d)\n", rc);
+  }
+  c6dfu_lend_buffers(nullptr, 0, nullptr, 0);
+  g_stream_len = 0;  // the update used the receive buffer
+  printf("[link] internal RAM around the C6 update: free %u -> %u, largest block %u -> %u\n", (unsigned)free0,
+         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)big0,
+         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  return rc;
+}
+
+// An older front end (no LK_FE_DFU) runs another image than this P4 carries: update it the
+// way this board allows. True when the C6 was (or may have been) changed, so the caller
+// looks again; false when this pair was already tried at an earlier boot (leave it as is).
+static bool c6_update_older(const uint8_t *want) {
+  if (c6_is_bodged()) {
+    // Every release, as 1.18/1.19 did: the ROM path is always there on these boards.
+    if (c6_update(C6_VIA_ROM) != C6_FLASH_WRONG_LAYOUT) return true;
+    // The wire, but not huge_app (a bodged board c6migrate moved onto ours): its flasher.
+  }
+  const uint32_t key = older_key(g_c6_sha, want);
+  if (older_tried(key)) return false;
+  older_mark_tried(key);  // before trying: a reset in the middle can't make a boot loop
+  printf("[link] C6 runs an older front end %02x%02x%02x%02x (no LK_FE_DFU), this P4 carries %02x%02x%02x%02x:\n"
+         "[link] looking for a way to update it (its flasher, then the IO9 wire)\n",
+         g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want[0], want[1], want[2], want[3]);
+  // Our layout, with a front end from before the flasher's command (its boot hook still
+  // takes the SDIO D2 strap): the flasher, as for a stuck front end.
+  if (c6_update(C6_VIA_STRAP) == 0) return true;
+  // 1.18/1.19's layout (huge_app): only the C6's ROM downloader, through the IO9 wire.
+  if (!c6_is_bodged()) c6_update(C6_VIA_ROM);
+  return true;
+}
+
 void netstack_prepare_restart(void) {}
 
+// What the link still allocates at run time: its reassembly buffer (PSRAM) and its mutex. Its
+// DMA buffers are static and its drivers allocate from the link's reserve (net_arena.h), so
+// no LED count can take them. (Up to firmware 1.19.4 the buffers were taken after the LED
+// buffers: 1024+1024 LEDs with Ethernet saved on left them nothing, and only a USB erase got
+// such a lamp back; #1638 took them first.) What is missing is taken again on a later call.
+bool link_reserve_buffers(void) {
+  const auto take = [](uint8_t *&p, size_t n, uint32_t caps) {
+    if (!p) p = static_cast<uint8_t *>(heap_caps_malloc(n, caps));
+    return p != nullptr;
+  };
+  if (!g_tx_mux) g_tx_mux = xSemaphoreCreateMutex();
+  const bool msg = take(g_msg, kMsgCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return g_tx_mux && msg;
+}
+
 void netstack_setup(void) {
-  g_tx_mux = xSemaphoreCreateMutex();
-  g_tx_wire = static_cast<uint8_t *>(heap_caps_malloc(LK_HEADER + LK_MTU, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  g_rx_wire = static_cast<uint8_t *>(heap_caps_malloc(kStreamCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  g_msg = static_cast<uint8_t *>(heap_caps_malloc(kMsgCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!g_tx_wire || !g_rx_wire || !g_msg) {
-    printf("[link] out of memory\n");
+  if (!link_reserve_buffers()) {
+    printf("[link] out of memory: the C6 can't be reached; trying again\n");
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kAllocFail, "c6_link", (int32_t)kStreamCap, 0);
     return;
   }
-  const C6Bundle bundle = {reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len};
+  // The front end this P4 carries lives outside the app image (carried_bundle.h): find it
+  // once, here, before anything compares or flashes the C6.
+  carried_bundle_init();
+  const C6Bundle bundle = carried_bundle();
   const uint8_t *want = c6_bundle_app_sha(bundle);
   for (int attempt = 0; attempt < 2; attempt++) {
-    c6_reset_normal(kWaveshareP4Wifi6);
+    // Every boot, any C6 (as main did): a front end that a previous P4 run (another image,
+    // a crash, a reflash) left mid-stream holds a full send queue and stale frames, and goes
+    // silent once read (rig-5 board A); a reset is harmless to ESP-Hosted. Only once: a
+    // front end the flasher just booted is still proving itself (rollback pending), and a
+    // reset then would send it back to the flasher.
+    if (attempt == 0) c6_reset_normal(kWaveshareP4Wifi6);
     g_c6_sha_valid = false;
     if (sdio_open()) {
       // Its HELLO starts with its loop(), after its whole setup (BLE, the TLS key, the
@@ -678,49 +996,107 @@ void netstack_setup(void) {
       printf("[link] SDIO up but no HELLO from the C6 (rx %u B, %u frames, %u noise)\n", (unsigned)g_stats.rx_bytes,
              (unsigned)g_stats.rx_frames, (unsigned)g_stats.rx_noise);
     }
-    if (g_c6_sha_valid && want && memcmp(g_c6_sha, want, 32) == 0) {
+    const bool flasher = g_c6_sha_valid && (g_c6_features & LK_FE_FLASHER);
+    const bool dfu_capable = g_c6_sha_valid && (g_c6_features & LK_FE_DFU);
+    if (flasher || dfu_capable) c6_mark_ours();
+    if (!want) {
+      // No front end to install (carried_bundle logged why): use whatever answers.
+      if (g_c6_sha_valid && !flasher) {
+        g_up = true;
+        printf("[link] C6 front end up over SDIO, image %02x%02x%02x%02x; this P4 holds no front end to compare\n",
+               g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3]);
+        send_hello();
+        return;
+      }
+      break;
+    }
+    if (g_c6_sha_valid && !flasher && want && memcmp(g_c6_sha, want, 32) == 0) {
       g_up = true;
       printf("[link] C6 front end up over SDIO, image %02x%02x%02x%02x (matches)\n", want[0], want[1], want[2],
              want[3]);
       send_hello();
       return;
     }
-    sdio_close();
-    if (attempt == 1) break;
-    if (g_c6_sha_valid) {
-      printf("[link] C6 runs image %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x: flashing the C6\n",
-             g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want[0], want[1], want[2], want[3]);
-    } else {
-      printf("[link] no front end answering on SDIO: flashing the C6\n");
+    if (g_c6_sha_valid && !flasher && !dfu_capable) {
+      // An older front end, one that doesn't take LK_OP_DFU: firmware 1.18/1.19's on a
+      // bodged board (huge_app layout, the IO9 wire), or a bench image from before the
+      // flasher's command on our layout. Update it the way its board allows, once per image
+      // pair (c6_update_older), then take what answers.
+      if (attempt == 0 && want && c6_update_older(want)) continue;
+      g_up = true;
+      printf("[link] C6 runs an older front end %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x, and it can't be\n"
+             "[link] updated from here (no flasher on its layout, no IO9 wire): using it as is. The app says so;\n"
+             "[link] c6migrate updates it once over USB (docs/design/c6-sdio-dfu.md §5)\n",
+             g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want ? want[0] : 0, want ? want[1] : 0,
+             want ? want[2] : 0, want ? want[3] : 0);
+      send_hello();
+      return;
     }
-    c6_flash(kWaveshareP4Wifi6, bundle, printf);
+    if (attempt == 1) break;
+    if (flasher) {
+      printf("[link] the C6 is in its flasher: installing front end %02x%02x%02x%02x\n", want[0], want[1], want[2],
+             want[3]);
+      c6_update(C6_VIA_FLASHER);
+    } else if (dfu_capable) {
+      printf("[link] C6 runs image %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x: updating it\n", g_c6_sha[0],
+             g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want[0], want[1], want[2], want[3]);
+      c6_update(C6_VIA_COMMAND);
+    } else if (c6_is_ours()) {
+      c6_update(C6_VIA_STRAP);
+    } else if (c6_is_bodged()) {
+      // A bodged board whose front end doesn't answer (a write a power cut tore): the ROM.
+      printf("[link] no front end on SDIO: writing it again through the ROM (IO9)\n");
+      c6_update(C6_VIA_ROM);
+    } else {
+      printf("[link] no front end on SDIO, and this C6 was never ours (a factory ESP-Hosted C6?): leaving it\n"
+             "[link] alone. Migrate it once with c6migrate's C6 MIGRATE (docs/design/c6-sdio-dfu.md §5)\n");
+      sdio_close();
+      break;
+    }
   }
-  printf("[link] the C6 front end isn't answering yet: retrying every 5 s\n");
+  printf("[link] the C6 front end isn't answering yet: retrying with backoff\n");
 }
 
 // The front end can come up late (its first boot generates its TLS key), or come back
-// after the link was lost: keep looking. Every third miss resets the C6 first, so a front
-// end whose SDIO slave is wedged (or that hangs) is brought back too.
+// after the link was lost: keep looking. Misses back off (5 s, 10 s, 20 s ... 5 min). On a
+// C6 of ours every third one resets it first (a wedged SDIO slave comes back) and every
+// sixth one recovers it through the flasher (the D2 strap: a front end that hangs in boot),
+// never more often than the backoff allows. A C6 that isn't ours is only ever looked at.
 static void sdio_retry() {
   static int64_t next = 0;
   static int misses = 0;
+  static int64_t backoff_us = 5 * 1000 * 1000;
   const int64_t now = esp_timer_get_time();
   if (now < next) return;
-  next = now + 5 * 1000 * 1000;
+  next = now + backoff_us;
   g_c6_sha_valid = false;
-  if (++misses % 3 == 0) {
+  ++misses;
+  if (c6_is_ours() && misses % 6 == 0) {
+    printf("[link] front end still not answering: recovering the C6 through its flasher\n");
+    c6_update(C6_VIA_STRAP);
+  } else if (!c6_is_ours() && c6_is_bodged() && misses % 6 == 0) {
+    printf("[link] front end still not answering: writing it again through the ROM (IO9)\n");
+    c6_update(C6_VIA_ROM);
+  } else if ((c6_is_ours() || c6_is_bodged()) && misses % 3 == 0) {
     printf("[link] front end still not answering: resetting the C6\n");
     c6_reset_normal(kWaveshareP4Wifi6);
   }
+  if (misses % 3 == 0 && backoff_us < 300LL * 1000 * 1000) backoff_us *= 2;
   if (!sdio_open(500)) return;
   const int64_t end = esp_timer_get_time() + 1000 * 1000;
   while (!g_c6_sha_valid && esp_timer_get_time() < end) {
     sdio_rx();
     vTaskDelay(pdMS_TO_TICKS(10));
   }
-  if (g_c6_sha_valid) {
+  if (g_c6_sha_valid && (g_c6_features & LK_FE_FLASHER)) {
+    c6_mark_ours();
+    printf("[link] the C6 is in its flasher: installing the front end\n");
+    c6_update(C6_VIA_FLASHER);
+    next = esp_timer_get_time();  // look for the new front end's HELLO right away
+  } else if (g_c6_sha_valid) {
     g_up = true;
     misses = 0;
+    backoff_us = 5 * 1000 * 1000;
     printf("[link] C6 front end up over SDIO (image %02x%02x%02x%02x)\n", g_c6_sha[0], g_c6_sha[1], g_c6_sha[2],
            g_c6_sha[3]);
     send_hello();
@@ -731,7 +1107,7 @@ static void sdio_retry() {
 }
 
 bool netstack_service_due(void) {
-  if (!g_up) return g_msg != nullptr;  // the retry below
+  if (!g_up) return true;  // the retry below
   const int64_t now = esp_timer_get_time();
   return now - g_polled_us >= 1000 || now - g_hb_sent_us >= kHeartbeatUs;
 }
@@ -792,14 +1168,22 @@ static void poll_console() {
   }
 }
 
+// HITL: the next netstack_loop pass tears the link down and resets the C6, the path a lost
+// link takes (console "LINK RESET").
+void link_force_c6_reset(void) { g_force_c6_reset = true; }
+
 void netstack_loop(void) {
   poll_console();
   if (!g_up) {
-    if (g_msg) sdio_retry();
+    if (link_reserve_buffers()) sdio_retry();
     return;
   }
   const int64_t now = esp_timer_get_time();
+  // Back from a stall of our own: what the front end queued meanwhile is read before its
+  // silence is judged, and the silence counts from now.
+  if (g_polled_us != 0 && now - g_polled_us > kSelfStallUs) g_back_us = now;
   g_polled_us = now;
+  sdio_rx();
   if (now - g_hb_sent_us >= kHeartbeatUs) {
     g_hb_sent_us = now;
     send_heartbeat();
@@ -811,12 +1195,30 @@ void netstack_loop(void) {
   apply_timebase();
   poll_staged();
   heartbeat_if_unlock_changed();
-  // The front end heartbeats every 100 ms. Silent this long, the link is gone (the C6
-  // restarted, or its SDIO slave stopped answering: sdmmc timeouts): say so, tear it
-  // down and let sdio_retry bring it back, instead of polling a dead card forever.
-  if (g_host_seen_us != 0 && now - g_host_seen_us > kLinkLostUs) {
-    printf("[link] front end silent for %lld ms (%u SDIO errors): reopening the link\n",
-           (long long)((now - g_host_seen_us) / 1000), (unsigned)g_stats.sdio_err);
+  // The front end heartbeats every 100 ms. Silent this long, the link is gone: the C6
+  // restarted, or its SDIO slave stopped answering (sdmmc timeouts). Say so, tear it down
+  // and let sdio_retry bring it back, instead of polling a dead card forever. Silent while
+  // the bus still answers is a front end that runs but is blocked: kWedgedUs.
+  const int64_t heard = g_host_seen_us > g_back_us ? g_host_seen_us : g_back_us;
+  const bool forced = g_force_c6_reset;
+  g_force_c6_reset = false;
+  if (g_host_seen_us != 0 && (forced || now - heard > kLinkLostUs)) {
+    const bool bus_errors = g_stats.bus_err != g_err_at_seen;
+    if (!forced && !bus_errors && now - heard < kWedgedUs) {
+      if (!g_quiet_logged) {
+        g_quiet_logged = true;
+        printf("[link] front end quiet for %lld ms, its SDIO slave still answers: keeping the link\n",
+               (long long)((now - heard) / 1000));
+      }
+      return;
+    }
+    // Reopening against a slave that kept running desynchronises the link (kWedgedUs): reset
+    // the C6 first when it never left the bus, or when the last reopen didn't take.
+    const bool flapping = g_relinked_us != 0 && now - g_relinked_us < kFlapUs;
+    const bool reset = forced || (c6_is_ours() && (!bus_errors || flapping));
+    printf("[link] front end silent for %lld ms (%u SDIO errors, %u bus): reopening the link%s\n",
+           (long long)((now - heard) / 1000), (unsigned)g_stats.sdio_err, (unsigned)(g_stats.bus_err - g_err_at_seen),
+           reset ? ", resetting the C6" : "");
     xSemaphoreTake(g_tx_mux, portMAX_DELAY);
     g_up = false;
     sdio_close();
@@ -824,10 +1226,15 @@ void netstack_loop(void) {
     g_host_seen_us = 0;
     g_session = 0;
     g_stream_len = 0;
+    g_quiet_logged = false;
     g_stats.relinks++;
+    g_relinked_us = now;
+    if (reset) {
+      g_stats.c6_resets++;
+      c6_reset_normal(kWaveshareP4Wifi6);
+    }
     return;
   }
-  sdio_rx();
 }
 
 bool netstack_ws_send(uint8_t *data, size_t len) {
@@ -850,17 +1257,46 @@ extern "C" bool link_push_src(uint8_t src, const uint8_t *data, size_t len) {
 // The render task loads a staged shared effect (main.cpp, SCHED_STAGED_DUE) through this, on
 // a stack deep enough for a load. Without one (nothing was ever staged) it runs in place.
 extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) {
-  if (!g_load_stack) return fn();
+  taskENTER_CRITICAL(&g_load_mux);
+  uint8_t *s = g_load_stack;
+  g_load_busy = s != nullptr;
+  taskEXIT_CRITICAL(&g_load_mux);
+  if (!s) return fn();  // (dropped only with nothing staged: nothing to load)
   g_load_fn = fn;
-  esp_execute_shared_stack_function(g_load_lock, g_load_stack, kLoadStack, load_trampoline);
-  return g_load_ret;
+  esp_execute_shared_stack_function(g_load_lock, s, kLoadStack, load_trampoline);
+  const uint32_t ret = g_load_ret;
+  taskENTER_CRITICAL(&g_load_mux);
+  g_load_busy = false;
+  taskEXIT_CRITICAL(&g_load_mux);
+  return ret;
 }
+
+bool link_had_front_end(void) { return c6_is_ours() || c6_is_bodged(); }
+bool link_front_end_up(void) { return g_up && host_alive(esp_timer_get_time()); }
 
 // The OTA health check (ota_p4.cpp): the link is up to a front end running the image this
 // P4 carries: the ELF SHA-256 in the C6's HELLO.
 bool link_c6_current() {
-  const uint8_t *want = c6_bundle_app_sha({reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len});
+  const uint8_t *want = c6_bundle_app_sha(carried_bundle());
   return g_up && g_c6_sha_valid && want && memcmp(g_c6_sha, want, 32) == 0;
+}
+
+// The link to the front end for the OTA health check (p4_health.h): a fresh image is
+// healthy with the link up to any front end that speaks this link protocol, so a C6 that
+// didn't take the reflash (it is retried every boot) no longer rolls the P4 back.
+p4h::LinkView link_c6_view() {
+  return {g_up, host_alive(esp_timer_get_time()), g_up && g_c6_sha_valid && g_c6_link_ver == LK_VERSION,
+          link_c6_current()};
+}
+
+// The front end's image (the first 4 bytes of its ELF SHA-256) and this P4's, for the logs
+// and the stats line. Zeros when it hasn't said.
+void link_c6_images(uint8_t running[4], uint8_t carried[4]) {
+  const uint8_t *want = c6_bundle_app_sha(carried_bundle());
+  memset(running, 0, 4);
+  memset(carried, 0, 4);
+  if (g_c6_sha_valid) memcpy(running, g_c6_sha, 4);
+  if (want) memcpy(carried, want, 4);
 }
 
 // The link is this player's network: "leased" while the host side is there.
@@ -868,22 +1304,27 @@ bool netstack_creds_ready(void) { return true; }
 bool netstack_leased(void) { return g_up && host_alive(esp_timer_get_time()); }
 void netstack_restore_credentials(const char *, const char *) {}
 uint32_t netstack_rekey_count(void) { return 0; }
+void netstack_console_rx(uint32_t *bytes, uint32_t *lines) { *bytes = *lines = 0; }
 
 int netstack_net_stats(char *buf, size_t cap) {
   return snprintf(buf, cap,
                   "link rx=%u/%uB noise=%u tx=%u/%uB msgs=%u big=%u host=%s session=%u open=%02x sdio_err=%u relinks=%u "
-                  "staged=%u late=%u refused=%u tb=%u/%u pings=%u torn=%u",
+                  "c6resets=%u staged=%u late=%u refused=%u tb=%u/%u pings=%u torn=%u c6=%s",
                   (unsigned)g_stats.rx_frames, (unsigned)g_stats.rx_bytes, (unsigned)g_stats.rx_noise,
                   (unsigned)g_stats.tx_frames, (unsigned)g_stats.tx_bytes, (unsigned)g_stats.dispatched,
                   (unsigned)g_stats.too_big, host_alive(esp_timer_get_time()) ? "up" : "down",
                   (unsigned)g_session, (unsigned)g_open_srcs, (unsigned)g_stats.sdio_err, (unsigned)g_stats.relinks,
-                  (unsigned)g_stats.staged, (unsigned)g_stats.stage_late, (unsigned)g_stats.stage_refused,
+                  (unsigned)g_stats.c6_resets, (unsigned)g_stats.staged, (unsigned)g_stats.stage_late, (unsigned)g_stats.stage_refused,
                   (unsigned)g_stats.tb_applied, (unsigned)g_tb_applied.seq, (unsigned)g_stats.time_pings,
-                  (unsigned)g_stats.torn);
+                  (unsigned)g_stats.torn,
+                  // The front end's image vs the one this P4 carries (stale: the reflash is
+                  // retried at the next boot).
+                  !g_c6_sha_valid ? "-" : link_c6_current() ? "current" : "stale");
 }
 
 void netstack_set_wifi_policy(const NetstackWifiPolicy *) {}
 void netstack_wifi_rejoin(void) {}
+void netstack_mdns_renamed(void) {}  // the C6 front end advertises the name
 bool netstack_take_policy_change(NetstackWifiPolicy *) { return false; }
 bool netstack_wifi_wants_network(void) { return false; }
 // Live sessions get the loop at render's priority, as on the C6 (main.cpp loop()).

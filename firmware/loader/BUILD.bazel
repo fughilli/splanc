@@ -17,6 +17,7 @@ package(default_visibility = ["//visibility:public"])
 exports_files([
     "ota_kat.h",
     "partitions_ota.csv",
+    "storage_check.py",  # ota_flash.bzl, //firmware/p4:p4_flash.bzl
 ])
 
 _ESP = select({
@@ -60,9 +61,12 @@ rust_static_library(
         ":loader_ffi",
         key,
         "//firmware/ota:ota_ffi_hdr",
+        "//firmware/player_app:boot_mark",
         "//firmware/player_app:device_cert",
+        "//firmware/player_app:fs_mount",
         "//firmware/player_app:improv_codec",
         "//firmware/player_app:netstack_transport",
+        "//firmware/player_app:wifi_creds",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
     ],

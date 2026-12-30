@@ -1,0 +1,87 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.AW9523B: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C148077"
+}
+
+.IoExpander: @type {
+    /// AW9523BTQR 16-bit I2C I/O expander (Awinic AW9523B datasheet V1.1.1,
+    /// 2016-05, Chinese edition; pages cited as "AW p.N") on the on-board I2C
+    /// bus, carrying the slow LED-port control and status lines so IO2/IO3 can
+    /// run a dedicated Qwiic I2C bus.
+    ///
+    /// Power-up / reset state (AW p.10 "GPIO output drive"; p.11 Table 1;
+    /// p.16 note 2): every GPIO is in GPIO mode (12H/13H = FFH, p.17 Table 4;
+    /// p.20 Tables 11-12) and configured as an OUTPUT (04H/05H = 00H) at a
+    /// level set by AD1/AD0. P1 is push-pull; P0 is open-drain until GCR (11H)
+    /// D4 is set (p.9 pin table; p.20 Table 10).
+    /// AD1 = VCC, AD0 = GND -> address 1011 0 1 0 = 0x5A (p.14 Figure 9) and
+    /// defaults (Table 1, row VBAT/GND): P1_7..P1_4 = 1, P1_3..P1_0 = 0,
+    /// P0_7..P0_4 = Hi-Z, P0_3..P0_0 = 0. So:
+    ///   P1_0 (pin 1)  out  LED0 eFuse EN  - push-pull, driven LOW from reset
+    ///   P1_1 (pin 2)  out  LED1 eFuse EN  - push-pull, driven LOW from reset
+    ///   P0_4 (pin 10) in   LED0 fault (PG wire-OR INA226 ALERT, 10k pull-up)
+    ///   P0_5 (pin 11) in   LED1 fault
+    ///   P0_6 (pin 12) in   Qwiic TPS2552-1 FAULT (pull-up in Qwiic)
+    ///   P0_7 (pin 13) in   Qwiic INA226 ALERT    (pull-up in Qwiic)
+    /// The four inputs sit on Hi-Z outputs from reset, so nothing ever drives
+    /// the open-drain fault nets; firmware sets them as inputs (04H bits 4-7).
+    /// Spares P0_0..P0_3 (open-drain low), P1_2, P1_3 (push-pull low) and
+    /// P1_4..P1_7 (push-pull high) are driven outputs from reset: left open.
+    /// RSTN (pin 23): hardware reset, active low, internal 100k pull-down
+    /// (p.9; p.6 R_RSTN); pulses > 20 us reset, < 10 us are filtered (p.16
+    /// Table 3). Driven by IO5 with a 10k pull-down, so the expander is held
+    /// in reset whenever the ESP32-C6 is in reset or has released its pads.
+
+    .power:   ELEC::V2::Power::Interface  # 3V3 VCC (2.4-5.5 V, AW p.6)
+    .sda:     ELEC::Electrical
+    .scl:     ELEC::Electrical
+    .reset_n: ELEC::Electrical            # from IO5, active low
+    .int_n:   ELEC::Electrical            # to IO4, open drain, active low
+    .led0_en:    ELEC::Electrical
+    .led0_fault: ELEC::Electrical
+    .led1_en:    ELEC::Electrical
+    .led1_fault: ELEC::Electrical
+    .qwiic_fault_n: ELEC::Electrical
+    .qwiic_alert_n: ELEC::Electrical
+
+    .ic: AW9523B::AWINIC_AW9523BTQR
+    # Every pin's absolute maximum is VCC (AW p.5): VCC is the 3V3 rail, the
+    # I2C pull-ups are on 3V3A (<= 3.045 V, below it) and every pull-up on a
+    # P-port goes to 3V3 itself.
+    .ic.VCC    ~ .power.vcc
+    .ic.GND_9  ~ .power.gnd
+    .ic.GND_25 ~ .power.gnd   # exposed pad
+    .ic.AD1    ~ .power.vcc
+    .ic.AD0    ~ .power.gnd
+    .ic.SDA    ~ .sda
+    .ic.SCL    ~ .scl
+    .ic.RSTN   ~ .reset_n
+    .ic.INTN   ~ .int_n
+    .ic.P1_0 ~ .led0_en
+    .ic.P1_1 ~ .led1_en
+    .ic.P0_4 ~ .led0_fault
+    .ic.P0_5 ~ .led1_fault
+    .ic.P0_6 ~ .qwiic_fault_n
+    .ic.P0_7 ~ .qwiic_alert_n
+
+    # 1 uF on VCC, as in the datasheet's application circuit (AW p.4).
+    .dec: PAS::C1u
+    .dec.p1 ~ .power.vcc
+    .dec.p2 ~ .power.gnd
+    # RSTN pull-down (with the internal 100k): reset asserted whenever IO5 is
+    # not driven high.
+    .reset_pd: PAS::R10k
+    .reset_pd.p1 ~ .reset_n
+    .reset_pd.p2 ~ .power.gnd
+    # INTN is open drain, active low (AW p.9 pin 22): pull-up to VCC.
+    .int_pu: PAS::R10k
+    .int_pu.p1 ~ .power.vcc
+    .int_pu.p2 ~ .int_n
+}

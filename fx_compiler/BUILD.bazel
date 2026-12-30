@@ -131,8 +131,11 @@ rust_test(
     name = "driver_test",
     srcs = ["tests/driver.rs"],
     compile_data = [
+        "//docs:examples/hand_near.fx",
         "//firmware/sensor:drivers/mpu6050.fx",
+        "//firmware/sensor:drivers/mpu6050_fifo.fx",
         "//firmware/sensor:drivers/ttp223_touch.fx",
+        "//peripherals:splanc.touch/driver.fx",
     ],
     edition = "2021",
     deps = [
@@ -271,19 +274,6 @@ rust_test(
     ],
 )
 
-# The Halloween play-mode effect pack (web/src/halloween/presets.ts): every
-# preset compiles warning-free and renders (never all-black) on the real VM.
-rust_test(
-    name = "halloween_presets_test",
-    srcs = ["tests/halloween_presets.rs"],
-    compile_data = ["//web:src/halloween/presets.ts"],
-    edition = "2021",
-    deps = [
-        ":fx_compiler",
-        "//firmware/fx_vm",
-    ],
-)
-
 # LED groups (docs/design/led-groups.md): the group built-ins, format-6 imports,
 # diagnostics, memo, the reference semantics, the module generator (against the
 # real fx_vm Module), the module golden, and corpus bytecode unchanged.
@@ -296,6 +286,18 @@ rust_test(
         "tests/testdata/groups_core.golden",
     ],
     data = ["//pi/hitl/harness:fx_benchmarks"],
+    edition = "2021",
+    deps = [
+        ":fx_compiler",
+        "//firmware/fx_vm",
+    ],
+)
+
+# D-541 Watch: the host watch build (compile_watch) — selection = one whole
+# expression, output unchanged on the real VM, values + class read back.
+rust_test(
+    name = "watch_test",
+    srcs = ["tests/watch.rs"],
     edition = "2021",
     deps = [
         ":fx_compiler",

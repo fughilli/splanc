@@ -66,5 +66,13 @@ void* lh_take_job();
 void* lh_job_run(void* job);
 void lh_job_done(void* result);
 int lh_station_prior(uint32_t id, const float* p);
+// Bench (dev only, lh_synth.rs): a synthetic tracker into the kernel instead of a device on
+// the USB port, from `us` on; then lh_synth_step(now) each task iteration instead of
+// lh_report / lh_clock.
+// Only in the bench build (--//firmware/p4:tracker_bench).
+#ifdef LM_TRACKER_BENCH
+void lh_synth_start(int64_t us);
+void lh_synth_step(int64_t us);
+#endif
 
 }  // extern "C"

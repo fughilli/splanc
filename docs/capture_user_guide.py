@@ -5,7 +5,7 @@ follow-up), with Playwright + headless Chromium.
 This is the screenshot half of the one-target guide rebuild. It reads the
 manifest the TS generator emits (``docs/user-guide/shots.json`` — the single
 source of truth, derived from the guide catalog), serves the built web app
-(``//web:dist``) over a local HTTP server, drives headless Chromium to each
+(``//web:ios_payload``: the bundle plus its wasm) over a local HTTP server, drives headless Chromium to each
 topic's route, and writes ``docs/user-guide/img/<id>.png``. The generator embeds
 those PNGs into both the Markdown guide and the static site.
 
@@ -120,7 +120,9 @@ def capture(dist: Path, shots: list[dict], out_dir: Path) -> None:
                     page.goto(url, wait_until="networkidle", timeout=15000)
                 except Exception:
                     page.goto(url, timeout=15000)
-                # Let the SPA mount + seed its sample library and settle transitions.
+                # Routes load lazily, so wait for the screen itself, however busy the
+                # machine is; then let it seed its samples and settle transitions.
+                page.wait_for_selector(".screen", state="attached", timeout=20000)
                 page.wait_for_timeout(1400)
                 # Some screens open by interaction (a library row -> workspace/
                 # editor, the Device tab -> device sheet). Tap the selector, then
@@ -150,8 +152,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "--dist",
-        default=str(ws / "bazel-bin" / "web" / "dist"),
-        help="the built web app (default: bazel-bin/web/dist under the workspace)",
+        default=str(ws / "bazel-bin" / "web" / "ios_payload"),
+        help="the built web app (default: bazel-bin/web/ios_payload under the workspace)",
     )
     ap.add_argument("--shots", default=str(ws / "docs" / "user-guide" / "shots.json"))
     ap.add_argument("--out", default=str(ws / "docs" / "user-guide" / "img"))
@@ -159,7 +161,7 @@ def main() -> int:
 
     dist = Path(args.dist)
     if not (dist / "index.html").exists():
-        sys.exit(f"built app not found at {dist} — build it first: bazel build //web:dist")
+        sys.exit(f"built app not found at {dist} — build it first: bazel build //web:ios_payload")
     shots = json.loads(Path(args.shots).read_text())
     if not shots:
         print("no screenshots requested (empty shots.json)", file=sys.stderr)

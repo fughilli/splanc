@@ -1,0 +1,463 @@
+Fix the pre-handshake RX overflow in the ESP-IDF dynamic-buffer port.
+
+ESP-IDF v5.5.4's dynamic-buffer port (CONFIG_MBEDTLS_DYNAMIC_BUFFER) sizes each RX
+buffer for the one record whose header it peeked. Before the handshake ends, mbedtls
+can read a further record into that same buffer, bounded only by
+MBEDTLS_SSL_IN_BUFFER_LEN:
+- a handshake message reassembled across records;
+- the record after a skipped warning alert;
+- an encrypted handshake record.
+An unauthenticated peer could write up to IN_BUFFER_LEN bytes (~6.7 KB here) past a
+small heap buffer.
+
+esp-idf master fixed this (2026-07); release/v5.5 has not taken it. mbedtls_src.nix
+now applies the three commits to the port:
+- c21756db sizes the buffer for fragmented handshake reassembly;
+- cd23f4cb sizes it for alert-then-record;
+- 833142f6 bounds-checks every RX read against the real buffer size, through a BIO
+  trampoline.
+They are unchanged, except that c21756db's last hunk drops a TLS 1.3 CCS block that
+v5.5.4 never had (the new rx_reassembly_content_len covers that case).
+
+mbedtls_src.BUILD gains :mbedtls_host_asan (aliased as //nix:mbedtls_host_asan): the same patched tree built for the host
+under AddressSanitizer, with the device's record lengths and --wrap flags, so the
+port's buffer handling can be tested off-device. splanc's
+//firmware/tls_host:prehs_overflow_test fails on the unfixed port (ASan
+heap-buffer-overflow: a 6144-byte write past a 359-byte buffer) and passes with
+the fix.
+
+Applied to the pinned embedded archive via archive_override(patches=...) in
+//MODULE.bazel; upstream to embedded next.
+
+diff --git a/nix/BUILD.bazel b/nix/BUILD.bazel
+index 5fa6e4b..dda97b4 100644
+--- a/nix/BUILD.bazel
++++ b/nix/BUILD.bazel
+@@ -29,3 +29,12 @@ exports_files([
+     "clang.BUILD",
+     "libclang.BUILD",
+ ])
++
++# The device's mbedtls tree + ESP-IDF dynamic-buffer port built for the host under
++# ASan (mbedtls_src.BUILD), for consumers' host tests of the TLS stack. The
++# @mbedtls_src repo is private to this module's isolated nix_pkg extension.
++alias(
++    name = "mbedtls_host_asan",
++    testonly = True,
++    actual = "@mbedtls_src//:mbedtls_host_asan",
++)
+diff --git a/nix/mbedtls_src.BUILD b/nix/mbedtls_src.BUILD
+index 62cf228..359efc5 100644
+--- a/nix/mbedtls_src.BUILD
++++ b/nix/mbedtls_src.BUILD
+@@ -286,3 +286,108 @@ DYNAMIC_WRAP_LINKOPTS = [
+     "-Wl,--wrap=mbedtls_ssl_send_alert_message",
+     "-Wl,--wrap=mbedtls_ssl_close_notify",
+ ]
++
++# ---------------------------------------------------------------------------
++# Host build of this same tree (mbedtls + the dynamic-buffer port, with the
++# patches mbedtls_src.nix applies), under AddressSanitizer, for host tests of
++# the port's buffer handling. Not linked into any firmware. The record lengths
++# are the device's (copied from :ledmapper_mbedtls_config); the rest is
++# upstream's default config, TLS 1.2 only (as the device). The ESP headers the
++# port includes are stubbed. Link with HOST_ASAN_LINKOPTS (the device's --wrap
++# flags + ASan).
++genrule(
++    name = "host_asan_hdrs",
++    srcs = [
++        ":ledmapper_mbedtls_config",
++        "port/include/mbedtls/esp_mbedtls_dynamic.h",
++    ],
++    outs = [
++        "host/host_config.h",
++        "host/sdkconfig.h",
++        "host/esp_log.h",
++        "host/esp_err.h",
++        "host/mbedtls/esp_mbedtls_dynamic.h",
++    ],
++    cmd = """
++D=$(RULEDIR)/host
++grep -E '^#(undef|define) MBEDTLS_SSL_(MAX|IN|OUT)_CONTENT_LEN' $(location :ledmapper_mbedtls_config) > $$D/host_config.h
++[ "$$(grep -c '^#define' $$D/host_config.h)" = 3 ]
++echo '#undef MBEDTLS_SSL_PROTO_TLS1_3' >> $$D/host_config.h
++echo '#define CONFIG_MBEDTLS_DYNAMIC_BUFFER 1' > $$D/sdkconfig.h
++cat > $$D/esp_log.h <<'HDR'
++#pragma once
++#include <stdio.h>
++#define ESP_LOGE(tag, fmt, ...) fprintf(stderr, "E %s: " fmt "\\n", tag, ##__VA_ARGS__)
++#define ESP_LOGW(tag, fmt, ...) fprintf(stderr, "W %s: " fmt "\\n", tag, ##__VA_ARGS__)
++#define ESP_LOGI(tag, fmt, ...) do { } while (0)
++#define ESP_LOGD(tag, fmt, ...) do { } while (0)
++#define ESP_LOGV(tag, fmt, ...) do { } while (0)
++HDR
++cat > $$D/esp_err.h <<'HDR'
++#pragma once
++typedef int esp_err_t;
++#define ESP_OK 0
++#define ESP_FAIL -1
++#define ESP_ERR_NO_MEM 0x101
++#define ESP_ERR_INVALID_ARG 0x102
++#define ESP_ERR_INVALID_STATE 0x103
++HDR
++cp $(location port/include/mbedtls/esp_mbedtls_dynamic.h) $$D/mbedtls/esp_mbedtls_dynamic.h
++""",
++)
++
++genrule(
++    name = "host_asan_stubs",
++    outs = ["host/host_stubs.c"],
++    cmd = """cat > $@ <<'SRC'
++/* TLS 1.3 is off in the host config; the port wraps its client step regardless. */
++#include "mbedtls/ssl.h"
++int mbedtls_ssl_tls13_handshake_client_step(mbedtls_ssl_context *ssl);
++int mbedtls_ssl_tls13_handshake_client_step(mbedtls_ssl_context *ssl)
++{
++    (void)ssl;
++    return MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
++}
++SRC
++""",
++)
++
++HOST_ASAN_COPTS = [
++    "-fsanitize=address",
++    "-fno-omit-frame-pointer",
++    "-g",
++    "-O1",
++]
++
++cc_library(
++    name = "mbedtls_host_asan",
++    testonly = True,
++    srcs = glob(["mbedtls/library/*.c"]) + [
++        ":host_asan_stubs",
++        "port/dynamic/esp_mbedtls_dynamic_impl.c",
++        "port/dynamic/esp_ssl_cli.c",
++        "port/dynamic/esp_ssl_srv.c",
++        "port/dynamic/esp_ssl_tls.c",
++    ],
++    hdrs = glob([
++        "mbedtls/include/**/*.h",
++        "mbedtls/library/*.h",
++        "port/dynamic/*.h",
++    ]) + [":host_asan_hdrs"],
++    includes = [
++        "host",
++        "mbedtls/include",
++        "mbedtls/library",
++        "port/dynamic",
++    ],
++    copts = HOST_ASAN_COPTS + [
++        "-w",
++        "-DCONFIG_MBEDTLS_DYNAMIC_BUFFER=1",
++        # newlib's sys/cdefs.h macro, used by the port.
++        "-D__containerof(ptr,type,member)=((type*)((char*)(ptr)-offsetof(type,member)))",
++    ],
++    defines = ["MBEDTLS_USER_CONFIG_FILE=\\\"host_config.h\\\""],
++    linkopts = ["-fsanitize=address"] + DYNAMIC_WRAP_LINKOPTS,
++    alwayslink = True,
++    visibility = ["//visibility:public"],
++)
+diff --git a/nix/mbedtls_src.nix b/nix/mbedtls_src.nix
+index 77f6ecc..de75e12 100644
+--- a/nix/mbedtls_src.nix
++++ b/nix/mbedtls_src.nix
+@@ -35,6 +35,297 @@ in
+     cp -r ${idf}/components/mbedtls/port $out/port
+     chmod -R u+w $out
+ 
++    # Dynamic-buffer RX overflow before the handshake ends (fixed upstream on esp-idf
++    # master, not in release/v5.5): the port sizes each RX buffer for the one record
++    # whose header it peeked, but mbedtls can read a further record into it, bounded
++    # only by MBEDTLS_SSL_IN_BUFFER_LEN: a handshake message reassembled across
++    # records, the record after a skipped warning alert, an encrypted handshake
++    # record. A peer could write up to IN_BUFFER_LEN bytes past a small buffer. These
++    # are esp-idf commits c21756db (size for fragmented handshake reassembly),
++    # cd23f4cb (size for alert-then-record) and 833142f6 (bounds-check every RX read
++    # against the real buffer through a BIO trampoline), unchanged except that
++    # c21756db's last hunk drops a TLS 1.3 CCS block that v5.5.4 never had (the new
++    # rx_reassembly_content_len covers that case). Tested on the host under ASan.
++    cat > idf_dyn_overflow.patch <<'IDFFIX'
++diff --git a/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.c b/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.c
++index c2aff10..843ba3f 100644
++--- a/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.c
+++++ b/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.c
++@@ -158,7 +158,7 @@ esp_err_t esp_mbedtls_dynamic_set_rx_buf_static(mbedtls_ssl_context *ssl)
++     esp_mbedtls_reset_free_rx_buffer(ssl);
++ 
++     struct esp_mbedtls_ssl_buf *esp_buf;
++-    int buffer_len = tx_buffer_len(ssl, MBEDTLS_SSL_IN_BUFFER_LEN);
+++    int buffer_len = tx_buffer_len(ssl, MBEDTLS_SSL_IN_CONTENT_LEN);
++     esp_buf = mbedtls_calloc(1, SSL_BUF_HEAD_OFFSET_SIZE + buffer_len);
++     if (!esp_buf) {
++         ESP_LOGE(TAG, "rx buf alloc(%d bytes) failed", SSL_BUF_HEAD_OFFSET_SIZE + buffer_len);
++@@ -356,6 +356,201 @@ exit:
++     return ret;
++ }
++ 
+++/*
+++ * Decide how many content bytes the RX buffer must hold for the record whose
+++ * 5-byte header has just been peeked into msg_head.
+++ *
+++ * The dynamic buffer is normally sized to this single record. That is unsafe
+++ * whenever mbedtls pulls more than the peeked record into the same buffer:
+++ *   - a handshake message fragmented across records is reassembled in place,
+++ *     so the buffer must hold the whole message;
+++ *   - a non-fatal alert makes mbedtls skip it and read the following record
+++ *     into the same buffer; and
+++ *   - a TLS 1.3 middlebox-compat CCS (RFC 8446 D.4) is skipped and the
+++ *     following, larger record is read into the same buffer.
+++ */
+++static int rx_reassembly_content_len(mbedtls_ssl_context *ssl,
+++                                     const unsigned char *msg_head,
+++                                     int *content_len)
+++{
+++    int in_msgtype = ssl->MBEDTLS_PRIVATE(in_msgtype);
+++    size_t in_msglen = ssl->MBEDTLS_PRIVATE(in_msglen);
+++    bool encrypted = ssl->MBEDTLS_PRIVATE(transform_in) != NULL;
+++
+++    *content_len = (int)in_msglen;
+++
+++    if (mbedtls_ssl_is_handshake_over(ssl)) {
+++        return 0;
+++    }
+++
+++    if (in_msgtype == MBEDTLS_SSL_MSG_HANDSHAKE && !encrypted && in_msglen >= 4) {
+++        size_t hdr = mbedtls_ssl_in_hdr_len(ssl);
+++        int ret = mbedtls_ssl_fetch_input(ssl, hdr + 4);
+++        if (ret != 0) {
+++            return ret;
+++        }
+++        /* Handshake header (type[1] + length[3]) sits just past the record
+++         * header; its length field covers the whole (possibly fragmented)
+++         * message, independent of how it is split across records. */
+++        const unsigned char *hs = msg_head + hdr;
+++        size_t hslen = 4 + ((size_t)hs[1] << 16 | (size_t)hs[2] << 8 | hs[3]);
+++        if (hslen > in_msglen) {
+++            *content_len = hslen < MBEDTLS_SSL_IN_CONTENT_LEN
+++                               ? (int)hslen : MBEDTLS_SSL_IN_CONTENT_LEN;
+++            ESP_LOGD(TAG, "fragmented handshake message: sizing RX for %d bytes",
+++                     *content_len);
+++        }
+++        return 0;
+++    }
+++
+++    /* For records that make mbedtls pull a further, unknown-size record into
+++     * this same buffer, the total is not knowable from the peeked header, so
+++     * size for the maximum record:
+++     *   - an encrypted handshake record (its plaintext length is not visible);
+++     *   - an alert: a non-fatal one makes mbedtls_ssl_handle_message_type()
+++     *     return MBEDTLS_ERR_SSL_NON_FATAL, so the loop reads the next record;
+++     *   - a TLS 1.3 middlebox-compat CCS, which is skipped and followed by a
+++     *     (larger) record.
+++     * Ordinary handshake messages are sized exactly above, so per-message
+++     * dynamic sizing is preserved for them. */
+++    if (encrypted && (in_msgtype == MBEDTLS_SSL_MSG_HANDSHAKE ||
+++                      in_msgtype == MBEDTLS_SSL_MSG_APPLICATION_DATA)) {
+++        *content_len = MBEDTLS_SSL_IN_CONTENT_LEN;
+++    } else if (in_msgtype == MBEDTLS_SSL_MSG_ALERT) {
+++        *content_len = MBEDTLS_SSL_IN_CONTENT_LEN;
+++    }
+++#if defined(MBEDTLS_SSL_PROTO_TLS1_3)
+++    else if (in_msgtype == MBEDTLS_SSL_MSG_CHANGE_CIPHER_SPEC &&
+++             ssl->MBEDTLS_PRIVATE(tls_version) == MBEDTLS_SSL_VERSION_TLS1_3) {
+++        *content_len = MBEDTLS_SSL_IN_CONTENT_LEN;
+++    }
+++#endif
+++    return 0;
+++}
+++
+++/* Boxes the application's BIO callbacks so the RX trampolines can bounds-check
+++ * against in_buf while the send path keeps the app's original p_bio. */
+++struct esp_ssl_bio {
+++    mbedtls_ssl_context *ssl;
+++    void *p_bio;
+++    mbedtls_ssl_send_t *f_send;
+++    mbedtls_ssl_recv_t *f_recv;
+++    mbedtls_ssl_recv_timeout_t *f_recv_timeout;
+++};
+++
+++/* True if reading `len` bytes to `buf` would overrun the dynamic RX buffer.
+++ * Destinations outside it (stack header-peek, unallocated, DTLS) return false. */
+++static bool rx_read_rejected(mbedtls_ssl_context *ssl,
+++                             const unsigned char *buf, size_t len)
+++{
+++    unsigned char *in_buf = ssl->MBEDTLS_PRIVATE(in_buf);
+++
+++#if defined(MBEDTLS_SSL_PROTO_DTLS)
+++    /* DTLS legitimately fetches up to the full buffer; only guard streams. */
+++    if (ssl->MBEDTLS_PRIVATE(conf)->MBEDTLS_PRIVATE(transport)
+++            != MBEDTLS_SSL_TRANSPORT_STREAM) {
+++        return false;
+++    }
+++#endif
+++    if (in_buf == NULL || buf < in_buf) {
+++        return false;
+++    }
+++
+++    struct esp_mbedtls_ssl_buf *esp_buf =
+++        __containerof(in_buf, struct esp_mbedtls_ssl_buf, buf[0]);
+++    unsigned char *end = in_buf + esp_buf->len;
+++
+++    if (buf >= end || (size_t)(end - buf) >= len) {
+++        return false;                       /* outside the buffer, or it fits */
+++    }
+++
+++    ESP_LOGE(TAG, "RX overflow prevented: peer needs %u bytes, %u available",
+++             (unsigned)len, (unsigned)(end - buf));
+++    return true;
+++}
+++
+++static int esp_ssl_bio_recv(void *ctx, unsigned char *buf, size_t len)
+++{
+++    struct esp_ssl_bio *bio = ctx;
+++
+++    if (rx_read_rejected(bio->ssl, buf, len)) {
+++        return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+++    }
+++    return bio->f_recv(bio->p_bio, buf, len);
+++}
+++
+++static int esp_ssl_bio_recv_timeout(void *ctx, unsigned char *buf,
+++                                    size_t len, uint32_t timeout)
+++{
+++    struct esp_ssl_bio *bio = ctx;
+++
+++    if (rx_read_rejected(bio->ssl, buf, len)) {
+++        return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+++    }
+++    return bio->f_recv_timeout(bio->p_bio, buf, len, timeout);
+++}
+++
+++static int esp_ssl_bio_send(void *ctx, const unsigned char *buf, size_t len)
+++{
+++    struct esp_ssl_bio *bio = ctx;
+++
+++    return bio->f_send(bio->p_bio, buf, len);
+++}
+++
+++/* Interpose the overflow-checking trampolines on the app's BIO callbacks.
+++ * Idempotent; no-op until the app has configured the callbacks. */
+++static void esp_mbedtls_install_bio(mbedtls_ssl_context *ssl)
+++{
+++    if (ssl->MBEDTLS_PRIVATE(f_recv) == esp_ssl_bio_recv ||
+++        ssl->MBEDTLS_PRIVATE(f_recv_timeout) == esp_ssl_bio_recv_timeout) {
+++        return;                             /* already installed */
+++    }
+++    if (ssl->MBEDTLS_PRIVATE(f_recv) == NULL &&
+++        ssl->MBEDTLS_PRIVATE(f_recv_timeout) == NULL) {
+++        return;                             /* BIO not configured yet */
+++    }
+++
+++    struct esp_ssl_bio *bio = mbedtls_calloc(1, sizeof(*bio));
+++    if (bio == NULL) {
+++        ESP_LOGD(TAG, "BIO interpose alloc failed; overflow check disabled");
+++        return;                             /* degrade gracefully */
+++    }
+++
+++    bio->ssl = ssl;
+++    bio->p_bio = ssl->MBEDTLS_PRIVATE(p_bio);
+++    bio->f_send = ssl->MBEDTLS_PRIVATE(f_send);
+++    bio->f_recv = ssl->MBEDTLS_PRIVATE(f_recv);
+++    bio->f_recv_timeout = ssl->MBEDTLS_PRIVATE(f_recv_timeout);
+++
+++    ssl->MBEDTLS_PRIVATE(p_bio) = bio;
+++    if (bio->f_send) {
+++        ssl->MBEDTLS_PRIVATE(f_send) = esp_ssl_bio_send;
+++    }
+++    if (bio->f_recv) {
+++        ssl->MBEDTLS_PRIVATE(f_recv) = esp_ssl_bio_recv;
+++    }
+++    if (bio->f_recv_timeout) {
+++        ssl->MBEDTLS_PRIVATE(f_recv_timeout) = esp_ssl_bio_recv_timeout;
+++    }
+++}
+++
+++void esp_mbedtls_free_bio(mbedtls_ssl_context *ssl)
+++{
+++    if (ssl->MBEDTLS_PRIVATE(f_recv) != esp_ssl_bio_recv &&
+++        ssl->MBEDTLS_PRIVATE(f_recv_timeout) != esp_ssl_bio_recv_timeout) {
+++        return;                             /* nothing installed */
+++    }
+++
+++    struct esp_ssl_bio *bio = ssl->MBEDTLS_PRIVATE(p_bio);
+++
+++    /* Restore the application's callbacks; guards against a double free. */
+++    ssl->MBEDTLS_PRIVATE(p_bio) = bio->p_bio;
+++    ssl->MBEDTLS_PRIVATE(f_send) = bio->f_send;
+++    ssl->MBEDTLS_PRIVATE(f_recv) = bio->f_recv;
+++    ssl->MBEDTLS_PRIVATE(f_recv_timeout) = bio->f_recv_timeout;
+++    mbedtls_free(bio);
+++}
+++
++ int esp_mbedtls_add_rx_buffer(mbedtls_ssl_context *ssl)
++ {
++     /*
++@@ -364,12 +559,15 @@ int esp_mbedtls_add_rx_buffer(mbedtls_ssl_context *ssl)
++      */
++     ESP_MBEDTLS_RETURN_IF_RX_BUF_STATIC(ssl);
++ 
+++    /* Interpose the overflow-checking BIO trampolines before any network read. */
+++    esp_mbedtls_install_bio(ssl);
+++
++     int cached = 0;
++     int ret = 0;
++-    int buffer_len;
+++    int buffer_len, content_len = 0;
++     struct esp_mbedtls_ssl_buf *esp_buf;
++     unsigned char cache_buf[16];
++-    unsigned char msg_head[5];
+++    unsigned char msg_head[9];
++     size_t in_msglen, in_left;
++ 
++     ESP_LOGV(TAG, "--> add rx");
++@@ -403,9 +601,13 @@ int esp_mbedtls_add_rx_buffer(mbedtls_ssl_context *ssl)
++ 
++     esp_mbedtls_parse_record_header(ssl);
++ 
+++    if ((ret = rx_reassembly_content_len(ssl, msg_head, &content_len)) != 0) {
+++        goto exit;
+++    }
+++    buffer_len = tx_buffer_len(ssl, content_len);
+++
++     in_left = ssl->MBEDTLS_PRIVATE(in_left);
++     in_msglen = ssl->MBEDTLS_PRIVATE(in_msglen);
++-    buffer_len = tx_buffer_len(ssl, in_msglen);
++ 
++     ESP_LOGV(TAG, "message length is %d RX buffer length should be %d left is %d",
++                 (int)in_msglen, (int)buffer_len, (int)ssl->MBEDTLS_PRIVATE(in_left));
++diff --git a/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.h b/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.h
++index 5440976..68108bf 100644
++--- a/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.h
+++++ b/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.h
++@@ -85,6 +85,8 @@ int esp_mbedtls_free_tx_buffer(mbedtls_ssl_context *ssl);
++ 
++ int esp_mbedtls_free_rx_buffer(mbedtls_ssl_context *ssl);
++ 
+++void esp_mbedtls_free_bio(mbedtls_ssl_context *ssl);
+++
++ size_t esp_mbedtls_get_crt_size(mbedtls_x509_crt *cert, size_t *num);
++ 
++ #ifdef CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA
++diff --git a/components/mbedtls/port/dynamic/esp_ssl_tls.c b/components/mbedtls/port/dynamic/esp_ssl_tls.c
++index c153ab0..0500c7b 100644
++--- a/components/mbedtls/port/dynamic/esp_ssl_tls.c
+++++ b/components/mbedtls/port/dynamic/esp_ssl_tls.c
++@@ -405,6 +405,8 @@ int __wrap_mbedtls_ssl_read(mbedtls_ssl_context *ssl, unsigned char *buf, size_t
++ 
++ void __wrap_mbedtls_ssl_free(mbedtls_ssl_context *ssl)
++ {
+++    esp_mbedtls_free_bio(ssl);
+++
++     if (ssl->MBEDTLS_PRIVATE(out_buf)) {
++         esp_mbedtls_free_buf(ssl->MBEDTLS_PRIVATE(out_buf));
++         ssl->MBEDTLS_PRIVATE(out_buf) = NULL;
++IDFFIX
++    patch -p4 -d $out/port --no-backup-if-mismatch < idf_dyn_overflow.patch
++    grep -q '^static bool rx_read_rejected' $out/port/dynamic/esp_mbedtls_dynamic_impl.c
++    grep -q 'esp_mbedtls_free_bio(ssl);' $out/port/dynamic/esp_ssl_tls.c
++
+     # Dynamic-buffer fix: size the IDLE TX buffer for one protected 2-byte alert.
+     # The port only swaps in a full TX buffer inside its --wrap'ed entry points, but
+     # mbedtls also sends alerts from paths those wrappers never see: intra-object

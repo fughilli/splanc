@@ -205,6 +205,8 @@ export interface HelloMessage {
   type: "hello";
   client: string;
   appVersion: string;
+  /** Ask the lamp for its address (WelcomeMessage.address). */
+  wantAddress?: boolean;
 }
 
 export interface TimeSyncPingMessage {
@@ -483,6 +485,13 @@ export interface WelcomeMessage {
   features: string[];
   /** .fxb bytecode format version the device's VM accepts; 0 on older firmware. */
   fxbFormat: number;
+  /** Seconds since the device last booted, at this reply; 0 on older firmware. */
+  uptimeS?: number;
+  /** Why the device last restarted ("LAST_RESET_CRASH", …); UNKNOWN on older firmware. */
+  lastReset?: string;
+  /** The lamp's own IPv4 address, packed (192.168.50.1 = 0xC0A83201). Only when asked
+   * for on its own Wi-Fi connection; 0 on other paths and older firmware. */
+  address?: number;
 }
 
 /** Reply to stop_mapping with solveOnHost=false: capture stopped + log

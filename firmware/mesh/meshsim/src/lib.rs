@@ -19,6 +19,12 @@
 //! ([`Placement::tx_latency_us`]: nl80211 action frames, USB injection, or a USB-attached C6,
 //! still being worked out).
 //!
+//! BLE legs ([`BleSim`], docs/design/mesh-discovery-invite.md §7): each device runs the real
+//! [`WithBle`] leg. Adverts carry the presence beacon to devices in BLE range; a link comes
+//! up 150 ms after the central asks if the peripheral is in range and free. Frames wait for
+//! the next connection event (50 ms interval, a random phase per link) and then take their
+//! bytes' time at the link's raw rate, so time beacons over BLE see the real queueing jitter.
+//!
 //! Not modelled yet: BLE coexistence outages (M3b), multiple channels, UWB/TDMA.
 
 use std::cell::RefCell;
@@ -27,8 +33,10 @@ use std::rc::Rc;
 
 use splanc_mesh::admin::Grant;
 use splanc_mesh::backhaul::{Backhaul, BackhaulId, Busy, NodeId, RxMeta, TxClass, TxStamp};
+use splanc_mesh::ble_leg::{BleTx, LegHost, LinkMem, LinkRole, Order, WithBle};
 use splanc_mesh::crypto::DeviceKey;
 use splanc_mesh::host_keys::{AdminSigner, HostKey, TestRng};
+use splanc_mesh::look::LookMsg;
 use splanc_mesh::membership::{Credentials, MeshState, ProvisionSource};
 use splanc_mesh::msg::{Class, PendingJoin};
 use splanc_mesh::blob::{id_of, sha256, BlobDone, BlobId, BlobStore, Hash, SceneMsg};
@@ -291,6 +299,9 @@ struct Station {
     rx: VecDeque<(i64, Vec<u8>, RxMeta)>,
     last_tx_us: Option<i64>,
     ctl: RateCtl,
+    /// The 802.11 channel the radio is on (0: every channel, the default single-channel
+    /// world). A frame reaches only stations on its sender's channel.
+    chan: u8,
 }
 
 struct Medium {
@@ -299,6 +310,8 @@ struct Medium {
     /// Extra loss per (from, to); None = no link at all.
     extra: Vec<Vec<Option<f64>>>,
     loss: Vec<Vec<f64>>,
+    /// Stations that stamp every frame they receive this much late (µs): one late direction.
+    late: Vec<i64>,
     air: Vec<Tx>,
     /// Shadowing (dB, until) per link while people walk.
     shadow: Vec<Vec<(f64, i64)>>,
@@ -415,10 +428,16 @@ impl Medium {
 
     // `to` indexes the stations and the per-station flags together.
     #[allow(clippy::needless_range_loop)]
+    /// Both radios on one channel (0 = any).
+    fn same_chan(&self, a: usize, b: usize) -> bool {
+        let (x, y) = (self.st[a].chan, self.st[b].chan);
+        x == 0 || y == 0 || x == y
+    }
+
     fn deliver(&mut self, tx_i: usize) {
         let (from, start, end) = (self.air[tx_i].from, self.air[tx_i].start, self.air[tx_i].end);
         let rate = self.air[tx_i].rate;
-        let robust: Vec<bool> = (0..self.st.len()).map(|j| j != from && self.st[j].online && self.extra[from][j].is_some() && self.rssi_clear(from, j) >= Rate::Dsss1.sensitivity_dbm() + SOLID_MARGIN_DB).collect();
+        let robust: Vec<bool> = (0..self.st.len()).map(|j| j != from && self.st[j].online && self.same_chan(from, j) && self.extra[from][j].is_some() && self.rssi_clear(from, j) >= Rate::Dsss1.sensitivity_dbm() + SOLID_MARGIN_DB).collect();
         let n_robust = robust.iter().filter(|&&b| b).count() as u32;
         if self.air[tx_i].dst.is_none() {
             self.st[from].ctl.expected += n_robust;
@@ -431,7 +450,7 @@ impl Medium {
         }
         let mut got_robust = 0u32;
         for to in 0..self.st.len() {
-            if to == from || !self.st[to].online {
+            if to == from || !self.st[to].online || !self.same_chan(from, to) {
                 continue;
             }
             let Some(rssi) = self.rssi(from, to) else { continue };
@@ -472,7 +491,9 @@ impl Medium {
             let meta = RxMeta {
                 len: self.air[tx_i].bytes.len(),
                 rssi_dbm: rssi.round().clamp(-128.0, 0.0) as i8,
-                rx_us: self.local(to, end) + jitter,
+                // The 802.11 RX vector's stamp: the start of the frame, not its end.
+                rx_us: self.local(to, start) + jitter + self.late[to],
+                air_us: air as u16,
                 src_mac,
                 backhaul: BackhaulId(0),
             };
@@ -532,7 +553,7 @@ impl Medium {
                     // 30 µs after the frame ends, reported as the bracket's midpoint.
                     let end = self.local(i, self.now + air);
                     let poll = (self.rand() * 30.0) as i64;
-                    self.st[i].stamp = Some(TxStamp { armed_us: self.local(i, self.now), done_us: end + poll / 2, err_us: 15 });
+                    self.st[i].stamp = Some(TxStamp { armed_us: self.local(i, self.now), done_us: end + poll / 2, err_us: 15, air_us: air as u16 });
                 }
                 self.sniffer.push(Sniffed { from: i, start_us: self.now, bytes: bytes.clone() });
                 self.air.push(Tx { from: i, start: self.now, end: self.now + air, bytes, dst, rate });
@@ -590,6 +611,7 @@ impl Air {
             st: Vec::new(),
             extra: Vec::new(),
             loss: Vec::new(),
+            late: Vec::new(),
             air: Vec::new(),
             shadow: Vec::new(),
             next_walk: 0,
@@ -603,7 +625,7 @@ impl Air {
     fn add(&self, id: NodeId, place: Placement) -> usize {
         let mut m = self.0.borrow_mut();
         let i = m.st.len();
-        m.st.push(Station { place, id, online: false, queue: VecDeque::new(), attempt_us: None, stamp: None, rx: VecDeque::new(), last_tx_us: None, ctl: RateCtl::default() });
+        m.st.push(Station { place, id, online: false, queue: VecDeque::new(), attempt_us: None, stamp: None, rx: VecDeque::new(), last_tx_us: None, ctl: RateCtl::default(), chan: 0 });
         for row in m.shadow.iter_mut() {
             row.push((0.0, 0));
         }
@@ -617,6 +639,7 @@ impl Air {
         }
         m.extra.push(vec![Some(0.0); n]);
         m.loss.push(vec![0.0; n]);
+        m.late.push(0);
         i
     }
 
@@ -625,6 +648,11 @@ impl Air {
         let mut m = self.0.borrow_mut();
         m.extra[a][b] = extra_db;
         m.extra[b][a] = extra_db;
+    }
+
+    /// `to` stamps every frame it receives `us` late.
+    pub fn stamps_late(&self, to: usize, us: i64) {
+        self.0.borrow_mut().late[to] = us;
     }
 
     /// Random loss on a link, both ways.
@@ -637,6 +665,16 @@ impl Air {
     /// Random loss from `from` to `to` only (an asymmetric link).
     pub fn link_loss_oneway(&self, from: usize, to: usize, p: f64) {
         self.0.borrow_mut().loss[from][to] = p;
+    }
+
+    /// Tune station `i`'s radio to `ch` (0: hears every channel).
+    pub fn set_chan(&self, i: usize, ch: u8) {
+        self.0.borrow_mut().st[i].chan = ch;
+    }
+
+    /// The channel station `i`'s radio is on.
+    pub fn chan(&self, i: usize) -> u8 {
+        self.0.borrow().st[i].chan
     }
 
     /// Random loss on every link.
@@ -739,6 +777,31 @@ impl Backhaul for SimPort {
     }
 }
 
+impl LegHost for SimPort {
+    fn inject_rx(&mut self, meta: RxMeta, payload: &[u8], _keep_free: usize) -> bool {
+        let mut m = self.air.0.borrow_mut();
+        let now = m.now;
+        m.st[self.index].rx.push_back((now, payload.to_vec(), meta));
+        true
+    }
+    fn own_mac(&self) -> [u8; 6] {
+        let id = self.air.0.borrow().st[self.index].id;
+        let mut mac = [0x02, 0x5c, 0, 0, 0, 0];
+        mac[4..].copy_from_slice(&id.to_be_bytes());
+        mac
+    }
+    fn clock_us(&self) -> i64 {
+        0
+    }
+    /// Whether `node` is on the air within this device's hearing (the firmware: a neighbour
+    /// heard recently), so a unicast to it needs no BLE link.
+    fn reaches(&self, node: NodeId, _now_us: i64) -> bool {
+        let m = self.air.0.borrow();
+        let Some(j) = m.st.iter().position(|s| s.id == node) else { return false };
+        j != self.index && m.st[j].online && m.extra[j][self.index].is_some() && m.rssi(j, self.index).is_some_and(|r| r >= Rate::Dsss1.sensitivity_dbm())
+    }
+}
+
 /// Flash for the firmware/blob updater.
 pub struct RamFlash(Vec<u8>);
 
@@ -780,6 +843,9 @@ pub enum Ev {
     Blob(BlobDone),
     Fetched { op_id: u32, have: usize, of: usize },
     CatchUp { node: NodeId },
+    DevLogRequest { origin: NodeId, req_id: u16, inner: Vec<u8> },
+    DevLogAnswer { read: splanc_mesh::devlog::InFlight, msg: Vec<u8> },
+    DevLogTimeout { read: splanc_mesh::devlog::InFlight },
 }
 
 impl From<Event<'_>> for Ev {
@@ -802,6 +868,9 @@ impl From<Event<'_>> for Ev {
             Event::Blob(d) => Ev::Blob(d),
             Event::Fetched { op_id, have, of } => Ev::Fetched { op_id, have, of },
             Event::CatchUp { node } => Ev::CatchUp { node },
+            Event::DevLogRequest { origin, req_id, inner } => Ev::DevLogRequest { origin, req_id, inner: inner.to_vec() },
+            Event::DevLogAnswer { read, msg } => Ev::DevLogAnswer { read, msg: msg.to_vec() },
+            Event::DevLogTimeout { read } => Ev::DevLogTimeout { read },
             #[allow(unreachable_patterns)]
             _ => Ev::StateChanged,
         }
@@ -878,7 +947,7 @@ pub struct Applied {
 /// The roster a simulated gateway can hold (64: a large mesh's every member).
 pub const ROSTER: usize = 64;
 
-pub type Stack = MeshStack<SimPort, P, HostKey, TestRng, ROSTER>;
+pub type Stack = MeshStack<WithBle<SimPort>, P, HostKey, TestRng, ROSTER>;
 
 pub struct SimNode {
     pub stack: Stack,
@@ -901,6 +970,21 @@ pub struct SimNode {
     /// modules its player accepted, as (import hash, groups hash) — the firmware's /lfs/gm.
     pub groups_hash: u32,
     pub modules: Vec<(u32, u32)>,
+    /// The channel this device's radio is on when it does not camp (an AP's, set by a
+    /// scenario; 0: every channel). A camped member (design §18) tunes itself.
+    pub radio_ch: u8,
+    /// It announces the group's last change (firmware from "a lamp that missed a change").
+    pub looks: bool,
+    /// Its player can't show what it is sent (every scene fails): it stays behind.
+    pub stuck: bool,
+}
+
+/// A group effect's id in the simulator.
+pub fn look_id(h: &Hash) -> [u8; 8] {
+    let mut id = [0u8; 8];
+    id.copy_from_slice(&h[..8]);
+    id[7] &= 0x7f;
+    id
 }
 
 impl SimNode {
@@ -962,6 +1046,271 @@ pub struct World {
     /// The app's admin signer (it holds the admin secret; fixtures never do).
     pub admin: AdminSigner,
     pub mesh_id: u32,
+    pub ble: BleSim,
+}
+
+/// The BLE side of the world (design §7): who hears whose adverts, and the links.
+#[derive(Default)]
+pub struct BleSim {
+    /// Device pairs (by index) in BLE range, and the RSSI they hear each other at.
+    pub range: std::collections::HashMap<(usize, usize), i8>,
+    /// Devices holding an app control session (they never link as central).
+    pub session: Vec<bool>,
+    /// Links up: (central, peripheral, connection-event phase µs).
+    pub links: Vec<(usize, usize, i64)>,
+    pending: Vec<(i64, usize, usize)>,
+    inflight: Vec<(i64, i64, usize, Vec<u8>)>,
+    busy_until: Vec<i64>,
+    /// Who asked for a BLE parent at the last plan (its beacon says so, and it scans).
+    pub wants_parent: Vec<bool>,
+    next_beacon: i64,
+    next_plan: i64,
+    rng: u64,
+    /// Share of link frames lost (a weak link, a congested leg): the connection stays up.
+    pub loss: f64,
+    /// Until this sim time no frame crosses any link, the connections staying up (a lamp's
+    /// loop stalled on a flash write or an update).
+    pub mute_until: i64,
+    /// Share of link frames that leave a connection event later than their time stamp says
+    /// (Wi-Fi held the radio): the first estimates over a link are this coarse on the C6.
+    pub late: f64,
+    /// The most connection events in a row a packet misses, each with that chance.
+    pub late_most: i64,
+    pub interval_us: i64,
+    /// Time beacons on their way: (when the sender hears it arrived, who).
+    confirms: Vec<(i64, usize)>,
+    pub stats: BleSimStats,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BleSimStats {
+    pub beacons: u32,
+    pub links_made: u32,
+    pub links_refused: u32,
+    pub links_closed: u32,
+    pub frames: u32,
+    pub bytes: u64,
+    /// Link frames lost to [`BleSim::loss`] or [`BleSim::mute_until`].
+    pub lost: u32,
+}
+
+/// The connection interval when idle, and the link's raw rate while busy (design §4: PR
+/// #1156's transport, measured at 14 KB/s without DLE/2M and 23-25 KB/s with them; the
+/// sim takes the low end). A link idle for an interval starts on the next connection
+/// event; a busy one streams.
+pub const BLE_INTERVAL_US: i64 = 50_000;
+pub const BLE_RAW_BPS: i64 = 14_000;
+/// The credit window: the sender queues at most this far ahead of the air.
+pub const BLE_WINDOW_US: i64 = 50_000;
+
+/// A device's BLE address in the sim (static random: top bits set).
+pub fn ble_addr(i: usize) -> [u8; 6] {
+    [0xC0, 0x5c, 0, 0, (i >> 8) as u8, i as u8]
+}
+
+/// One side of a link during a flush: each frame waits for the next connection event
+/// after the side's earlier frames, then takes its bytes' time at the raw rate.
+struct Frames {
+    air: Air,
+    index: usize,
+    now: i64,
+    phase: i64,
+    busy_until: i64,
+    out: Vec<(i64, i64, Vec<u8>)>,
+    depart: Option<i64>,
+    interval_us: i64,
+    /// This flush's frames miss this many connection events ([`BleSim::late`]).
+    missed: i64,
+    /// When the last frame arrives, and when the last time beacon does.
+    arrives: i64,
+    beacon: std::cell::Cell<Option<i64>>,
+}
+impl BleTx for Frames {
+    fn ready(&self) -> bool {
+        self.busy_until - self.now < BLE_WINDOW_US
+    }
+    fn send(&mut self, f: &[u8]) -> bool {
+        let start = if self.busy_until >= self.now { self.busy_until } else { self.now + (self.phase - self.now).rem_euclid(self.interval_us) };
+        let done = start + f.len() as i64 * 1_000_000 / BLE_RAW_BPS + self.missed * self.interval_us;
+        self.busy_until = done;
+        self.arrives = done;
+        self.depart = Some(self.air.0.borrow().local(self.index, start));
+        // Stamped, like the firmware's, with the start of the event that brought it.
+        self.out.push((done, start + self.missed * self.interval_us, f.to_vec()));
+        true
+    }
+    fn departs_us(&self) -> Option<(i64, i64)> {
+        self.depart.map(|t| (t, 30))
+    }
+    fn confirms(&self) -> Option<i64> {
+        self.beacon.set(Some(self.arrives));
+        Some(self.interval_us)
+    }
+}
+
+impl BleSim {
+    fn rssi(&self, a: usize, b: usize) -> Option<i8> {
+        self.range.get(&(a.min(b), a.max(b))).copied()
+    }
+    fn rand(&mut self) -> u64 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        self.rng
+    }
+    fn peer_of(&self, i: usize) -> Option<usize> {
+        self.links.iter().find_map(|&(c, p, _)| if c == i { Some(p) } else if p == i { Some(c) } else { None })
+    }
+    fn phase_of(&self, i: usize) -> i64 {
+        self.links.iter().find(|&&(c, p, _)| c == i || p == i).map_or(0, |l| l.2)
+    }
+}
+
+impl World {
+    /// Put devices `a` and `b` in BLE range of each other at `rssi` dBm.
+    pub fn ble_range(&mut self, a: usize, b: usize, rssi: i8) {
+        self.ble.range.insert((a.min(b), a.max(b)), rssi);
+    }
+
+    /// Whether `a` and `b` hold a BLE link.
+    pub fn ble_linked(&self, a: usize, b: usize) -> bool {
+        self.ble.links.iter().any(|&(c, p, _)| (c, p) == (a, b) || (c, p) == (b, a))
+    }
+
+    /// Drop `i`'s BLE link (out of range, a reset): both ends see it go down.
+    pub fn ble_drop(&mut self, i: usize) {
+        if let Some(j) = self.ble.peer_of(i) {
+            self.ble.links.retain(|&(c, p, _)| c != i && p != i);
+            self.ble.inflight.retain(|f| f.2 != i && f.2 != j);
+            self.ble.stats.links_closed += 1;
+            for k in [i, j] {
+                let t = self.local(k);
+                self.nodes[k].stack.node.backhaul.ble.link_down(t);
+            }
+        }
+    }
+
+    /// One tick of the BLE side: adverts (1 s), link planning (100 ms), link set-up, and
+    /// the frames on each link.
+    fn ble_step(&mut self) {
+        let n = self.nodes.len();
+        let now = self.now;
+        let b = &mut self.ble;
+        b.session.resize(n, false);
+        b.busy_until.resize(n, 0);
+        b.wants_parent.resize(n, false);
+        let online: Vec<bool> = (0..n).map(|k| self.air.0.borrow().st[self.nodes[k].index].online).collect();
+        // Adverts: every lamp's beacon reaches the devices in range (a 3 % scan hears a
+        // 200 ms advert within a few seconds; once a second here).
+        if now >= self.ble.next_beacon {
+            self.ble.next_beacon = now + 1_000_000;
+            for k in (0..n).filter(|&k| online[k]) {
+                let local = self.local(k);
+                let s = &self.nodes[k].stack;
+                let in_mesh = s.membership.state.is_some();
+                let invitable = if in_mesh { self.ble.wants_parent[k] } else { s.invite_rx.invitable(local) };
+                let linkable = s.node.backhaul.ble.linkable();
+                let beacon = s.beacon(in_mesh && self.ble.session[k], invitable, self.ble.session[k], linkable);
+                for j in (0..n).filter(|&j| j != k && online[j]) {
+                    if let Some(rssi) = self.ble.rssi(k, j) {
+                        let lj = self.local(j);
+                        self.nodes[j].stack.hear_beacon(lj, ble_addr(k), rssi, &beacon);
+                        self.ble.stats.beacons += 1;
+                    }
+                }
+            }
+        }
+        // Planning and the firmware's orders.
+        if now >= self.ble.next_plan {
+            self.ble.next_plan = now + 100_000;
+            for k in (0..n).filter(|&k| online[k]) {
+                let local = self.local(k);
+                let session = self.ble.session[k];
+                self.ble.wants_parent[k] = self.nodes[k].stack.plan_ble(local, session);
+                while let Some(o) = self.nodes[k].stack.node.backhaul.ble.take_order() {
+                    match o {
+                        Order::Connect { addr, .. } => {
+                            let t = ((addr[4] as usize) << 8) | addr[5] as usize;
+                            let ok = t < n && online[t] && self.ble.rssi(k, t).is_some() && self.nodes[t].stack.node.backhaul.ble.linkable() && self.ble.peer_of(t).is_none();
+                            if ok {
+                                self.ble.pending.push((now + 150_000, k, t));
+                            } else {
+                                self.ble.stats.links_refused += 1;
+                            }
+                        }
+                        Order::Disconnect => {
+                            self.ble.pending.retain(|p| p.1 != k);
+                            if self.ble.peer_of(k).is_some() {
+                                self.ble_drop(k);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Links coming up.
+        let due: Vec<_> = self.ble.pending.iter().copied().filter(|p| p.0 <= now).collect();
+        self.ble.pending.retain(|p| p.0 > now);
+        for (_, c, p) in due {
+            let free = self.ble.peer_of(c).is_none() && self.ble.peer_of(p).is_none() && self.nodes[c].stack.node.backhaul.ble.connecting.is_some() && self.nodes[p].stack.node.backhaul.ble.linkable();
+            if !free {
+                self.ble.stats.links_refused += 1;
+                continue;
+            }
+            let rssi = self.ble.rssi(c, p).unwrap_or(-70);
+            let phase = (self.ble.rand() % self.ble.interval_us as u64) as i64;
+            self.ble.links.push((c, p, phase));
+            self.ble.stats.links_made += 1;
+            let (lc, lp) = (self.local(c), self.local(p));
+            self.nodes[c].stack.node.backhaul.ble.link_up(lc, LinkRole::Central, ble_addr(p), rssi);
+            self.nodes[p].stack.node.backhaul.ble.link_up(lp, LinkRole::Peripheral, ble_addr(c), rssi);
+        }
+        for (at, k) in std::mem::take(&mut self.ble.confirms) {
+            if at > now {
+                self.ble.confirms.push((at, k));
+            } else if self.ble.peer_of(k).is_some() {
+                let local = self.air.0.borrow().local(self.nodes[k].index, at);
+                self.nodes[k].stack.node.backhaul.ble.delivered(local);
+            }
+        }
+        // Frames: each side sends at its link's next connection event, at the raw rate.
+        for k in 0..n {
+            let Some(peer) = self.ble.peer_of(k) else { continue };
+            let local = self.local(k);
+            let mut missed = 0;
+            while missed < self.ble.late_most && self.ble.late > 0.0 && (self.ble.rand() % 1_000_000) as f64 / 1e6 < self.ble.late {
+                missed += 1;
+            }
+            let interval_us = self.ble.interval_us;
+            let mut out = Frames { interval_us, missed, arrives: 0, beacon: Default::default(), air: self.air.clone(), index: self.nodes[k].index, now, phase: self.ble.phase_of(k), busy_until: self.ble.busy_until[k], out: Vec::new(), depart: None };
+            self.nodes[k].stack.node.backhaul.flush_ble(local, &mut out);
+            self.ble.busy_until[k] = out.busy_until;
+            if let Some(at) = out.beacon.get() {
+                // The peripheral hears of it with the central's next packet: in the next event,
+                // or in the same one if the central had more to send (one in four).
+                let soon = self.ble.links.iter().any(|l| l.0 == k) || self.ble.rand() % 4 == 0;
+                self.ble.confirms.retain(|c| c.1 != k);
+                self.ble.confirms.push((if soon { at } else { at + interval_us }, k));
+            }
+            for (done, began, f) in out.out {
+                self.ble.stats.frames += 1;
+                self.ble.stats.bytes += f.len() as u64;
+                self.ble.inflight.push((done, began, peer, f));
+            }
+        }
+        let arrived: Vec<_> = self.ble.inflight.iter().filter(|f| f.0 <= now).cloned().collect();
+        self.ble.inflight.retain(|f| f.0 > now);
+        for (_, began, to, f) in arrived {
+            let lost = now < self.ble.mute_until || (self.ble.loss > 0.0 && (self.ble.rand() % 1_000_000) as f64 / 1e6 < self.ble.loss);
+            if lost {
+                self.ble.stats.lost += 1;
+                continue;
+            }
+            let local = self.local(to);
+            let rx_us = self.air.0.borrow().local(self.nodes[to].index, began);
+            self.nodes[to].stack.node.backhaul.on_ble_at(local, rx_us, &f);
+        }
+    }
 }
 
 impl World {
@@ -985,11 +1334,15 @@ impl World {
             renewals: 0,
             admin: AdminSigner::from_secret(admin_secret, mesh_id),
             mesh_id,
+            // (Seeded, or every run would see the same packets on its links.)
+            ble: BleSim { rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, late_most: 1, interval_us: BLE_INTERVAL_US, ..BleSim::default() },
         }
     }
 
     fn make_stack(&self, index: usize, id: NodeId, class: Class, counter_mark: u64) -> Stack {
-        let port = SimPort { air: self.air.clone(), index };
+        let mut port = WithBle::new(SimPort { air: self.air.clone(), index });
+        // The firmware lends the link's memory per link; the sim keeps one lent.
+        port.ble.lend(Box::leak(Box::new(LinkMem::new())));
         let fw_key = swarm_net::crypto::signing::p256_public_key(&FW_SECRET);
         let cfg = StackConfig { firmware: 1, class, capacity_aware: self.capacity_aware, counter_mark, fw_key, hop_limit: self.hop_limit, adaptive_hops: self.adaptive_hops, ..StackConfig::default() };
         let mut mac = [0x02, 0x5c, 0, 0, 0, 0];
@@ -1023,6 +1376,9 @@ impl World {
             scene: Vec::new(),
             groups_hash: 0,
             modules: Vec::new(),
+            radio_ch: 0,
+            looks: false,
+            stuck: false,
         });
         index
     }
@@ -1062,6 +1418,9 @@ impl World {
         // Through the bytes the firmware writes to littlefs (mesh M7), not the struct.
         let saved = self.nodes[i].stack.membership.state.and_then(|s| MeshState::decode(&s.encode()));
         let mut stack = self.make_stack(i, id, class, mark);
+        // Its clock starts again too, as a lamp's does (#2337), 0.3 s ago.
+        let was = self.local(i);
+        self.air.0.borrow_mut().st[i].place.clock_offset_us -= was - 300_000;
         let local = self.local(i);
         if let Some(s) = saved {
             stack.restore(local, s);
@@ -1101,6 +1460,15 @@ impl World {
                 let local = self.local(i);
                 let now = self.now;
                 let n = &mut self.nodes[k];
+                // The radio's channel: a camped member's own choice (design §18), else the
+                // device's (its AP's).
+                let ch = n.stack.camp_step(local).map_or(n.radio_ch, |c| c.channel);
+                {
+                    let mut a = self.air.0.borrow_mut();
+                    if a.st[i].chan != ch {
+                        a.st[i].chan = ch;
+                    }
+                }
                 let mut evs = Vec::new();
                 n.stack.tick_blobs(local, &mut n.flash, &mut n.blobs, &mut self.scratch, &mut |e| evs.push((now, Ev::from(e))));
                 // The low-priority crypto task gets one job per tick (a few ms of CPU on a C6
@@ -1127,6 +1495,9 @@ impl World {
                     u.running = u.manifest().unwrap().version;
                     u.set_validated(true);
                 }
+            }
+            if !self.ble.range.is_empty() {
+                self.ble_step();
             }
             // The app answers renewal requests in the background (Q11): same session, later
             // expiry; members verify it off their render path.
@@ -1179,6 +1550,13 @@ impl World {
                     if n.blobs.get(&msg.blobs()[0].0).is_none() {
                         status = Status::Failed;
                     }
+                    if n.stuck {
+                        status = Status::Failed;
+                    } else if n.looks {
+                        let h = msg.blobs()[0].0;
+                        let at_s = if msg.flags & SceneMsg::CATCH_UP != 0 { msg.apply_at } else { n.stack.share_time(&h) };
+                        n.stack.look = LookMsg { id: look_id(&h), at_s, own_s: 0 };
+                    }
                     n.showing = Some(msg.blobs()[0].0);
                     n.applied.push(Applied { at: now, mesh_ms: at_ms, late: late && msg.flags & SceneMsg::NOW == 0, blobs: msg.blobs().iter().map(|b| b.0).collect(), skipped, op_id: msg.op_id });
                 }
@@ -1195,8 +1573,28 @@ impl World {
                 if let Ok(msg) = n.stack.distribute_apply(local, Some(at), 3_000_000) {
                     let h = msg.blobs()[0].0;
                     n.showing = Some(h);
+                    if n.looks {
+                        n.stack.look = LookMsg { id: look_id(&h), at_s: n.stack.scene_s, own_s: 0 };
+                    }
                     n.applied.push(Applied { at: now, mesh_ms: i64::from(at), late: false, blobs: vec![h], skipped: 0, op_id: *op_id });
                 }
+            }
+            Ev::DevLogRequest { origin, req_id, inner } => {
+                // As the firmware (mesh_gw.rs): the device-log handler's reply, sized to one
+                // frame: ServerMessage{device_log{part, offset(6), next(7), data(8)}} with as
+                // many log bytes as asked and as fit.
+                let Some(ask) = splanc_mesh::devlog::parse_get(inner) else { return };
+                let cap = n.stack.log_answer_cap();
+                // DEVICE_LOG_TELEMETRY (#1424): one record (telemetry_record.h, 116 B) plus its
+                // layout / record_size / boot_count fields.
+                let data = if ask.part == 3 { 116 + 8 } else { (ask.max_bytes as usize).min(cap.saturating_sub(24)) };
+                let mut body = vec![0x08, ask.part as u8, 0x30, ask.offset as u8, 0x38, (ask.offset as usize + data) as u8 & 0x7f, 0x42, data as u8];
+                body.extend((0..data).map(|i| b'a' + (i % 26) as u8));
+                let mut msg = vec![0xea, 0x04];
+                msg.push(body.len() as u8 | 0x80);
+                msg.push((body.len() >> 7) as u8);
+                msg.extend_from_slice(&body);
+                let _ = n.stack.answer_log(*origin, *req_id, &msg);
             }
             Ev::CatchUp { node } => {
                 if n.scene.is_empty() {
@@ -1204,7 +1602,7 @@ impl World {
                 }
                 let Some(t) = Targets::nodes(&[*node]) else { return };
                 let flags = SceneMsg::APPLY | SceneMsg::NOW | SceneMsg::CATCH_UP | SceneMsg::WANT_REPLY;
-                if let Some(msg) = SceneMsg::new(0x0c00_0000 | u32::from(*node), flags, 0, t, &n.scene) {
+                if let Some(msg) = SceneMsg::new(0x0c00_0000 | u32::from(*node), flags, if n.looks { n.stack.look.at_s } else { 0 }, t, &n.scene) {
                     let _ = n.stack.share(local, 0, &msg, 15_000_000);
                 }
             }
@@ -1353,10 +1751,12 @@ mod air_tests {
         air.0.borrow_mut().advance(10_010_000);
         let mut buf = [0u8; 256];
         let m = pb.recv(&mut buf).expect("heard");
-        let end_guess = 10_000_000 + RadioModel::default().rate.airtime_us(100);
+        let air_us = RadioModel::default().rate.airtime_us(100);
+        assert_eq!(i64::from(m.air_us), air_us);
+        let start_guess = 10_000_000;
         // Local clock: +1 s offset and +100 ppm of 10 s (1 ms), give or take backoff + jitter.
         let local = m.rx_us - 1_000_000 - 1_000;
-        assert!((end_guess..end_guess + 1_000).contains(&local), "{}", m.rx_us);
+        assert!((start_guess..start_guess + 1_000).contains(&local), "{}", m.rx_us);
         // 15 dBm - (40 + 30 log10(3 m)) = -39 dBm.
         assert_eq!(m.rssi_dbm, -39);
         assert!(pa.recv(&mut buf).is_none(), "no self-reception");

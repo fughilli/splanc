@@ -50,6 +50,31 @@ mbedtls dynamic buffers <../docs/design/mbedtls-dynamic-buffers>
 ESP32-P4 + ESP32-C6 split player <../docs/design/p4-c6-split>
 ```
 
+## Mesh, time & localization
+
+To use these features, start with {doc}`../network/mesh`, {doc}`../network/time` and
+{doc}`../network/localization`.
+
+```{toctree}
+:maxdepth: 1
+
+Mesh networking <../docs/design/mesh>
+Finding and inviting pieces <../docs/design/mesh-discovery-invite>
+Topics, neighbors and scenes <../docs/design/mesh-messaging>
+Mesh time, measured <../docs/design/mesh-m4>
+The gateway, measured <../docs/design/mesh-m5>
+Effect sharing, measured <../docs/design/mesh-m6>
+Membership and admin sessions <../docs/design/mesh-m7>
+LEDs and mesh memory <../docs/design/mesh-led-heap>
+A synced show without a mesh <../docs/design/synced-show>
+Schedules <../docs/design/schedule>
+Wall clock <../docs/design/wall-clock>
+Locating several pieces in one capture <../docs/design/multi-fixture-localization>
+How a map is solved <../docs/design/mapping-solve-paths>
+Distance by radio <../docs/design/mesh-ftm>
+Sensors and drivers <../docs/design/sensor-core>
+```
+
 ## Agents & multi-fixture
 
 ```{toctree}
@@ -69,6 +94,14 @@ AI tiers (free / paid / self-serve) <../docs/design/ai-tiers>
 iOS support <../docs/design/ios-support>
 On-device models <../docs/design/on-device-models>
 Effects demo <../docs/design/effects-demo>
+```
+
+## Requirements & traceability
+
+```{toctree}
+:maxdepth: 1
+
+One test case, one requirement (FUG-89) <../docs/design/fug-89-case-ledger-v2>
 ```
 
 ## Cross-cutting

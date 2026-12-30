@@ -12,10 +12,14 @@
  * crypto still runs. Demo mode only: lazy-imported from demo/init.ts.
  */
 
+import { mapStore } from "../store/mapStore";
+import { learnDeviceMap } from "../store/previewMap";
 import { appState } from "../ui/app/state";
 import { deviceStore, type KnownDevice } from "../store/deviceStore";
 import { meshStore } from "../store/meshStore";
 import { unlockMeshOnConnect } from "../store/meshSession";
+import { ServerErrorReply } from "../net/client";
+import { versionHash } from "../ui/screens/showEmptyDeck";
 import { keyHash } from "../net/meshKeys";
 import { provisionFixture } from "../net/meshAdmin";
 import type { MeshAdminOp, MeshAdminResultInfo, MeshResultInfo, MeshStateInfo } from "../net/mesh";
@@ -39,10 +43,23 @@ interface SimFixture {
   memberSince: number;
   session: number;
   blocked: boolean;
+  /** Its provisioner token: with it, or on an unlocked connection, it can be taken out. */
+  token?: Uint8Array;
+  /** `mesholdkey`: it was off while the mesh changed its key, and hears nobody with its own. */
+  oldKey?: number;
   /** A Splanc bridge (BRIDGE_FIRMWARE); fixtures leave it out. */
   firmware?: number;
   /** Not heard by the gateway before this (ms; a join takes a moment to go out). */
   heardFrom?: number;
+  /** `meshjoinlow`: too many LEDs to join with room to spare: a provision is refused with
+   * NO_MEMORY unless it says force (the app's "Join anyway"), as the firmware does. */
+  lowMemory?: boolean;
+  /** In no mesh (`meshnearby`): how the mesh hears it, and whether it can be invited. */
+  nearby?: { heardBy: number; via: number; rssi: number; invitable: boolean; nonce: number; kind: number; touch?: boolean;
+    /** Not heard lately enough to invite it (Date.now() until then; `meshrecheck`). */
+    unheardUntil?: number;
+    /** The gateway refuses the first invite: its nonce is too old. */
+    refuseOnce?: boolean };
 }
 
 const FIXTURES: [string, string, number, number, [number, number, number]][] = [
@@ -57,6 +74,10 @@ const sims: SimFixture[] = [];
 let keyEpoch = 1;
 /** The mesh's mode (MeshMode: 0 closed, 2 open = show mode). */
 let meshMode = 0;
+/** The gateway's Nearby list is open (mesh_admin.nearby). */
+let nearbyOn = false;
+/** The gateway's invites (MeshState.invites). */
+const invites = new Map<number, { state: number; at: number; tries: number }>();
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 async function makeSim(name: string, node: number, rssi: number, at: [number, number, number]): Promise<SimFixture> {
@@ -74,7 +95,7 @@ function syncOf(f: SimFixture): number {
 function stateOf(f: SimFixture): MeshStateInfo {
   if (!f.on) return { on: false, phase: 0, deviceKey: f.deviceKey };
   const member = f.phase === 3;
-  const peers = sims.filter((o) => o !== f && o.on && o.phase === 3 && o.meshId === f.meshId);
+  const peers = sims.filter((o) => o !== f && o.on && o.phase === 3 && o.meshId === f.meshId && o.oldKey === f.oldKey);
   return {
     on: true,
     member,
@@ -84,17 +105,26 @@ function stateOf(f: SimFixture): MeshStateInfo {
     gateway: member,
     phase: f.phase,
     adminKey: true,
-    siteSecret: member,
+    siteSecret: member || !!f.token,
     deviceKey: f.deviceKey,
-    keyEpoch,
+    keyEpoch: f.oldKey ?? keyEpoch,
     mode: meshMode,
     session: f.session,
     meshS: Math.floor(Date.now() / 1000),
     sync: member ? syncOf(f) : 0,
     timeErrUs: 38,
     members: member
-      ? peers.map((o) => ({ node: o.node, rssi: o.rssi, seenMsAgo: 400, ...(o.firmware ? { firmware: o.firmware } : { fps: 80 }), sync: syncOf(o), timeErrUs: 41 }))
+      ? peers.map((o) => ({ node: o.node, rssi: o.rssi, seenMsAgo: 400, ...(o.firmware ? { firmware: o.firmware } : { fps: 80, firmware: versionHash("1.20.0") }), sync: syncOf(o), timeErrUs: 41 }))
       : [],
+    ...(member && f.session && nearbyOn
+      ? {
+          nearby: sims
+            .filter((o) => !o.on && o.nearby)
+            .map((o) => ({ node: o.node, ...((o.nearby!.unheardUntil ?? 0) > Date.now() ? {} : { keyHash: o.keyHash, nonce: o.nearby!.nonce }), firmware: 0x011400, heardBy: o.nearby!.heardBy, rssi: o.nearby!.rssi, via: o.nearby!.via, kind: o.nearby!.kind, invitable: o.nearby!.invitable, touch: !!o.nearby!.touch, ageS: 2 })),
+          invites: [...invites].map(([node, i]) => ({ node, state: i.state, ageS: Math.round((Date.now() - i.at) / 1000) })),
+          nearbyMeshes: [{ meshId: 0x2c91d004, tag: 0xd004, channel: 11, members: 3, rssi: -71 }],
+        }
+      : {}),
     pending: member && f.session
       ? sims
           .filter((o) => o.on && o.phase === 2 && o.meshId === f.meshId && Date.now() >= (o.heardFrom ?? 0))
@@ -119,7 +149,7 @@ function topologyOf(f: SimFixture): MeshStateInfo {
     neighbours: nbs(f),
     members: (s.members ?? []).map((m) => {
       const o = inMesh.find((x) => x.node === m.node)!;
-      return { ...m, hops: 1, pose: pose(o), poseState: "MESH_POSE_SET", neighbours: nbs(o), topologyMsAgo: 2100, firmware: o.firmware ?? 0x5e1f, uptimeS: 7260, heapFree: 61_000, heapMin: 38_000, brightness: 255 };
+      return { ...m, hops: 1, pose: pose(o), poseState: "MESH_POSE_SET", neighbours: nbs(o), topologyMsAgo: 2100, firmware: o.firmware ?? versionHash("1.20.0"), uptimeS: 7260, heapFree: 61_000, heapMin: 38_000, brightness: 255 };
     }),
   };
 }
@@ -128,12 +158,15 @@ async function admin(f: SimFixture, op: MeshAdminOp): Promise<MeshAdminResultInf
   await sleep(250);
   if ("provision" in op) {
     if (f.blocked) return { error: "MESH_ADMIN_REVOKED" };
+    if (f.lowMemory && !op.provision.force) return { error: "MESH_ADMIN_NO_MEMORY", value: 81376 };
     f.on = true;
     f.meshId = op.provision.meshId >>> 0;
     f.phase = op.provision.siteSecret ? 3 : 2;
     f.memberSince = Date.now();
+    delete f.oldKey;
     const tok = new Uint8Array(16);
     crypto.getRandomValues(tok);
+    if (op.provision.siteSecret) f.token = tok.slice();
     return { provisionerToken: tok };
   }
   if ("unlock" in op) {
@@ -153,11 +186,46 @@ async function admin(f: SimFixture, op: MeshAdminOp): Promise<MeshAdminResultInf
     if (o) o.on = false;
     return {};
   }
+  if ("nearby" in op) {
+    nearbyOn = op.nearby.on;
+    return {};
+  }
+  if ("invite" in op) {
+    const o = sims.find((x) => x.node === op.invite.node && !x.on && x.nearby);
+    if (!o) return { error: "MESH_ADMIN_NOT_FOUND" };
+    if (o.nearby!.refuseOnce) {
+      o.nearby!.refuseOnce = false;
+      o.nearby!.nonce++;
+      o.nearby!.unheardUntil = Date.now() + 8000;
+      return { error: "MESH_ADMIN_STALE_NONCE" };
+    }
+    // The members deliver it; the fixture checks the owner's signature and joins. The one with
+    // the weak signal misses the first invite (the gateway gives up; sooner than for real).
+    const inv = { state: 1, at: Date.now(), tries: (invites.get(o.node)?.tries ?? 0) + 1 };
+    invites.set(o.node, inv);
+    if (o.rssi < -70 && inv.tries === 1) {
+      setTimeout(() => (inv.state = 3), 6000);
+      return {};
+    }
+    setTimeout(() => {
+      inv.state = 2;
+      o.on = true;
+      o.meshId = f.meshId;
+      o.phase = 3;
+      o.memberSince = Date.now();
+      delete o.nearby;
+    }, 5000);
+    return {};
+  }
   if ("setMode" in op) {
     meshMode = op.setMode.mode;
     return {};
   }
   if ("leave" in op) {
+    const tok = op.leave.provisionerToken;
+    if (!f.session && !(tok && f.token && toHex(tok) === toHex(f.token))) return { error: "MESH_ADMIN_LOCKED" };
+    delete f.token;
+    delete f.oldKey;
     f.on = false;
     f.session = 0;
     return {};
@@ -194,11 +262,15 @@ function simClient(f: SimFixture): MeshFlowClient {
  * all on mesh firmware and in no mesh. `meshadmin`: Living Room, Kitchen and Porch Arch are
  * already in a mesh this app created ("Home mesh"), and Stair Rail is asking to join it.
  * `meshall`: those three only (no joiner), with "Control the whole mesh" on: effect changes
- * report every member's answer. Both answer the mesh map's topology read. */
-export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null }): Promise<void> {
+ * report every member's answer. Both answer the mesh map's topology read. `away`: the
+ * connected fixture was off while the mesh changed its key ("oldkey": alone on the old one;
+ * "joining": still asking to be let in again). */
+export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; recheck?: boolean; lowMemory?: boolean; away?: "oldkey" | "joining" | null }): Promise<void> {
   const client = appState.client;
   if (!client) return;
   for (const [name, , node, rssi, at] of FIXTURES) sims.push(await makeSim(name, node, rssi, at));
+  // `meshjoinlow`: Porch Arch has 1024 LEDs, too many to join with room to spare.
+  if (opts.lowMemory) sims[2]!.lowMemory = true;
   const devs: KnownDevice[] = FIXTURES.map(([name, url], i) => (i === 0 ? deviceStore.get(deviceStore.activeId() ?? "") : null) ?? deviceStore.upsert(url, name));
   // The others are on the network (mDNS), so the device list shows them as reachable.
   const { discovery } = await import("../net/discovery");
@@ -214,9 +286,12 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
 
   // The connected controller is the first simulated fixture.
   const base = client.welcome;
-  const welcome = { ...base, features: [...(base?.features ?? []), "mesh"] };
+  // `p4`: an ESP32-P4 lamp on firmware before its front end was the gateway (1.19): "mesh"
+  // without "mesh_gw", so it can't pass whole-mesh control on (net/mesh.ts deviceCanGateway).
+  const welcome = { ...base, fwVersion: opts.p4 ? "1.19.0" : "1.20.0", features: [...(base?.features ?? []), ...(opts.p4 ? ["ota_inapp"] : []), "mesh"] };
   Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
   const c = client as unknown as Record<string, unknown>;
+  if (opts.p4) c["welcome_"] = welcome;
   c["getMesh"] = async () => {
     await sleep(60);
     const s = stateOf(gw);
@@ -239,7 +314,19 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
 
   // Whole-mesh effect changes (mesh M6): every member answers after its fetch + switch.
   const submit = c["submitEffect"] as ((...a: unknown[]) => Promise<unknown>) | undefined;
+  // What each deck holds, for a screen that reads it back (Show Mode).
+  const decks = ["", ""];
+  c["getEffectUniforms"] = async (_id?: string, deck = 0) => {
+    await sleep(30);
+    if (!decks[deck]) throw new ServerErrorReply("no_effect", "no active effect to describe");
+    return { type: "effect_uniforms", effectId: decks[deck], manifest: new Uint8Array(), current: [] };
+  };
+  c["setEffect"] = async (effectId: string, deck = 0) => {
+    if (!effectId) decks[deck] = "";
+    return { type: "playback_state" };
+  };
   c["submitEffect"] = async (effectId: string, ...rest: unknown[]) => {
+    decks[rest[2] === 1 ? 1 : 0] = effectId;
     if (!client.meshAll) return submit ? submit.call(client, effectId, ...rest) : { type: "result_ready", id: effectId };
     await sleep(250);
     const peers = sims.filter((o) => o !== gw && o.on && o.phase === 3 && o.meshId === gw.meshId);
@@ -253,8 +340,9 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
 
   if (!opts.admin) return;
   const rec = await meshStore.create("Home mesh");
-  // With whole-mesh control on (`meshall`) or a bridge to add, nobody is waiting to join.
-  for (let i = 0; i < (opts.all || opts.bridge ? 3 : 4); i++) {
+  // With whole-mesh control on (`meshall`), a bridge to add or fixtures nearby to invite
+  // (`meshnearby`), nobody is waiting to join.
+  for (let i = 0; i < (opts.all || opts.bridge || opts.nearby || opts.away ? 3 : 4); i++) {
     const f = sims[i]!;
     const conn = i === 0 ? (client as unknown as MeshFlowClient) : simClient(f);
     // Stair Rail gets only the admin key: it asks to join and the gateway lists it.
@@ -267,7 +355,45 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
     }
     f.memberSince -= 5000;
   }
-  if (opts.all) client.setMeshAll(true);
+  if (opts.away) {
+    const site = await meshStore.siteSecret(rec.meshId);
+    if (site) await meshStore.rotated(rec.meshId, { keyEpoch: 2, revVersion: 1, siteSecret: site, revoked: [], nodes: [] });
+    site?.fill(0);
+    keyEpoch = 2;
+    gw.session = 0;
+    if (opts.away === "oldkey") gw.oldKey = 1;
+    else gw.phase = 2;
+  }
+  if (opts.all) {
+    client.setMeshAll(true);
+    // Two of them have a map, so Show mode previews each on its own shape.
+    const learn = (): void => void mapStore.list().then((maps) => {
+      for (const [i, mapId] of [[1, "sample-tenere"], [2, "sample-maxa"]] as const) {
+        const map = maps.find((m) => m.deviceMapId === mapId);
+        if (map) learnDeviceMap(devs[i]!.id, map.id);
+      }
+    });
+    learn();
+    mapStore.subscribe(learn); // the samples may still be seeding
+  }
+  if (opts.nearby) {
+    // Stair Rail is in no mesh, heard by Kitchen over Wi-Fi; two more fixtures nobody has
+    // named: one heard by Porch Arch over Bluetooth, one switched on too long ago to join
+    // without a touch.
+    sims[3]!.nearby = { heardBy: sims[1]!.node, via: 1, rssi: -52, invitable: true, nonce: 0x51a7e001, kind: 0 };
+    const ble = await makeSim("", 0x6d10, -74, [3.2, 0.4, -4.1]);
+    ble.nearby = { heardBy: sims[2]!.node, via: 2, rssi: -74, invitable: true, nonce: 0x6d10a002, kind: 1 };
+    const late = await makeSim("", 0x2b77, -61, [-2.6, 0.9, 1.2]);
+    late.nearby = { heardBy: sims[0]!.node, via: 1, rssi: -61, invitable: false, nonce: 0x2b77a003, kind: 0 };
+    // A sealed lamp with a touch sensor, also on too long: a touch confirms instead.
+    const touch = await makeSim("", 0x4e05, -58, [1.6, 1.0, 2.2]);
+    touch.nearby = { heardBy: sims[1]!.node, via: 1, rssi: -58, invitable: false, nonce: 0x4e05a004, kind: 0, touch: true };
+    if (opts.recheck) {
+      sims[3]!.nearby.refuseOnce = true;
+      ble.nearby.unheardUntil = Infinity;
+    }
+    sims.push(ble, late, touch);
+  }
   if (opts.bridge) await setupBridge(opts.bridge);
   // The app's view of the connection's mesh (the device card, the effect sheet's status).
   await client.getMesh();

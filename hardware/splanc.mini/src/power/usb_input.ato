@@ -1,0 +1,59 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PD: @STD::Import { .uri &= "pd_input.ato" }
+
+.USBC: @STD::Import { .uri &= "../../local_parts/bxconn_typec_24p_ipx8/main.ato" }
+
+.TPD2E: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C94934"
+}
+
+.UsbPowerInput: @type {
+    /// USB-C receptacle (BXCONN TYPE-C-24P-IPX8, sealed, C53207140, rated 6 A across the power pins,
+    /// 48 V DC) feeding the TPS25730D protected PD sink, plus the native USB
+    /// 2.0 data path (JTAG + CDC) to the ESP32-C6 through a TPD2EUSB30A clamp.
+    /// Routing envelope (v1): 5 A RMS on connector VBUS; USB pair routed as an
+    /// explicit connector -> ESD -> MCU chain over the In1 reference plane.
+
+    .vbus:   ELEC::V2::Power::Interface  # raw connector VBUS, 5-21 V
+    .vsys:   ELEC::V2::Power::Interface  # protected negotiated rail
+    .logic:  ELEC::V2::Power::Interface  # system 3V3 for the PD controller
+    .sda:    ELEC::Electrical
+    .scl:    ELEC::Electrical
+    .usb_dp: ELEC::Electrical
+    .usb_dn: ELEC::Electrical
+
+    .usbc: USBC::BXCONN_TYPE_C_24P_IPX8
+    .usbc.VBUS_A4B9 ~ .usbc.VBUS_B4A9 ~ .vbus.vcc
+    .usbc.GND_A1B12 ~ .usbc.GND_B1A12 ~ .vbus.gnd
+    .usbc.GND_1     ~ .usbc.GND_2 ~ .usbc.GND_3 ~ .usbc.GND_4 ~ .vbus.gnd
+    # Both receptacle orientations share one D+/D- pair; SBU1/2 left open.
+    .usbc.DP1 ~ .usbc.DP2 ~ .usb_dp
+    .usbc.DN1 ~ .usbc.DN2 ~ .usb_dn
+
+    .pd: PD::PdInput
+    .pd.raw_usb    ~ .vbus
+    .pd.negotiated ~ .vsys
+    .pd.logic      ~ .logic
+    .pd.cc1        ~ .usbc.CC1
+    .pd.cc2        ~ .usbc.CC2
+    .pd.sda        ~ .sda
+    .pd.scl        ~ .scl
+    # nSINK_EN / CAP_MIS are not used on Mini (firmware reads the contract over I2C).
+
+    .usb_data_esd: TPD2E::Texas_Instruments_TPD2EUSB30ADRTR
+    .usb_data_esd.Dpos ~ .usb_dp
+    .usb_data_esd.Dneg ~ .usb_dn
+    .usb_data_esd.GND  ~ .vbus.gnd
+
+    # The USB-C source behind the receptacle, for the board power simulation.
+    .sim_vbus_out: ELEC::PCB::Placement::CurrentTerminal {
+        .nodes :=: [usbc.VBUS_A4B9, usbc.VBUS_B4A9]
+        .role    &= ELEC::PCB::Placement::TerminalRole.SOURCE
+        .current &= 5A
+    }
+}

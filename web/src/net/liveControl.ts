@@ -58,7 +58,7 @@ export interface LiveControlOptions {
    * on the LAN bench a second batch didn't reliably help (the adaptive ack timeout
    * already removes the lost-ack stalls) and on pre-mailbox firmware it piled moves
    * behind the render mutex. Legacy reply pacing always keeps one. */
-  maxInFlight?: number;
+  maxInFlight?: number | (() => number);
 }
 
 /** One batch on the wire: the replies it still expects, and its settle callback. */
@@ -91,7 +91,7 @@ export class LiveControl {
   private readonly commitIdleMs: number;
   private readonly defaultFps: number;
   private seq = 0;
-  private readonly maxInFlightOpt: number | undefined;
+  private readonly maxInFlightOpt: () => number;
   /** Round trips (ms) of recently acked batches: the adaptive ack timeout. */
   private readonly rtts: number[] = [];
   /** The batches in flight, oldest first, each with the replies it still expects. */
@@ -112,8 +112,8 @@ export class LiveControl {
     this.commitIdleMs = opts.commitIdleMs ?? 600;
     this.defaultFps = opts.defaultFps ?? 40;
     const maxBuffered = opts.maxBuffered ?? 1024;
-    this.maxInFlightOpt =
-      opts.maxInFlight === undefined ? undefined : Math.max(1, Math.floor(opts.maxInFlight));
+    const depth = opts.maxInFlight ?? 1;
+    this.maxInFlightOpt = typeof depth === "function" ? depth : () => depth;
     const fixedAck = opts.ackTimeoutMs;
     this.sender = new LatestWinsSender<string, Item>((batch) => this.sendBatch(batch), {
       now: this.now,
@@ -246,7 +246,7 @@ export class LiveControl {
 
   private inFlightBound(): number {
     if (!this.has("control_ack")) return 1;
-    return this.maxInFlightOpt ?? 1;
+    return Math.max(1, Math.floor(this.maxInFlightOpt()));
   }
 
   private intervalMs(): number {

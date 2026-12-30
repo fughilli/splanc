@@ -19,13 +19,26 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_requirements//rr:defs.bzl", "rr_rust_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 load("//firmware/loader:ota_flash.bzl", "ota_flash", "ota_package")
+load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
+load("//firmware/p4:p4_flash.bzl", "p4_flash")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
 load("//tools/build_info:build_info.bzl", "build_info_file")
+load("//tools/transitions:p4_release.bzl", "p4_bench_files", "p4_release_files")
 load(":agent_bundle.bzl", "agent_bundle_info")
 load(":led_caps.bzl", "host_player_rustc_env", "led_cap_defines", "led_cap_rustc_env")
+
+# Cut to one zero word in the flashed C6 and P4 images, kept whole in the ELF
+# (patches/embedded-image-zero-sections.patch). .eh_frame is the unwind table libgcc's
+# unwinder would read, but nothing unwinds at run time: C++ exceptions are off (a throw in
+# libstdc++ ends in abort either way), Rust panics abort, and the panic handler prints a
+# stack dump without it. Startup registers it (start_cpu0 -> __register_frame_info), which
+# reads its first word and stops at 0. It ends the rodata segment, so the image is 18 KB
+# shorter and every address stays the same; a crash decodes with the unchanged ELF.
+IMAGE_ZERO_SECTIONS = [".eh_frame"]
 
 package(default_visibility = ["//visibility:public"])
 
@@ -57,7 +70,10 @@ config_setting(
     flag_values = {":heap_census_enabled": "True"},
 )
 
-WS2812_SRCS = ["ws2812.h"] + select({
+WS2812_SRCS = [
+    "ws2812.h",
+    "ws2812_latch.h",
+] + select({
     "@embedded//platforms:is_esp32c3": ["ws2812_rmt.cpp"],
     ":ws2812_rmt_forced": ["ws2812_rmt.cpp"],
     "//conditions:default": ["ws2812_parlio.cpp"],
@@ -96,6 +112,7 @@ agent_bundle_info(
 exports_files([
     "board_caps.textproto",
     "board_caps_p4.textproto",
+    "board_caps_xiao.textproto",
 ])
 
 # The C ABI over the player stack, as the firmware links it. Bare-metal
@@ -108,11 +125,17 @@ rust_static_library(
         "driver_ffi.rs",
         "effect_store.rs",
         "ffi.rs",
+        "fx_smp.rs",
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "live_move.rs",
+        "loop_ffi.rs",
+        "member_record.rs",
         "power_ffi.rs",
+        "ram.rs",
         "rtc_ffi.rs",
+        "scene_ffi.rs",
         "sched_ffi.rs",
         "sensor_ffi.rs",
         "sntp_ffi.rs",
@@ -127,12 +150,24 @@ rust_static_library(
     # PERF_CPU_HZ: the P4's cycle counter runs at 400 MHz, the C6's and C3's at 160.
     # lm_ota_inapp: the P4 takes its updates in the app (ota_p4.cpp; welcome "ota_inapp").
     # lm_mesh: the C6 players link the mesh (mesh_ffi; off by default): welcome "mesh".
+    # -Copt-level=s on the C6 (D-941): -63 KB of the app image, which must stay 64 KiB
+    # under its OTA slot (//firmware/loader:layout_test). The crate is mostly protocol
+    # handlers; the per-LED work is fx_vm's (its own crate, still O3) and the frame code
+    # here is pinned (ld/esp32c6_iram_to_flash.txt). fx_bench on a C6 is unchanged. Built
+    # for size, rustc stops eliding big by-value temporaries: initialise large values in
+    # place (Vm::init_in_place, BssOption::set_in_place) or stack_bound_test catches it.
     rustc_flags = select({
         "@embedded//platforms:is_esp32p4": [
             "--cfg=lm_cpu_400m",
             "--cfg=lm_ota_inapp",
+            "-Copt-level=s",  # as on the C6 (its 3 MiB OTA slot: //tools/image_size)
+            "-Ccodegen-units=1",
         ],
-        "@embedded//platforms:is_esp32c6": ["--cfg=lm_mesh"],
+        "@embedded//platforms:is_esp32c6": [
+            "--cfg=lm_mesh",
+            "-Copt-level=s",
+            "-Ccodegen-units=1",  # as the cold crates (//firmware:rust_size.bzl)
+        ],
         "//conditions:default": [],
     }),
     # esp32c3 is a build-only target (see //MODULE.bazel + firmware/netstack);
@@ -179,11 +214,17 @@ rust_library(
         "driver_ffi.rs",
         "effect_store.rs",
         "ffi.rs",
+        "fx_smp.rs",
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "live_move.rs",
+        "loop_ffi.rs",
+        "member_record.rs",
         "power_ffi.rs",
+        "ram.rs",
         "rtc_ffi.rs",
+        "scene_ffi.rs",
         "sched_ffi.rs",
         "sensor_ffi.rs",
         "sntp_ffi.rs",
@@ -225,6 +266,67 @@ rust_library(
     ],
 )
 
+# The same against the FIRMWARE profile of the bindings (fewer reply arms, small containers),
+# for :reply_arms_fw_test.
+rust_library(
+    name = "player_ffi_host_fwpb",
+    srcs = [
+        "clock_ffi.rs",
+        "driver_ffi.rs",
+        "effect_store.rs",
+        "ffi.rs",
+        "fx_smp.rs",
+        "fxdbg.rs",
+        "gm.rs",
+        "kiosk_ffi.rs",
+        "live_move.rs",
+        "loop_ffi.rs",
+        "member_record.rs",
+        "power_ffi.rs",
+        "ram.rs",
+        "rtc_ffi.rs",
+        "scene_ffi.rs",
+        "sched_ffi.rs",
+        "sensor_ffi.rs",
+        "sntp_ffi.rs",
+        "uniform_pool.rs",
+        "wifi_ffi.rs",
+    ],
+    # The host tests never allocate the per-LED store: lm_player_init binds a
+    # static one for the whole cap (the firmware sizes its own at boot).
+    crate_features = ["host_store"],
+    crate_name = "ledmapper_player_ffi",
+    crate_root = "ffi.rs",
+    edition = "2021",
+    # LED cap SSOT (led_caps.bzl): ffi.rs FX_TOPO_CAP reads env!("LM_MAX_LEDS").
+    rustc_env = led_cap_rustc_env(),
+    deps = [
+        "//firmware/arena",
+        "//firmware/bss",
+        "//firmware/clock",
+        "//firmware/fps",
+        "//firmware/fx_jit",
+        "//firmware/fx_vm",
+        "//firmware/keypoint",
+        "//firmware/mdns",
+        "//firmware/netout",
+        "//firmware/osc",
+        "//firmware/ota",
+        "//firmware/player:player_fw",
+        "//firmware/power",
+        "//firmware/rtc",
+        "//firmware/schedule",
+        "//firmware/sensor",
+        "//firmware/sntp",
+        "//firmware/store",
+        "//firmware/sysmode",
+        "//shared/protocol/rust:ledmapper_pb_fw",
+        "//shared/protocol/rust:ledmapper_view",
+        "@crates//:micropb",
+        "@pbview",
+    ],
+)
+
 # The same ffi.rs for the desktop host player's firmware effects engine
 # (//pi/player_rs:player_host --engine firmware): the host store, at the host
 # player's capacity profile (64Ki LEDs on one channel, 16 MiB FX arena, 1 MiB
@@ -237,11 +339,17 @@ rust_library(
         "driver_ffi.rs",
         "effect_store.rs",
         "ffi.rs",
+        "fx_smp.rs",
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "live_move.rs",
+        "loop_ffi.rs",
+        "member_record.rs",
         "power_ffi.rs",
+        "ram.rs",
         "rtc_ffi.rs",
+        "scene_ffi.rs",
         "sched_ffi.rs",
         "sensor_ffi.rs",
         "sntp_ffi.rs",
@@ -360,6 +468,20 @@ rust_test(
     ],
 )
 
+# What the user sets wins: a picked time and zone against the app's sync, network time and a
+# restart, back to automatic, and decisions from the mesh. Own binary.
+rust_test(
+    name = "clock_user_test",
+    srcs = ["tests/clock_user.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # The wall clock's effect uniforms (uniform_pool.rs CLOCK_ENTRIES): clock / clock_day /
 # clock_date / clock_valid, local time, per-frame extrapolation. Own binary.
 rust_test(
@@ -429,11 +551,60 @@ rust_test(
     ],
 )
 
+# Scenes (scene_ffi.rs) through the C ABI with main.cpp's file handling: store, cue on
+# the wall clock (the own entry staged onto the hidden deck and glided on its frame, kept
+# as the boot effect), a gateway's catch-up frames, a manual change, the refusals.
+rust_test(
+    name = "scenes_test",
+    srcs = ["tests/scenes.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/schedule",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# Loop mode (loop_ffi.rs) through the C ABI with main.cpp's file handling: set /
+# page / list, play, boundaries staged ahead and glided on their frame, the manual
+# pause + resume, a live hold, a reboot back in sync, flash writes only on start / stop.
+rust_test(
+    name = "loop_test",
+    srcs = ["tests/loop.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Kiosk mode (kiosk_ffi.rs): the lock gate's arm table, the persisted record, the
 # owner config / unlock / idle revert / pushes through the C ABI. Own binary.
 rust_test(
     name = "kiosk_test",
     srcs = ["tests/kiosk.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# Kiosk v2 (kiosk_ffi.rs): the guest pass, the visitor's scratch effect and its wipe after
+# the crossfade back to the show, "Back to the show", the D-719 takeover, the D-720 mesh
+# visitor scope. Own binary (process-global FFI state).
+rust_test(
+    name = "kiosk_visitor_test",
+    srcs = ["tests/kiosk_visitor.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
@@ -498,6 +669,21 @@ rust_test(
     ],
 )
 
+# A kiosk visitor's effect uses the lamp's groups read-only (D-832): submit_module on a
+# locked connection links the loaded deck and is never kept; submit_groups stays refused.
+rust_test(
+    name = "led_link_kiosk_test",
+    srcs = ["tests/led_link_kiosk.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # FX decks + crossfade + uniform keypoints (store hooks, blend, morph, stale
 # recall by name, the shared-arena split) through the C ABI. Own binary.
 rust_test(
@@ -506,6 +692,38 @@ rust_test(
     edition = "2021",
     # 96 MiB (main): debug-build frames of the decode/handle path hold several
     # by-value host-profile envelopes (the OTA arms and the 2048-LED config both grew them).
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The P4's batched shade (lm_fx_shade_batch: the fx_vm lane executor) == lm_fx_shade,
+# bit for bit: one/two decks, crossfade RGB/HSV, divergent + state-writing programs,
+# lanes off (docs/design/p4-pie-simd.md). Own binary.
+rust_test(
+    name = "shade_batch_test",
+    srcs = ["tests/shade_batch.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The P4's dual-core frame (fx_smp.rs: lm_fx_smp_begin / lm_fx_smp_batch on two
+# threads) == lm_fx_shade, bit for bit; impure programs stay on one core
+# (docs/design/p4-dual-core.md). Own binary.
+rust_test(
+    name = "shade_smp_test",
+    srcs = ["tests/shade_smp.rs"],
+    edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
         ":player_ffi_host",
@@ -616,6 +834,51 @@ rust_test(
     ],
 )
 
+# A staged (mesh) effect load starts at its apply instant: the idle sleep wakes for it and
+# its first dt counts from its due time (HITL mesh_sync_fight). Own binary (FFI globals).
+rust_test(
+    name = "staged_first_dt_test",
+    srcs = ["tests/staged_first_dt.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# #1946: a group share pauses a running loop at its switch, as on a lamp alone. Own binary.
+rust_test(
+    name = "share_vs_loop_step_test",
+    srcs = ["tests/share_vs_loop_step.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The user's newer choice (a direct load, a scene cue) stays when an older mesh share comes
+# late, also after a restart. Own binary (FFI globals).
+rust_test(
+    name = "later_choice_vs_share_test",
+    srcs = ["tests/later_choice_vs_share.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/schedule",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # D-684 phase_sync() through the C ABI render loop: a fixture that boots an
 # hour into the show lights what the early one does. Own binary (FFI globals).
 rust_test(
@@ -686,6 +949,23 @@ rr_rust_test(
     ],
 )
 
+# get_stored_map out of the stored files: every LED on a start with less capacity than the
+# map (the P4's safe start), map_changed during a pull, never a short list.
+rust_test(
+    name = "stored_map_file_test",
+    srcs = ["tests/stored_map_file.rs"],
+    edition = "2021",
+    env = {
+        "RUST_MIN_STACK": "100663296",
+        "RUST_TEST_THREADS": "1",  # one player state per process: the tests take turns
+    },
+    deps = [
+        ":player_ffi_host",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Sensor core through the C ABI over a fake MPU-6050 (shared with
 # //firmware/sensor): get_sensors / calibrate_sensors and the uniform pool.
 rust_test(
@@ -700,6 +980,60 @@ rust_test(
     deps = [
         ":player_ffi_host",
         "//firmware/sensor",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# Topics as effect uniforms (uniform_pool.rs, docs/design/mesh-messaging.md): mesh values,
+# local driver topics, the IMU publisher's sample, through the C ABI the mesh tick drives.
+# Own binary.
+rust_test(
+    name = "topic_pool_test",
+    srcs = [
+        "tests/topic_pool.rs",
+        "//firmware/sensor:tests/fake_mpu.rs",
+    ],
+    crate_root = "tests/topic_pool.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/sensor",
+        "//fx_compiler",
+    ],
+)
+
+# Feature state on the heap only while used (ram.rs): the topic mailbox with a reader, the
+# scene state with a scene; clean refusals without room. Own binary: process-global state.
+rust_test(
+    name = "feature_state_heap_test",
+    size = "small",
+    srcs = ["tests/feature_state_heap.rs"],
+    crate_root = "tests/feature_state_heap.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/schedule",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The agent's view of a member (docs/design/mesh-messaging.md §5): set_topic and the member
+# records (DEVICE_LOG_MEMBER rows) through the C ABI. Own binary: process-global FFI state.
+rust_test(
+    name = "member_topics_test",
+    size = "small",
+    srcs = ["tests/member_topics.rs"],
+    crate_root = "tests/member_topics.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
         "//fx_compiler",
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
@@ -728,13 +1062,52 @@ rust_test(
         "tests/driver_ab.rs",
         "//firmware/sensor:tests/fake_mpu.rs",
     ],
-    compile_data = ["//firmware/sensor:drivers/mpu6050.fx"],
+    compile_data = [
+        "//firmware/sensor:drivers/mpu6050.fx",
+        "//firmware/sensor:drivers/mpu6050_fifo.fx",
+        "//firmware/sensor:drivers/ttp223_touch.fx",
+    ],
     crate_root = "tests/driver_ab.rs",
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
         ":player_ffi_host",
         "//firmware/sensor",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The UPDI flasher driver (firmware/sensor/drivers/updi_flash.fx) against a simulated
+# tinyAVR UPDI target behind the driver UART hooks, with the image in the driver blob
+# (docs/design/sensor-core.md §8.3). Own binary: fresh process-global FFI state.
+rust_test(
+    name = "updi_flash_test",
+    srcs = ["tests/updi_flash.rs"],
+    compile_data = ["//firmware/sensor:drivers/updi_flash.fx"],
+    crate_root = "tests/updi_flash.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The I2C firmware updater (firmware/sensor/drivers/i2c_dfu.fx) against a simulated
+# splanc.touch app + bootloader on the sensor bus (docs/design/sensor-core.md §8.3).
+rust_test(
+    name = "i2c_dfu_test",
+    srcs = ["tests/i2c_dfu.rs"],
+    compile_data = ["//firmware/sensor:drivers/i2c_dfu.fx"],
+    crate_root = "tests/i2c_dfu.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
         "//fx_compiler",
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
@@ -811,6 +1184,7 @@ cc_library(
     hdrs = [
         "frontend_link.h",
         "netstack_transport.h",
+        "session_takeover.h",
     ],
     copts = [
         "-Dnetstack_ws_send_to=c6_netstack_ws_send_to",
@@ -821,6 +1195,7 @@ cc_library(
         "-Dnetstack_console_inject=c6_netstack_console_inject",
     ],
     deps = [
+        ":incident_ring",
         ":link_sim_fake_idf",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
@@ -831,14 +1206,34 @@ cc_library(
 cc_library(
     name = "link_sim_p4",
     testonly = True,
-    srcs = ["link_transport.cpp"],
-    hdrs = ["netstack_transport.h"],
+    srcs = [
+        "link_transport.cpp",
+        "p4_health.h",
+    ],
+    hdrs = [
+        "carried_bundle.h",
+        "netstack_transport.h",
+        "session_takeover.h",
+    ],
     deps = [
+        ":incident_ring",
         ":link_sim_fake_idf",
+        ":net_arena_host",
         ":player_ffi_hdr",
+        "//firmware/p4/c6flash:c6_sdio_ready",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
     ],
+)
+
+# The P4's OTA health inputs and rollback codes (p4_health.h, ota_p4.cpp's pure half).
+cc_test(
+    name = "p4_health_test",
+    srcs = [
+        "p4_health.h",
+        "p4_health_test.cc",
+    ],
+    deps = ["@rules_requirements//cc:case"],
 )
 
 cc_test(
@@ -847,9 +1242,11 @@ cc_test(
         "link_sim/link_sim.h",
         "link_sim/link_sim_test.cc",
         "link_sim/sim.cc",
+        "p4_health.h",
     ],
     includes = ["link_sim"],
     deps = [
+        ":incident_ring",
         ":link_sim_c6",
         ":link_sim_fake_idf",
         ":link_sim_p4",
@@ -857,6 +1254,28 @@ cc_test(
         "//firmware/p4/link:link_codec",
         "@rules_requirements//cc:case",
     ],
+)
+
+# MESH ON's block on a heap size class, so a freed block is found again (mesh_block_class.h).
+cc_test(
+    name = "mesh_block_class_test",
+    srcs = [
+        "mesh_block_class.h",
+        "mesh_block_class_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
+)
+
+# When mesh discovery pauses for a BLE central (#1360; mesh_glue.h discovery_central).
+cc_test(
+    name = "mesh_disc_pause_test",
+    srcs = [
+        "mesh_disc_pause.h",
+        "mesh_disc_pause_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
 )
 
 cc_test(
@@ -868,6 +1287,39 @@ cc_test(
     ],
 )
 
+# Vendor task stacks sized from measurement (docs/design/ram-refactor.md C1): the table
+# (host-tested margin rule) and the xTaskCreatePinnedToCore wrap that applies it. C6 only:
+# the sizes were measured on the C6.
+cc_library(
+    name = "task_stacks_hdr",
+    hdrs = ["task_stacks.h"],
+)
+
+cc_test(
+    name = "task_stacks_test",
+    srcs = ["task_stacks_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [
+        ":task_stacks_hdr",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+cc_library(
+    name = "task_stacks",
+    srcs = ["task_stacks.cpp"],
+    linkopts = ["-Wl,--wrap=xTaskCreatePinnedToCore"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":task_stacks_hdr",
+        "@embedded//libs/board:arduino_core",
+    ],
+    alwayslink = True,
+)
+
 # Post-boot heap census (log-only freeze trap, docs/design/memory-regions.md): the
 # bookkeeping (host-tested) + the --wrap shims over the IDF heap's entry points.
 cc_library(
@@ -876,10 +1328,164 @@ cc_library(
     hdrs = ["heap_census_core.h"],
 )
 
+# The default layout for a strip with no map (a straight line), used by main.cpp's
+# shade loop.
+cc_library(
+    name = "unmapped_layout",
+    hdrs = ["unmapped_layout.h"],
+)
+
+cc_test(
+    name = "unmapped_layout_test",
+    srcs = ["unmapped_layout_test.cc"],
+    deps = [":unmapped_layout"],
+)
+
+# Low-brightness temporal dithering (pulse-density modulation) for the strip output,
+# used by main.cpp's render loop under LM_PDM.
+cc_library(
+    name = "pdm",
+    hdrs = ["pdm.h"],
+)
+
+# When the lamp ends the BLE link provisioning left behind (header-only;
+# improv_ble_netstack.cpp includes it).
+cc_library(
+    name = "ble_retire",
+    hdrs = ["ble_retire.h"],
+)
+
+cc_test(
+    name = "ble_retire_test",
+    srcs = ["ble_retire_test.cc"],
+    deps = [":ble_retire"],
+)
+
+# Mounting the storage without erasing it by mistake (#2041): retries, and a format only of a
+# blank area. fs_mount.h is the pure rule, fs_mount_idf.h the device's flash behind it.
+cc_library(
+    name = "fs_mount",
+    hdrs = [
+        "fs_mount.h",
+        "fs_mount_idf.h",
+    ],
+    visibility = ["//firmware:__subpackages__"],
+)
+
+cc_test(
+    name = "fs_mount_test",
+    srcs = ["fs_mount_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = [":fs_mount"],
+)
+
+# The pending littlefs writes (ctrldrop C13): latest wins per path, read-through, order, the
+# drain before a planned reboot. Header-only; main.cpp includes it.
+cc_test(
+    name = "fs_write_queue_test",
+    srcs = [
+        "fs_write_queue.h",
+        "fs_write_queue_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+# A stored selection is replayed only onto the effect it was made for (fx_sel_tag.h): every
+# power-cut point of an effect save, in either write order.
+cc_test(
+    name = "fx_sel_tag_test",
+    srcs = [
+        "fx_sel_tag.h",
+        "fx_sel_tag_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+cc_test(
+    name = "pdm_test",
+    srcs = ["pdm_test.cc"],
+    deps = [":pdm"],
+)
+
 cc_test(
     name = "heap_census_core_test",
     srcs = ["heap_census_core_test.cc"],
     deps = [":heap_census_core"],
+)
+
+# Where an mbedtls allocation goes (tls_region.cpp): record slots, the small region, or
+# a heap borrow for an incoming record over ~6.5 KB (desk D-889), host-tested.
+# Header-only; tls_region.cpp includes it.
+cc_test(
+    name = "tls_region_policy_test",
+    srcs = [
+        "tls_region_policy.h",
+        "tls_region_policy_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+# The render task's flash-cache lock (#920): the C6 EXTMEM lock register sequence (our copy
+# of the ROM's Cache_Lock_Addr) and the per-generation probe policy. Header-only;
+# main.cpp's netstack C6 build includes it.
+# A planned restart with the DMA users stopped first (the P4 OTA hand-off): step order,
+# bounded waits, a stuck step never holds up the rest. Header-only; main.cpp includes it.
+cc_test(
+    name = "restart_quiesce_test",
+    srcs = [
+        "restart_quiesce.h",
+        "restart_quiesce_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+# The P4's auto-suspend policy (#1925): exact-id allow-list + SFDP suspend fields.
+cc_test(
+    name = "lm_sfdp_test",
+    srcs = [
+        "flash_suspend/lm_sfdp.h",
+        "flash_suspend/lm_sfdp_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+cc_test(
+    name = "cache_lock_test",
+    srcs = [
+        "cache_lock.h",
+        "cache_lock_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+# splanc.mini power path (mini_power.h): PD objects, INA226/TMP117 formats, the eFuse port
+# retry policy, the 5/12 V rail sequencer and the power budget. Header-only; mini_board.cpp
+# (the LM_BOARD_SPLANC_MINI build) drives it.
+cc_test(
+    name = "mini_power_test",
+    srcs = [
+        "mini_power.h",
+        "mini_power_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+# The C6's LED driver against a made-up PARLIO peripheral: the frame, the latch low after it, and
+# that two full channels stay inside the transmit buffer.
+cc_test(
+    name = "ws2812_parlio_test",
+    srcs = [
+        "ws2812.h",
+        "ws2812_latch.h",
+        "ws2812_parlio.cpp",
+        "ws2812_parlio_test.cc",
+    ] + glob(["fake_parlio/**/*.h"]),
+    copts = [
+        "-UNDEBUG",
+        "-std=c++17",
+    ],
+    includes = ["fake_parlio"],
+    local_defines = ["LM_MAX_LEDS=1024"],
 )
 
 # Session takeover policy (#444): when a new client may take over the netstack player's
@@ -891,6 +1497,86 @@ cc_test(
         "session_takeover_test.cc",
     ],
     copts = ["-UNDEBUG"],
+)
+
+# The incident ("traceback") ring (docs/design/device-log.md): the pure core (layout, CRCs,
+# ring, rate limit, storm window) and the C ABI the transports call. Header-only; the
+# netstack transport includes it (its calls are weak: the OTA loader has no :incident).
+cc_library(
+    name = "incident_ring",
+    hdrs = [
+        "incident.h",
+        "incident_devlog.h",
+        "incident_ring.h",
+    ],
+    includes = ["."],
+    deps = [
+        ":boot_mark",
+        ":devlog_wire",
+    ],
+)
+
+cc_test(
+    name = "incident_ring_test",
+    srcs = ["incident_ring_test.cc"],
+    deps = [":incident_ring"],
+)
+
+# How long a frame holds the player lock (long_frame.h).
+cc_test(
+    name = "long_frame_test",
+    srcs = [
+        "long_frame.h",
+        "long_frame_test.cc",
+    ],
+)
+
+# A capture allocates nothing (malloc / new counted on the host).
+cc_test(
+    name = "incident_noalloc_test",
+    srcs = ["incident_noalloc_test.cc"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":incident_ring"],
+)
+
+# Every software reset of the P4 (a panic's too) also resets the Ethernet MAC.
+cc_library(
+    name = "restart_eth_p4",
+    srcs = ["restart_eth_p4.cpp"],
+    linkopts = ["-Wl,--wrap=esp_restart_noos"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
+# The firmware half: the ring in RTC no-init RAM, the snapshot, the panic wrap and the
+# shutdown handler. Linked by the C6 player, the C6 front end and the P4 player.
+cc_library(
+    name = "incident",
+    srcs = [
+        "console_watch.h",
+        "devlog_keep.h",
+        "incident.cpp",
+        "serial_log.h",
+        ":build_info_h",
+    ],
+    copts = ["-fno-rtti"],
+    # The panic hook: panic_handler.c calls esp_panic_handler across objects, so --wrap
+    # reaches it (__wrap_esp_panic_handler in incident.cpp, then the real one).
+    linkopts = ["-Wl,--wrap=esp_panic_handler"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":incident_ring",
+        "@embedded//libs/board:arduino_core",
+    ],
+    alwayslink = True,
 )
 
 # Per-device TLS identity (docs/design/per-device-cert.md): the blob format + the
@@ -920,6 +1606,9 @@ cc_library(
     srcs = [
         "console_watch.h",
         "device_cert.cpp",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
         "serial_log.h",
     ],
     hdrs = ["device_cert.h"],
@@ -965,6 +1654,60 @@ cc_library(
     alwayslink = True,
 )
 
+# The P4's memory reserves for the C6 link and Ethernet (net_arena.h, docs/design/ram-budget.md
+# "Reserves"): the host-tested routing table, the --wrap shims that serve a routed task's
+# allocations from its reserve, and the host build for link_sim.
+cc_library(
+    name = "net_arena_core",
+    hdrs = ["net_arena_core.h"],
+)
+
+cc_test(
+    name = "net_arena_core_test",
+    srcs = ["net_arena_core_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [":net_arena_core"],
+)
+
+cc_library(
+    name = "net_arena",
+    srcs = ["net_arena.cpp"],
+    hdrs = ["net_arena.h"],
+    # Every IDF heap entry point a caller reaches across objects (newlib's malloc / realloc /
+    # free / _malloc_r / _free_r tail-jump into the *_default / heap_caps_free ones, calloc
+    # calls heap_caps_malloc_default), and task creation (a routed task's tasks inherit).
+    linkopts = [
+        "-Wl,--wrap=heap_caps_malloc_default",
+        "-Wl,--wrap=heap_caps_realloc_default",
+        "-Wl,--wrap=heap_caps_malloc",
+        "-Wl,--wrap=heap_caps_calloc",
+        "-Wl,--wrap=heap_caps_realloc",
+        "-Wl,--wrap=heap_caps_aligned_alloc",
+        "-Wl,--wrap=heap_caps_aligned_calloc",
+        "-Wl,--wrap=heap_caps_free",
+        "-Wl,--wrap=heap_caps_get_allocated_size",
+        "-Wl,--wrap=xTaskCreatePinnedToCore",
+        "-Wl,--wrap=vTaskDelete",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":net_arena_core",
+        "@embedded//libs/board:arduino_core",
+    ],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "net_arena_host",
+    testonly = True,
+    srcs = ["net_arena_host.cc"],
+    hdrs = ["net_arena.h"],
+    deps = [":net_arena_core"],
+)
+
 cc_library(
     name = "improv_codec",
     hdrs = ["improv_codec.h"],
@@ -977,6 +1720,9 @@ cc_library(
     srcs = ["improv_ble.cpp"],
     hdrs = [
         "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
         "improv_ble.h",
         "serial_log.h",
     ],
@@ -1046,6 +1792,29 @@ c_resource_library(
     srcs = [":board_caps_binaryproto"],
 )
 
+# The Seeed XIAO ESP32-C6's descriptor (board_id.h), embedded next to the default one in
+# the C6 player and installed instead of it on a board set to "xiao-c6".
+genrule(
+    name = "board_caps_xiao_binaryproto",
+    srcs = [
+        "board_caps_xiao.textproto",
+        "//shared/protocol/proto:ledmapper.proto",
+    ],
+    outs = ["board_caps_xiao.binaryproto"],
+    cmd = "$(execpath //tools/toolchains:protoc) " +
+          "-I $$(dirname $(location //shared/protocol/proto:ledmapper.proto)) " +
+          "--encode=ledmapper.v1.BoardCapabilities " +
+          "$(location //shared/protocol/proto:ledmapper.proto) " +
+          "< $(location board_caps_xiao.textproto) > $@",
+    tools = ["//tools/toolchains:protoc"],
+)
+
+# -> board_caps_xiao_binaryproto[] / board_caps_xiao_binaryproto_len.
+c_resource_library(
+    name = "board_caps_xiao_res",
+    srcs = [":board_caps_xiao_binaryproto"],
+)
+
 # -- Vendor player firmware REMOVED -------------------------------------------
 # The vendor-WiFi/BT player build (:player_app cc_binary + :esp32c6 firmware_binary
 # + :flash_esp32c6 + :esp32c6_flashbundle) is deprecated and deleted: the heapless
@@ -1098,6 +1867,20 @@ NETSTACK_VARIANTS = [
         "_meshdev",
         ["LM_MESH_DEVKEY=1"],
     ),
+    # splanc.mini (hardware/splanc.mini) bring-up: the board's LED data pins (IO0/IO1)
+    # as the defaults, in place of the SuperMini's GPIO20/14 (GPIO20 is the Mini's mic input).
+    # The sensor bus (the driver VM's, the agent's scan_i2c) is the Qwiic port (IO2 SDA / IO3
+    # SCL, 2k pull-ups on the port side); the on-board parts are mini_board.cpp's, on the LP
+    # I2C controller (IO6/IO7).
+    (
+        "_splancmini",
+        [
+            "LM_BOARD_SPLANC_MINI=1",
+            "LM_SENSOR_SDA=2",
+            "LM_SENSOR_SCL=3",
+            "LM_SENSOR_INT=-1",
+        ],
+    ),
 ]
 
 # Players whose transport is a twin of :netstack_transport (same defines).
@@ -1108,6 +1891,7 @@ _TRANSPORT_TWINS = ("_ctrltrace", "_meshspike", "_meshdev")
 # the linker takes mesh_ffi in.
 _MESH_FFI_SYMS = [
     "ns_mesh_size",
+    "ns_mesh_knows_mac",
     "ns_mesh_create",
     "ns_mesh_destroy",
     "ns_mesh_rxv",
@@ -1119,11 +1903,15 @@ _MESH_FFI_SYMS = [
     "ns_mesh_set",
     "ns_mesh_test",
     "ns_mesh_test_reset",
+    "ns_mesh_time_step",
     "ns_mesh_replay",
+    "ns_mesh_replay_hold",
+    "ns_mesh_watch",
     "ns_mesh_report",
     "ns_mesh_block",
     "ns_mesh_aux",
     "ns_mesh_stage",
+    "ns_mesh_stage_now",
     "ns_mesh_tick_staged",
     # The gateway and relayed control (mesh M5, mesh_gw.rs).
     "ns_mesh_app",
@@ -1135,10 +1923,18 @@ _MESH_FFI_SYMS = [
     "ns_mesh_take_control",
     "ns_mesh_control_done",
     "ns_mesh_status",
+    "ns_mesh_caps",
     "ns_mesh_pose",
     "ns_mesh_xfer",
     "ns_mesh_status_due",
     "ns_mesh_conns",
+    # Device-log reads through the gateway (docs/design/device-log.md L3).
+    "ns_mesh_take_devlog",
+    "ns_mesh_devlog_request",
+    "ns_mesh_devlog_answer",
+    "ns_mesh_note_arm",
+    # Kiosk visitors play the group (D-720): the gateway relays the return to the show.
+    "ns_mesh_visitor_return",
     # Membership and administration (mesh M7).
     "ns_mesh_restore",
     "ns_mesh_persist",
@@ -1148,7 +1944,20 @@ _MESH_FFI_SYMS = [
     # Effect sharing (mesh M6, mesh_blob.rs).
     "ns_mesh_scenes",
     "ns_mesh_take_dispatch",
+    "ns_mesh_dispatch_kind",
+    "ns_mesh_telemetry",
+    "ns_mesh_member_row",
     "ns_mesh_dispatch_done",
+    # Discovery (docs/design/mesh-discovery-invite.md, mesh_disc.rs).
+    "ns_mesh_discovery",
+    "ns_mesh_ble_beacon",
+    "ns_mesh_confirm",
+    "ns_mesh_invite_held",
+    # The BLE leg (mesh-discovery-invite.md §7).
+    "ns_mesh_ble_event",
+    "ns_mesh_ble_rx",
+    "ns_mesh_ble_order",
+    "ns_mesh_ble_flush",
 ]
 
 # The mesh (docs/design/mesh.md M3): MeshStack over the 802.11 backhaul
@@ -1158,9 +1967,13 @@ _MESH_FFI_SYMS = [
 rust_static_library(
     name = "mesh_ffi",
     srcs = [
+        "member_record.rs",
         "mesh_blob.rs",
+        "mesh_disc.rs",
         "mesh_ffi.rs",
         "mesh_gw.rs",
+        "mesh_heap.rs",
+        "mesh_topic.rs",
     ],
     crate_name = "mesh_ffi",
     crate_root = "mesh_ffi.rs",
@@ -1182,13 +1995,23 @@ rust_test(
     name = "mesh_ffi_test",
     size = "small",
     srcs = [
+        "member_record.rs",
         "mesh_blob.rs",
+        "mesh_disc.rs",
         "mesh_ffi.rs",
         "mesh_gw.rs",
+        "mesh_heap.rs",
+        "mesh_release_files.rs",
+        "mesh_topic.rs",
     ],
     crate_name = "mesh_ffi",
     crate_root = "mesh_ffi.rs",
+    data = [
+        "testdata/release_files/1.19.5/mesh.bin",
+        "testdata/release_files/1.19.5/mesh_look.bin",
+    ],
     edition = "2021",
+    env = {"RELEASE_MESH": "$(rootpath testdata/release_files/1.19.5/mesh.bin)"},
     deps = [
         "//firmware/mesh",
         "//firmware/mesh/swarm:swarm_net",
@@ -1227,18 +2050,102 @@ rust_test(
 # ESP-IDF v5.5.4's spi_flash_os_func_app.c with the SPI1 lock mode chosen at run time,
 # linked ahead of the prebuilt libspi_flash.a member (--allow-multiple-definition takes the
 # first). The prebuilt SDK is built without CONFIG_SPI_FLASH_AUTO_SUSPEND, so a littlefs
-# erase disabled the cache and stalled every task for tens of ms.
+# erase disabled the cache and stalled every task for tens of ms. The P4 too (#1925): an
+# update's 64 KB erases stalled the render 110-160 ms each; there only for an allow-listed
+# flash whose SFDP table shows suspend support (flash_suspend/lm_sfdp.h).
 cc_library(
     name = "flash_suspend",
     srcs = ["flash_suspend/spi_flash_os_func_app.c"],
-    hdrs = ["flash_suspend/lm_flash_suspend.h"],
+    hdrs = [
+        "flash_suspend/lm_flash_suspend.h",
+        "flash_suspend/lm_sfdp.h",
+    ],
     defines = ["LM_FLASH_SUSPEND"],
     includes = ["flash_suspend"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
+# Vendor Wi-Fi code the player never runs (supplicant, access point, FTM), left out at link
+# time (#2021 step A; wifi_trim.cpp). Players only: the OTA loader keeps the vendor's.
+cc_library(
+    name = "wifi_trim",
+    srcs = [
+        "console_watch.h",
+        "devlog_keep.h",
+        "serial_log.h",
+        "wifi_trim.cpp",
+    ],
+    copts = ["-fno-rtti"],
+    linkopts = [
+        # The guard that refuses access point mode.
+        "-Wl,--wrap=esp_wifi_set_mode",
+        # No __wrap_ definition on purpose: a call to one of these fails the link.
+        "-Wl,--wrap=esp_wifi_set_config",
+        "-Wl,--wrap=esp_netif_create_default_wifi_ap",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":wifi_trim_mode",
+        "@embedded//libs/board:arduino_core",
+        "@embedded//libs/vendor:wifi",
+    ],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "wifi_trim_mode",
+    hdrs = ["wifi_trim_mode.h"],
+)
+
+cc_test(
+    name = "wifi_trim_mode_test",
+    srcs = ["wifi_trim_mode_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [":wifi_trim_mode"],
+)
+
+# A panic while the flash can't be read ends in a clean reset, with its first exception kept
+# (panic_nest.c, #2109): the vector's two IRAM stubs, wrapped.
+cc_library(
+    name = "panic_nest",
+    srcs = ["panic_nest.c"],
+    hdrs = ["panic_nest.h"],
+    linkopts = [
+        "-Wl,--wrap=xt_unhandled_exception",
+        "-Wl,--wrap=panicHandler",
+    ],
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
+# Stubs for the two references that pull the IDF core-dump writer into the players
+# (coredump_off.c): nothing reads a core dump, and the OTA layout has no partition for one.
+# arduino_unused_off.c: the same for the RMT driver, which only the Arduino core's digitalWrite
+# reaches.
+cc_library(
+    name = "coredump_off",
+    srcs = [
+        "arduino_unused_off.c",
+        "coredump_off.c",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "@embedded//platforms:is_esp32c3": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     alwayslink = True,
 )
 
@@ -1255,12 +2162,36 @@ cc_library(
         # (The transport itself, BLE Improv included, is :netstack_transport, shared
         # with the OTA loader.)
         "led_config.h",
+        "board_id.h",
+        "never_pins.h",
+        "clock_watch.h",
+        "systimer_guard.h",
+        "cache_lock.h",
+        "long_frame.h",
         "main.cpp",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
+        "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
+        "boot_mark.h",
+        "pdm.h",
+        "unmapped_layout.h",
+        "fs_write_queue.h",
+        "fx_sel_tag.h",
+        "planned_restart.h",
+        "restart_quiesce.h",
         "player_module.h",
         "player_ffi.h",
         "sensor_bus.cpp",
+        "mini_board.cpp",
+        "mini_board.h",
+        "mini_power.h",
         "sensor_bus.h",
         "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
         "serial_log.h",
         ":agent_bundle_h",
         ":build_info_h",
@@ -1306,13 +2237,18 @@ cc_library(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = [
+        ":fs_mount",
         ":board_caps_res",
+        ":board_caps_xiao_res",
         ":color_correction",
+        ":coredump_off",  # no IDF core-dump writer: nothing reads one
         ":identify_blink",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":mesh_grid",
         ":device_cert",  # per-device TLS key + cert (first-boot keygen, littlefs-persisted)
         ":improv_ble_netstack",
         ":improv_codec",
+        ":wifi_creds",
         # The LM_CTRL_TRACE / LM_MESH_SPIKE images link their transport twin (see below).
         ":netstack_transport" + (sfx if sfx in _TRANSPORT_TWINS else ""),
         ":ota_app",  # OTA handoff + health (docs/design/ota.md)
@@ -1330,7 +2266,11 @@ cc_library(
         # The mesh (the C6 players and the P4's C6 front end: the backhaul is the C6 MAC's).
         "@embedded//platforms:is_esp32c6": [
             ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459)
+            ":incident",  # the incident ring (docs/design/device-log.md)
             ":mesh_ffi",
+            ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
+            ":task_stacks",  # measured vendor task stacks (ram-refactor.md C1)
+            ":wifi_trim",  # vendor Wi-Fi code that never runs (#2021)
             "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
         ],
         "//conditions:default": [],
@@ -1344,15 +2284,12 @@ cc_library(
 # mDNS and the Wi-Fi rejoin policy stay here; every other player message goes to the P4 as
 # link frames over the SDIO slave (frontend_link.cpp). No player core, no effects engine,
 # no rendering and no LED or sensor pins: GPIO20-23 are the SDIO link on the P4 boards. The
-# P4 image carries this one and flashes it onto the board's C6 (//firmware/p4/c6flash).
-# Concurrent wss sessions the front end serves (LM_WSS_SESSIONS; the players keep 1). The
-# cap the reachability model proves fits (//firmware/sysmode, Profile::FrontEnd) and the
-# bench confirmed: docs/design/p4-c6-split.md §4.3.1.
-_FRONTEND_SESSIONS = 2
-
+# P4 image carries this one and keeps it on the board's C6 through the C6's flasher app
+# (//firmware/p4/c6flash, docs/design/c6-sdio-dfu.md).
 rust_static_library(
     name = "relay_ffi",
     srcs = [
+        "live_move.rs",
         "pb_out.rs",
         "relay_ffi.rs",
         "wifi_ffi.rs",
@@ -1376,6 +2313,7 @@ rust_static_library(
 rust_library(
     name = "relay_ffi_host",
     srcs = [
+        "live_move.rs",
         "pb_out.rs",
         "relay_ffi.rs",
         "wifi_ffi.rs",
@@ -1405,15 +2343,39 @@ rust_test(
     ],
 )
 
+# Which replies a gateway may drop on a full send window (live_move.rs, C8): the same
+# test against both gateways' crates, the C6 player and the P4 front end.
+rust_test(
+    name = "live_move_player_test",
+    srcs = ["tests/live_move.rs"],
+    aliases = {":player_ffi_host": "ffi"},
+    crate_root = "tests/live_move.rs",
+    edition = "2021",
+    deps = [":player_ffi_host"],
+)
+
+rust_test(
+    name = "live_move_relay_test",
+    srcs = ["tests/live_move.rs"],
+    aliases = {":relay_ffi_host": "ffi"},
+    crate_root = "tests/live_move.rs",
+    edition = "2021",
+    deps = [":relay_ffi_host"],
+)
+
 cc_binary(
     name = "player_app_frontend",
     srcs = [
         "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
         "frontend_link.cpp",
         "frontend_link.h",
         "player_ffi.h",
         "relay_main.cpp",
         "serial_log.h",
+        "telemetry_record.h",  # the member telemetry record (#1424)
         ":agent_bundle_h",
         ":build_info_h",
     ],
@@ -1427,18 +2389,27 @@ cc_binary(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = [
+        ":fs_mount",
         ":device_cert",
         ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459): littlefs writes never stall
+        ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
         ":identify_blink",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":mesh_grid",
         ":improv_ble_netstack",
         ":improv_codec",
+        ":wifi_creds",
+        ":incident",  # the incident ring (docs/design/device-log.md)
         # The mesh node (docs/design/mesh.md §8.2): the C6 front end runs the mesh layer
         # and forwards control for its own P4 over the link (relay_main.cpp).
         ":mesh_ffi",
-        ":netstack_transport_sessions%d" % _FRONTEND_SESSIONS,
+        ":netstack_transport_frontend",
         ":ota_app",
         ":relay_ffi",
+        # Bodge-free reflash from the P4 (docs/design/c6-sdio-dfu.md): LK_OP_DFU, and the
+        # SDIO D2 strap check at the earliest init.
+        "//firmware/c6dfu",
+        "//firmware/c6dfu:c6dfu_boot_hook",
         "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
@@ -1451,6 +2422,7 @@ firmware_binary(
     name = "esp32c6_frontend",
     binary = ":player_app_frontend",
     board = "esp32c6",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
@@ -1478,15 +2450,19 @@ cc_library(
     name = "ota_app",
     srcs = [
         "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
         "ota_app.cpp",
         "serial_log.h",
+        "trial.h",
         ":build_info_h",
     ],
     hdrs = ["ota_app.h"],
     # mbedtls_sha256_context's layout depends on the mbedtls config (a mismatch once
     # made the app's slot re-hash come out wrong: app_version 0 on hardware). The
     # linked from-source mbedtls's config now reaches every consumer as a propagated
-    # define (patches/embedded-mbedtls-propagate-config.patch, #468), so no -D here.
+    # define (@embedded nix/mbedtls_src.BUILD, #468), so no -D here.
     copts = ["-fno-rtti"],
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
@@ -1511,27 +2487,37 @@ cc_library(
 [cc_library(
     name = "netstack_transport" + sfx,
     srcs = [
+        "ap_drop.h",
         "ble_address.h",
         "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
         "dhcp_reply.h",
         "icmp_echo.h",
         "join_guard.h",
+        "mdns_schedule.h",
+        "mesh_block_class.h",
+        "mesh_disc_pause.h",
         "mesh_glue.h",
         "mesh_spike_impl.h",
         "netstack_transport.cpp",
         "psk_reject.h",
         "rate_ctl.h",
         "serial_log.h",
-        "session_takeover.h",
         "sta_mac.h",
         "tls_bio_rx.h",
         "tls_region.cpp",
+        "tls_region_policy.h",
         "wifi_creds.h",
         "wifi_scan.h",
     ],
     hdrs = [
+        "clock_watch.h",
         "improv_ble.h",
         "netstack_transport.h",
+        "session_takeover.h",
+        "systimer_guard.h",
         "tls_region.h",
     ],
     copts = ["-fno-rtti"],
@@ -1548,6 +2534,7 @@ cc_library(
     deps = [
         ":device_cert",
         ":improv_codec",
+        ":incident_ring",  # the incident ring's triggers (weak calls: the loader has no :incident)
         ":ws_codec",
         ffi,  # ns_* heapless MAC/CCMP/TCP FFI
         "@embedded//libs/board:arduino_core",
@@ -1571,12 +2558,18 @@ cc_library(
         ["LM_MESH_DEVKEY=1"],
         "//firmware/netstack:wifi_sta_ffi",
     ),
-    # Two concurrent wss sessions (the two-slot netstack FFI): the P4's C6 front end, which
-    # has the RAM (docs/design/p4-c6-split.md §4.3.1). The players keep one.
+    # The P4's C6 front end (docs/design/p4-c6-split.md §4.3.1): two concurrent wss
+    # sessions (the two-slot netstack FFI; the players keep one). Not the big TCP windows
+    # (LM_NS_BIG_WINDOWS, :netstack_big_windows): with the mesh on, they left the front end
+    # 46 KB free and a 22 KB largest block (1.18: 85 KB / 63 KB), and P4 updates to 1.19.0
+    # rolled back in the field. The players' 4 KB / 2 KB windows, as in 1.18.
     (
-        "_sessions2",
-        ["LM_WSS_SESSIONS=2"],
-        "//firmware/netstack:wifi_sta_ffi_sessions2",
+        "_frontend",
+        [
+            "LM_WSS_SESSIONS=2",
+            "LM_MESH_FRONTEND=1",
+        ],
+        "//firmware/netstack:wifi_sta_ffi_frontend",
     ),
 ]]
 
@@ -1587,7 +2580,11 @@ cc_library(
     name = "improv_ble_netstack",
     srcs = [
         "ble_address.h",
+        "ble_retire.h",
         "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
         "improv_ble_netstack.cpp",
         "serial_log.h",
     ],
@@ -1616,6 +2613,7 @@ firmware_binary(
     name = "esp32c6_netstack",
     binary = ":player_app_netstack",
     board = "esp32c6",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
@@ -1636,6 +2634,13 @@ flash_bundle(
 esptool_flash(
     name = "flash_esp32c6_netstack_ctrltrace",
     app = ":esp32c6_netstack_ctrltrace",
+    partitions = "@embedded//libs/vendor:partitions_huge_app",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "flash_esp32c6_netstack_splancmini",
+    app = ":esp32c6_netstack_splancmini",
     partitions = "@embedded//libs/vendor:partitions_huge_app",
     tags = ["manual"],
 )
@@ -1701,13 +2706,14 @@ OTA_BUNDLE_JSON = json.encode({
     name = "esp32c6_netstack" + sfx,
     binary = ":player_app_netstack" + sfx,
     board = "esp32c6",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 ) for sfx, _ in NETSTACK_VARIANTS if sfx]
 
 # The shipping OTA-layout bundle (the loader trusts --//firmware/ota:trust, release by
-# default). Release CI publishes it as esp32c6-netstack-<ver>.tar plus the signed
-# esp32c6-netstack-<ver>.ota (tools/ota_release.sh).
+# default). Release CI publishes it as esp32c6-ota-<ver>.tar plus the signed
+# esp32c6-netstack-<ver>.ota (tools/ota_release.py).
 ota_flash(
     name = "flash_esp32c6_ota",
     app = ":esp32c6_netstack",
@@ -1781,6 +2787,34 @@ flash_bundle(
     tags = ["manual"],
 )
 
+# The mesh dev image in the OTA layout with the test-key loader, and a test-signed package
+# of it: //pi/hitl/harness:mesh_gateway_absent updates a mesh member over the air while the
+# gateway drives the mesh (ctrldrop C11; not shipped).
+ota_package(
+    name = "esp32c6_netstack_meshdev_testsigned",
+    app = ":esp32c6_netstack_meshdev",
+    manifest_key = "//firmware/ota:keys/test.key",
+    tags = ["manual"],
+    version = "900011",
+)
+
+ota_flash(
+    name = "flash_esp32c6_ota_testkey_meshdev",
+    app = ":esp32c6_netstack_meshdev",
+    loader = "//firmware/loader:esp32c6_loader_testkey",
+    otadata = "//firmware/loader:otadata_erased",
+    partitions = "//firmware/loader:partitions_ota_bin",
+    tags = ["manual"],
+    tool_from = ":flash_esp32c6_netstack_meshdev",
+)
+
+flash_bundle(
+    name = "esp32c6_ota_testkey_meshdev_flashbundle",
+    extra_json = OTA_BUNDLE_JSON,
+    flash = ":flash_esp32c6_ota_testkey_meshdev",
+    tags = ["manual"],
+)
+
 # Static RAM auditor sibling:
 # `bazel run //firmware/player_app:esp32c6_netstack.ram_chart`
 # charts where the image's .bss/.data (internal SRAM — the heap the TLS/BLE/WiFi
@@ -1791,13 +2825,10 @@ ram_chart(
     binary = ":esp32c6_netstack",
 )
 
-# -- esp32c3 netstack player (BUILD-ONLY) -------------------------------------
-# The SAME player_app_netstack binary retargeted to the ESP32-C3 (RISC-V
-# rv32imc). This exists so CI build-gates c3 firmware work: it must COMPILE +
-# LINK a c3 flashbundle. It is NOT expected to be runtime-correct on real c3
-# silicon yet — firmware/netstack's ccmp.rs hardcodes the C6 AES/PCR register
-# map (see the TODO(esp32c3) there), and the vendor BLE/WiFi/prefs deps are the
-# C6-headers build. Porting the SoC register map is a separate firmware effort.
+# -- esp32c3 netstack player ---------------------------------------------------
+# The SAME player_app_netstack binary retargeted to the ESP32-C3 (RISC-V rv32imc). It boots
+# and advertises over Bluetooth (//pi/hitl/harness:c3_boot), and has no Wi-Fi: the netstack
+# drives the C6's Wi-Fi MAC registers, which the C3 has elsewhere. No release ships it.
 firmware_binary(
     name = "esp32c3_netstack",
     binary = ":player_app_netstack",
@@ -1837,33 +2868,63 @@ P4_PLAYER_MODULES = select({
 # :esp32c6_frontend (Wi-Fi, BLE Improv, wss). Wi-Fi, BLE, TLS belong to the front end
 # (link_stubs.cpp); the P4 takes its own updates in the app (ota_p4.cpp, §5.1); the JIT
 # stays off until the scalar digests match (§3.4). This image carries
-# that C6 image and flashes it onto the C6 whenever the C6 runs anything else
-# (//firmware/p4/c6flash; the C6's IO9 (BOOT), pad 4 of J2 next to the C6, needs a jumper to P4 GPIO4).
+# that C6 image and puts it on the C6 through the C6's flasher app whenever a migrated C6
+# runs anything else (//firmware/p4/c6flash, docs/design/c6-sdio-dfu.md §2; no IO9 wire). It
+# never migrates a factory C6: c6migrate does that once, by hand.
 #
 #   bazel run -c opt //firmware/player_app:flash_esp32p4_player_c6 -- --port /dev/cu.usbmodem…
-cc_binary(
-    name = "player_app_link_sdio",
+[cc_binary(
+    name = name,
     srcs = [
+        "board_id.h",
+        "boot_mark.h",
+        "carried_bundle.cpp",
+        "carried_bundle.h",
+        "clock_watch.h",
         "console_watch.h",
         "device_cert.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
         "eth_p4.cpp",
         "eth_p4.h",
+        "fs_write_queue.h",
+        "fx_sel_tag.h",
         "improv_ble.h",
         "led_config.h",
         "link_stubs.cpp",
         "link_transport.cpp",
+        "long_frame.h",
         "main.cpp",
+        "mini_board.cpp",
+        "mini_board.h",
+        "mini_power.h",
         "net_output.cpp",
         "net_output.h",
         "netout_app.cpp",
         "netout_app.h",
         "netstack_transport.h",
+        "never_pins.h",
         "ota_app.h",
         "ota_p4.cpp",
+        "p4_health.h",
+        "pdm.h",
+        "planned_restart.h",
         "player_ffi.h",
         "player_module.h",
+        "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
+        "sensor_bus.cpp",
+        "sensor_bus.h",
         "serial_log.h",
+        "session_takeover.h",
+        "systimer_guard.h",
+        "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
         "tls_region.h",
+        "unmapped_layout.h",
         "wled_discovery.cpp",
         "wled_discovery.h",
         ":agent_bundle_h",
@@ -1876,10 +2937,19 @@ cc_binary(
     linkopts = ["-Wl,--allow-multiple-definition"],
     local_defines = [
         "LM_NETSTACK",
+        # Low-brightness temporal dithering on the strip output (pdm.h).
+        "LM_PDM",
         "LM_LINK",
         # Ethernet + network LED outputs (docs/design/p4-ethernet-ddp.md).
         "LM_NETOUT",
-    ] + led_cap_defines(),
+        # The sensor bus and the driver VM host (docs/design/sensor-core.md §8)
+        # on the dev kit's I2C (GPIO7 SDA / GPIO8 SCL, shared with the codec and the
+        # DSI/CSI connectors, 2.2k pull-ups on the board). No IMU INT line.
+        "LM_SENSORS",
+        "LM_SENSOR_SDA=7",
+        "LM_SENSOR_SCL=8",
+        "LM_SENSOR_INT=-1",
+    ] + led_cap_defines() + extra_defines,
     target_compatible_with = select({
         "@embedded//platforms:is_esp32p4": [],
         "//conditions:default": ["@platforms//:incompatible"],
@@ -1888,45 +2958,112 @@ cc_binary(
         ":board_caps_res",
         ":color_correction",
         ":device_cert_core",
+        ":flash_suspend",  # the SPI1 lock: an update's erases don't stall the render (#1925)
+        ":fs_mount",
         ":identify_blink",
         ":improv_codec",
+        ":incident",  # the incident ring (docs/design/device-log.md)
         ":mesh_grid",
+        ":net_arena",
         ":player_ffi",
+        ":restart_eth_p4",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
+        ":wifi_creds",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "//firmware/netout:netout_ffi_hdr",
         "//firmware/ota:ota_ffi_hdr",
         "//firmware/ota:ota_key",
-        "//firmware/p4/c6flash:c6_bundle_frontend_res",
         "//firmware/p4/c6flash:c6_flasher",
+        "//firmware/p4/c6flash:c6_sdio_ready",
+        "//firmware/p4/c6flash:c6dfu_client",
+        "//firmware/p4/frontend_area",
+        "//firmware/p4/frontend_area:c6_bundle_id",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
-    ] + P4_PLAYER_MODULES,
-)
+    ] + P4_PLAYER_MODULES + extra_deps,
+) for name, extra_defines, extra_deps in [
+    ("player_app_link_sdio", [], []),
+    # The LM_FXDG test image (below).
+    (
+        "player_app_link_sdio_fxdg",
+        ["LM_FXDG"],
+        [":fxdg_fxb_res"],
+    ),
+]]
 
 firmware_binary(
     name = "esp32p4_player_c6",
     binary = ":player_app_link_sdio",
     board = "esp32p4",
     flash_size = "16MB",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
     opt_mode = "opt",
     tags = ["manual"],
 )
 
-esptool_flash(
+# TEST IMAGE (-DLM_FXDG): the P4 player that, at boot, maps a synthetic 1024-LED
+# fixture (lm_fxdg_map), plays the owner's four effects (fx_perf_bench/optimized)
+# through the real render loop (lanes + PIE) and logs a digest of every frame's
+# colours with the exact time/dt it rendered (`[fxdg]` lines), then a two-deck
+# crossfade with the PPA blend off and on. `fxdg_replay` replays the log through
+# lm_fx_shade on the host and checks every frame. Never shipped.
+FXDG_EFFECTS = [
+    "fire_helix_moving_opt",
+    "metaballs_sign_opt",
+    "rainbow_overload_sign_2_opt",
+    "rainforest_opt",
+]
+
+[genrule(
+    name = "fxdg_%s_fxb" % e,
+    srcs = ["//firmware/fx_perf_bench:optimized/%s.fx" % e],
+    outs = ["fxdg/%s.fxb" % e],
+    cmd = "$(execpath //fx_compiler:fx_compile) $(SRCS) $@",
+    tools = ["//fx_compiler:fx_compile"],
+) for e in FXDG_EFFECTS]
+
+# -> fire_helix_moving_opt_fxb[] / _len, ...
+c_resource_library(
+    name = "fxdg_fxb_res",
+    srcs = [":fxdg_%s_fxb" % e for e in FXDG_EFFECTS],
+)
+
+firmware_binary(
+    name = "esp32p4_player_c6_fxdg",
+    binary = ":player_app_link_sdio_fxdg",
+    board = "esp32p4",
+    flash_size = "16MB",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+# The host side of the LM_FXDG check: fxdg_replay <log> <fxb>... (the same four, in
+# FXDG_EFFECTS order).
+rust_binary(
+    name = "fxdg_replay",
+    srcs = ["tools/fxdg_replay.rs"],
+    data = [":fxdg_%s_fxb" % e for e in FXDG_EFFECTS],
+    edition = "2021",
+    deps = [":player_ffi_host"],
+)
+
+p4_flash(
     name = "flash_esp32p4_player_c6",
     app = ":esp32p4_player_c6",
-    bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
-    bootloader_offset = "0x2000",
-    chip = "esp32p4",
-    # The A/B layout (//firmware/p4:partitions_p4_ota.csv): two 3 MB app slots, each
-    # the P4 player plus the C6 bundle (~1.2 MB compressed). It keeps huge_app's slot 0,
-    # littlefs and NVS where they were, so flashing it onto a huge_app P4 (the one-time
-    # USB migration) keeps the map, the effects and the device name.
+    baud = P4_FLASH_BAUD,
+    # The C6 front end this P4 carries, in app0's area (//firmware/p4/frontend_area): the
+    # app image no longer holds it.
+    extra_images = {"//firmware/p4/c6flash:c6_bundle_frontend": "0x700000"},
+    # The A/B layout (//firmware/p4:partitions_p4_ota.csv): two 3 MB app slots. It keeps
+    # huge_app's slot 0, littlefs and NVS where they were, so flashing it onto a huge_app
+    # P4 (the one-time USB migration) keeps the map, the effects and the device name.
     partitions = "//firmware/p4:partitions_p4_ota_bin",
     tags = ["manual"],
+    tool_from = ":flash_esp32c6_frontend",
 )
 
 # The same flash as a bundle (flash.json + bins), for the app's USB flasher and the
@@ -1949,15 +3086,32 @@ flash_bundle(
     tags = ["manual"],
 )
 
+# The P4 update payload (//firmware/p4/frontend_area): the app image, padded to 4 KB, then
+# the C6 front-end bundle. 1.19.x writes it all into its slot; later firmware writes the
+# bundle into the slot's area.
+genrule(
+    name = "esp32p4_player_c6_payload",
+    srcs = [
+        ":esp32p4_player_c6",
+        "//firmware/p4/c6flash:c6_bundle_frontend",
+    ],
+    outs = ["esp32p4_player_c6_payload.bin"],
+    cmd = ("$(execpath //firmware/p4/frontend_area:payload) " +
+           "$$(ls $(locations :esp32p4_player_c6) | grep '\\.bin$$') " +
+           "$(execpath //firmware/p4/c6flash:c6_bundle_frontend) $@"),
+    tags = ["manual"],
+    tools = ["//firmware/p4/frontend_area:payload"],
+)
+
 # The P4 player as an update (docs/design/p4-c6-split.md §5.1): `.ota` = the signed
-# manifest (board 16) + the P4 image, which carries the C6 front end's images too, so one
-# package updates both chips. Clients stream it through the C6 like a C6 update, without
+# manifest (board 16) + the payload above (the P4 image and the C6 front end's images),
+# so one package updates both chips. Clients stream it through the C6 like a C6 update, without
 # the loader handoff (welcome feature "ota_inapp"). Test-signed here, for HITL and the
 # bench; release packages are signed by the release workflow (tools/ota_release.py).
 #   bazel build -c opt --//firmware/p4:tracker //firmware/player_app:esp32p4_player_c6_ota_test
 ota_package(
     name = "esp32p4_player_c6_ota_test",
-    app = ":esp32p4_player_c6",
+    app = ":esp32p4_player_c6_payload",
     board = 16,
     manifest_key = "//firmware/ota:keys/test.key",
     tags = ["manual"],
@@ -1986,14 +3140,34 @@ c_resource_library(
 cc_binary(
     name = "player_app_oscbench",
     srcs = [
+        "board_id.h",
+        "boot_mark.h",
+        "clock_watch.h",
         "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
+        "fs_write_queue.h",
+        "fx_sel_tag.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
+        "long_frame.h",
         "main.cpp",
+        "never_pins.h",
+        "pdm.h",
+        "planned_restart.h",
         "player_ffi.h",
         "player_module.h",
+        "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
         "serial_log.h",
+        "systimer_guard.h",
+        "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
+        "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -2006,12 +3180,16 @@ cc_binary(
     }),
     deps = [
         ":color_correction",
+        ":fs_mount",
         ":identify_blink",
         ":improv_codec",
+        ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
         ":mesh_grid",
         ":osc_bench_fxb_res",
         ":ota_app",
         ":player_ffi",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
+        ":wifi_creds",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
@@ -2066,14 +3244,34 @@ c_resource_library(
 cc_binary(
     name = "player_app_fxjitbench",
     srcs = [
+        "board_id.h",
+        "boot_mark.h",
+        "clock_watch.h",
         "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
+        "fs_write_queue.h",
+        "fx_sel_tag.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
+        "long_frame.h",
         "main.cpp",
+        "never_pins.h",
+        "pdm.h",
+        "planned_restart.h",
         "player_ffi.h",
         "player_module.h",
+        "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
         "serial_log.h",
+        "systimer_guard.h",
+        "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
+        "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -2086,12 +3284,16 @@ cc_binary(
     }),
     deps = [
         ":color_correction",
+        ":fs_mount",
         ":identify_blink",
         ":improv_codec",
+        ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
         ":jit_bench_fxb_res",
         ":mesh_grid",
         ":ota_app",
         ":player_ffi",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
+        ":wifi_creds",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
@@ -2150,6 +3352,34 @@ rr_rust_test(
         "@rules_requirements//rust:rr",
     ],
 )
+
+# Which reply each request gets, read off the raw bytes: the same table through the host
+# profile and the firmware profile of the bindings, so leaving a reply's generated encoder
+# out of the image (//shared/protocol/rust gen_main.rs) can't lose the reply.
+[rust_test(
+    name = name,
+    srcs = [
+        "tests/reply_arms.rs",
+        "tests/reply_arms_table.rs",
+    ],
+    aliases = {lib: "ffi"},
+    args = ["--test-threads=1"],
+    crate_root = "tests/reply_arms.rs",
+    data = [
+        "//shared/protocol/proto:ledmapper.proto",
+        "//shared/protocol/rust:gen_main.rs",
+    ],
+    edition = "2021",
+    env = {
+        "GEN": "$(rootpath //shared/protocol/rust:gen_main.rs)",
+        "PROTO": "$(rootpath //shared/protocol/proto:ledmapper.proto)",
+        "RUST_MIN_STACK": "100663296",
+    },
+    deps = [lib],
+) for name, lib in [
+    ("reply_arms_test", ":player_ffi_host"),
+    ("reply_arms_fw_test", ":player_ffi_host_fwpb"),
+]]
 
 # Runaway-effect guards: per-call instruction-budget aborts, update-outcome +
 # overrun notification, switch-off (+ an untraced deadline-flag mechanism case).
@@ -2305,6 +3535,64 @@ cc_library(
     hdrs = ["join_guard.h"],
 )
 
+# The boot-progress mark (boot_mark.h): how far the last boot got, kept in RTC no-init RAM
+# for the next boot / the OTA loader to report. Header-only; main.cpp and the loader use it.
+cc_library(
+    name = "boot_mark",
+    hdrs = ["boot_mark.h"],
+)
+
+cc_test(
+    name = "boot_mark_test",
+    srcs = ["boot_mark_test.cc"],
+    deps = [
+        ":boot_mark",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+# Safe start (docs/design/safe-start.md): after failed starts in a row, one without the saved
+# settings that can keep a lamp from being reached. The pure half of safe_start.cpp.
+cc_library(
+    name = "safe_start_core",
+    hdrs = ["safe_start_core.h"],
+)
+
+cc_test(
+    name = "safe_start_core_test",
+    srcs = ["safe_start_core_test.cc"],
+    deps = [":safe_start_core"],
+)
+
+cc_library(
+    name = "trial",
+    hdrs = ["trial.h"],
+)
+
+cc_test(
+    name = "trial_test",
+    srcs = ["trial_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [
+        ":safe_start_core",
+        ":trial",
+    ],
+)
+
+cc_library(
+    name = "welcome_address",
+    hdrs = ["welcome_address.h"],
+)
+
+cc_test(
+    name = "welcome_address_test",
+    srcs = ["welcome_address_test.cc"],
+    deps = [
+        ":welcome_address",
+        "@rules_requirements//cc:case",
+    ],
+)
+
 cc_library(
     name = "identify_blink",
     hdrs = ["identify_blink.h"],
@@ -2350,6 +3638,34 @@ cc_test(
     ],
 )
 
+# Render health, always on (#1424): the [ft]/[late] windows and the mesh telemetry's
+# render counters.
+cc_library(
+    name = "telemetry",
+    hdrs = [
+        "telemetry.h",
+        "telemetry_record.h",
+    ],
+)
+
+cc_test(
+    name = "telemetry_record_test",
+    srcs = ["telemetry_record_test.cc"],
+    deps = [
+        ":telemetry",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+cc_test(
+    name = "telemetry_test",
+    srcs = ["telemetry_test.cc"],
+    deps = [
+        ":telemetry",
+        "@rules_requirements//cc:case",
+    ],
+)
+
 # Adaptive TX rate control for the netstack data path (Minstrel-like, legacy rates).
 cc_library(
     name = "rate_ctl",
@@ -2372,6 +3688,32 @@ cc_test(
         ":join_guard",
         "@rules_requirements//cc:case",
     ],
+)
+
+cc_library(
+    name = "board_id",
+    hdrs = ["board_id.h"],
+)
+
+cc_test(
+    name = "board_id_test",
+    srcs = ["board_id_test.cc"],
+    deps = [
+        ":board_id",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+py_test(
+    name = "never_pins_test",
+    srcs = ["tests/test_never_pins.py"],
+    data = [
+        "board_caps.textproto",
+        "board_caps_p4.textproto",
+        "never_pins.h",
+        "//firmware/netout:src/config.rs",
+    ],
+    main = "tests/test_never_pins.py",
 )
 
 cc_library(
@@ -2422,6 +3764,34 @@ cc_library(
     hdrs = ["psk_reject.h"],
 )
 
+# When the lamp announces its mDNS records: a burst on every (re)join, then once a minute (#2213).
+cc_library(
+    name = "mdns_schedule",
+    hdrs = ["mdns_schedule.h"],
+)
+
+cc_test(
+    name = "mdns_schedule_test",
+    srcs = ["mdns_schedule_test.cc"],
+    deps = [":mdns_schedule"],
+)
+
+# A deauth / disassoc from our AP: a reserved reason is ignored, a group one re-checked (#1793).
+cc_library(
+    name = "ap_drop",
+    hdrs = ["ap_drop.h"],
+)
+
+cc_test(
+    name = "ap_drop_test",
+    srcs = ["ap_drop_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = [
+        ":ap_drop",
+        "@rules_requirements//cc:case",
+    ],
+)
+
 cc_test(
     name = "psk_reject_test",
     srcs = ["psk_reject_test.cc"],
@@ -2452,6 +3822,20 @@ cc_library(
     hdrs = ["icmp_echo.h"],
 )
 
+cc_library(
+    name = "systimer_guard",
+    hdrs = ["systimer_guard.h"],
+)
+
+cc_test(
+    name = "systimer_guard_test",
+    srcs = ["systimer_guard_test.cc"],
+    deps = [
+        ":systimer_guard",
+        "@rules_requirements//cc:case",
+    ],
+)
+
 cc_test(
     name = "icmp_echo_test",
     srcs = ["icmp_echo_test.cc"],
@@ -2478,6 +3862,37 @@ filegroup(
     name = "esp32c6_netstack_elf",
     srcs = [":esp32c6_netstack"],
     output_group = "elf",
+)
+
+filegroup(
+    name = "esp32c6_netstack_meshdev_elf",
+    srcs = [":esp32c6_netstack_meshdev"],
+    output_group = "elf",
+)
+
+# The dev console's test-frame commands (WIFI SPOOF, HITL ap_drop, #1793) are in the dev mesh
+# image only: none of their strings in any release image, all of them in the dev one.
+py_test(
+    name = "release_strings_test",
+    srcs = ["tests/test_release_strings.py"],
+    data = [
+        ":esp32c6_frontend_elf",
+        ":esp32c6_netstack_elf",
+        ":esp32c6_netstack_meshdev_elf",
+        ":esp32p4_player_c6_elf",
+    ],
+    env = {
+        "DEV_ELF": "$(rlocationpath :esp32c6_netstack_meshdev_elf)",
+        "RELEASE_ELFS": " ".join([
+            "$(rlocationpath :esp32c6_netstack_elf)",
+            "$(rlocationpath :esp32c6_frontend_elf)",
+            "$(rlocationpath :esp32p4_player_c6_elf)",
+        ]),
+    },
+    main = "tests/test_release_strings.py",
+    # Builds the firmware images, like boot_heap_budget_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
 )
 
 # The OTA loader links the same :netstack_transport; tls_abi_test checks it too.
@@ -2510,6 +3925,148 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+filegroup(
+    name = "esp32c3_netstack_elf",
+    srcs = [":esp32c3_netstack"],
+    output_group = "elf",
+)
+
+# The C3 image has no atomic instructions (#2292): //firmware/c3/rust.
+py_test(
+    name = "c3_no_atomics_test",
+    srcs = ["tests/test_no_atomics.py"],
+    data = [
+        ":esp32c3_netstack_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c3_netstack_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_no_atomics.py",
+    # Linux CI, as tls_abi_test.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The images without the vendor's access point code (:wifi_trim): nobody asks for it.
+py_test(
+    name = "wifi_trim_test",
+    srcs = ["tests/test_wifi_trim.py"],
+    data = [
+        ":esp32c6_netstack_elf",
+        ":esp32c6_netstack_meshdev_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELFS": "$(rlocationpath :esp32c6_netstack_elf) $(rlocationpath :esp32c6_netstack_meshdev_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_wifi_trim.py",
+    # Linux CI, as tls_abi_test: the macOS runner's riscv objdump exits 101 in the sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The app's RTC no-init records (boot mark, incident ring, crash counter, clock carry, close
+# store) lie inside the prefix the OTA loader keeps out of its heap (boot_mark.h kKeepBytes):
+# the incident ring at offset 3336 lost every record across a loader stay.
+py_test(
+    name = "rtc_keep_test",
+    srcs = ["tests/test_rtc_keep.py"],
+    data = [
+        "boot_mark.h",
+        ":esp32c6_loader_elf",
+        ":esp32c6_netstack_elf",
+    ],
+    env = {
+        "BOOT_MARK_H": "$(rlocationpath boot_mark.h)",
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "LOADER_ELF": "$(rlocationpath :esp32c6_loader_elf)",
+    },
+    main = "tests/test_rtc_keep.py",
+    # Builds the firmware images, like data_bss_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# Nothing that may run while the flash can't be read lies in flash (#2012, #2109): the
+# cache-off windows of the flash auto-suspend setup, the panic vector's wrapped stubs, tick
+# hooks and IRAM interrupt handlers, followed call by call on the linked image, so a
+# compiler-flag change or a new hook that reaches flash fails here, not on a lamp.
+py_test(
+    name = "cache_off_iram_test",
+    srcs = ["tests/test_cache_off_iram.py"],
+    data = [
+        ":esp32c6_netstack_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_cache_off_iram.py",
+    # Linux CI, as stack_bound_test: the macOS runner's riscv objdump exits 101 in the
+    # sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The same check on the P4 player (#2082): the auto-suspend setup's windows, esp_timer and
+# the P4's suspend-done counter (suspend_isr, ESP_INTR_FLAG_IRAM), on the P4 memory map.
+py_test(
+    name = "cache_off_iram_p4_test",
+    srcs = ["tests/test_cache_off_iram.py"],
+    data = [
+        ":esp32p4_player_c6_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "CHIP": "esp32p4",
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_cache_off_iram.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The per-frame render path stays pinned at the start of .flash.text (ld/
+# esp32c6_iram_to_flash.txt flash-first:): every flash function the pinned frame code calls
+# is pinned too, or listed as off the frame path. An unpinned per-frame callee floats with
+# unrelated app code through the flash cache (#311, #366, #1173: fx_bench sweep16 +5-9 k
+# cycles per frame with no frame-path change).
+py_test(
+    name = "frame_path_pinned_test",
+    srcs = ["tests/test_frame_path_pinned.py"],
+    data = [
+        ":esp32c6_netstack_elf",
+        "//firmware/player_app/ld:esp32c6_iram_to_flash.txt",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+        "RULES": "$(rlocationpath //firmware/player_app/ld:esp32c6_iram_to_flash.txt)",
+    },
+    main = "tests/test_frame_path_pinned.py",
+    # Linux CI, as tls_abi_test: the macOS runner's riscv objdump exits 101 in the sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# ...and how that gate reads the code: a table a pinned function reads fails it, a loop counter
+# objdump mistakes for an address doesn't.
+py_test(
+    name = "frame_path_refs_test",
+    srcs = [
+        "tests/test_frame_path_pinned.py",
+        "tests/test_frame_path_refs.py",
+    ],
+    imports = ["tests"],
+    main = "tests/test_frame_path_refs.py",
+)
+
 # No big, mostly-zero static in the image's .data (flash + RAM) instead of .bss (RAM):
 # a const initializer with a single non-zero byte (an Option::None niche) puts the
 # whole static in flash (~53 KB of them until //firmware/bss).
@@ -2520,6 +4077,90 @@ py_test(
     env = {"ELF": "$(rlocationpath :esp32c6_netstack_elf)"},
     main = "tests/test_data_bss.py",
     # Builds the firmware image, like stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# No restart of the player bypasses planned_restart.h.
+py_test(
+    name = "planned_restart_test",
+    srcs = ["tests/test_planned_restart.py"],
+    data = glob([
+        "*.cpp",
+        "*.h",
+    ]),
+    main = "tests/test_planned_restart.py",
+)
+
+# Boot-heap budget: the player image must leave enough heap at boot for 1024+1024 LEDs
+# (led_store_begin: LED buffers + kRuntimeHeapReserve + kHeapFloor). Predicted from the
+# ELF's static RAM against a HITL-measured calibration (boot_heap_budget.json); fails
+# with the bytes over and the sections/symbols that grew.
+py_test(
+    name = "boot_heap_budget_test",
+    srcs = ["tests/test_boot_heap_budget.py"],
+    data = [
+        "boot_heap_budget.json",
+        "main.cpp",
+        ":esp32c6_netstack_elf",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "MAIN_CPP": "$(rlocationpath main.cpp)",
+        "MANIFEST": "$(rlocationpath boot_heap_budget.json)",
+    },
+    main = "tests/test_boot_heap_budget.py",
+    # Builds the firmware image, like stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# MESH ON's one piece of heap on the C6 against mesh_ffi.rs BLOCK_PIECE: prints the bytes
+# left (the build itself fails above it).
+py_test(
+    name = "mesh_block_budget_test",
+    size = "small",
+    srcs = ["tests/test_mesh_block_budget.py"],
+    data = [
+        "mesh_block_class.h",
+        "mesh_ffi.rs",
+        "mesh_glue.h",
+        ":esp32c6_netstack_elf",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "MESH_BLOCK_CLASS_H": "$(rlocationpath mesh_block_class.h)",
+        "MESH_FFI_RS": "$(rlocationpath mesh_ffi.rs)",
+        "MESH_GLUE_H": "$(rlocationpath mesh_glue.h)",
+    },
+    main = "tests/test_mesh_block_budget.py",
+    # Builds the firmware image, like boot_heap_budget_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The images carry .eh_frame as one zero word, their ELFs the whole table
+# (IMAGE_ZERO_SECTIONS above): start_cpu0 reads that word at every boot.
+py_test(
+    name = "eh_frame_zero_test",
+    size = "small",
+    srcs = ["eh_frame_zero_test.py"],
+    data = [
+        ":esp32c6_frontend",
+        ":esp32c6_frontend_elf",
+        ":esp32c6_netstack",
+        ":esp32c6_netstack_elf",
+        ":esp32p4_player_c6",
+        ":esp32p4_player_c6_elf",
+    ],
+    env = {"PAIRS": " ".join([
+        "$(rlocationpath :%s_elf)=$(rlocationpath :%s)" % (n, n)
+        for n in [
+            "esp32c6_frontend",
+            "esp32c6_netstack",
+            "esp32p4_player_c6",
+        ]
+    ])},
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )
@@ -2547,6 +4188,11 @@ py_test(
     srcs = ["tests/test_stack_bound.py"],
     data = [
         "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
+        "mesh_block_class.h",
+        "mesh_disc_pause.h",
         "mesh_glue.h",
         "relay_main.cpp",
         "serial_log.h",
@@ -2568,16 +4214,177 @@ py_test(
     ],
 )
 
+filegroup(
+    name = "esp32p4_player_c6_elf",
+    srcs = [":esp32p4_player_c6"],
+    output_group = "elf",
+)
+
+# The P4's internal DMA heap (PSRAM can't stand in for it) must hold the LED buffers, the
+# C6 link and Ethernet at once. Predicted from the ELF's static RAM and a measured
+# calibration, as boot_heap_budget_test is for the C6; the consumers are named line items in
+# p4_internal_ram_budget.json. test.yaml also runs it on the image as released (tracker).
+# The P4 image as released (tracker module in): what the RAM gate reads, whatever the
+# invocation's flags (tools/transitions/p4_release.bzl).
+p4_release_files(
+    name = "esp32p4_player_c6_elf_released",
+    srcs = [":esp32p4_player_c6_elf"],
+)
+
+# The same for the USB flash bundle: what the P4 Ethernet and reserve HITL tests flash.
+p4_release_files(
+    name = "esp32p4_player_c6_flashbundle_released",
+    srcs = [":esp32p4_player_c6_flashbundle"],
+)
+
+# The released image with the tracker bench in (--//firmware/p4:tracker_bench): what
+# //pi/hitl/harness:p4_tracker_bench flashes. Never shipped.
+p4_bench_files(
+    name = "esp32p4_player_c6_flashbundle_bench",
+    srcs = [":esp32p4_player_c6_flashbundle"],
+    tags = ["manual"],
+)
+
+py_test(
+    name = "p4_internal_ram_budget_test",
+    srcs = [
+        "tests/test_boot_heap_budget.py",
+        "tests/test_p4_internal_ram_budget.py",
+    ],
+    data = [
+        "link_transport.cpp",
+        "main.cpp",
+        "net_arena.h",
+        "p4_internal_ram_budget.json",
+        ":esp32p4_player_c6_elf_released",
+        "//firmware/p4/link:link_codec.h",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf_released)",
+        "LINK_CODEC_H": "$(rlocationpath //firmware/p4/link:link_codec.h)",
+        "LINK_TRANSPORT_CPP": "$(rlocationpath link_transport.cpp)",
+        "MAIN_CPP": "$(rlocationpath main.cpp)",
+        "MANIFEST": "$(rlocationpath p4_internal_ram_budget.json)",
+        "NET_ARENA_H": "$(rlocationpath net_arena.h)",
+    },
+    imports = ["tests"],
+    main = "tests/test_p4_internal_ram_budget.py",
+    # Builds the firmware image, like p4_stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# Every permitted combination of LED counts, Ethernet and the tracker on that heap, in every
+# order: what is left at the lowest point.
+py_test(
+    name = "p4_reachable_test",
+    srcs = [
+        "tests/test_boot_heap_budget.py",
+        "tests/test_p4_internal_ram_budget.py",
+        "tests/test_p4_reachable.py",
+    ],
+    data = [
+        "link_transport.cpp",
+        "main.cpp",
+        "net_arena.h",
+        "p4_internal_ram_budget.json",
+        ":esp32p4_player_c6_elf_released",
+        "//firmware/p4/tracker:tracker_service.cpp",
+        "//firmware/p4/tracker:usb_tracker.h",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf_released)",
+        "LINK_TRANSPORT_CPP": "$(rlocationpath link_transport.cpp)",
+        "MAIN_CPP": "$(rlocationpath main.cpp)",
+        "MANIFEST": "$(rlocationpath p4_internal_ram_budget.json)",
+        "NET_ARENA_H": "$(rlocationpath net_arena.h)",
+        "TRACKER_CPP": "$(rlocationpath //firmware/p4/tracker:tracker_service.cpp)",
+        "USB_TRACKER_H": "$(rlocationpath //firmware/p4/tracker:usb_tracker.h)",
+    },
+    imports = ["tests"],
+    main = "tests/test_p4_reachable.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The P4 player's tasks over the same edges and allowances (stack_bound_p4.json: its
+# roots, the P4 mask ROM's frames, and the vendor code only it links).
+py_test(
+    name = "p4_stack_bound_test",
+    srcs = ["tests/test_stack_bound.py"],
+    data = [
+        "boot_mark.h",
+        "clock_watch.h",
+        "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
+        "eth_p4.cpp",
+        "fs_write_queue.h",
+        "fx_sel_tag.h",
+        "link_transport.cpp",
+        "main.cpp",
+        "net_output.cpp",
+        "pdm.h",
+        "planned_restart.h",
+        "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
+        "serial_log.h",
+        "stack_bound.json",
+        "stack_bound_p4.json",
+        "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
+        "unmapped_layout.h",
+        "wled_discovery.cpp",
+        ":esp32p4_player_c6_elf_released",
+        "//firmware/p4/tracker:tracker_service.cpp",  # the tracker's stacks (psram_stack roots)
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf_released)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+        "ROOTS": "$(rlocationpath stack_bound_p4.json)",
+    },
+    main = "tests/test_stack_bound.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//tools/stack_bound:stack_bound_lib",
+        "@rules_python//python/runfiles",
+    ],
+)
+
 py_test(
     name = "stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],
     data = [
+        "boot_mark.h",
+        "clock_watch.h",
         "console_watch.h",
+        "devlog.h",
+        "devlog_keep.h",
+        "devlog_wire.h",
+        "fs_write_queue.h",
+        "fx_sel_tag.h",
         "main.cpp",
+        "mini_board.cpp",
+        "mini_board.h",
+        "mini_power.h",
+        "pdm.h",
+        "planned_restart.h",
         "player_module.h",
+        "restart_quiesce.h",
+        "safe_start.cpp",
+        "safe_start.h",
+        "safe_start_core.h",
         "sensor_bus.cpp",
         "serial_log.h",
         "stack_bound.json",
+        "systimer_guard.h",
+        "telemetry.h",  # render health (#1424)
+        "telemetry_record.h",
+        "unmapped_layout.h",
         ":esp32c6_netstack_elf",
         "@embedded//tools:riscv_objdump",
     ],
@@ -2637,5 +4444,116 @@ rust_test(
         "//fx_compiler",
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
+    ],
+)
+
+# The device log's wire codec (docs/design/device-log.md): get_device_log parsed and
+# device_log encoded by hand. Golden frames shared with web/tests/devlogWire.test.ts.
+cc_library(
+    name = "devlog_wire",
+    hdrs = ["devlog_wire.h"],
+)
+
+cc_test(
+    name = "devlog_wire_test",
+    srcs = ["devlog_wire_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = [
+        ":devlog_wire",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+# The device log's retained stores (docs/design/device-log.md): the keep ring (RTC no-init
+# log text) and the session-close records, host-tested.
+cc_test(
+    name = "devlog_keep_test",
+    srcs = [
+        "devlog_keep.h",
+        "devlog_keep_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+    deps = ["@rules_requirements//cc:case"],
+)
+
+# A boot with a stored map and a stored activated effect renders that effect over that
+# map, with no app message (main.cpp fs_begin_and_restore's replay through the C ABI).
+rust_test(
+    name = "boot_replay_test",
+    srcs = ["tests/boot_replay.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The storage mounts but map.pb / fx.pb hold the wrong bytes: the start goes on (#2041).
+rust_test(
+    name = "damaged_files_test",
+    srcs = ["tests/damaged_files.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The files the published 1.19.5 wrote (made-up values; how: tests/release_files.rs).
+filegroup(
+    name = "release_files_1_19_5",
+    srcs = glob(["testdata/release_files/1.19.5/*"]),
+)
+
+[
+    # A start on them keeps the map, effect, looks, schedule, loops, pose, power and kiosk;
+    # a start goes on whatever a damaged one holds. One process each: global FFI state.
+    rust_test(
+        name = name,
+        srcs = ["tests/release_files.rs"],
+        args = [
+            "--exact",
+            case,
+        ],
+        data = [
+            "testdata/release_files/1.19.5/map.pb",
+            ":release_files_1_19_5",
+        ],
+        edition = "2021",
+        env = {
+            "RELEASE_FILE": "$(rootpath testdata/release_files/1.19.5/map.pb)",
+            "RUST_MIN_STACK": "100663296",
+        },
+        deps = [
+            ":player_ffi_host",
+            "//fx_compiler",
+            "//shared/protocol/rust:ledmapper_pb",
+            "@crates//:micropb",
+        ],
+    )
+    for name, case in [
+        ("release_files_test", "a_start_on_the_files_keeps_everything"),
+        ("release_files_damaged_test", "a_start_goes_on_with_a_damaged_file"),
+        ("release_files_write_test", "write_the_files"),
+    ]
+]
+
+sh_test(
+    name = "release_files_listed_test",
+    size = "small",
+    srcs = ["tests/release_files_listed.sh"],
+    args = [
+        "$(rootpath :mesh_ffi_test)",
+        "$(rootpath :release_files_test)",
+    ],
+    data = [
+        ":mesh_ffi_test",
+        ":release_files_test",
     ],
 )

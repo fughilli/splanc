@@ -69,6 +69,12 @@ def default_flashbundle() -> str | None:
 # -- WebSocket plumbing (mirrors hitl_mapping / fx_bench) ---------------------
 
 
+class PlayerNotUp(RuntimeError):
+    """A P4 lamp's C6 front end answered error{player_unavailable}: the P4 behind it is
+    still booting (relay_main.cpp). The lamp is alive; the app retries, and so does
+    _open_ws."""
+
+
 async def _rpc(
     sock, flat: dict[str, Any], expect: str, timeout: float = hitl_ws.RPC_TIMEOUT
 ) -> dict[str, Any]:
@@ -81,6 +87,8 @@ async def _rpc(
         if msg.get("type") == expect:
             return msg
         if msg.get("type") == "error":
+            if msg.get("code") == "player_unavailable":
+                raise PlayerNotUp(f"device error to {flat.get('type')}: {msg}")
             raise RuntimeError(f"device error to {flat.get('type')}: {msg}")
         # ignore unsolicited frames until the awaited reply arrives.
 
@@ -99,11 +107,17 @@ async def _open_ws(ws_url: str, insecure: bool, settle_deadline: float):
             sock = await websockets.connect(
                 ws_url, max_size=2**22, ssl=ssl_ctx, open_timeout=hitl_ws.OPEN_TIMEOUT
             )
-            await _rpc(
-                sock, {"type": "hello", "client": "hitl_map_upload", "app_version": "1"}, "welcome"
-            )
+            try:
+                await _rpc(
+                    sock,
+                    {"type": "hello", "client": "hitl_map_upload", "app_version": "1"},
+                    "welcome",
+                )
+            except BaseException:
+                await sock.close()
+                raise
             return sock
-        except (OSError, TimeoutError, websockets.exceptions.WebSocketException) as e:
+        except (OSError, TimeoutError, PlayerNotUp, websockets.exceptions.WebSocketException) as e:
             if time.monotonic() >= settle_deadline:
                 raise SystemExit(f"ws never came up at {ws_url}: {type(e).__name__}: {e}")
             _log(f"[ws] not up yet ({type(e).__name__}); retrying…")

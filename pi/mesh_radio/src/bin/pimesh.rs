@@ -456,21 +456,52 @@ fn serve(o: &Opts) -> io::Result<()> {
     // The Pi's firmware sends action frames at 1 Mb/s DSSS (design §4.4): budget for that.
     let cfg = WifiConfig { cat: o.cat, mtu, rate_kbps: if via == "udp" { 54_000 } else { 1_000 }, max_duty: 0.3, ..WifiConfig::default() };
     let mac = radio.mac();
+    // The node id (and the MAC the join request carries) come from the interface's
+    // permanent MAC: NetworkManager scans with a random one until it associates, and
+    // pimesh starts before that. The link address follows the interface (below).
+    let follow = matches!(via.as_str(), "nl80211" | "brcm");
+    let id_mac = if follow { sys::perm_mac_of(&o.ifname).unwrap_or(mac) } else { mac };
     let bh = WifiBackhaul::new(radio, cfg);
     let dir = std::path::PathBuf::from(&o.state_dir);
     std::fs::create_dir_all(&dir)?;
     let key = bridge::load_or_create_key(&dir.join("device.key"), &mut OsRng)?;
     let t0 = Instant::now();
     let now = || t0.elapsed().as_micros() as i64;
-    let mut b = Bridge::new(mac, bh, key, Some(dir), now())?;
+    let mut b = Bridge::new(id_mac, bh, key, Some(dir), now())?;
     b.via = via;
+    if follow {
+        b.host.link_mac = Some(mac);
+    }
 
     let mut ctl = Control::bind(&o.socket)?;
-    eprintln!("pimesh serve: node {:04x} ({}), socket {}", b.stack.me(), sys::fmt_mac(&mac), o.socket);
+    eprintln!(
+        "pimesh serve: node {:04x} ({}, link {}), socket {}",
+        b.stack.me(),
+        sys::fmt_mac(&id_mac),
+        sys::fmt_mac(&mac),
+        o.socket
+    );
+    let mut mac_at = i64::MIN / 2;
     let (mut host_at, mut mem_min) = (i64::MIN / 2, u32::MAX);
     loop {
         let t = now();
         b.stack.node.backhaul.set_now(t);
+        // Follow the interface MAC: NetworkManager swaps its scan MAC for the real one on
+        // association (and back while it scans). A radio sending from, and filtering on, an
+        // address the interface no longer has hears nothing.
+        if follow && t - mac_at >= 1_000_000 {
+            mac_at = t;
+            if let Ok(now_mac) = sys::mac_of(&o.ifname) {
+                let old = b.stack.node.backhaul.mac();
+                if b.stack.node.backhaul.set_mac(now_mac) {
+                    b.host.link_mac = Some(now_mac);
+                    b.host.mac_moves = b.stack.node.backhaul.stats.mac_moves;
+                    let msg = format!("{} moved {} -> {}; following it", o.ifname, sys::fmt_mac(&old), sys::fmt_mac(&now_mac));
+                    b.note(msg); // logs it too
+                }
+            }
+        }
+        b.host.link = Some(b.stack.node.backhaul.stats);
         if t - host_at >= 5_000_000 {
             host_at = t;
             b.host.channel = radio::iface_channel(&o.ifname).and_then(|c| u8::try_from(c).ok());

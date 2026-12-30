@@ -16,6 +16,21 @@ from mesh_spike_core import parse_line
 # Gates (the M3 PR's; see verdict()).
 FORM_MAX_S = 15.0  # every DUT lists every other as a member neighbour within this of its key
 DELIVERY_MIN = 0.99  # what must arrive (ACKed unicast fan-out, end-to-end unicast)
+# The bench's mesh TX power byte (MESH PWR), one step under the template's full 0x14. A
+# rig-2 power sweep (#1036, 2026-12-20: c6-71226c <-> c6-003f08, 2 x 200 frames a step)
+# lost 11-16 % of c6-71226c's frames at 0x14 and 0-1 % at every step from 0x12 down, and
+# the same board as `c` failed main's mesh_smoke (run 50560880874) twice on
+# ucast_fanout.from_c (0.980 / 0.985) with 3-5x the other DUTs' link-level unicast
+# failures. The bench DUTs sit centimetres apart, so 0x12 costs no margin; the gate then
+# measures the mesh, not one board's full-power TX.
+BENCH_PWR = 0x12
+# Bursts of copies the envelope check sends (the outbox takes 4 at a time) of ONE frame, until
+# every receiver has rejected REPLAY_MIN of them: they are broadcast, and up to 40 % were lost
+# on the air. Each receiver counts the copies of that frame at its replay table. (Until #1782
+# the check subtracted a quiet window from the total of duplicates; a receiver overhears 0-11
+# others in that time, and the noise failed the test.)
+REPLAY_BURSTS = 15
+REPLAY_MIN = 10
 REJOIN_MAX_S = 45.0  # a DUT that re-joined the AP is back in everyone's table within this
 FPS_MIN_RATIO = 0.95  # render rate with the mesh on, vs off (median of the [ft] windows)
 NEIGHBOUR_FRESH_MS = 3000  # an advert seen this recently counts as present
@@ -128,6 +143,15 @@ def kv_line(lines: list[str], kind: str) -> dict[str, str]:
     return out
 
 
+STATS_ATTEMPTS = 3  # MESH STATS replies to try before giving up
+STATS_LINES = ("link", "env", "meshst")  # the counter lines one MESH STATS reply carries
+
+
+def stats_complete(lines: list[str]) -> bool:
+    """A MESH STATS reply has every counter line (the console can drop any one of them)."""
+    return all(kv_line(lines, k) for k in STATS_LINES)
+
+
 def ints(kv: dict[str, str]) -> dict[str, int]:
     out = {}
     for k, v in kv.items():
@@ -192,7 +216,7 @@ class Results:
     gated: list[str] = field(default_factory=list)  # delivery names that must reach DELIVERY_MIN
     replay: dict = field(
         default_factory=dict
-    )  # {"replayed": n, "dup_delta": {label: n}, "extra_rx": n}
+    )  # {"replayed": n, "rejected": {label: n}, "opened": {label: n}, "extra_rx": n}
     wrong_key: dict = field(
         default_factory=dict
     )  # {"bad_mic_delta": {label: n}, "leaked": n, "joined": bool}
@@ -217,9 +241,14 @@ def verdict(r: Results) -> tuple[bool, list[str]]:
     if r.replay:
         if r.replay.get("extra_rx", 1) != 0:
             why.append(f"replay: replayed frames delivered ({r.replay.get('extra_rx')})")
-        if not all(v > 0 for v in r.replay.get("dup_delta", {}).values()):
+        opened = r.replay.get("opened") or {"no receiver": -1}
+        if any(v != 0 for v in opened.values()):
+            why.append(f"replay: a receiver OPENED a replayed frame ({opened})")
+        rejected = r.replay.get("rejected") or {"no receiver": 0}
+        if not all(v >= REPLAY_MIN for v in rejected.values()):
             why.append(
-                f"replay: not every receiver rejected the replays ({r.replay.get('dup_delta')})"
+                f"replay: too few copies reached every receiver ({rejected} rejected,"
+                f" need >= {REPLAY_MIN} of {r.replay.get('replayed')})"
             )
     else:
         why.append("replay: not run")

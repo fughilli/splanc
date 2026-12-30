@@ -26,14 +26,20 @@ over HTTP:
 bazel run //docs:serve       # serves docs/site/html on http://localhost:8000
 ```
 
-CI publishes the site from `main` at
-<https://fughilli.github.io/splanc/docs/>.
+The site at <https://fughilli.github.io/splanc/docs/> is published together with each
+release of the web app. A page merged to `main` appears there with the next app
+release, not right away.
 
 ## What's hand-written vs folded in
 
 - **Hand-written for the site** (`docs/_sphinx/`): the landing page, the
-  {doc}`architecture` overview and its diagrams, and the {doc}`subsystem
-<subsystems/index>` tour.
+  {doc}`architecture` overview and its diagrams, the pages on pieces that work
+  together (`network/`), on hardware (`hardware/`,
+  `modules/`) and on drivers (`drivers/`), and the
+  {doc}`subsystem <subsystems/index>` tour.
+- **Effect and driver examples** (`docs/examples/*.fx`): shown on the pages with
+  `literalinclude`. `bazel test //docs:examples_test` compiles them, and also every
+  complete program written directly in a page.
 - **Folded in as-is**: `README.md`, `DEVELOPERS.md`, `EFFECTS.md`,
   `led-mapper-design.md`, everything under `docs/`, and the subsystem READMEs
   (`web/`, `solver/`, `tools/sim_studio/`). Editing those source files is all it

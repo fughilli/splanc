@@ -7,12 +7,21 @@
  * code branches on "am I running inside Capacitor?".
  *
  * Capacitor's native runtime injects a global `Capacitor` object into the
- * WebView before any app code runs, so this is a synchronous check with ZERO
- * imports — the PWA build pulls in no Capacitor code, and `isNativePlatform()`
- * simply returns false in a normal browser. (Reading the global rather than
- * importing `@capacitor/core` is deliberate: it keeps the plugin out of the web
- * bundle, which loads it lazily only where a native capability is actually used.)
+ * WebView before any app code runs, and @capacitor/core (imported below for its
+ * side effect) completes it, so this is a synchronous check: `isNativePlatform()`
+ * simply returns false in a normal browser. Plugins are bound through that global
+ * (registerNativePlugin) rather than per-plugin packages, so the web bundle pulls in
+ * no plugin code; only the small core runtime.
  */
+
+// Static, side-effect import: @capacitor/core's module body completes the global
+// `Capacitor` object the native wrapper injects (it adds `registerPlugin`), so it
+// must have run before any plugin binds below. It used to arrive by accident, via a
+// static import chain from the bootstrap (Acid Mode's voice); with lazy routes no
+// startup module imports it, so every native plugin bind threw and the app lost the
+// wss bridge on iOS. Static, not `import()`: a dynamic import of @capacitor/core
+// never resolves under capacitor://localhost (see CapacitorGlobal below).
+import "@capacitor/core";
 
 interface CapacitorGlobal {
   isNativePlatform?: () => boolean;
@@ -24,6 +33,7 @@ interface CapacitorGlobal {
   // capacitor://localhost never resolves — this broke both the wss bridge and
   // Acid Mode voice until they stopped dynamically importing it).
   registerPlugin?: <T>(name: string) => T;
+  isPluginAvailable?: (name: string) => boolean;
 }
 
 function cap(): CapacitorGlobal | undefined {
@@ -51,6 +61,20 @@ export function nativePlatform(): string {
   return cap()?.getPlatform?.() ?? "web";
 }
 
+/** Whether the running native build includes this plugin. */
+export function nativePluginAvailable(name: string): boolean {
+  return cap()?.isPluginAvailable?.(name) ?? false;
+}
+
 export function isIosNative(): boolean {
   return isNativePlatform() && nativePlatform() === "ios";
+}
+
+/**
+ * The iPhone app, as opposed to the iPad's. Unfolded upright, an iPhone Duo shows
+ * its clock and status icons in the top right corner only, but reports a top
+ * safe-area inset across the whole width; an iPad uses both corners.
+ */
+export function isIphoneNative(): boolean {
+  return isIosNative() && /\biPhone\b/.test(navigator.userAgent);
 }

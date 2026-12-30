@@ -138,7 +138,7 @@ afterEach(async () => {
   localStorage.clear();
 });
 
-/** connectNativePlayer, then the same appState.connect halloweenConnect makes. */
+/** connectNativePlayer, then the same appState.connect kioskConnect makes. */
 async function connectLikeHalloween(
   ble: FakeNativePlayerBle,
   opts: { name?: string },
@@ -406,7 +406,7 @@ test("relaunching the iOS app after a Bluetooth session never hands the ble: key
     const dev = deviceStore.upsert("ble:ios-peripheral-1", "SpookySplanc1");
     deviceStore.setActive(dev.id);
 
-    appState.restoreActive(); // app launch
+    await appState.restoreActive(); // app launch
     await advance(100);
     assert.equal(appState.client, null, "a Bluetooth device is not auto-restored over a socket");
 

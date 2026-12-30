@@ -8,7 +8,13 @@ Connects to the player GATT service (hitl_ble_player.py's transport), sends each
 protobuf-encoded) ClientMessage `--gap-ms` apart, and records EVERY frame the device sends
 back (direct replies and the pushed mesh results alike) with this container's monotonic
 time, for `--tail-s` after the last send. Prints one JSON line: {ok, sent: [[i, t_ms]],
-got: [[t_ms, b64]], error}. The codec stays on the driver side (no generated protobuf here).
+got: [[t_ms, b64]], error, lock_wait_s}. The codec stays on the driver side (no generated
+protobuf here).
+
+The rig's BLE adapter is shared with every Improv provisioning (a host-wide flock): the wait
+for it is bounded by --lock-timeout-s and reported as lock_wait_s, and --run-timeout-s
+bounds only the run that starts once the lock is held, so a busy rig can neither time the
+run out nor hide inside its budget (ble_lock_core.py).
 """
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ import time
 
 os.environ.setdefault("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/run/dbus/system_bus_socket")
 
+from ble_lock_core import LockWaitExceeded, timed_adapter_lock  # noqa: E402
 from hitl_ble_player import (  # noqa: E402 — after the D-Bus env
     _TRANSPORT_ERRORS,
     PLAYER_RX,
@@ -31,7 +38,7 @@ from hitl_ble_player import (  # noqa: E402 — after the D-Bus env
     Reassembler,
     frame_with_length,
 )
-from hitl_improv import _adapter_lock, _connect, find  # noqa: E402
+from hitl_improv import _ADAPTER_LOCK_PATH, _connect, find  # noqa: E402
 
 
 async def run(a: argparse.Namespace) -> dict:
@@ -131,12 +138,40 @@ def main() -> int:
     ap.add_argument(
         "--preamble", type=int, default=0, help="leading frames to re-send after a reconnect"
     )
+    ap.add_argument(
+        "--lock-timeout-s",
+        type=float,
+        default=900.0,
+        help="longest wait for the rig's BLE-adapter lock (other runs' provisioning)",
+    )
+    ap.add_argument(
+        "--run-timeout-s",
+        type=float,
+        default=0.0,
+        help="budget for the run once the lock is held (0: none)",
+    )
     a = ap.parse_args()
+    log = lambda m: print(m, file=sys.stderr, flush=True)  # noqa: E731
+    lock_wait = None
     try:
-        with _adapter_lock():
-            r = asyncio.run(run(a))
+        with timed_adapter_lock(_ADAPTER_LOCK_PATH, a.lock_timeout_s, log=log) as held:
+            lock_wait = held.waited_s
+            coro = run(a)
+            if a.run_timeout_s > 0:
+                coro = asyncio.wait_for(coro, a.run_timeout_s)
+            try:
+                r = asyncio.run(coro)
+            except asyncio.TimeoutError:
+                r = {
+                    "ok": False,
+                    "error": f"run timed out after {a.run_timeout_s:.0f} s (lock held)",
+                }
+    except LockWaitExceeded as e:
+        lock_wait = round(e.waited_s, 1)
+        r = {"ok": False, "error": f"LockWaitExceeded: {e}"}
     except Exception as e:  # noqa: BLE001
         r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    r["lock_wait_s"] = lock_wait
     print(json.dumps(r), flush=True)
     return 0 if r.get("ok") else 1
 

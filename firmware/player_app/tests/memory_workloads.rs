@@ -18,9 +18,9 @@ use core::ffi::c_void;
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_decode_upload_stream, lm_encode_chunk_ack, lm_fx_clear, lm_fx_load, lm_fx_set_active,
+    lm_decode_upload_stream, lm_encode_chunk_ack, lm_encode_effect_too_large, lm_encode_upload_busy, lm_fx_clear, lm_fx_load, lm_fx_set_active,
     lm_fx_shade, lm_fx_update, lm_map_led, lm_map_len, lm_parse_upload_chunk,
-    lm_player_handle, lm_player_init, LmUploadChunk, FX_TOPO_CAP,
+    lm_player_handle, lm_player_init, LmUploadChunk, FEATURES, FX_TOPO_CAP,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -164,7 +164,7 @@ fn upload_sharded(frame: &[u8], kind: pb::UploadChunk_::Kind, arm: i32) -> SMsg 
     for (seq, payload) in windows.iter().enumerate() {
         let last = seq + 1 == windows.len();
         let wire = upload_chunk(9, seq as u32, last, kind, payload);
-        let mut ch = LmUploadChunk { upload_id: 0, seq: 0, payload_off: 0, payload_len: 0, kind: 0, last: 0 };
+        let mut ch = LmUploadChunk { upload_id: 0, seq: 0, payload_off: 0, payload_len: 0, kind: 0, last: 0, total: 0 };
         assert_eq!(unsafe { lm_parse_upload_chunk(wire.as_ptr(), wire.len(), &mut ch) }, 1);
         assert_eq!((ch.upload_id, ch.seq, ch.last != 0), (9, seq as u32, last));
         let off = ch.payload_off as usize;
@@ -240,7 +240,7 @@ fn a_realistic_scan_topology_is_stored_beside_its_map_and_plays() {
     // polyline).
     let mut bundle_bytes: Vec<u8> = Vec::new();
     loop {
-        let g = pb::GetStoredMap { r#offset: bundle_bytes.len() as i32, r#max_len: 1024 };
+        let g = pb::GetStoredMap { r#offset: bundle_bytes.len() as i32, r#max_len: 1024, ..Default::default() };
         let Some(SMsg::StoredMapChunk(c)) = handle(&encode(CMsg::GetStoredMap(g))) else {
             panic!("stored_map_chunk expected");
         };
@@ -368,4 +368,113 @@ fn a_group_effect_at_the_cap_links_lanes_out_of_the_fx_arena() {
         assert_eq!(rgb[0] > 200, tip, "led {i}: {rgb:?}");
         assert_eq!(rgb[2] > 200, !tip, "led {i}: {rgb:?}");
     }
+}
+
+/// An effect upload that outgrows the player's buffer mid-way is answered (main.cpp
+/// process_effect_chunk_ram) with error{effect_too_large}, the same code a whole-frame
+/// load gives, so the client's waiter fails at once; and the welcome says the limit
+/// ("fx_max=<bytes>") so the app can refuse a bigger effect before uploading it.
+#[test]
+fn an_effect_past_the_buffer_is_refused_with_effect_too_large() {
+    rr::verifies!("PR-21");
+    lm_player_init(64);
+    let mut tx = [0u8; 128];
+    let n = unsafe { lm_encode_effect_too_large(tx.as_mut_ptr(), tx.len()) };
+    assert!(n > 0, "the refusal fits a small reply buffer ({n})");
+    match decode_reply(&tx[..n as usize]) {
+        SMsg::Error(e) => assert_eq!(e.r#code.as_str(), "effect_too_large"),
+        other => panic!("error expected, got {other:?}"),
+    }
+    assert_eq!(unsafe { lm_encode_effect_too_large(tx.as_mut_ptr(), 4) }, -2, "too small a buffer");
+    // The host tests build with the C6's 4 KiB (led_caps.bzl FX_MAX_BYTES).
+    assert!(FEATURES.contains(&"fx_max=4096"), "{FEATURES:?}");
+}
+
+/// An effect upload the player has no room to reassemble right now (its buffer could not be
+/// allocated, e.g. at 540+540 with the mesh on over Bluetooth) is answered at once with
+/// upload_busy and a reason, never left without a reply (the app waited ~45 s for one).
+#[test]
+fn an_effect_upload_without_room_is_answered_upload_busy() {
+    lm_player_init(64);
+    let mut tx = [0u8; 160];
+    let n = unsafe { lm_encode_upload_busy(tx.as_mut_ptr(), tx.len()) };
+    assert!(n > 0, "the refusal fits a small reply buffer ({n})");
+    match decode_reply(&tx[..n as usize]) {
+        SMsg::Error(e) => {
+            assert_eq!(e.r#code.as_str(), "upload_busy");
+            assert!(e.r#message.as_str().contains("keeps the one it plays"), "{}", e.r#message.as_str());
+        }
+        other => panic!("error expected, got {other:?}"),
+    }
+    assert_eq!(unsafe { lm_encode_upload_busy(tx.as_mut_ptr(), 4) }, -2, "too small a buffer");
+}
+
+/// A map decoding off flash, as main.cpp's upload_refill_map reads it: on the third block
+/// read (the render runs during each read on the device) record what a frame would see.
+struct Probe<'a> {
+    f: Flash<'a>,
+    reads: u32,
+    mid: Option<(u32, Option<[f32; 3]>)>,
+}
+
+extern "C" fn refill_probe(ctx: *mut c_void, buf: *mut u8, cap: usize) -> usize {
+    let p = unsafe { &mut *(ctx as *mut Probe) };
+    p.reads += 1;
+    if p.reads == 3 {
+        let (mut id, mut xyz) = (0u32, [0f32; 3]);
+        let ok = unsafe { lm_map_led(150, &mut id, xyz.as_mut_ptr()) };
+        p.mid = Some((unsafe { lm_map_len() }, ok.then_some(xyz)));
+    }
+    refill(&mut p.f as *mut Flash as *mut c_void, buf, cap)
+}
+
+fn decode_probed(frame: &[u8]) -> (SMsg, Probe<'_>) {
+    let mut p = Probe { f: Flash { data: frame, pos: 0 }, reads: 0, mid: None };
+    let mut tx = [0u8; 2048];
+    let n = unsafe {
+        lm_decode_upload_stream(
+            ARM_SUBMIT_MAP,
+            refill_probe,
+            rewind,
+            &mut p as *mut Probe as *mut c_void,
+            frame.len(),
+            tx.as_mut_ptr(),
+            tx.len(),
+        )
+    };
+    assert!(n > 0, "the stream decode replies ({n})");
+    (decode_reply(&tx[..n as usize]), p)
+}
+
+/// The map-swap stall (main.cpp upload_refill_map): main.cpp no longer holds the player lock
+/// while a block of the new map is read off flash, so the render plays frames during the
+/// decode. They must be frames of the CURRENT map, whole: its LED count, and the positions of
+/// LEDs the new map hasn't reached (or doesn't have). Only the end of the decode swaps the map
+/// in; one that fails leaves no map, as before.
+#[test]
+fn the_current_map_stays_whole_while_a_new_one_decodes_off_flash() {
+    lm_player_init(64);
+    match upload_sharded(&submit_map_frame("m-a", 200), pb::UploadChunk_::Kind::Map, ARM_SUBMIT_MAP) {
+        SMsg::ResultReady(r) => assert_eq!(r.r#map_id.as_str(), "m-a"),
+        other => panic!("result_ready expected, got {other:?}"),
+    }
+    let b = submit_map_frame("m-b", 120);
+    let (reply, p) = decode_probed(&b);
+    assert!(p.reads > 3, "a multi-block decode ({} reads)", p.reads);
+    let (len, led150) = p.mid.expect("probed mid-decode");
+    assert_eq!(len, 200, "mid-decode, the render still sees the current map's LED count");
+    let x = led150.expect("LED 150 of the current map is still there")[0];
+    assert!((x - 0.45).abs() < 1e-4, "and keeps its position mid-decode: x = {x}");
+    match reply {
+        SMsg::ResultReady(r) => assert_eq!(r.r#map_id.as_str(), "m-b"),
+        other => panic!("result_ready expected, got {other:?}"),
+    }
+    assert_eq!(unsafe { lm_map_len() }, 120, "swapped in at the end");
+    let (mut id, mut xyz) = (0u32, [0f32; 3]);
+    assert!(!unsafe { lm_map_led(150, &mut id, xyz.as_mut_ptr()) });
+    assert!(unsafe { lm_map_led(119, &mut id, xyz.as_mut_ptr()) } && (xyz[0] - 0.357).abs() < 1e-4);
+    // A frame cut short fails at its end: no map at all (nothing of either survives).
+    let (reply, _) = decode_probed(&b[..b.len() / 2]);
+    assert!(!matches!(reply, SMsg::ResultReady(_)), "{reply:?}");
+    assert_eq!(unsafe { lm_map_len() }, 0);
 }

@@ -108,24 +108,47 @@ loader (firmware/loader/loader_main.cpp), every boot:
      a refused offer.
 
 app (firmware/player_app/ota_app.cpp):
-  boot: crash-loop guard (RTC no-init counter of consecutive panic/WDT resets;
-        3 -> hand over to the loader, reason crash_loop). Pending verify -> arm the
-        RTC (LP) watchdog for 150 s; Arduino's verifyRollbackLater() returns true,
-        so nothing is marked valid at boot.
-  loop: health (boot.rs health): up >= 20 s AND render task ticking AND TLS identity
-        ready AND (DHCP lease, if the loader itself had one when it booted us)
-        -> esp_ota_mark_app_valid_cancel_rollback(), disarm the watchdog,
-           NVS last_result="ok".
-        Not healthy by 120 s -> esp_ota_mark_app_invalid_rollback_and_reboot().
-        Wedged too hard to do even that -> the watchdog resets at 150 s, and the
-        bootloader rolls back.
+  boot, first thing in setup(): the trial (trial.h, "The app's own trial" below): clear the
+        loader's retry note, write the trial note, mark the image valid. Then safe start
+        counts this start (safe_start.cpp, docs/design/safe-start.md: 3 failed starts in a
+        row -> a safe start with small settings; 3 crashes in that too -> hand over to
+        the loader if Wi-Fi is stored). On trial -> arm the RTC (LP) watchdog for 150 s.
+  loop: on trial: up >= 20 s with the user's settings AND render task ticking AND reachable
+        (Bluetooth, or a DHCP lease with the TLS identity ready)
+        -> proven, disarm the watchdog, NVS last_result="ok".
+        At 120 s: reachable -> kept, last_result="unconfirmed"; not reachable at all and
+        Wi-Fi stored -> the loader, last_result="rolled_back".
+        "unconfirmed" and healthy like that at a later start -> last_result="ok".
+        Hung -> the watchdog resets at 150 s, which safe start counts as a crash.
   ota_begin: check the manifest's shape, size and version order, write NVS
         handoff=update, reply STATE_REBOOTING, select the factory app, restart.
 ```
 
-The network health check only counts when the loader was on the network when it
-booted the app (NVS `net`). An AP that is down during an update must not roll back
-a good image.
+### The app's own trial
+
+Pending verify alone locked lamps out: any second reset before the app had been healthy for
+20 s (two short power cuts, a cut and a restart after a changed setting) left the lamp in the
+loader for good, and the loader has no Bluetooth. So the app marks itself valid at once and
+keeps the trial in its own NVS note. A power cut or a planned restart just continues it, and
+a router that is gone fails nobody. An image that dies before `setup()` is still the
+bootloader's to roll back. Safe start counts right behind the mark, so an image that crashes
+in the first steps of `setup()` still ends in a safe start or in the loader.
+
+A failed trial also clears `app_ver`: the image stays valid, and the loader refuses a package
+older than a valid app's version, so the previous release could not be installed over it.
+The same holds for an image that runs but hasn't proved itself ("unconfirmed", or still on
+trial): offered an older package, the app accepts it and clears `app_ver` as its last step
+before it restarts into the loader. A proven image keeps its version, and `sfloor` is never
+touched.
+
+Clearing leaves a note (`app_was`: the version and the start of `app_sha`). At every start past
+safe start's decision the app puts the version back if no other image was installed since. So an
+update that was offered and never finished leaves nothing behind, and no image proves itself
+without a version.
+
+What it can't cover: two early deaths in a row, both before the image is marked valid. That
+needs a loader that retries more than once. Builds without a loader slot (legacy layout, the
+P4's radio-chip program) keep the old rule: `boot.rs` health, invalid at 120 s.
 
 ### Keeping the IP across the handoff
 
@@ -142,11 +165,13 @@ then drops the association before the same MAC comes back.
 |---|---|---|
 | `job` | loader | resume record: the 108-byte manifest + the persisted offset (112 B) |
 | `handoff` | app | why the app restarted into the loader (1 update, 2 stay, 3 crash loop); one-shot |
-| `app_ver`, `app_size`, `app_sha` | loader | the installed image's manifest version, size and digest |
+| `app_ver`, `app_size`, `app_sha` | loader | the installed image's manifest version, size and digest; the app clears and restores `app_ver` ("The app's own trial") |
+| `app_was` | app | the cleared `app_ver` and which image it was for, until the next start |
 | `pending` | loader / app | version installed but not yet proven healthy |
-| `retry` | loader | the one power-loss retry was used |
+| `retry` | loader / app | the one power-loss retry was used; the app clears it at its first step |
+| `trial` | app | this image's ELF hash (8 bytes), low bit 1 = it proved itself |
 | `net` | loader | the loader had a lease when it booted the app |
-| `last` | both | `installed` → `ok` / `rolled_back` / `verify_failed` |
+| `last` | both | `installed` → `ok` / `unconfirmed` / `rolled_back` / `verify_failed` |
 | `ldr_ver` | loader | the loader's version, so the app can report it |
 | `kepoch`, `krevoked` | loader | accepted key epoch and revoked key ids, never lowered ("Key rotation") |
 | `sfloor` | loader | security-version floor, raised at every install |
@@ -490,7 +515,16 @@ bridge.
   flash. It needs no Web Serial, so it also works on iOS and Android. Progress
   shows handoff, transfer %, verify, reboot and the health check.
 - **Device in the updater:** the connection pill reads "in updater" and a toast
-  points to the Flash screen.
+  points to the Flash screen. After `update`, `requested` and `crash_loop` the app slot is
+  still whole, so the screen also offers **"Start without updating"**
+  (`ota_reboot{TARGET_APP}`, then 30 s of watching: the app is pending verify again, and a
+  restart before it is healthy rolls it back). The loader refuses the rest with `no_app`.
+- **Wi-Fi check:** before it hands over, the app pings the lamp once a second for 30 s. A
+  lost connection, an answer later than 3 s or a lamp off its network counts as unsteady;
+  the user can skip the check or update anyway.
+- **A stopped transfer:** the app waits for the lamp for as long as its page is open (the
+  loader keeps the job and its network without a time limit) and resumes by itself. The
+  agent and the bridge keep the 180 s limit.
 - **Package source:** the `.ota` comes from the release bundle
   `esp32c6-ota-<ver>.tar`, which carries it inside, or from a cached copy for
   offline use.
@@ -543,19 +577,32 @@ anything could copy them. The migration runs in **two phases**:
 
 **Who runs it:**
 
-- The **web flasher** reads the board's partition table first. A table without a
-  factory `loader` means the legacy layout, and it runs the two phases. Between
-  them it waits `wait_seconds`, reconnects to the ROM, and refuses to write the
-  app unless the new littlefs superblock exists. If the loader never ran, the
-  user's data is still in the old location.
-- A board that already has the OTA layout takes a plain single-phase write.
+- The **web flasher** (`web/src/flash/installSteps.ts`) looks for the old filesystem
+  itself, at 0x310000, whatever the partition table says: an install that was cut
+  off may have written the new table already.
+  - **Old filesystem there, not copied yet:** the two phases. It clears the new
+    storage area first (never between the phases), waits `wait_seconds`, reconnects
+    to the ROM, and writes the app only when `/lfs/.ota_migrated` says that every
+    file was copied. A formatted filesystem is no proof, because the loader formats
+    before it copies.
+  - **Old filesystem there, already copied** (the app write was cut off): one pass.
+  - **No old filesystem:** one pass. A storage area without a littlefs superblock,
+    left by other firmware, is cleared, because the firmware formats only a blank
+    area (#2041). An area with one is left alone, so a reinstall keeps the map.
+  - **The old area can't be read, or two reads differ:** nothing is written.
+  - **ESP32-P4:** only the storage rule (clear foreign bytes, keep a filesystem). Its
+    storage never moved, and lies where an old C6 has its own.
+  `web/tests/installSteps.test.ts` runs these steps against a simulated lamp, with the
+  power cut after every write and a second install after each cut.
 - The bundle's `flash.json` carries an `ota` block (`app_offset`,
   `legacy_migration.phase1_below`, `wait_seconds`, `package`).
 - **Release assets:**
-  - `esp32c6-ota-<ver>.tar` is the new layout. Older web apps don't match that
-    name, so they can't single-phase it by accident.
-  - `esp32c6-netstack-<ver>.tar` is still published in the legacy layout. That
-    app runs and answers `get_ota_status` with `error=legacy_layout`.
+  - `esp32c6-ota-<ver>.tar` is the new layout, and the only one the app installs.
+  - `esp32c6-netstack-<ver>.tar`, the legacy layout, was published up to 1.19.x
+    (#2031). A board that still has it answers `get_ota_status` with
+    `error=legacy_layout`, and the app asks for one install over USB.
+  - `esp32c6-netstack-<ver>.ota` is **not** the old layout: it is the Wi-Fi update.
+    Installed agents and bridges download it by that name, so the name stays.
 
 ## Testing
 
@@ -584,7 +631,9 @@ anything could copy them. The migration runs in **two phases**:
 **Web journey** (`//pi/hitl/harness:web_ota_journey`, tags `hitl_web` + `manual`,
 opt-in): the same update through the real web app in headless Chromium, through
 `lan_relay.py` in the reservation container (a phone's LAN socket semantics; it can
-emulate a slow Wi-Fi rejoin after each restart and a mid-transfer stall). The OTA gate
+emulate a slow Wi-Fi rejoin after each restart, a mid-transfer stall and a lamp that
+stops answering while the app looks at the Wi-Fi). It starts in the updater, with
+"Start without updating". The OTA gate
 below drives the Python client, which can't see a bug in the browser path.
 
 **HITL gate** (`//pi/hitl/harness:ota_gate`, tags `hitl` + `manual`, one reservation):
@@ -594,8 +643,8 @@ below drives the Python client, which can't see a bug in the browser path.
    with the same cert and the same stored map bytes.
 2. **upgrade:** A → B, which reports `+b`.
 3. **crash:** an image that aborts at boot rolls back; B over the air recovers it.
-4. **unhealthy:** an image with no render task fails health at 120 s and rolls
-   back; B recovers it.
+4. **unhealthy:** an image with no render task is still reachable, so it stays and reports
+   "unconfirmed" at 120 s; B replaces it.
 5. **powercut:** a chip reset half way through the transfer, then resume and
    verify. The rig can reset a DUT over USB but can't cut its power. The reset
    aborts the flash write the same way, and its reset reason is external, like a

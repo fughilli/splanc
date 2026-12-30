@@ -52,6 +52,11 @@ void lm_register_module(const LmPlayerModule *m);
 // boards). False when there's nobody to send to. Loop task (poll).
 bool lm_module_osc_send(const uint8_t *data, size_t len);
 
+// False while this boot is an OTA trial (pending verify, ota_app.h): a module should
+// start anything optional or memory-hungry only once it is true, so the new image proves
+// itself without it. Loop task.
+bool lm_module_boot_confirmed(void);
+
 // The player's async console log (serial_log.h), for modules.
 void lm_module_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 

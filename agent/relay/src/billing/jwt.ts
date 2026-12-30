@@ -77,7 +77,8 @@ export class JwksCache {
   ) {}
 
   private async load(url: string): Promise<Jwk[]> {
-    const r = await this.fetchImpl(url, { headers: { accept: "application/json" } });
+    const doFetch = this.fetchImpl; // unbound: Workers' fetch rejects a foreign `this`
+    const r = await doFetch(url, { headers: { accept: "application/json" } });
     if (!r.ok) throw new JwtError("jwks_unavailable");
     const b = (await r.json().catch(() => null)) as { keys?: unknown } | null;
     const keys = Array.isArray(b?.keys) ? (b.keys as Jwk[]).filter((k) => k && typeof k === "object" && typeof k.kty === "string") : [];

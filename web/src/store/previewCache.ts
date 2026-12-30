@@ -19,6 +19,14 @@ export const PREVIEW_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Hard cap on cached clips; oldest are evicted past this. */
 export const MAX_ENTRIES = 60;
 /**
+ * Cap on cached library thumbnails (one per effect). Well above a large library,
+ * so scrolling one never evicts and re-renders its own tiles. A thumbnail is a
+ * 24×24 poster plus a loop of at most 72 frames (fx/thumbnailFrames.ts): under
+ * ~170 KB even uncompressed, so the store stays under ~70 MB of IndexedDB in the
+ * worst case (typically a few MB). Only visible tiles are held in memory.
+ */
+export const THUMBNAIL_MAX_ENTRIES = 400;
+/**
  * Bump when the render PIPELINE changes (not the effect source) — e.g. adding
  * the virtual-tree path — so already-cached clips rendered by the old pipeline
  * are invalidated even though their source (and thus source hash) is unchanged.
@@ -87,8 +95,9 @@ export function selectEvictions(
 }
 
 const DB_NAME = "ledmapper_fxpreview";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE = "previews";
+const THUMBNAILS = "thumbnails";
 
 let dbp: Promise<IDBDatabase> | null = null;
 function db(): Promise<IDBDatabase> {
@@ -101,9 +110,24 @@ function db(): Promise<IDBDatabase> {
           const s = d.createObjectStore(STORE, { keyPath: "id" });
           s.createIndex("createdAt", "createdAt");
         }
+        if (!d.objectStoreNames.contains(THUMBNAILS)) {
+          d.createObjectStore(THUMBNAILS, { keyPath: "id" }).createIndex("createdAt", "createdAt");
+        }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const opened = req.result;
+        opened.onversionchange = () => {
+          opened.close();
+          dbp = null;
+        };
+        dbp = Promise.resolve(opened);
+        resolve(opened);
+      };
+      req.onblocked = () => reject(new Error("A previous tab has the preview cache open"));
+      req.onerror = () => {
+        dbp = null;
+        reject(req.error);
+      };
     });
   }
   return dbp;
@@ -116,16 +140,20 @@ function reqP<T>(r: IDBRequest<T>): Promise<T> {
   });
 }
 
-function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => Promise<T> | T): Promise<T> {
+function tx<T>(
+  mode: IDBTransactionMode,
+  fn: (s: IDBObjectStore) => Promise<T> | T,
+  store = STORE,
+): Promise<T> {
   return db().then(
     (d) =>
       new Promise<T>((resolve, reject) => {
-        const t = d.transaction([STORE], mode);
+        const t = d.transaction(store, mode);
         let result: T;
         t.oncomplete = () => resolve(result);
         t.onerror = () => reject(t.error);
         t.onabort = () => reject(t.error);
-        Promise.resolve(fn(t.objectStore(STORE)))
+        Promise.resolve(fn(t.objectStore(store)))
           .then((r) => (result = r))
           .catch(reject);
       }),
@@ -194,3 +222,54 @@ class PreviewCache {
 }
 
 export const previewCache = new PreviewCache();
+
+interface ThumbnailRecord {
+  id: string;
+  key: string;
+  createdAt: number;
+  poster: ArrayBuffer;
+  // Undefined means only a still was requested. Null is a verified static effect.
+  loop: ArrayBuffer | null | undefined;
+}
+
+export const thumbnailCache = {
+  async empty(): Promise<boolean> {
+    try {
+      return !(await tx("readonly", (store) => reqP(store.count()), THUMBNAILS));
+    } catch {
+      return false;
+    }
+  },
+
+  async get(id: string, key: string): Promise<{ poster: Blob; loop: Blob | null | undefined } | undefined> {
+    try {
+      const record = await tx("readonly", (store) => reqP<ThumbnailRecord | undefined>(store.get(id)), THUMBNAILS);
+      if (!record || record.key !== key || isExpired(record.createdAt, Date.now())) return;
+      return {
+        poster: new Blob([record.poster], { type: "image/png" }),
+        loop: record.loop ? new Blob([record.loop], { type: "image/png" }) : record.loop,
+      };
+    } catch {
+      // A blocked cache is a miss.
+    }
+  },
+
+  async put(id: string, key: string, poster: Blob, loop: Blob | null | undefined): Promise<void> {
+    try {
+      const bytes = await Promise.all([poster.arrayBuffer(), loop?.arrayBuffer()]);
+      const record: ThumbnailRecord = { id, key, createdAt: Date.now(), poster: bytes[0], loop: loop === null ? null : bytes[1] };
+      await tx("readwrite", async (store) => {
+        const current = await reqP<ThumbnailRecord | undefined>(store.get(id));
+        if (loop === undefined && current?.key === key && current.loop !== undefined &&
+            !isExpired(current.createdAt, Date.now())) return;
+        await reqP(store.put(record));
+        // The write and bound are atomic across pages sharing the cache. Walk
+        // the index keys so eviction never reads the encoded images.
+        const keys = await reqP(store.index("createdAt").getAllKeys());
+        for (const old of keys.slice(0, -THUMBNAIL_MAX_ENTRIES)) store.delete(old);
+      }, THUMBNAILS);
+    } catch {
+      // The thumbnail still plays when storage is unavailable.
+    }
+  },
+};

@@ -250,7 +250,13 @@ class AndroidDeviceTarget(PhoneTarget):
         return plan
 
     def setup(self, ports: StationPorts) -> None:
-        for argv in self._unlock_argv():
+        # Swipe + PIN only on a phone that shows its keyguard: on one that is already
+        # unlocked (hitl-rig-mac-2's Motorolas have no lock) the swipe opens the app
+        # drawer and the PIN is typed into whatever has focus.
+        unlock = self._unlock_argv()
+        if self._locked_now() is False:
+            unlock = unlock[:1]  # wake only
+        for argv in unlock:
             subprocess.run(_adb_prefix() + argv, check=False)
         self._wait_unlocked()
         for p in (ports.http, ports.driver, ports.device):
@@ -267,6 +273,20 @@ class AndroidDeviceTarget(PhoneTarget):
             window_state,
         )
         return "true" in states if states else None
+
+    def _locked_now(self) -> bool | None:
+        """Whether the keyguard shows now (None: unknown, e.g. adb failed)."""
+        try:
+            proc = subprocess.run(
+                _adb_prefix() + ["shell", "dumpsys", "window"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return self._keyguard_locked(proc.stdout or "")
 
     def _wait_unlocked(self, timeout: float = 10.0) -> None:
         deadline = time.monotonic() + timeout
@@ -335,7 +355,9 @@ class AndroidDeviceTarget(PhoneTarget):
 
         # connect.json pins the board by `deviceName` (the iOS lane resolves it from the
         # reserved C6); it's None when the run didn't resolve one.
-        name = ble_name or deviceName or os.environ.get("HITL_DUT_BLE_NAME", "Led Widget")
+        from dut_ble_name import dut_ble_name
+
+        name = ble_name or deviceName or dut_ble_name() or "Led Widget"
         try:
             ok = AndroidBleProvisioner().provision(ssid, password, name, timeout=timeout)
         except Exception as e:  # noqa: BLE001 — a tap/chooser hiccup shouldn't abort the run
@@ -556,6 +578,7 @@ class IosDeviceTarget(PhoneTarget):
         self._ios = IosBuildClient()
         self._staged: str | None = None  # temp dir holding the bundled app copy
         self._web_dir = ""
+        self._watcher = None  # ios_ui.AlertWatcher while the app runs
 
     @property
     def host_alias(self) -> str:
@@ -623,9 +646,48 @@ class IosDeviceTarget(PhoneTarget):
         self._staged = base
         return dst
 
+    def _start_ui_watch(self) -> None:
+        """Answer the app's known permission prompts (and only those) while the
+        journeys run, through the UI-automation runner (ios_ui.py). $HITL_IOS_UI_WATCH:
+        `auto` (default) runs it when the bench can start a runner and says so loudly
+        when it can't; `require` fails the run then; `off` skips it."""
+        mode = os.environ.get("HITL_IOS_UI_WATCH", "auto").strip().lower()
+        if mode == "off" or self._watcher is not None:
+            return
+        import ios_ui
+
+        try:
+            if not self.udid:
+                raise RuntimeError("no HITL_IOS_UDID")
+            url = ios_ui.runner_url_via_server(self._ios.base_url, self.udid)
+            shots = os.environ.get("HITL_UI_SHOTS", os.path.join(os.getcwd(), "ui-shots"))
+            self._watcher = ios_ui.AlertWatcher(ios_ui.Wda(url), shots).start()
+        except Exception as e:  # noqa: BLE001
+            if mode == "require":
+                raise SystemExit(f"[ui-watch] UI-automation runner unavailable: {e}") from e
+            print(
+                f"[ui-watch] WARNING: no UI-automation runner ({e}); system prompts on the "
+                "phone will NOT be answered or recorded this run",
+                flush=True,
+            )
+
+    def _stop_ui_watch(self) -> None:
+        w, self._watcher = self._watcher, None
+        if w is None:
+            return
+        w.stop()
+        print(w.summary(), flush=True)
+        if w.unknown():
+            raise SystemExit(
+                "[ui-watch] FAIL: the phone showed system prompt(s) outside the allowlist "
+                "(ios_ui.ALERT_RULES); see the screenshot(s) above. Add a rule only if the "
+                "prompt is expected."
+            )
+
     async def launch(self, ports: StationPorts) -> None:
         if self.serve_root and not self._web_dir:
             self._web_dir = self._stage_web(self.serve_root)
+        self._start_ui_watch()
         for argv in self.command_plan(ports):
             subprocess.run(argv, check=True)
 
@@ -651,6 +713,7 @@ class IosDeviceTarget(PhoneTarget):
             self._staged, self._web_dir = None, ""
         for argv in self.close_plan():
             subprocess.run(argv, check=False)
+        self._stop_ui_watch()
 
 
 _TARGETS: dict[str, type[PhoneTarget]] = {

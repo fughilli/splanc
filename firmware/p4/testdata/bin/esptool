@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# A stand-in for esptool (flash_launcher_test.py): logs each call, serves the storage read.
+set -eu
+if [ "$*" = version ]; then echo "esptool v5.6.0"; exit; fi
+echo "$*" >> "$FAKE_LOG"
+case " $* " in *" read-flash "*) cp "$FAKE_HEAD" "${!#}" ;; esac

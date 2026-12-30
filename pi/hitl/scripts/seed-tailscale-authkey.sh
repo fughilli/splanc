@@ -12,16 +12,20 @@ HOST="${1:-hitl-rig.local}"
 WS="${BUILD_WORKSPACE_DIRECTORY:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)}"
 SECRETS="$WS/pi/secrets"
 KEY="$SECRETS/tailscale-authkey"
-DEPLOY_KEY="$SECRETS/deploy_key"
+# The host's own key (rig-keys.sh) when it has one, and the shared one until every host does.
+KEYS=()
+for k in "$WS/pi/secrets/deploy_key.${HOST%%.*}" "$WS/pi/secrets/deploy_key"; do
+  [ -f "$k" ] && KEYS+=(-i "$k")
+done
 
 [ -f "$KEY" ]        || { echo "missing $KEY (mint one and save it here)" >&2; exit 1; }
-[ -f "$DEPLOY_KEY" ] || { echo "missing $DEPLOY_KEY (run: bazel run //pi/hitl:hitl.keys -- init)" >&2; exit 1; }
+[ ${#KEYS[@]} -gt 0 ] || { echo "missing $SECRETS/deploy_key (run: bazel run //pi/hitl:hitl.keys -- init)" >&2; exit 1; }
 
-SSH=(ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
+SSH=(ssh "${KEYS[@]}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
 
 echo "seeding tailscale authkey -> root@$HOST:/var/lib/tailscale/authkey"
 "${SSH[@]}" "root@$HOST" 'install -d -m700 /var/lib/tailscale'
-scp -i "$DEPLOY_KEY" -o IdentitiesOnly=yes "$KEY" "root@$HOST:/var/lib/tailscale/authkey"
+scp "${KEYS[@]}" -o IdentitiesOnly=yes "$KEY" "root@$HOST:/var/lib/tailscale/authkey"
 "${SSH[@]}" "root@$HOST" '
   chmod 600 /var/lib/tailscale/authkey
   # Autoconnect if not already logged in; harmless no-op if already up.

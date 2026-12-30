@@ -42,6 +42,19 @@ PAIRED_SEED = {
     )
 }
 
+# ...and has a name for it.
+NAMED_SEED = {
+    "splanc.bridge.v1": json.dumps(
+        {
+            "relay": "https://splanc.pages.dev",
+            "token": "spl_pt_demo",
+            "clientId": "demodemo",
+            "name": "Phone",
+            "title": "Home bridge",
+        }
+    )
+}
+
 
 def demo(variant: str) -> str:
     return f"?demo=bridge-{variant}"
@@ -155,6 +168,130 @@ SCENARIOS = [
             ("click", ".bridge-issues"),
             ("wait_for", ".bridge-issue"),
         ],
+        # The sheet only: the live controls behind its scrim aren't pressable.
+        root=".k-sheet",
         expect=".bridge-issue-list",
+    ),
+    # The bridge in Devices: its row, its fixtures under it, its sheet, and pairing.
+    Scenario(
+        "bridge-20-devices",
+        "#/devices",
+        search="?demo=device,bridgelive",
+        seed=NAMED_SEED,
+        steps=[("wait_for", ".device-bridge-list .device-dot[data-state='reachable']", 15000)],
+        expect=".device-bridge",
+    ),
+    Scenario(
+        "bridge-21-devices-old",
+        "#/devices",
+        search="?demo=bridgelive-old",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", ".device-bridge:has-text('Connected')", 15000),
+            ("click", ".device-bridge"),
+            ("wait_for", ".bridge-sheet button:has-text('Open Live via bridge')"),
+        ],
+        root=".bridge-sheet",
+        expect=".bridge-sheet",
+    ),
+    # A fixture behind an older bridge: the page that controls it is one tap away.
+    Scenario(
+        "bridge-29-fixture-old",
+        "#/devices",
+        search="?demo=bridgelive-old",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", ".device-library-card:has-text('Kitchen')", 15000),
+            ("click", ".device-library-card:has-text('Kitchen')"),
+            ("wait_for", ".device-summary button:has-text('Open Live via bridge')"),
+        ],
+        root=".device-summary",
+        expect=".device-summary",
+    ),
+    Scenario(
+        "bridge-22-devices-off",
+        "#/devices",
+        search="?demo=bridgelive-off",
+        seed=NAMED_SEED,
+        steps=[("wait_for", ".device-bridge:has-text('reach it')", 15000)],
+        expect=".device-bridge",
+    ),
+    Scenario(
+        "bridge-23-sheet",
+        "#/devices",
+        search="?demo=bridgelive-lan",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", ".device-bridge:has-text('connected')", 15000),
+            ("click", ".device-bridge"),
+            ("wait_for", ".bridge-sheet .k-btn"),
+        ],
+        root=".bridge-sheet",
+        expect=".bridge-sheet .k-sheet-row",
+    ),
+    Scenario(
+        "bridge-24-fixture",
+        "#/devices",
+        search="?demo=bridgelive",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", ".device-bridge-list .device-dot[data-state='reachable']", 15000),
+            ("click", ".device-mesh-members .device-row:has-text('Kitchen')"),
+            ("wait_for", ".device-summary .k-btn"),
+        ],
+        root=".device-summary",
+        expect=".device-summary .k-btn",
+    ),
+    Scenario(
+        "bridge-25-pair",
+        "#/devices",
+        search="?demo=device",
+        steps=[
+            (
+                "click",
+                "[aria-label='Connect a fixture']:visible, button:has-text('Connect a fixture'):visible",
+            ),
+            ("click", ".connect-footer:has-text('Add a Splanc bridge')"),
+            ("wait_for", ".bridge-pair"),
+        ],
+        root=".bridge-pair",
+        expect=".bridge-pair .k-btn",
+    ),
+    # A lamp the bridge won't use until the user says that it was reset.
+    Scenario(
+        "bridge-28-reset",
+        "#/devices",
+        search="?demo=bridgelive-reset",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", ".device-row:has-text('Was it reset?')", 15000),
+            ("click", ".device-row:has-text('Was it reset?')"),
+            ("wait_for", ".device-summary .k-card .k-btn"),
+        ],
+        root=".device-summary",
+        expect=".device-summary .k-card .k-btn",
+    ),
+    # Show mode with the bridge's fixtures beside the connected one, and the sheet that
+    # picks which of them play.
+    Scenario(
+        "bridge-26-show",
+        "#/show",
+        search="?demo=device,bridgelive",
+        seed=NAMED_SEED,
+        steps=[("wait_for", "[aria-label='Fixtures']", 15000)],
+        expect="[aria-label='Fixtures']",
+    ),
+    Scenario(
+        "bridge-27-show-fixtures",
+        "#/show",
+        search="?demo=device,bridgelive",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", "[aria-label='Fixtures']", 15000),
+            ("click", "[aria-label='Fixtures']"),
+            ("wait_for", ".show-fixtures-sheet .show-lamp:has-text('Kitchen')", 15000),
+        ],
+        root=".show-fixtures-sheet",
+        expect=".show-fixtures-sheet .show-lamp",
     ),
 ]

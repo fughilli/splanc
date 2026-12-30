@@ -11,6 +11,10 @@ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@embedded//rules:firmware.bzl", "firmware_binary")
 load("@embedded//rules:flash.bzl", "esptool_flash")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_python//python:defs.bzl", "py_test")
+load("//firmware/loader:ota_flash.bzl", "ota_flash")
+load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
+load("//firmware/p4:p4_flash.bzl", "p4_flash")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -24,6 +28,19 @@ bool_flag(
 config_setting(
     name = "tracker_on",
     flag_values = {":tracker": "true"},
+)
+
+# The tracker bench (dev only, with --//firmware/p4:tracker): a synthetic tracker, the
+# console's TRACKER SYNTH / FLASH LOAD and its stack placement switch
+# (//pi/hitl/harness:p4_tracker_bench). Never in a release: about 21 KB of flash.
+bool_flag(
+    name = "tracker_bench",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "tracker_bench_on",
+    flag_values = {":tracker_bench": "true"},
 )
 
 cc_binary(
@@ -48,6 +65,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_hello",
     app = ":esp32p4_hello",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",  # the P4 ROM loads the 2nd-stage bootloader from 0x2000
     chip = "esp32p4",
@@ -79,6 +97,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_c6probe",
     app = ":esp32p4_c6probe",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",
@@ -102,4 +121,47 @@ genrule(
 filegroup(
     name = "partitions_p4_ota_bin",
     srcs = ["partitions_p4_ota.bin"],
+)
+
+# The USB launchers against a stand-in esptool: neither erases a lamp's storage, both clear
+# another firmware's (#2041). The images are placeholders; the partition tables are real.
+filegroup(
+    name = "fake_esptool",
+    testonly = True,
+    data = ["testdata/bin/esptool"],
+)
+
+p4_flash(
+    name = "flash_p4_fake",
+    testonly = True,
+    app = "hello.cpp",
+    baud = P4_FLASH_BAUD,
+    boot_app0 = "hello.cpp",
+    bootloader = "hello.cpp",
+    partitions = ":partitions_p4_ota_bin",
+    tool_from = ":fake_esptool",
+)
+
+ota_flash(
+    name = "flash_c6_fake",
+    testonly = True,
+    bootloader = "hello.cpp",
+    loader = "hello.cpp",
+    otadata = "hello.cpp",
+    partitions = "//firmware/loader:partitions_ota_bin",
+    tool_from = ":fake_esptool",
+)
+
+py_test(
+    name = "flash_launcher_test",
+    size = "small",
+    srcs = ["flash_launcher_test.py"],
+    data = [
+        ":flash_c6_fake",
+        ":flash_p4_fake",
+    ],
+    env = {
+        "C6_LAUNCHER": "$(rootpath :flash_c6_fake)",
+        "P4_LAUNCHER": "$(rootpath :flash_p4_fake)",
+    },
 )

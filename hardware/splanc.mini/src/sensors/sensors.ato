@@ -1,0 +1,106 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+.MIC: @STD::Import { .uri &= "microphone.ato" }
+
+.ICM: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C3288646"
+}
+
+.BMP580: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C22391138"
+}
+
+.MMC5603: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C404328"
+}
+
+.Sensors: @type {
+    /// Sensor island on 3V3A: ICM-42670-P IMU (0x68), BMP580 barometer (0x46),
+    /// MMC5603NJ compass (0x30) and the T5848 I2S microphone chain.
+    /// Also carries the shared I2C0 bus pull-ups (2k to 3V3A).
+
+    .power:   ELEC::V2::Power::Interface  # 3V3A
+    .sda:     ELEC::Electrical
+    .scl:     ELEC::Electrical
+    .imu_int: ELEC::Electrical
+    .mic_sck: ELEC::Electrical
+    .mic_ws:  ELEC::Electrical
+    .mic_sd:  ELEC::Electrical
+
+    # Shared I2C0 bus pull-ups to 3V3A.
+    .sda_pu: PAS::R2k
+    .sda_pu.p1 ~ .power.vcc
+    .sda_pu.p2 ~ .sda
+    .scl_pu: PAS::R2k
+    .scl_pu.p1 ~ .power.vcc
+    .scl_pu.p2 ~ .scl
+
+    # ICM-42670-P, I2C 0x68 (AD0 low), INT1 to the MCU.
+    .mpu:        ICM::TDK_InvenSense_ICM_42670_P
+    .mpu.VDD                   ~ .power.vcc
+    .mpu.VDDIO                 ~ .power.vcc
+    .mpu.GND                   ~ .power.gnd
+    .mpu.AP_SDA_AP_SDIO_AP_SDI ~ .sda
+    .mpu.AP_SCL_AP_SCLK        ~ .scl
+    .mpu.AP_SDO_AP_AD0         ~ .power.gnd
+    .mpu.AP_CS                 ~ .power.vcc
+    .mpu.INT1_INT              ~ .imu_int
+    .mpu.FSYNC                 ~ .power.gnd
+    .mpu.RESV_2                ~ .mpu.RESV_3 ~ .mpu.RESV_10 ~ .mpu.RESV_11 ~ .power.gnd
+    .mpu_dec:    PAS::C100n
+    .mpu_dec.p1                ~ .power.vcc
+    .mpu_dec.p2                ~ .power.gnd
+    .mpu_io_dec: PAS::C10n
+    .mpu_io_dec.p1             ~ .power.vcc
+    .mpu_io_dec.p2             ~ .power.gnd
+    # 4.7 uF / 25 V gives margin over the 2.2 uF VDD reservoir requirement.
+    .mpu_reservoir: PAS::C4u7
+    .mpu_reservoir.p1 ~ .power.vcc
+    .mpu_reservoir.p2 ~ .power.gnd
+
+    # BMP580 pressure/temperature sensor, I2C 0x46 (SDO low).
+    .bmp: BMP580::Bosch_Sensortec_BMP580
+    # 10 R limits power-on inrush even when the upstream rail rises in <10 us.
+    .bmp_supply_r: PAS::R10
+    .bmp_supply_r.p1 ~ .power.vcc
+    .bmp_supply_r.p2 ~ .bmp.VDD
+    .bmp.VDDIO       ~ .bmp.VDD
+    .bmp.VSS_3       ~ .bmp.VSS_8 ~ .bmp.VSS_9 ~ .power.gnd
+    .bmp.SCK         ~ .scl
+    .bmp.SDI         ~ .sda
+    .bmp.SDO         ~ .power.gnd
+    .bmp.CSB         ~ .bmp.VDDIO
+    # INT left open; firmware configures push-pull output per Bosch guidance.
+    .bmp_dec:    PAS::C100n
+    .bmp_dec.p1    ~ .bmp.VDD
+    .bmp_dec.p2    ~ .power.gnd
+    .bmp_io_dec: PAS::C100n
+    .bmp_io_dec.p1 ~ .bmp.VDDIO
+    .bmp_io_dec.p2 ~ .power.gnd
+
+    # MMC5603NJ three-axis compass, I2C 0x30. Keep away from high-current loops.
+    .compass:           MMC5603::MEMSIC_MMC5603NJ
+    .compass.VDD          ~ .power.vcc
+    .compass.VSA          ~ .power.gnd
+    .compass.SDA          ~ .sda
+    .compass.SCL          ~ .scl
+    .compass_dec:       PAS::C100n
+    .compass_dec.p1       ~ .power.vcc
+    .compass_dec.p2       ~ .power.gnd
+    .compass_reservoir: PAS::C4u7
+    .compass_reservoir.p1 ~ .power.vcc
+    .compass_reservoir.p2 ~ .power.gnd
+
+    .microphone: MIC::Microphone
+    .microphone.power ~ .power
+    .microphone.sck   ~ .mic_sck
+    .microphone.ws    ~ .mic_ws
+    .microphone.sd    ~ .mic_sd
+}

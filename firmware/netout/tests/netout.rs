@@ -2,6 +2,7 @@
 
 use splanc_netout::config::{
     net_index, netmask_ok, Clock, EthConfig, IpMode, NetOutput, NetSettings, Phy, Refusal,
+    NEVER_GPIOS,
     BLOB_LEN, NET_CHANNELS,
 };
 use splanc_netout::ddp;
@@ -138,7 +139,7 @@ fn blob_round_trips() {
         phy: Phy::Lan8720,
         phy_addr: -1,
         mdc: 23,
-        mdio: 18,
+        mdio: 22,
         reset: -1,
         clock: Clock::Out,
         clock_gpio: 32,
@@ -152,6 +153,37 @@ fn blob_round_trips() {
     let mut b = [0u8; BLOB_LEN];
     s.to_blob(&mut b);
     assert_eq!(NetSettings::from_blob(&b), Some(s));
+}
+
+/// The C6's wires, USB and UART0 are never Ethernet's, on any of its pins; one stored by an
+/// earlier firmware leaves Ethernet off and the rest of the settings as they were.
+#[test]
+fn the_radio_link_pins_are_refused_and_not_applied() {
+    for pin in NEVER_GPIOS {
+        let pin = pin as i8;
+        for k in 0..4 {
+            let mut c = EthConfig::default();
+            c.enabled = k != 3;
+            match k {
+                0 => c.mdc = pin,
+                1 | 3 => c.mdio = pin,
+                _ => c.reset = pin,
+            }
+            assert_eq!(c.validate(&[]), Err(Refusal::BadPin), "gpio {pin} as {k}");
+        }
+        let c = EthConfig { clock: Clock::Out, clock_gpio: pin, ..EthConfig::default() };
+        assert_eq!(c.validate(&[]), Err(Refusal::BadPin), "gpio {pin} as clock out");
+
+        let mut s = NetSettings::default();
+        s.outputs[2] = NetOutput::new(ip(192, 168, 50, 107), 0, b"wall");
+        s.eth = EthConfig { enabled: true, mdio: pin, ip_mode: IpMode::DhcpClient, ..EthConfig::default() };
+        let mut b = [0u8; BLOB_LEN];
+        s.to_blob(&mut b);
+        let got = NetSettings::from_blob(&b).expect("the rest holds");
+        assert!(!got.eth.enabled);
+        assert_eq!(got.eth.mdio, EthConfig::default().mdio);
+        assert_eq!(got.outputs, s.outputs);
+    }
 }
 
 #[test]

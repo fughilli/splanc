@@ -42,8 +42,9 @@
 void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, int led_gpio1,
                   const uint8_t *cal, size_t cal_len);
 
-// Loop-task step for the driver VM (FUG-107): run a submitted driver's poll()
-// when due and persist a calibration it led to. Call with the player mutex held.
+// Loop-task step for the driver VM (FUG-107): publish the exports the driver task
+// staged into the uniform pool (the poll itself runs on its own task). Call with the
+// player mutex held; never blocks.
 void sensor_loop();
 
 // HITL test hook (SetPowerConfig.sim_gpio/sim_pull): override GPIO `pin`'s
@@ -57,4 +58,9 @@ void sensor_gpio_sim(int pin, int pull);
 void sensor_rtc_poll();
 
 // Append the sensor status to the periodic serial report (no-op when absent).
+// Driver memory in the main heap because low-power RAM had no room (C6 netstack; #2225):
+// the bytes held there now, and the allocations that ever went there. Logged with [stack]
+// while bytes are held; a board test asserts it never is.
+extern volatile uint32_t g_drv_main_heap_bytes;
+extern volatile uint32_t g_drv_main_heap_events;
 void sensor_log_status();

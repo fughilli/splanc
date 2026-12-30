@@ -44,7 +44,6 @@ extern "C" {
 // Health / crash-loop constants (boot.rs).
 #define OTA_HEALTH_DEADLINE_MS 120000u
 #define OTA_WATCHDOG_MS 150000u
-#define OTA_STABLE_UPTIME_MS 60000u
 
 // Handoff reasons the app leaves for the loader (NVS "splanc_ota"/"handoff").
 #define OTA_HANDOFF_NONE 0
@@ -78,6 +77,7 @@ typedef struct {
   double t0;       // time_sync_ping
   uint32_t epoch_off;  // ota_begin.key_epoch (len 0 = absent)
   uint32_t epoch_len;
+  uint32_t inflated_len;  // ota_chunk: non-zero = data is raw deflate of this many bytes
 } OtaClientMsg;
 
 // 0 = parsed; -1 bad args; -2 malformed.
@@ -152,7 +152,6 @@ typedef struct {
 uint8_t ota_loader_decide(const OtaLoaderInputsC *i, const char **reason,
                           uint32_t *idle_timeout_ms);
 
-uint32_t ota_crash_count(uint32_t prev, bool magic_ok, uint8_t reset, bool *loop_tripped);
 
 typedef struct {
   uint32_t uptime_ms;

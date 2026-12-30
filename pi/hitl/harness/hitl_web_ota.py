@@ -22,6 +22,9 @@ Phases (one reservation, a C6):
      console (same as the OTA gate);
   2. load the app with the DUT as the active device; wait for "connected";
   3. Flash sheet -> "Update <name> over Wi-Fi" with the B package (test-signed);
+     (--start-app: first the DUT is sent into its updater, and "Start without updating"
+     brings its firmware back; --unsteady: the DUT goes silent for 8 s while the sheet
+     looks at the Wi-Fi: it must say so, and "Update anyway" goes on);
   4. watch the sheet until it reports "Updated" or "Update failed" (or the journey's
      own deadline), recording every status change with its time, the client's console
      and the relay's connection log; then check the device runs B over the Python
@@ -83,7 +86,9 @@ SNAPSHOT_JS = """
   const q = (s) => document.querySelector(s);
   const st = q('.flash-status');
   const log = q('.flash-log');
-  const pill = q('.k-pill');
+  // The visible pill (the sidebar's own is hidden below 600 px).
+  const pill = [...document.querySelectorAll('.k-pill')].find((p) => p.getClientRects().length > 0)
+    || q('.k-pill');
   return {
     status: st ? st.textContent : null,
     statusClass: st ? st.className : null,
@@ -150,7 +155,7 @@ def stage_site(web_dist: str, bundle: str, pkg: bytes, out: str) -> str:
         "entries": [
             {
                 "id": eid,
-                "label": "Netstack + OTA loader (HITL test key)",
+                "label": "HITL test key",
                 "chip": man.get("chip", "esp32c6"),
                 "family": "esp",
                 "manifest": "flash.json",
@@ -196,15 +201,14 @@ def start_relay(res, ip: str) -> None:
 
 @contextlib.contextmanager
 def tunnel(res, remote_port: int):
-    from hitl_client import _free_local_port, _wait_listen
+    from hitl_client import _free_local_port, _loopback_forwards, _wait_listen
 
     local = _free_local_port()
     argv = res._ssh_base() + [
         "-N",
         "-o",
         "ExitOnForwardFailure=yes",
-        "-L",
-        f"{local}:127.0.0.1:{remote_port}",
+        *_loopback_forwards(local, f"127.0.0.1:{remote_port}"),
         f"{res.user}@{res.host}",
     ]
     proc = subprocess.Popen(argv)
@@ -246,46 +250,48 @@ async def _welcome(port: int, deadline_s: float = 60.0) -> Any:
     raise TimeoutError(f"no welcome: {last}")
 
 
+async def _to_updater(port: int) -> None:
+    import ota_core as oc
+    from hitl_ota import _session
+
+    link, _ = await _session(port)
+    try:
+        ask = oc.pb.OtaReboot(target=oc.pb.OtaReboot.TARGET_LOADER)
+        st = await oc.rpc(link, oc.client(ota_reboot=ask))
+        assert st.state == oc.REBOOTING, st
+    finally:
+        await link.close()
+
+
 # -- the browser journey ------------------------------------------------------------------
 
 
 def _open_flash_sheet(page) -> str:
-    """Open the update flow the way a user does: the app-bar pill opens the Devices
-    sheet; the connected fixture's row's ⋮ ("Options") opens its Device sheet, whose
-    "Update firmware" tile opens the Flash sheet (#642 moved the entry there from the
-    Devices sheet itself). Returns which entry point was used."""
-    # The app-bar pill opens the Devices sheet from every screen (the tab bar is
-    # hidden on first-run onboarding).
-    page.locator(".k-pill").first.click()
-    page.wait_for_selector(".k-sheet", timeout=10_000)
-    page.wait_for_timeout(800)
-    # The connected fixture's row leads the list (.device-row--lead).
-    opts = page.locator(".device-row--lead [aria-label='Options']")
-    if opts.count() == 0:
-        opts = page.locator(
-            ".device-row:has(.device-dot[data-state='connected']) [aria-label='Options']"
-        )
-    if opts.count() == 0:
-        raise RuntimeError("Devices sheet: no connected fixture row with an Options (⋮) button")
-    opts.first.click()
-    upd = page.get_by_role("button", name="Update firmware", exact=True)
+    """Open the OTA flow from the connected fixture's details in Devices."""
+    page.evaluate("location.hash = '#/devices'")
+    page.locator(
+        ".screen--devices-lib button.device-row:has(.device-dot[data-state='connected'])"
+    ).first.click(timeout=20_000)
+    page.get_by_role("button", name="Open device details", exact=True).click(timeout=10_000)
+    update = page.locator(".device-detail").get_by_role(
+        "button", name=re.compile(r"^(?:Firmware|Update firmware)$")
+    )
     try:
-        upd.first.wait_for(timeout=10_000)
+        update.click(timeout=10_000)
     except Exception as e:  # noqa: BLE001
-        raise RuntimeError(
-            "Device sheet has no 'Update firmware' (welcome lacks the 'ota' feature?)"
-        ) from e
-    upd.first.click()
+        raise RuntimeError("Device details has no firmware action (welcome lacks 'ota'?)") from e
     return "device-detail"
 
 
 class Blackouts:
     """Field-network emulation through the relay (see lan_relay.py): the DUT is "off
     the network" for `restart_s` after each restart (the handoff into the updater and
-    the boot into the new firmware: a slow Wi-Fi rejoin), and for `stall_s` once
-    mid-transfer (a Wi-Fi stall the TCP connection survives)."""
+    the boot into the new firmware: a slow Wi-Fi rejoin), for `stall_s` once
+    mid-transfer (a Wi-Fi stall the TCP connection survives), and for `check_s` while
+    the app looks at the Wi-Fi before the update."""
 
-    def __init__(self, res, restart_s: float, stall_s: float, mark) -> None:
+    def __init__(self, res, restart_s: float, stall_s: float, mark, check_s: float = 0) -> None:
+        self.check_s = check_s
         self.res, self.restart_s, self.stall_s, self.mark = res, restart_s, stall_s, mark
         self.done: set[str] = set()
 
@@ -304,7 +310,9 @@ class Blackouts:
 
     def on_status(self, status: str | None) -> None:
         st = status or ""
-        if "Restarting into the updater" in st:
+        if "Checking the Wi-Fi" in st:
+            self._fire("check", self.check_s, 5)
+        elif "Restarting into the updater" in st:
             # After the REBOOTING reply is on the wire (the app restarts 0.4 s later).
             self._fire("handoff", self.restart_s, 1)
         elif "Starting the new firmware" in st:
@@ -359,6 +367,7 @@ def run_browser(
     deadline_s: float,
     headless: bool = True,
     blackouts: Blackouts | None = None,
+    start_app: bool = False,
 ) -> dict[str, Any]:
     from playwright.sync_api import sync_playwright
 
@@ -411,13 +420,36 @@ def run_browser(
         page.goto(url)
         mark("loaded", url=url)
         page.wait_for_function(
-            "() => { const p = document.querySelector('.k-pill');"
+            "() => { const p = [...document.querySelectorAll('.k-pill')]"
+            ".find((e) => e.getClientRects().length > 0);"
             " return p && p.dataset.state === 'connected'; }",
             timeout=120_000,
         )
         mark("connected", **page.evaluate(SNAPSHOT_JS))
         result["entry"] = _open_flash_sheet(page)
         mark("flash-sheet", entry=result["entry"])
+
+        def shot(name: str) -> None:
+            with contextlib.suppress(Exception):
+                page.screenshot(path=os.path.join(out, f"{name}.png"))
+
+        if start_app:
+            start = page.get_by_role("button", name="Start without updating", exact=True)
+            start.wait_for(timeout=60_000)
+            shot("updater")
+            start.click()
+            t_press = time.monotonic()
+            page.wait_for_selector(".flash-status--ok, .flash-status--err", timeout=240_000)
+            snap = page.evaluate(SNAPSHOT_JS)
+            shot("started")
+            result["started"] = "flash-status--ok" in (snap["statusClass"] or "")
+            mark("started", status=snap["status"], seconds=round(time.monotonic() - t_press, 1))
+            if not result["started"]:
+                result["outcome"], result["final"] = "failed", snap
+                browser.close()
+                return result
+            page.get_by_role("button", name="Done", exact=True).click()
+            _open_flash_sheet(page)
         # "Update <name> over Wi-Fi" (not a Devices row's "Connect over Wi-Fi (...)").
         btn = page.get_by_role("button", name=re.compile(r"^Update .+ over Wi-Fi$"))
         btn.first.wait_for(timeout=60_000)
@@ -440,6 +472,14 @@ def run_browser(
                 if new:
                     mark("log", text=new)
             last = snap
+            if (snap.get("status") or "").startswith("The Wi-Fi isn't steady"):
+                result["unsteady_seen"] = True
+                shot("unsteady")
+                page.get_by_role("button", name="Update anyway", exact=True).click()
+                continue
+            if "stopped" not in result and "It continues by itself" in page.inner_text("body"):
+                result["stopped"] = True
+                shot("stopped")
             cls = snap.get("statusClass") or ""
             if "flash-status--ok" in cls:
                 outcome = "ok"
@@ -498,6 +538,12 @@ def run(args) -> int:
             before = asyncio.run(_welcome(ws_port))
             report["before"] = {"fw_version": before.fw_version, "mac": before.mac}
             _log(f"[device] before: {report['before']}")
+            if args.start_app:
+                asyncio.run(_to_updater(ws_port))
+                time.sleep(3)
+                assert oc.in_loader(
+                    asyncio.run(_welcome(ws_port, 120))
+                ), "the DUT is not in its updater"
             t_start = time.monotonic()
             web = run_browser(
                 site_port,
@@ -505,8 +551,17 @@ def run(args) -> int:
                 args.out,
                 args.deadline,
                 not args.headed,
-                Blackouts(res, args.restart_blackout, args.stall, None),
+                Blackouts(res, args.restart_blackout, args.stall, None, 8 if args.unsteady else 0),
+                args.start_app,
             )
+            if args.start_app:
+                checks.append(oc.Check("web.started_without_update", bool(web.get("started")), ""))
+            if args.unsteady:
+                checks.append(
+                    oc.Check("web.unsteady_wifi_named", bool(web.get("unsteady_seen")), "")
+                )
+            if args.stall >= 60:
+                checks.append(oc.Check("web.stop_explained", bool(web.get("stopped")), ""))
             report["web"] = {k: v for k, v in web.items() if k != "console_tail"}
             report["web_seconds"] = round(time.monotonic() - t_start, 1)
             checks.append(
@@ -599,6 +654,16 @@ def main() -> None:
         type=float,
         default=0.0,
         help="emulate a mid-transfer Wi-Fi stall of this many seconds (at 30%%)",
+    )
+    ap.add_argument(
+        "--start-app",
+        action="store_true",
+        help='first: from the updater, "Start without updating" brings the firmware back',
+    )
+    ap.add_argument(
+        "--unsteady",
+        action="store_true",
+        help="the DUT goes silent while the app looks at the Wi-Fi before the update",
     )
     for k, env in RUNFILES.items():
         ap.add_argument("--" + k.replace("_", "-"), default=_runfile(env))

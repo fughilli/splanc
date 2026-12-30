@@ -7,9 +7,111 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
+from itertools import combinations
 
 # §4.4 exit: frames flow both ways in both cases with >= 95 % delivery at one hop.
 DELIVERY_MIN = 0.95
+
+# The template's full TX power (0x14) is lossy on the bench, whatever the RSSI. Two rig-2
+# runs: c6-71226c's broadcasts reached c6-11f914 at +1..+4 dBm and 43..54 % were lost;
+# then (#1036 power sweep, 2026-12-20, BLE adv off, 2 x 200 frames per step) c6-71226c ->
+# c6-003f08 delivered 84 / 89 % at 0x14 (-19 dBm, far from any receiver limit) and
+# 99-100 % at every step from 0x12 down to 0x04, while c6-003f08's own full-power
+# broadcasts the other way delivered 97 / 99 %. The loss follows one board transmitting
+# at full power (frames completed by its MAC, never heard), not a hot receiver, so an RSSI
+# gate never fires on it. That measures the bench (the board), not the mesh, so a gated
+# scenario short at full power is measured again at NEAR_PWR (every short one, any RSSI)
+# and judged on that; the full-power result stays in results.json as `<name>.full_pwr`.
+NEAR_PWR = 0x0C  # power byte (the sweep's middle step: ~8 dB under the template's 0x14;
+# the #1036 sweep delivered 98-100 % both ways there)
+
+
+@dataclass(frozen=True)
+class BadPath:
+    """Two boards whose radio path is known to lose frames, whatever the firmware."""
+
+    units: frozenset[str]
+    found: date
+    expires: date  # the first day the pair is measured again
+    evidence: str
+
+
+# mesh_spike judges the firmware over a sound path, so it does not measure over these.
+# An entry needs the control runs that clear both boards, and ends by itself: a rig changes.
+KNOWN_BAD_PATHS = (
+    BadPath(
+        frozenset({"c6-10ffcc", "c6-003f08"}),
+        found=date(2026, 12, 27),
+        expires=date(2027, 1, 10),
+        evidence="c6-10ffcc -> c6-003f08 delivers 49-89 % of broadcasts on the rig AP's channel"
+        " (train 1227-485 and 4 direct runs), 96-99 % the other way; the same day c6-10ffcc ->"
+        " c6-fa0324 99 %, c6-fa0324 -> c6-003f08 99.5 %, c6-11f914 -> c6-003f08 100 %",
+    ),
+    BadPath(
+        frozenset({"c6-11f914", "c6-003f08"}),
+        found=date(2026, 12, 27),
+        expires=date(2027, 1, 10),
+        evidence="c6-003f08 -> c6-11f914 delivers 64-94 % of broadcasts on the idle channel in"
+        " all 6 CI runs of the pair since 2026-12-24 (trains 1224-346, 1224-359, 1225-368,"
+        " 1225-385, 1227-500 and main), 98-100 % the other way (one run lost that phase); the"
+        " same week c6-10ffcc -> c6-11f914 99.5-100 %, c6-fa0324 -> c6-11f914 98-99.5 %,"
+        " c6-003f08 -> c6-10ffcc 97.5-99.5 %, c6-003f08 -> c6-fa0324 100 %",
+    ),
+)
+
+
+def bad_path(
+    units: list[str], today: date, known: tuple[BadPath, ...] = KNOWN_BAD_PATHS
+) -> BadPath | None:
+    """The entry that rules out measuring between these two units today, if any."""
+    pair = frozenset(units)
+    return next((p for p in known if p.units == pair and p.found <= today < p.expires), None)
+
+
+def sound_pair(
+    units: dict[str, bool], today: date, known: tuple[BadPath, ...] = KNOWN_BAD_PATHS
+) -> list[str] | None:
+    """Two of a rig's usable units ({name: free now}) with no known bad path between them:
+    the pair with the most free units, else by name. None if the rig has no such pair."""
+    pairs = [
+        list(p) for p in combinations(sorted(units), 2) if bad_path(list(p), today, known) is None
+    ]
+    return max(pairs, key=lambda p: sum(units[u] for u in p), default=None)
+
+
+# The idle (AP-less) phase's channel when the rig's hitl-autochan estimate can't be read:
+# the firmware's AP-less mesh default. It is NOT a good bench channel (see
+# pick_idle_channel), only the last resort.
+IDLE_CHANNEL_FALLBACK = 6
+AUTOCHAN_PORT = 8089  # pi/hitl/nix/hitl-autochan.nix: every rig serves GET /state here
+
+
+def pick_idle_channel(state: dict | None, fallback: int = IDLE_CHANNEL_FALLBACK) -> tuple[int, str]:
+    """The idle phase's channel: the least interfered 2.4 GHz channel at THIS rig, read
+    from its hitl-autochan GET /state (`estimates[ch].interference.mean`: a time-decayed
+    scan index of external BSSes weighted by RSSI and overlap). Returns (channel, why).
+
+    Why not a fixed channel: the idle gate is broadcast without ACK or retry, so any
+    collision is a lost frame, and the old fixed channel 6 is the most interfered channel
+    at every rig (2026-12-21: ch6 3.8-5.4 vs ch1/ch11 0.3-2.4) and the AP-less channel of
+    every mesh DUT in the building. On ch6, idle.bcast_1M_noadv fell short in 13 of 72
+    directions over 37 CI attempts (rig-4/rig-5 boards: 92/49/70 %) while the same boards
+    associated on their rig's channel (1 or 11) fell short in 3, and rig-1, the least
+    interfered at ch6, never did. Ties go to the lower channel; no usable estimate falls
+    back to `fallback`."""
+    scored = []
+    for ch, m in ((state or {}).get("estimates") or {}).items():
+        try:
+            scored.append((float(m["interference"]["mean"]), int(ch)))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not scored:
+        return fallback, f"no autochan interference estimate; fallback ch{fallback}"
+    v, ch = min(scored)
+    table = " ".join(f"ch{c}={x:.2f}" for x, c in sorted(scored, key=lambda t: t[1]))
+    return ch, f"least interfered at this rig (autochan: {table})"
+
 
 _KV = re.compile(r"(\w+)=(\S+)")
 _HEX = re.compile(r"^[0-9a-f]+$")
@@ -273,6 +375,13 @@ def timestamp_found(
         and rx.ia_err_avg <= max_ia_err_us
         and 0 <= rx.ts_lag_max - rx.ts_lag_min < max_lag_spread_us
     )
+
+
+def full_power_short(s: Scenario) -> bool:
+    """Heard, but short of DELIVERY_MIN at the template's full power: re-measure at
+    NEAR_PWR before judging it (the bench's full-power loss, see NEAR_PWR). Nothing heard
+    at all is not a power problem and is judged as is."""
+    return s.rx is not None and s.delivery < DELIVERY_MIN
 
 
 def verdict(scenarios: dict[str, Scenario], required: list[str]) -> tuple[bool, list[str]]:

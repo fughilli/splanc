@@ -250,11 +250,14 @@ releases it at once and tries the next rig:
   reach, named by `HITL_WIFI_SSID`/`HITL_WIFI_PASS` in the session env (on a Mac, the
   daemon user's `~/.ssh/environment`; a `--wifi-ssid` overrides). A Mac with none
   can still run virtual-BLE journeys.
-- **Android**: the harness needs a Linux rig container (`hitl-flash`, `/dev/ttyACM0`)
-  and a network the phone and C6 share: the session's `HITL_WIFI_SSID`, else the
-  rig's lab AP in `phone_pool.RIG_WIFI` (amd-rig → `amd-rig-ap`). A Mac session
-  (hitl-rig-mac-2's Motorolas) is routed away from until the harness learns the
-  darwin runner.
+- **Android**: the harness needs the C6's console and a network the phone and C6
+  share. The console is a Linux rig container's (`hitl-flash`, `/dev/ttyACM0`; amd-rig)
+  or a Mac session's (`esptool.py` + the board's `HITL_ADAPTER_SERIAL`, driven by
+  `mac_dut.py`; hitl-rig-mac-2's Motorolas, on the Mac's own adb server). The network
+  is the session's `HITL_ANDROID_WIFI_SSID` (a bench AP advertised to the Android lane
+  only, `benchAp.advertise = [ "android" ]`), else its `HITL_WIFI_SSID`, else the rig's
+  lab AP in `phone_pool.RIG_WIFI` (amd-rig → `amd-rig-ap`). Either way the CI runner
+  stays Linux: it only orchestrates over ssh, the journey runs in the session.
 - **iOS, any mode**: the unit's iPhone must be on USB (`idevice_id -l`); an unplugged
   or powered-off iPhone is routed away from (a pin to it FAILS).
 
@@ -270,7 +273,9 @@ the root-only `/var/lib/hitl/bench-ap.psk`, never in the repo or the store). It 
 bridged as `bridge100` with DHCP, so it looks to the phone lanes exactly like mac-mini's
 Internet Sharing AP, and the same pf anchor keeps it off the LAN and the tailnet.
 `advertise` puts `HITL_WIFI_SSID`/`HITL_WIFI_PASS` in the reservation env; leave it off
-until the bench's phones are on the AP.
+until the bench's phones are on the AP. `advertise = [ "android" ]` advertises it to the
+Android lane only (`HITL_ANDROID_WIFI_SSID`/`_PASS`): hitl-rig-mac-2's Motorolas are on
+its AP, its iPhones are not, and the iOS lane must keep routing away from them.
 
 `ensure_phone_on_ap.py` puts a phone on its rig's AP, idempotently (it checks first):
 
@@ -368,6 +373,15 @@ wss://<fixture>/ws`), capture with the real camera, require `min_ids` decoded id
 finish and solve. A tripod phone doesn't move, so the decode is what it measures; the solve
 needs camera motion and is reported, not asserted. The app needs camera permission on the
 phone (a one-time on-device prompt).
+
+The COIL's C6 is also a plain pool board (unit `coil`, type `esp32c6`), so any C6
+test may have flashed its own firmware onto it. The `+coil` units therefore carry
+`HITL_FIXTURE_IMAGE`, a full-flash image of the healthy fixture kept on the Mac
+(`/var/lib/hitl/fixtures`, readable only by the reservation user, because it holds
+the bench Wi-Fi credentials). Before the journeys, `ios_reservation` and
+`android_journeys` write it back over USB and wait for the `--device-ws` socket to
+answer (`fixture_restore.py`). To refresh the image after a deliberate fixture
+change, reserve `coil` and run `esptool.py read_flash 0 ALL` into that path.
 
 ## BOM (MVP stations)
 

@@ -1,5 +1,7 @@
 # Multi-fixture relative localization
 
+> Background for developers. To use this feature, start with [Localization](https://fughilli.github.io/splanc/docs/network/localization.html).
+
 > "For multi-fixture setups, it should be possible to manually localize the
 > fixtures w.r.t. one another via a mapping run on a phone. When they all get
 > captured in the same run, their pose offsets can be determined."
@@ -188,8 +190,10 @@ Firmware (`firmware/player/src/lib.rs`, feature `"group_capture"`):
 - `epoch_ms` must be within ±10 min of the player clock (it catches a client
   clock bug). A past epoch simply phase-aligns the running pattern; the frame
   loop already clamps a future one.
-- `configure` keeps the group layout. `code_space` ≤ 4096 (13 data bits +
-  SEC-DED).
+- `configure` keeps the group layout. `code_space` ≤ 32768 (`MAX_CODE_SPACE`:
+  16 data bits + SEC-DED, a 22-bit codeword). The same cap bounds a solo
+  capture's `led_count`; it was 4096 until D-431 raised it for Splanc MAX
+  (20 × 1024 LEDs).
 - The pattern keeps running after the client disconnects. That was already
   true; now it's documented and relied on. `stop_mapping` ends it, and so does
   **`stop_after_ms`**: the frame loop calls `lm_pattern_expire(millis())` each
@@ -297,7 +301,11 @@ automatically; the review screen also has "Save debug bundle".
 
 ## 9. Not verified / follow-ups
 
-- **No hardware run.** No HITL rig camera sees two mapped DUTs at once. The
+- **Tried on hardware 2026-11-16/17, without success.** Two ESP32-P4 pieces of 1,260 LEDs
+  each decoded nothing in any run (0 records). [#525](https://github.com/fughilli/splanc/pull/525)
+  has the measurements and the leading cause: this capture has none of the mapping capture's
+  exposure, threshold and brightness control. There is no recorded success on real fixtures.
+- **No HITL run.** No HITL rig camera sees two mapped DUTs at once. The
   user's PixieLamp + FugWidget are the real test, and I didn't drive them.
   Unverified on hardware:
   - the `group_capture` firmware path (host tests only);

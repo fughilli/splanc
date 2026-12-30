@@ -1,5 +1,14 @@
 /* App shell + screen layout. Complements kit/tokens.css. */
 
+:root {
+  --dock-control-size: max(54px, 3.5rem);
+  --dock-gutter: var(--sp-4);
+  /* The home indicator ends 13 px into its inset: floating controls sit just above
+     it, as the system's own do, and never closer to the edge than the gutter. */
+  --dock-bottom-inset: max(var(--dock-gutter), env(safe-area-inset-bottom, 0px) - 13px);
+  --dock-clearance: calc(var(--dock-control-size) + var(--dock-bottom-inset) + var(--sp-2));
+}
+
 #app {
   min-height: 100vh;
   min-height: 100dvh;
@@ -20,8 +29,12 @@ body.is-locked {
 }
 
 .shell {
-  display: flex;
-  flex-direction: column;
+  --shell-icon-size: 20px;
+  --shell-fade-tint: color-mix(in srgb, var(--bg) 88%, transparent);
+  --app-bar-safe-top: max(env(safe-area-inset-top, 0px), var(--sp-1));
+  --appbar-menu-width: min(15rem, 100% - 3rem);
+  --appbar-menu-ease: cubic-bezier(0.35, 0, 0.28, 1);
+  position: relative;
   /* Definite viewport height (not just min-height) so the scrollable outlet has
      a resolvable height — lets a screen use height:100% to fit without scroll
      (e.g. the map detail 3D view). Falls back to vh where dvh is unsupported. */
@@ -31,76 +44,391 @@ body.is-locked {
      content grids inside are responsive and pick up the extra columns. */
   width: 100%;
   margin: 0 auto;
+  overflow-x: clip;
 }
 
-[data-ime]:not([data-ime-resized]) .shell[data-ime-owner] {
+.shell-page {
   position: relative;
+  z-index: 1;
+  height: 100%;
+  overflow: clip;
+  background: light-dark(#fff, #343434);
+  transition: transform var(--motion-screen) var(--appbar-menu-ease),
+    box-shadow var(--motion-screen) var(--appbar-menu-ease),
+    border-radius var(--motion-screen) var(--appbar-menu-ease);
+}
+.shell-page-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  /* The header, sticky search and dock fade blend with the same page background. */
+  background: var(--bg);
+  transition: opacity var(--motion-screen) var(--appbar-menu-ease);
+}
+/* The one place page content clears the side insets: a landscape notch, or the
+   iPhone Duo's vertical status bar. Everything inside pads as if they were 0. */
+.shell:not(.shell--overlay) .shell-page-content {
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
+.shell:has(> .appbar-menu-layer--open) {
+  z-index: 130;
+}
+.shell:has(> .appbar-menu-layer--open) > .shell-page {
+  transform: translateX(var(--appbar-menu-width));
+  box-shadow: -12px 0 30px rgb(0 0 0 / 40%);
+  border-radius: 1.25rem;
+  touch-action: none;
+}
+.shell:has(> .appbar-menu-layer--open) .shell-page-content {
+  opacity: 0.66;
+}
+
+.shell:has(.bottom-dock:not([hidden])) .shell-outlet {
+  /* The last row can scroll above the dock while the scrollport stays full-height. */
+  padding-bottom: var(--dock-clearance);
+  scroll-padding-bottom: var(--dock-clearance);
+}
+[data-ime]:not([data-ime-resized]) .shell[data-ime-owner] {
   top: var(--ime-top);
   height: var(--ime-height);
 }
-[data-ime] .shell[data-ime-owner] .tab-bar,
-[data-ime-resized] :is(.tab-bar, .library-fab) {
+[data-ime] .shell[data-ime-owner] .shell-outlet {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
+}
+[data-ime] .shell[data-ime-owner] .bottom-dock {
   display: none;
 }
 
-/* Capture is full-bleed; drop the centered column + chrome. */
-.shell--overlay {
-  max-width: none;
-}
+/* Capture is full-bleed and hides the app chrome. */
 .shell--overlay .app-bar,
-.shell--overlay .tab-bar {
+.shell--workspace:has(.fxedit-toolbar-hidden) .app-bar {
   display: none;
 }
 
 /* --- app bar --- */
 .app-bar {
+  --app-bar-button-size: 2.75rem;
   position: sticky;
   top: 0;
   z-index: 50;
+  display: grid;
+  grid-template-columns: var(--app-bar-button-size) minmax(0, 1fr) var(--app-bar-button-size);
+  align-items: center;
+  gap: var(--sp-1);
+  padding-block: var(--app-bar-safe-top) var(--sp-1);
+  padding-inline: var(--sp-1);
+  background: var(--bg);
+}
+@media (width < 600px) {
+  .app-bar {
+    --app-bar-button-size: max(48px, 3rem);
+    padding-block: max(var(--app-bar-safe-top), var(--sp-2)) var(--sp-2);
+  }
+  .app-bar .k-iconbtn {
+    --shell-icon-size: 22px;
+  }
+}
+.app-bar::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: var(--sp-6);
+  z-index: -1;
+  background: linear-gradient(to top, transparent, var(--shell-fade-tint) 60%, var(--bg));
+  opacity: 0;
+  pointer-events: none;
+}
+.app-bar--scrolled::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-bar::after {
+    transition: opacity var(--motion-micro) var(--ease);
+  }
+}
+.app-bar-leading {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  padding-top: calc(env(safe-area-inset-top, 0px) + var(--sp-2));
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+}
+.app-bar-center {
+  min-width: 0;
+}
+.app-bar-trailing {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
 }
 .app-bar-title {
+  min-width: 0;
   margin: 0;
   font-size: var(--f-title);
   font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.app-bar--search .app-bar-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.app-bar .k-iconbtn {
+  flex: 0 0 var(--app-bar-button-size);
+  width: var(--app-bar-button-size);
+  height: var(--app-bar-button-size);
+  background: transparent;
+  border-color: transparent;
+  touch-action: manipulation;
+}
+.app-bar .k-iconbtn[hidden] {
+  display: none;
+}
+.app-bar .k-iconbtn svg {
+  width: var(--shell-icon-size);
+  height: var(--shell-icon-size);
+}
+.app-bar-status.k-pill {
+  display: grid;
+  place-items: center;
+  width: var(--app-bar-button-size);
+  height: var(--app-bar-button-size);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  touch-action: manipulation;
+}
+.app-bar-status.k-pill[hidden] {
+  display: none;
+}
+.app-bar-status.k-pill .k-pill-dot {
+  width: 12px;
+  height: 12px;
+}
+.app-bar-status span:last-child {
+  display: none;
+}
+.sheet-status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.sheet-status .device-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 0.38em;
+}
+.sheet-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.sheet-stack > div:empty {
+  display: none;
+}
+.connection-sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.connection-sheet-actions .k-btn {
+  width: auto;
+  min-height: 40px;
+  padding-inline: var(--sp-2);
+  font-size: var(--f-caption);
+}
+.sheet-section {
+  border-top: 1px solid var(--border);
+  padding-top: var(--sp-2);
+}
+.sheet-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-ctrl);
+  list-style: none;
+  cursor: pointer;
+}
+.sheet-details > summary::-webkit-details-marker {
+  display: none;
+}
+.sheet-details > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border: solid var(--text-dim);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.sheet-details[open] > summary::after {
+  transform: rotate(225deg);
+}
+.sheet-details > summary:hover {
+  background: var(--surface-2);
+}
+.sheet-details[open] > summary {
+  margin-bottom: var(--sp-1);
+}
+.map-description-row {
+  flex-direction: column;
+  align-items: flex-start;
+  row-gap: var(--sp-1);
+}
+.map-description-row .k-sheet-row-value {
+  display: -webkit-box;
+  flex: none;
+  max-width: 100%;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
-/* --- tab bar --- */
-.tab-bar {
-  position: sticky;
+/* --- main navigation --- */
+.bottom-dock {
+  position: absolute;
+  inset-inline: 0;
   bottom: 0;
-  z-index: 50;
+  z-index: 45;
   display: flex;
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding-left: calc(var(--dock-gutter) + env(safe-area-inset-left, 0px));
+  /* Closed, the iPhone Duo insets only the right side, for a clock and icons centred
+     48 px from the edge: the add button goes in that strip, in line with them. */
+  --dock-side-inset: calc(var(--dock-gutter) + env(safe-area-inset-right, 0px));
+  padding-right: min(var(--dock-side-inset), max(48px - var(--dock-control-size) / 2,
+    var(--dock-side-inset) - 10 * max(0px, env(safe-area-inset-right, 0px) - env(safe-area-inset-left, 0px))));
+  padding-bottom: var(--dock-bottom-inset);
+  pointer-events: none;
 }
-.tab {
-  flex: 1;
+.bottom-dock::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--sp-6)) 0 0;
+  z-index: -1;
+  background: linear-gradient(to bottom, transparent, var(--shell-fade-tint) 60%, var(--bg));
+}
+.bottom-dock[hidden] {
+  display: none;
+}
+.tab-bar,
+.detail-dock {
+  --tab-bar-padding: 2px;
+  --tab-ease: cubic-bezier(0.3, 0, 0.2, 1);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.tab-bar,
+.detail-tools {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  gap: var(--sp-1);
+  padding: var(--tab-bar-padding);
+}
+.tab-bar {
+  min-inline-size: 0;
+  align-items: center;
+  border-radius: 999px;
+  pointer-events: auto;
+}
+.tab-highlight {
+  position: absolute;
+  inset-block: var(--tab-bar-padding);
+  left: 0;
+  z-index: -1;
+  background: var(--surface-2);
+  border-radius: 999px;
+  pointer-events: none;
+  opacity: 0;
+  transition: transform var(--motion-screen) var(--tab-ease),
+    width var(--motion-screen) var(--tab-ease),
+    opacity var(--motion-micro) var(--tab-ease);
+}
+.tab-bar:has(> .tab--active) .tab-highlight,
+.detail-tools:has(> .k-actiontile--on) .tab-highlight {
+  opacity: 1;
+}
+.tab,
+.detail-tools .k-actiontile {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 2px;
-  padding: var(--sp-2) 0;
+  min-inline-size: 4rem;
+  min-height: calc(var(--dock-control-size) - 6px);
+  padding: 0 var(--sp-2);
+  border-radius: 999px;
   background: transparent;
   border: 0;
   color: var(--text-dim);
   font: inherit;
-  font-size: var(--f-caption);
+  font-size: 0.6875rem;
+  line-height: 1;
   cursor: pointer;
+  transition: color var(--motion-screen) var(--tab-ease),
+    opacity var(--detail-tool-fade-duration, 0ms) var(--ease);
 }
-.tab--active {
+@media (prefers-reduced-motion: no-preference) {
+  .detail-tools .k-fade-disabled {
+    --detail-tool-fade-duration: var(--motion-micro);
+  }
+}
+.tab--active,
+.detail-tools .k-actiontile--on {
   color: var(--accent);
 }
-.tab-icon svg {
+.tab {
+  flex: 1;
+  inline-size: 4.5rem;
+  min-inline-size: 0;
+  gap: var(--sp-1);
+  font-size: max(12px, 0.8125rem);
+}
+.tab-icon,
+.detail-tools .k-actiontile svg,
+.bottom-dock .tab-add svg {
   width: 24px;
   height: 24px;
+  flex: 0 0 auto;
+}
+.bottom-dock .tab-add {
+  --plus-stroke-width: 2.25;
+  flex: 0 0 var(--dock-control-size);
+  width: var(--dock-control-size);
+  height: var(--dock-control-size);
+  border-radius: 50%;
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  pointer-events: auto;
+}
+.tab-add[hidden] {
+  display: none;
+}
+@media (max-width: 360px) {
+  :root {
+    --dock-gutter: var(--sp-3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab-highlight,
+  .tab,
+  .detail-tools .k-actiontile {
+    transition: none;
+  }
 }
 
 /* --- outlet + screens --- */
@@ -108,6 +436,12 @@ body.is-locked {
   flex: 1;
   position: relative;
   overflow-y: auto;
+  /* The entering screen slides sideways inside the vertical scrollport. */
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+.shell-outlet::-webkit-scrollbar {
+  display: none;
 }
 .screen {
   display: block;
@@ -124,7 +458,21 @@ body.is-locked {
     transform: none;
   }
 }
+/* A page change blends the two pages as they are (pageTransition.ts). */
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: var(--ease);
+}
+::view-transition {
+  pointer-events: none;
+}
 @media (prefers-reduced-motion: reduce) {
+  .shell-outlet {
+    /* The global 1ms transition must not animate the dock's scroll clearance. */
+    transition-property: none;
+  }
   .screen {
     animation: none;
   }
@@ -138,61 +486,32 @@ body.is-locked {
   margin: 0 0 var(--sp-4);
 }
 
-/* --- first-run splash (src/ui/app/splash.ts) --- */
+/* --- startup splash (src/ui/app/splash.ts) --- */
+/* The mark in the accent colour on the app's backdrop. */
 .splash {
   position: fixed;
   inset: 0;
-  z-index: 100;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-6);
-  background: var(--bg);
-  opacity: 1;
-  transition: opacity 420ms var(--ease);
-}
-.splash--out {
-  opacity: 0;
+  z-index: 1100;
+  display: grid;
+  place-items: center;
   pointer-events: none;
+  background: var(--bg);
 }
-.splash-logo {
-  width: 128px;
-  height: 128px;
-  border-radius: 28px;
-  animation: splash-pop 520ms var(--ease) both;
+.splash-stage {
+  width: min(56vw, 360px, 80vh);
+  aspect-ratio: 1;
+  overflow: visible;
 }
-.splash-word {
-  font-size: 2rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--text);
-  animation: splash-rise 520ms var(--ease) both;
+.splash-stage [fill] {
+  fill: var(--accent);
 }
-@keyframes splash-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.86);
-  }
+/* After the intro (or when the artwork can't play): the backdrop fades. */
+.splash--out {
+  animation: splash-backdrop-out var(--splash-fade-ms) cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+@keyframes splash-backdrop-out {
   to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-@keyframes splash-rise {
-  from {
     opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .splash-logo,
-  .splash-word {
-    animation: none;
   }
 }
 
@@ -215,52 +534,41 @@ body.is-locked {
 
 /* --- map browser --- */
 .library-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: flex-end;
-  gap: var(--sp-2);
-  background: var(--bg);
-  margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  border-bottom: 1px solid var(--border);
-}
-.library-search-label {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  gap: var(--sp-1);
-  color: var(--text);
-  font-size: var(--f-caption);
-  font-weight: 600;
-}
-.maps-search {
+  --library-control-height: max(42px, 2.75rem);
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  max-width: 36rem;
+  margin-inline: auto;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: var(--r-ctrl);
-  padding-inline: var(--sp-2);
+  border-radius: 999px;
 }
-.maps-search:focus-within {
+.library-toolbar:has(input:focus) {
   border-color: var(--accent);
   outline: 1px solid var(--accent);
 }
-.maps-search svg {
-  width: 20px;
-  height: 20px;
+.library-search-field {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-inline: var(--sp-3) var(--sp-1);
+}
+.library-search-field svg {
+  width: var(--shell-icon-size);
+  height: var(--shell-icon-size);
   fill: none;
   stroke: var(--text-dim);
   stroke-width: 1.5;
   flex-shrink: 0;
 }
-.maps-search input {
+.library-search-field input {
   flex: 1;
   width: 100%;
   min-width: 0;
-  min-height: 2.75rem;
+  min-height: var(--library-control-height);
+  padding: 0;
   background: transparent;
   border: 0;
   color: var(--text);
@@ -268,39 +576,143 @@ body.is-locked {
   font-size: max(16px, 1rem);
   font-weight: 400;
 }
-.maps-search input:focus {
+.library-search-field input:focus {
   outline: none;
+}
+.library-search-field input::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+.library-search-field input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+.library-search-field input:placeholder-shown::-webkit-search-cancel-button {
+  display: none;
+}
+.library-view-toggle.k-iconbtn {
+  flex: 0 0 auto;
+  width: 2.75rem;
+  height: var(--library-control-height);
+  color: var(--text-dim);
+}
+.library-view-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .library-sort {
   position: relative;
   flex: 0 0 auto;
 }
-.library-sort svg {
+.library-sort::before {
+  content: "";
   position: absolute;
-  right: var(--sp-2);
-  top: 50%;
-  width: 14px;
-  height: 14px;
-  transform: translateY(-50%) rotate(90deg);
+  inset-block: var(--sp-2);
+  inset-inline-start: 0;
+  width: 1px;
+  background: var(--border);
   pointer-events: none;
 }
-.maps-sort {
-  appearance: none;
-  min-height: calc(2.75rem + 2px);
-  padding-inline: var(--sp-2) calc(var(--sp-4) + var(--sp-2));
+.library-sort-trigger.k-iconbtn {
+  width: 2.75rem;
+  height: var(--library-control-height);
+  color: var(--text-dim);
+  border-radius: 999px;
+}
+.library-sort-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.library-sort-trigger[aria-expanded="true"] {
+  color: var(--accent);
+}
+.library-sort-menu {
+  --sort-menu-duration: var(--motion-micro);
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + var(--sp-1));
+  z-index: 3;
+  width: 7rem;
+  padding: var(--sp-1);
   background: var(--surface-2);
-  color: var(--text);
   border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translateY(-4px) scale(0.97);
+  transform-origin: top right;
+  visibility: hidden;
+  transition: opacity var(--sort-menu-duration) var(--ease),
+    transform var(--sort-menu-duration) var(--ease),
+    visibility 0s linear var(--sort-menu-duration);
+}
+.library-sort--open .library-sort-menu {
+  --sort-menu-duration: 160ms;
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.library-sort-menu button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 2.5rem;
+  width: 100%;
+  padding-inline: var(--sp-2);
+  background: transparent;
+  color: var(--text);
+  border: 0;
   border-radius: var(--r-ctrl);
   font: inherit;
   font-size: var(--f-caption);
+  text-align: start;
+  cursor: pointer;
 }
-[data-searching] > .library-overview,
-body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
+.library-sort-menu button:hover,
+.library-sort-menu button:focus-visible {
+  background: var(--surface);
+}
+.library-sort-menu svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  visibility: hidden;
+}
+.library-sort-menu[role="menu"] [aria-checked="true"] svg {
+  visibility: inherit;
+}
+@media (max-width: 360px) {
+  .library-search-field {
+    gap: var(--sp-1);
+    padding-inline-start: var(--sp-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-sort-menu {
+    transform: none;
+    transition: none;
+  }
+}
+[data-searching] > .library-overview {
   display: none;
 }
-.shell[data-ime-owner] .screen--effects-lib {
-  padding-bottom: var(--sp-4);
+.map-start-card:not([hidden]) {
+  display: grid;
+  gap: var(--sp-3);
+  margin-block-end: var(--sp-4);
+}
+.map-start-card h2 {
+  margin: 0;
+  font-size: var(--f-title);
+  font-weight: 600;
+}
+.map-start-card p {
+  margin: 0;
+  color: var(--text-dim);
+  line-height: 1.4;
+}
+.map-start-card .k-btn {
+  display: none;
 }
 .maps-tags:empty {
   display: none;
@@ -316,7 +728,75 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   flex-direction: column;
   gap: var(--sp-2);
 }
-.map-row {
+/* Tile view: previews only. The name stays for screen readers, and as a tooltip. */
+.screen .maps-list.maps-list--tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--tile-size, 5.75rem), 1fr));
+  gap: var(--sp-2);
+  align-content: start;
+  touch-action: pan-y; /* a pinch sizes the tiles (tilePinch.ts) */
+}
+.maps-list--tiles > .k-empty {
+  grid-column: 1 / -1;
+}
+.maps-list--tiles .map-row {
+  position: relative;
+  flex: none; /* WebKit: a flex item shrunk to its row ignores the aspect ratio */
+  align-self: start;
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.maps-list--tiles .map-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+.maps-list--tiles .map-info {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.maps-list--tiles .fx-device-badge {
+  position: absolute;
+  top: var(--sp-2);
+  right: var(--sp-2);
+  margin: 0;
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 60%);
+}
+/* The playing effect: outlined, with its pause button in a corner so the rest
+   of the tile still opens it. */
+.maps-list--tiles .fxhome-row:has(> .fxhome-playback:not([hidden])) .map-row {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.maps-list--tiles .fxhome-row > .fxhome-playback {
+  inset: auto 0 0 auto;
+  translate: none;
+  width: 2.75rem;
+  height: 2.75rem;
+}
+.library-section-head {
+  grid-column: 1 / -1;
+  margin: var(--sp-4) 0 var(--sp-1);
+  padding: 0 var(--sp-1);
+  font-size: var(--f-caption);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.library-section-head:first-child {
+  margin-top: 0;
+}
+.map-row,
+.screen--devices-lib .device-row,
+.screen--devices-lib .connect-found .device-row:last-child {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -324,9 +804,17 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   border: 1px solid var(--border);
   border-radius: var(--r-card);
   padding: var(--sp-3);
-  cursor: pointer;
 }
-.map-row:active {
+.library-card {
+  width: 100%;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.library-card:hover,
+.library-card:active {
   background: var(--surface-2);
 }
 .map-thumb {
@@ -350,6 +838,20 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 .map-thumb .fx-thumb-video {
   image-rendering: pixelated;
 }
+/* Drawn at the tile's own resolution, or smoothly scaled when the device needs less. */
+.map-thumb .fx-thumb-live {
+  image-rendering: auto;
+}
+.map-thumb:has(> .fx-thumb-over) {
+  position: relative;
+}
+.maps-list--tiles .map-thumb:has(> .fx-thumb-over) {
+  position: absolute;
+}
+.fx-thumb-over {
+  position: absolute;
+  inset: 0;
+}
 .map-thumb svg {
   width: 28px;
   height: 28px;
@@ -361,6 +863,13 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   flex: 1;
   min-width: 0;
 }
+.library-card .map-info > span,
+.library-card .device-info > span {
+  display: block;
+}
+.map-info--with-date {
+  container-type: inline-size;
+}
 .map-name {
   font-weight: 600;
   white-space: nowrap;
@@ -370,72 +879,67 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 .map-meta {
   color: var(--text-dim);
   font-size: var(--f-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Keep room for the date when the card is narrow. Details stay in its tooltip. */
+@container (max-width: 11rem) {
+  .map-row .map-card-meta--dated .map-card-meta-detail {
+    display: none;
+  }
+}
+@container (max-width: 16rem) {
+  .devmap .map-card-meta--dated .map-card-meta-detail {
+    display: none;
+  }
 }
 .map-rowtags {
   color: var(--accent);
   font-size: var(--f-caption);
 }
 
-.fab {
-  position: fixed;
-  right: var(--sp-4);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 4.5rem);
-  width: 3.5rem;
-  height: 3.5rem;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
-  z-index: 40;
-  transition: transform 0.08s var(--ease);
-}
-.fab:active {
-  transform: scale(0.93);
-}
-.fab svg {
-  width: 1.6rem;
-  height: 1.6rem;
-}
-
 /* --- map detail --- */
-/* Wide layout: viewport (stage) beside the editor panels; narrow: they wrap to
-   a single column. align-items:start so a tall panel doesn't stretch the
-   viewport. */
-.detail-main {
+.app-bar-title:has(.detail-title) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.screen--detail {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--sp-3);
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  container-type: size;
+  padding-block: var(--sp-2) var(--dock-bottom-inset);
+  padding-inline: var(--sp-4);
 }
 .detail-stage {
   position: relative;
-  flex: 1 1 360px;
-  min-width: 0;
-}
-/* Editor panels (topology / transform) become the side column when open. */
-.detail-main > .detail-topo {
-  flex: 1 1 300px;
-  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
 }
 .detail-canvas {
   display: block;
   width: 100%;
-  aspect-ratio: 4 / 3;
+  /* MapView updates the backing size as the preview flexes. Its intrinsic
+     height must stay out of the layout calculation. */
+  flex: 1 1 0;
+  min-height: 0;
   border-radius: var(--r-card);
   background: #000;
 }
 .detail-meta {
   color: var(--text-dim);
   font-size: var(--f-caption);
-  margin: var(--sp-2) 0;
+  margin-block: var(--sp-2);
 }
-/* View toggles: small round buttons overlaid in the viewport's top-right
-   corner (no longer occupying scroll-column height). */
+.detail-meta:empty {
+  display: none;
+}
+/* View toggles sit over the canvas, leaving more room for the map. */
 .detail-viewtoggles {
   position: absolute;
   top: var(--sp-2);
@@ -444,13 +948,19 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   display: flex;
   gap: var(--sp-2);
 }
+@media (max-width: 26rem) {
+  .detail-viewtoggles {
+    top: var(--sp-6);
+  }
+}
 .viewtoggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 2.75rem;
+  height: 2.75rem;
   padding: 0;
+  touch-action: manipulation;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: rgba(10, 10, 14, 0.55);
@@ -477,109 +987,118 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   margin: 0 0 var(--sp-3);
   color: var(--text-dim);
 }
-.detail-actions {
-  margin-bottom: var(--sp-3);
-}
-
-/* Fit the 3D view + action tiles into the viewport (no scroll) while no editor
-   panel is open: the screen fills the outlet as a column and the canvas flexes
-   to take whatever height the tiles/meta leave. When a panel opens there's much
-   more content, so these rules drop out and the screen scrolls normally. */
-/* Map detail is a flex column. CLOSED: the 3D view flexes to fill and the whole
-   screen fits the viewport (no scroll). OPEN: the 3D view is frozen at its fill
-   height (JS sets an inline height) and the panel + tiles push the screen taller,
-   so the outlet scrolls — the 3D view keeps its size instead of shrinking. */
-.screen--detail {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.screen--detail:not(.detail--panel-open) {
-  height: 100%;
-}
-.screen--detail.detail--panel-open {
-  min-height: 100%;
-}
-.screen--detail .detail-main {
-  min-height: 0;
-  /* Column (not the base row): main holds only the stage now, so the stage's
-     flex governs its HEIGHT and its width just stretches. In a row flex, a
-     flex:0 0 auto stage shrink-wraps its width, which feeds back into the
-     canvas's intrinsic width (MapView rewrites it each frame) and explodes. */
-  flex-direction: column;
-  align-items: stretch;
-}
-.screen--detail:not(.detail--panel-open) .detail-main {
-  flex: 1 1 auto;
-}
-.screen--detail.detail--panel-open .detail-main {
-  flex: 0 0 auto; /* natural height = the frozen stage */
-}
-.screen--detail .detail-stage {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.screen--detail:not(.detail--panel-open) .detail-stage {
-  flex: 1 1 auto;
-}
-.screen--detail.detail--panel-open .detail-stage {
-  flex: 0 0 auto; /* holds the inline (frozen) height */
-}
-.screen--detail .detail-canvas {
-  /* basis 0 (not auto) so the canvas's own backing-store size — which MapView's
-     ResizeObserver rewrites each frame — can't feed back into the flex sizing
-     (that caused a ResizeObserver resize loop). */
-  flex: 1 1 0;
-  min-height: 140px;
-  aspect-ratio: auto;
-}
-.screen--detail .detail-actions {
+.detail-dock {
   flex: 0 0 auto;
-  /* Even spacing above (from the divider) and below (from the tab strip = the
-     screen's bottom padding). */
-  margin-top: var(--sp-4);
-  margin-bottom: 0;
+  align-self: center;
+  inline-size: max-content;
+  max-inline-size: min(100%, 44rem);
+  margin-top: var(--sp-2);
+  border-radius: calc(var(--dock-control-size) / 2);
+  overflow: clip;
 }
-
-/* Collapsible editor-panel region between the 3D view and the tiles. A "split"
-   divider — a top border always, a bottom border once open — rolls apart as the
-   height animates; the two panels crossfade; tall content scrolls inside. */
-.detail-panelregion {
-  flex: 0 0 auto;
-  position: relative;
-  height: 0;
-  /* Clip while rolling; the region grows to the panel's full height (no internal
-     scroll) — the overall screen scrolls instead. */
-  overflow: hidden;
+@media (max-height: 30rem) {
+  .detail-meta {
+    margin-block: var(--sp-1);
+  }
+  .detail-dock {
+    margin-top: var(--sp-1);
+  }
+}
+.detail-toolrow {
+  --detail-fade-width: min(3.5rem, 22%);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.detail-toolrow:is([data-scroll-left], [data-scroll-right]) {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--detail-fade-left, 0px),
+    black calc(100% - var(--detail-fade-right, 0px)),
+    transparent
+  );
+}
+.detail-toolrow[data-scroll-left] {
+  --detail-fade-left: var(--detail-fade-width);
+}
+.detail-toolrow[data-scroll-right] {
+  --detail-fade-right: var(--detail-fade-width);
+}
+.detail-tools {
+  inline-size: max-content;
+  min-inline-size: 100%;
+  /* Separate controls, not one segmented strip: keep them visibly apart. */
+  gap: var(--sp-2);
+}
+/* The editor's actions under its panel tabs (mapDetail.ts): own row, own scroll,
+ * kept clear of the tabs above it. */
+.detail-actionrow {
   border-top: 1px solid var(--border);
-  transition: height var(--motion-screen) var(--ease);
+  padding-top: var(--sp-1);
 }
-.detail-panelregion--open {
-  border-bottom: 1px solid var(--border);
+.detail-tools .k-actiontile {
+  flex: 1 0 auto;
+  white-space: nowrap;
+  touch-action: manipulation;
 }
-.detail-panelregion .detail-panel {
+.detail-tools .k-actiontile > span {
+  min-block-size: 0;
+  line-height: inherit;
+  white-space: inherit;
+}
+@media (hover: hover) {
+  .detail-tools .k-actiontile:hover:not(.k-actiontile--on) {
+    color: var(--text);
+  }
+}
+
+/* The panel grows up from the tool row. Cap the animated height itself so
+   tall panels scroll internally and the preview always keeps part of the page. */
+.detail-panelregion {
+  --detail-panel-gap: var(--sp-3);
+  --detail-panel-height: var(--detail-panel-content-height, 0px);
+  position: relative;
+  height: min(var(--detail-panel-height), 55cqh, max(3.5rem, calc(100cqh - 12rem)));
+  overflow: clip;
+  transition: height var(--motion-screen) var(--tab-ease);
+}
+.detail-panelregion:has(.detail-panel--show) {
+  --detail-panel-height: calc(var(--detail-panel-content-height, 0px) + var(--detail-panel-gap));
+}
+.detail-panel {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  /* Flat inside the region (the region + its split divider are the container). */
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  inset: 0 0 var(--detail-panel-gap);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
   opacity: 0;
-  pointer-events: none;
-  /* Hidden once faded: no focus or screen-reader stop on a closed panel. */
+  translate: 0 var(--sp-2);
   visibility: hidden;
-  transition:
-    opacity var(--motion-screen) var(--ease),
-    visibility 0s linear var(--motion-screen);
+  pointer-events: none;
+  transition: opacity var(--motion-screen) var(--ease),
+    translate var(--motion-screen) var(--ease),
+    visibility 0s var(--motion-screen);
 }
-.detail-panelregion .detail-panel--show {
+.detail-panel--show {
   opacity: 1;
-  pointer-events: auto;
+  translate: none;
   visibility: visible;
-  transition: opacity var(--motion-screen) var(--ease);
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+.detail-panel:focus-visible {
+  outline-offset: -2px;
+}
+.detail-panel-content {
+  padding: var(--sp-4);
+}
+@media (prefers-reduced-motion: reduce) {
+  .detail-panelregion,
+  .detail-panel {
+    transition: none;
+  }
 }
 .toggle-chip {
   background: var(--surface-2);
@@ -591,16 +1110,16 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   font-size: var(--f-caption);
   cursor: pointer;
 }
+.detail-controls .detail-panel :is(.k-btn, .k-iconbtn, .toggle-chip) {
+  min-block-size: 2.75rem;
+}
+.detail-controls .detail-panel .k-iconbtn {
+  min-inline-size: 2.75rem;
+}
 .toggle-chip--on {
   background: var(--accent-quiet);
   color: var(--text);
   border-color: var(--accent);
-}
-.detail-topo {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-card);
-  padding: var(--sp-3);
 }
 .topo-head {
   font-weight: 600;
@@ -632,7 +1151,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   transition: transform var(--motion-micro) var(--ease);
 }
 .topo-disclosure--open svg {
-  transform: rotate(90deg);
+  transform: rotate(180deg);
 }
 .topo-progress {
   color: var(--warn);
@@ -698,29 +1217,28 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 .detail-xform {
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
   gap: var(--sp-2);
 }
 .xform-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  align-items: end;
   gap: var(--sp-2);
 }
 .xform-label {
   color: var(--text-dim);
   font-size: var(--f-caption);
-  width: 3.5rem;
-  flex: 0 0 auto;
+  padding-block-end: 0.65rem;
 }
 .xform-fields {
   display: flex;
   gap: var(--sp-2);
-  flex: 1 1 auto;
   min-width: 0;
 }
 .xform-field {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--sp-1);
   flex: 1 1 0;
   min-width: 0;
@@ -732,6 +1250,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 .xform-field input {
   width: 100%;
   min-width: 0;
+  min-height: 2.75rem;
   background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border);
@@ -740,10 +1259,38 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   font: inherit;
 }
 .xform-row .k-btn {
-  flex: 0 0 auto;
+  padding: var(--sp-1) 0.75rem;
+  font-size: var(--f-caption);
+}
+@container (width < 17.5rem) {
+  .xform-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--sp-1);
+  }
+  .xform-label {
+    grid-column: 1 / -1;
+    padding-block-end: 0;
+  }
+}
+@container (width < 13.5rem) {
+  .xform-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .xform-row .k-btn {
+    justify-self: end;
+  }
 }
 .xform-tools {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-1);
   margin-top: var(--sp-3);
+}
+/* Four tiles need room for Autoscale, including padding and the grid gaps. */
+@container (width < 17.75rem) {
+  .xform-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* --- effects --- */
@@ -763,41 +1310,105 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+  min-width: 0;
+  container: uniforms / inline-size;
 }
 
-/* Uniform controls as a tight aligned table: name · control · value. Every
- * control type shares the same (control) column width, so sliders / color
- * pickers / toggles / dropdowns all line up vertically. */
+/* Name, control, and value columns shared by every UniformPanel. */
 .upanel-grid {
   display: grid;
-  grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr) 3.6rem;
-  column-gap: var(--sp-2);
-  /* The value fields stack one row apart: >= 8 px between them (no crammed controls). */
-  row-gap: var(--sp-2);
+  grid-template-columns: minmax(0, clamp(3.25rem, 25%, 7.5rem)) minmax(0, 1fr) clamp(4.125rem, 17%, 4.625rem);
+  gap: var(--sp-3);
   align-items: center;
   width: 100%;
+  padding: var(--sp-1);
 }
 .upanel-row {
   display: contents;
 }
 .upanel-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--f-caption);
-  color: var(--text-dim);
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: var(--f-body);
+  font-weight: 500;
+  line-height: 1.25;
 }
 .upanel-ctrl {
   display: flex;
   align-items: center;
   min-width: 0;
 }
-.upanel-ctrl input[type="range"] {
+.upanel-range {
+  --upanel-thumb: 1.25rem;
+  --upanel-thumb-color: var(--accent);
+  --upanel-thumb-border: 2px solid var(--surface);
+  --upanel-track: 0.625rem;
+  --upanel-filled: var(--accent);
+  --upanel-unfilled: color-mix(in srgb, var(--text-dim) 30%, var(--surface-2));
+  /* The thumb center stops half a thumb width from either end of the track. */
+  --upanel-fill: calc(var(--upanel-thumb) / 2 + (100% - var(--upanel-thumb)) * var(--upanel-progress, 0));
+  --upanel-track-paint: linear-gradient(
+    to right,
+    var(--upanel-filled) 0 var(--upanel-fill),
+    var(--upanel-unfilled) var(--upanel-fill) 100%
+  );
+  appearance: none;
   width: 100%;
+  min-width: 0;
+  height: 2.75rem;
   margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  background: transparent;
+  cursor: pointer;
 }
-/* Colour control: a ColorSwatch (ui/kit/hsvPicker.ts) opening the live HSV
- * picker; the value column shows its hex as a label. */
+.upanel-range::-webkit-slider-runnable-track {
+  height: var(--upanel-track);
+  border-radius: 999px;
+  background: var(--upanel-track-paint);
+}
+.upanel-range::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: var(--upanel-thumb);
+  height: var(--upanel-thumb);
+  margin-top: calc((var(--upanel-track) - var(--upanel-thumb)) / 2);
+  background: var(--upanel-thumb-color);
+  border: var(--upanel-thumb-border);
+  border-radius: 50%;
+}
+.upanel-range::-moz-range-track {
+  height: var(--upanel-track);
+  border-radius: 999px;
+  background: var(--upanel-track-paint);
+}
+.upanel-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--upanel-thumb);
+  height: var(--upanel-thumb);
+  background: var(--upanel-thumb-color);
+  border: var(--upanel-thumb-border);
+  border-radius: 50%;
+}
+.upanel-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (max-width: 719px), (pointer: coarse) {
+  .upanel-range {
+    --upanel-track: 1.75rem;
+    --upanel-thumb: var(--upanel-track);
+    --upanel-thumb-color: color-mix(in srgb, var(--accent), black 14%);
+    --upanel-thumb-border: 0;
+    --upanel-filled: color-mix(in srgb, var(--accent), white 32%);
+  }
+}
+/* Colour control: a ColorSwatch opens the picker, with its hex alongside. */
 .upanel-hex {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -805,12 +1416,10 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   font-family: var(--font-mono);
   font-size: 0.7rem;
 }
-.upanel-ctrl select {
-  width: 100%;
-}
 .upanel-ctrl input[type="checkbox"] {
   width: 1.1rem;
   height: 1.1rem;
+  accent-color: var(--accent);
 }
 .upanel-val {
   font-size: var(--f-caption);
@@ -819,16 +1428,39 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   text-align: right;
   min-width: 0;
 }
-.upanel-num {
+.upanel-num,
+.upanel-ctrl select {
   width: 100%;
-  box-sizing: border-box;
-  padding: 1px 2px;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0 0.375rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
   color: var(--text);
   font: inherit;
-  font-size: var(--f-caption);
+  font-size: max(16px, 1rem);
+}
+.upanel-num {
+  appearance: textfield;
+  min-height: 2.125rem;
+  padding-inline: var(--sp-1);
+  font-variant-numeric: tabular-nums;
   text-align: right;
+}
+.upanel-num:focus,
+.upanel-ctrl select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@container uniforms (max-width: 15rem) {
+  .upanel-grid {
+    grid-template-columns: minmax(0, 1fr) 4.125rem;
+    row-gap: var(--sp-2);
+  }
+  .upanel-name {
+    grid-column: 1 / -1;
+  }
 }
 /* mat3/mat4: an N×N grid of number fields spanning the control + value columns
  * (columns set inline from N). */
@@ -876,14 +1508,6 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   font: inherit;
 }
 
-/* --- effects library (browser) --- */
-.fxlib-aihelp {
-  flex: 0 0 auto;
-}
-.fxlib-aihelp:empty {
-  display: none;
-}
-
 /* --- FUG-110: "on device" badge + ephemeral device section --- */
 .fx-device-badge {
   display: inline-block;
@@ -922,9 +1546,10 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 .show-screen {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   height: 100%;
   box-sizing: border-box;
+  padding: var(--sp-2);
 }
 /* Short viewports (phone landscape): let the page scroll to the list, which
  * keeps a usable fixed height of its own. */
@@ -932,58 +1557,299 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   .show-screen {
     height: auto;
   }
+  .show-adjust {
+    max-height: 50dvh;
+  }
   .show-list-wrap {
     flex: none;
   }
-  .show-list {
+  .show-list-wrap > :is(.show-list, .show-scenes) {
+    flex: none;
     height: 60vh;
     height: 60dvh;
   }
 }
-.show-header {
+/* Who is in the show, each with what it shows through the crossfader, then the MIDI map.
+   One line, like the decks' previews; swipe sideways for more. */
+.show-top {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--sp-2);
 }
-.show-title {
-  font-size: 1.1em;
-  font-weight: 600;
+.show-fixtures-row {
   flex: 1;
+  min-width: 0;
 }
-.show-offline {
-  padding: var(--sp-2) var(--sp-3);
+.show-midi-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--alert, #e0533d) 15%, transparent);
-  color: var(--text-dim);
-  font-size: 0.85em;
+  background: var(--surface);
 }
+/* The decks beside each other, each with its adjustments below it in a pane that takes the
+   height left over by the effect list and scrolls. */
 .show-decks {
-  display: flex;
-  gap: var(--sp-3);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto minmax(0, auto);
+  column-gap: var(--sp-2);
+  flex: 0 1 auto;
+  min-height: 0;
 }
-.show-deck {
-  flex: 1;
+.show-fixtures-row,
+.show-deck-previews {
+  display: flex;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.show-fixtures-row::-webkit-scrollbar,
+.show-deck-previews::-webkit-scrollbar {
+  display: none;
+}
+.show-deck-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 44px;
+}
+.show-adjust-toggle {
+  flex: none;
+  margin-inline-start: auto;
+}
+.show-adjust-toggle[aria-expanded="true"] {
+  color: var(--accent);
+}
+.show-adjust-toggle[hidden],
+.show-adjust [hidden],
+.show-adjust[hidden] {
+  display: none;
+}
+.show-adjust {
+  container: show-adjust / inline-size;
+  position: relative; /* what is placed inside scrolls with it, never past it */
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  padding: var(--sp-3);
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  margin-top: var(--sp-1);
+  padding: var(--sp-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.show-adjust > * {
+  flex: none;
+}
+/* Each under its own deck, also when the other deck has nothing to adjust. */
+.show-adjust[data-deck="0"] {
+  grid-area: 2 / 1;
+}
+.show-adjust[data-deck="1"] {
+  grid-area: 2 / 2;
+}
+/* Half a phone wide: the name and its value on one line, the control below them. */
+@container show-adjust (max-width: 15rem) {
+  .show-adjust .upanel-grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-auto-flow: dense;
+    gap: var(--sp-2);
+    padding: 0;
+  }
+  .show-adjust :is(.upanel-ctrl, .upanel-mat) {
+    grid-column: 1 / -1;
+    min-height: 2.75rem;
+  }
+  .show-adjust .upanel-name {
+    grid-column: 1;
+  }
+  .show-adjust .upanel-val {
+    grid-column: 2;
+    max-width: 4.125rem;
+  }
+  /* Two narrow columns: the title gets its own line, so Save isn't cut off. */
+  .show-adjust .kp-head {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .show-adjust .kp-title {
+    flex-basis: 100%;
+  }
+}
+/* Only what is above it needs a line between. */
+.show-adjust > [hidden] + .kp-strip {
+  padding-top: 0;
+  border-top: 0;
+}
+/* One fixture: its preview beside the name instead of below. */
+.show-decks--one .show-deck {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+}
+.show-decks--one .show-deck-title {
+  flex: 1;
+}
+.show-decks--one .show-deck-previews {
+  flex: none;
+}
+.show-decks--one .show-deck-previews .show-preview-name {
+  display: none;
+}
+@media (width < 700px) {
+  .show-adjust-toggle.k-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 0;
+    padding: 0;
+    justify-content: center;
+  }
+  .show-adjust-toggle span,
+  .show-xfader-readout {
+    display: none;
+  }
+  .show-decks--one .show-deck-title {
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 0;
+  }
+  .show-decks--one .show-deck-name {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+.show-deck-previews--paused {
+  opacity: 0.4;
+}
+.show-preview {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 72px;
+  min-width: 0;
+}
+.show-fixture {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 11rem;
+  padding: 3px;
+  padding-inline-end: var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.show-fixture .show-preview-tile {
+  flex: none;
+  width: 52px;
+  height: 52px;
+}
+.show-fixture-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.show-fixture[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.show-fixture[aria-pressed="false"] .show-preview-name {
+  color: var(--text-dim);
+}
+.show-fixture:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.show-preview-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  border-radius: var(--r-ctrl);
+  background: #000;
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+}
+.show-fixture[aria-pressed="false"] .show-preview-tile {
+  background: var(--surface-2);
+}
+.show-preview-tile canvas {
+  width: 100%;
+  height: 100%;
+}
+.show-preview-name,
+.show-fixture-sub {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--f-caption);
+}
+.show-fixture-sub {
+  color: var(--text-dim);
+}
+.show-fixture-tick {
+  position: absolute;
+  top: 5px;
+  left: 37px;
+  display: flex;
+  padding: 1px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+}
+.show-fixture-tick svg {
+  width: 12px;
+  height: 12px;
+}
+.show-fixture[aria-pressed="false"] .show-fixture-tick {
+  display: none;
+}
+.show-deck {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2) var(--sp-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   min-width: 0;
 }
-.show-deck[data-deck="0"] {
+.show-decks--one .show-deck {
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+}
+.show-deck[data-deck="0"],
+.show-adjust[data-deck="0"] {
   border-left: 3px solid var(--accent);
 }
-.show-deck[data-deck="1"] {
+.show-deck[data-deck="1"],
+.show-adjust[data-deck="1"] {
   border-right: 3px solid var(--ok);
 }
 .show-deck-label {
-  font-size: 0.8em;
-  font-weight: 600;
-  color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  flex: none;
+  font-weight: 700;
+  color: var(--accent);
+}
+.show-deck[data-deck="1"] .show-deck-label {
+  color: var(--ok);
 }
 .show-deck-name {
   font-weight: 600;
@@ -995,56 +1861,156 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   color: var(--text-dim);
   font-weight: 400;
 }
-.show-deck-controls {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin-top: auto;
-}
 .show-xfader {
   display: flex;
-  flex-direction: column;
+  flex: none;
+  align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-3);
+  padding: 0 var(--sp-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
 }
-.show-xfader-labels {
+.show-xfader-readout {
+  min-width: 4.5em;
+  color: var(--text-dim);
+  text-align: center;
+}
+/* The whole strip drags the fader (crossfaderDrag.ts), out to the panel's edges. */
+.show-xfader-grab {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--sp-2);
+  flex: 1;
+  min-width: 0;
+  margin-inline-start: calc(-1 * var(--sp-2));
+  padding-inline-start: var(--sp-3);
   font-weight: 600;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.show-xfader-readout {
-  color: var(--text-dim);
-  font-weight: 400;
+.show-xfader-grab:active {
+  cursor: grabbing;
 }
 .show-xfader-input {
-  width: 100%;
+  --xf-thumb-px: 48px;
+  --xf-track: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--accent) 55%, var(--surface-2)),
+    color-mix(in srgb, var(--ok) 55%, var(--surface-2))
+  );
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 56px;
+  margin: 0;
+  background: transparent;
+  border-radius: var(--r-ctrl);
+  pointer-events: none;
+}
+.show-xfader-input::-webkit-slider-runnable-track {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--xf-track);
+}
+.show-xfader-input::-moz-range-track {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--xf-track);
+}
+/* A fader cap: a center line on a block tall enough for a thumb. */
+.show-xfader-input::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: var(--xf-thumb-px);
+  height: 52px;
+  margin-top: -20px;
+  border: 2px solid var(--surface);
+  border-radius: var(--r-ctrl);
+  background: linear-gradient(to right, transparent calc(50% - 1.5px), var(--surface) 0 calc(50% + 1.5px), transparent 0), var(--text);
+}
+.show-xfader-input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--xf-thumb-px);
+  height: 52px;
+  border: 2px solid var(--surface);
+  border-radius: var(--r-ctrl);
+  background: linear-gradient(to right, transparent calc(50% - 1.5px), var(--surface) 0 calc(50% + 1.5px), transparent 0), var(--text);
+}
+.show-xfader-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .show-mode-btn {
-  align-self: flex-end;
+  flex: none;
 }
 .show-list-wrap {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   flex: 1 1 0;
-  /* Never squeeze the list below a few rows; past that the page scrolls. */
-  min-height: 13rem;
+  /* The decks' adjustments never take more than this from it. */
+  min-height: max(11rem, 30%);
 }
+/* A short window scrolls the list right away, up to the buttons above it. */
+@media (max-height: 40rem) {
+  .show-list-wrap {
+    gap: var(--sp-2);
+  }
+}
+/* Effects or scenes, the folder tabs (on a line of their own on a phone), and the
+   highlighted effect's folder. */
 .show-list-head {
   display: flex;
-  justify-content: space-between;
-  font-size: 0.8em;
-  font-weight: 600;
-  color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
 }
-.show-list-count {
-  font-weight: 400;
+.show-list-tools {
+  display: flex;
+  gap: var(--sp-2);
+  flex: none;
+  margin-inline-start: auto;
+}
+.show-list-tools > [hidden] {
+  display: none;
+}
+/* One line of folder tabs; swipe sideways for more. */
+.show-folders {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+@media (width < 600px) {
+  .show-list-head {
+    flex-wrap: wrap;
+  }
+  .show-folders {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+.show-folders[hidden] {
+  display: none;
+}
+.show-folders::-webkit-scrollbar {
+  display: none;
+}
+.show-folders .k-chip {
+  flex: none;
+  min-height: 40px;
+  padding-inline: var(--sp-3);
+}
+.show-folder-count {
+  opacity: 0.7;
 }
 /* The nested scroll view: its own scroller, no scroll chaining into the page
  * (overscroll-behavior), momentum touch scrolling on iOS, vertical pans only. */
@@ -1072,7 +2038,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-1) var(--sp-2);
   border: 1px solid transparent;
   border-radius: var(--radius);
   cursor: pointer;
@@ -1088,6 +2054,138 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 .show-list[data-browse="1"] .show-row--focus {
   border-color: var(--ok);
   background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.show-thumb {
+  width: 48px;
+  height: 48px;
+}
+/* Tiles, for effects and scenes: previews only, dragged onto a deck (showTileDrag.ts). */
+.show-list-wrap > .maps-list--tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--tile-size, 5.75rem), 1fr));
+  /* Or a short pane squeezes the rows under the tiles instead of scrolling. */
+  grid-auto-rows: max-content;
+  gap: var(--sp-2);
+  align-content: start;
+}
+.show-list-wrap > .maps-list--tiles > :not(.show-tile) {
+  grid-column: 1 / -1;
+}
+.show-tile {
+  container-type: inline-size;
+  position: relative;
+  align-self: start;
+  aspect-ratio: 1;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 2px solid transparent;
+  border-radius: var(--radius);
+  background: #000;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.show-tile > .show-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+.show-tile.show-row--focus {
+  border-color: var(--accent);
+}
+.show-list[data-browse="1"] .show-tile.show-row--focus {
+  border-color: var(--ok);
+}
+.show-tile--held {
+  opacity: 0.35;
+}
+.show-tile--ghost {
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  border-color: var(--accent);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+}
+/* The highlighted tile's cue buttons, for tapping instead of dragging. */
+.show-tile-cues {
+  position: absolute;
+  inset: auto 0 0;
+  display: none;
+  gap: var(--sp-2);
+}
+.show-row--focus > .show-tile-cues {
+  display: flex;
+}
+.show-tile-cues .show-cue {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  height: 40px;
+  border-radius: 0;
+  background: rgb(0 0 0 / 65%);
+}
+@container (max-width: 4.5rem) {
+  .show-tile-cues svg {
+    display: none;
+  }
+}
+/* A scene: its lamps' effects side by side, and its name. */
+.show-scene-art {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: center;
+}
+.show-scene-art[data-count="1"] {
+  grid-template-columns: 1fr;
+}
+.show-scene-tile > .show-scene-art > .show-thumb {
+  position: relative;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  min-width: 0;
+  border-radius: 0;
+}
+.show-tile-name {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 2px var(--sp-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  font-size: var(--f-caption);
+  font-weight: 600;
+  background: rgb(0 0 0 / 60%);
+}
+/* The scene showing now. */
+.show-tile[data-current="true"] > .show-tile-name {
+  color: var(--on-accent, #fff);
+  background: var(--accent);
+}
+/* Where a carried tile can go, and where it would. */
+.show-decks[data-drop] .show-deck {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+.show-decks[data-drop] .show-deck[data-deck="1"] {
+  outline-color: var(--ok);
+}
+.show-decks:is([data-drop="0"], [data-drop="all"]) .show-deck[data-deck="0"] {
+  outline-style: solid;
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+}
+.show-decks:is([data-drop="1"], [data-drop="all"]) .show-deck[data-deck="1"] {
+  outline-style: solid;
+  background: color-mix(in srgb, var(--ok) 22%, var(--surface));
 }
 .show-row-name {
   flex: 1;
@@ -1210,21 +2308,15 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 }
 
 /* --- effect editor (in-shell) --- */
-/* The editor is pinned to the viewport. Only individual pane bodies scroll.
- * No page padding — panes butt flush to the viewport edges. */
+/* The workspace fills the shell outlet. Scrolling stays inside each pane. */
 .screen--fxedit {
-  /* Height of the top drawer bar; also the workspace's top inset while the
-   * drawer is expanded (collapsing zeroes the inset — see below). */
-  --fxdrawer-h: calc(2.2rem + env(safe-area-inset-top, 0px));
-  position: fixed;
-  inset: 0;
+  position: relative;
+  height: 100%;
   padding: 0;
-  margin: 0;
   overflow: hidden;
   overscroll-behavior: none;
-  background: var(--bg);
+  background: var(--surface);
   animation: none;
-  z-index: 40;
 }
 [data-ime]:not([data-ime-resized]) .screen--fxedit:focus-within {
   top: var(--ime-top);
@@ -1232,16 +2324,14 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 }
 .screen--fxedit .fxlayout {
   position: absolute;
-  top: var(--fxdrawer-h);
-  right: 0;
-  bottom: 0;
-  left: 0;
+  inset: 0 0 env(safe-area-inset-bottom, 0px);
   min-height: 0;
-  transition: top var(--motion-micro, 120ms) var(--ease, ease);
 }
-/* Drawer collapsed: the workspace fills the reclaimed top strip. */
-.screen--fxedit.fxedit-drawer-collapsed .fxlayout {
-  top: 0;
+.screen--fxedit.fxedit-toolbar-hidden .fxlayout {
+  top: env(safe-area-inset-top, 0px);
+}
+[data-ime] .shell[data-ime-owner] .screen--fxedit .fxlayout {
+  bottom: 0;
 }
 .fxedit-canvas {
   width: 100%;
@@ -1484,10 +2574,10 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   width: 14px;
   height: 14px;
   transition: transform var(--motion-micro) var(--ease);
-  transform: rotate(-90deg); /* expanded → points up (tap to collapse) */
+  transform: rotate(180deg); /* expanded → points up (tap to collapse) */
 }
 .fxedit-perf-toggle--collapsed svg {
-  transform: rotate(90deg); /* collapsed → points down (tap to reveal) */
+  transform: none;
 }
 /* Collapsed: just the colored strip — hide the percent + ms detail, no padding. */
 .fxedit-perf--collapsed .perf-budget-pct,
@@ -1502,12 +2592,6 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   border-radius: 0;
 }
 
-/* Attention tab: e.g. the Device tab when the device runs a different effect
- * than the workspace — a warn tint prompts the user to open it and push. */
-.fxlayout-tab--attn {
-  color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 14%, transparent);
-}
 /* Auto-push toggle in the Device pane (push every clean compile to the device). */
 .fxedit-autopush {
   display: flex;
@@ -1542,102 +2626,72 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 /* Small, subtle, semi-transparent clusters pinned over the workspace corners.
  * They OVERLAY the panes (no layout push, no bar). Kept clear of the code caret
  * (top corners only). */
-/* Collapsible drawer bar pinned across the top of the editor. Its height feeds
- * the workspace's top inset (see .screen--fxedit .fxlayout) so collapsing it
- * hands the strip back to the workspace. */
-.fxedit-drawer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 60;
-  box-sizing: border-box;
-  height: var(--fxdrawer-h);
-  padding: 0 4px;
-  padding-top: env(safe-area-inset-top, 0px);
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2); /* ≥ 8 px between Back, the name, ⋯ and collapse (layout guard) */
-  background: color-mix(in srgb, var(--surface-2) 88%, transparent);
-  border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(6px);
-  transition: transform var(--motion-micro, 120ms) var(--ease, ease);
-}
 .fxedit-menuwrap {
   position: relative;
   display: inline-flex;
 }
-.fxedit-drawerbtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.9rem;
-  height: 1.9rem;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-}
-.fxedit-drawerbtn:hover {
-  background: var(--surface);
-}
-.fxedit-drawerbtn svg {
-  width: 16px;
-  height: 16px;
-}
-/* Drawer collapse chevron points up. */
-.fxedit-drawer-collapse svg {
-  transform: rotate(-90deg);
-}
-/* No panes open: the drawer stays expanded (forced in JS) and its collapse
- * control is hidden, so Back / the ⋯ recall-pane menu remain reachable. */
-.fxedit-no-panes .fxedit-drawer-collapse {
+.fxedit-menuwrap[hidden],
+.fxedit-name > [hidden],
+.fxedit-menu-item[hidden] {
   display: none;
 }
-/* Collapsed: slide the drawer up out of view. The workspace reclaims its strip
- * and the re-expand toggle is rendered INSIDE the top-right corner tab strip's
- * control cluster (see FxLayout.collapseToggle) — no floating handle. */
-.fxedit-drawer-collapsed .fxedit-drawer {
-  transform: translateY(-100%);
-  pointer-events: none;
+.fxedit-name {
+  display: flex;
+  justify-content: center;
 }
-/* The in-strip expand toggle's chevron points down (tap to show the toolbar). */
-.fxlayout-expand-toggle svg {
-  transform: rotate(90deg);
-}
-/* Inline-editable name: a compact pill, click → input in place. */
 .fxedit-namepill,
 .fxedit-nameinput {
-  /* Fill the space between the back button and the ⋯ menu. */
-  flex: 1 1 auto;
   min-width: 0;
-  height: 1.9rem;
-  padding: 0 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 0;
-  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+  min-height: var(--app-bar-button-size);
+  padding: 0 var(--sp-1);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: var(--f-caption);
-  backdrop-filter: blur(6px);
 }
 .fxedit-namepill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  max-width: 100%;
+  cursor: pointer;
+}
+.fxedit-namepill:focus-visible {
+  outline-offset: -2px;
+}
+.fxedit-namepill > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: text;
-  text-align: left;
 }
-.fxedit-namepill:hover {
-  background: var(--surface-2);
+.fxedit-namepill svg {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  color: var(--text-dim);
+}
+.fxedit-namepill:disabled {
+  cursor: default;
+}
+.fxedit-namepill:disabled svg {
+  display: none;
+}
+.fxedit-namepill:not(:disabled):hover,
+.fxedit-nameinput {
+  background: var(--surface);
 }
 .fxedit-nameinput {
-  outline: none;
-}
-.fxedit-nameinput:focus {
+  width: 100%;
   border-color: var(--accent);
+  font-size: max(16px, 1em);
+  text-align: center;
+}
+.app-bar .fxedit-menu {
+  right: var(--sp-2);
+  max-height: min(24rem, 65dvh);
+  overflow-y: auto;
 }
 .fxedit-menu {
   position: absolute;
@@ -1648,20 +2702,21 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   min-width: 12rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: var(--r-card);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
   padding: var(--sp-1);
   display: flex;
   flex-direction: column;
 }
 .fxedit-menu-item {
+  min-height: 2.75rem;
   text-align: left;
   background: none;
   border: 0;
   color: var(--text);
   font: inherit;
   padding: 0.5rem 0.7rem;
-  border-radius: 0;
+  border-radius: var(--r-ctrl);
   cursor: pointer;
 }
 .fxedit-menu-item:hover {
@@ -1689,6 +2744,35 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   margin-bottom: 4px;
   max-height: 60vh;
   overflow: auto;
+}
+/* The previous app-bar overflow transition, shared by the editor menus. */
+.fxmenu-motion {
+  --fxmenu-duration: 180ms;
+  --fxmenu-ease: cubic-bezier(0.35, 0, 0.35, 1);
+  --fxmenu-offset: -6px;
+  opacity: 0;
+  transform: translateY(var(--fxmenu-offset));
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--fxmenu-duration) var(--fxmenu-ease),
+    transform var(--fxmenu-duration) var(--fxmenu-ease),
+    visibility 0s linear var(--fxmenu-duration);
+}
+.fxmenu-motion--up {
+  --fxmenu-offset: 6px;
+}
+.fxmenu-motion--open {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fxmenu-motion {
+    transform: none;
+    transition: none;
+  }
 }
 /* The active map is marked with a leading check. */
 .fxedit-menu-item--sel {
@@ -1946,7 +3030,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   border: 0;
   border-radius: 50%;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
   cursor: pointer;
 }
 .fxedit-asksend:disabled {
@@ -2102,8 +3186,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
    matchMedia at 720px. --fxdiv is the divider thickness (also its hit target).
    =========================================================================== */
 .fxlayout {
-  /* Visible divider is a hairline (1px); the pointer hit-area is widened via a
-   * transparent ::before overlay, but panes butt directly against the 1px line. */
+  /* Desktop docks use a hairline divider with a wider pointer hit area. */
   --fxdiv: 1px;
   display: block;
   min-height: 0;
@@ -2231,24 +3314,34 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
 }
-/* The scrollable tab list; the control cluster stays pinned at the right. */
+/* Each strip fades only in directions with more tabs. The controls stay put. */
 .fxlayout-tablist {
-  display: flex;
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fx-tab-fade-left, 0px),
+    black calc(100% - var(--fx-tab-fade-right, 0px)),
+    transparent
+  );
 }
-/* Tab strips scroll horizontally when tabs overflow, but the transient scrollbar
- * (visible on iOS/WKWebView + desktop) is noise on a control strip — hide it and
- * keep the scroll. */
-.fxlayout-tablist,
-.fxlayout-tabs {
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none; /* legacy Edge */
+.fxlayout-tabrow {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
 }
-.fxlayout-tablist::-webkit-scrollbar,
-.fxlayout-tabs::-webkit-scrollbar {
-  display: none; /* WebKit — iOS Safari/WKWebView + Chrome */
+.fxlayout-tablist[data-scroll-left] {
+  --fx-tab-fade-left: min(1.5rem, 20%);
+}
+.fxlayout-tablist[data-scroll-right] {
+  --fx-tab-fade-right: min(1.5rem, 20%);
+}
+.fxlayout-tablist::-webkit-scrollbar {
+  display: none;
 }
 /* Move/hide controls pinned to the right end of a dock's tab strip. */
 .fxlayout-tabctl {
@@ -2298,8 +3391,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 /* Transparent pointer hit-area straddling the 1px line (visible line stays 1px).
    touch-action is NOT inherited, so it must be set on the pseudo too — otherwise
    a vertical drag on the ±3px hit area of a horizontal (row-resize) divider is
-   stolen by the browser as a scroll gesture and the divider won't move (the bug
-   only showed on narrow/portrait, where the split divider is horizontal). */
+   stolen by the browser as a scroll gesture. */
 .fxlayout-divider::before {
   content: "";
   position: absolute;
@@ -2321,8 +3413,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 .fxlayout-divider:hover {
   background: var(--accent);
 }
-/* A centered grip so the (1px) divider reads as a grabbable handle — mostly for
-   the narrow split, where a hairline is easy to miss on touch. */
+/* Center the visible grip on each divider. */
 .fxlayout-divider::after {
   content: "";
   position: absolute;
@@ -2371,13 +3462,6 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 .fxlayout--dragging .fxpane-body {
   pointer-events: none;
 }
-/* The drawer (back / name box / ⋯) is a sibling of the layout, so cover it too —
- * otherwise a drag begun on the top tab row can still select the name box. */
-.fxlayout--dragging ~ .fxedit-drawer {
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
 .fxlayout-dropzones {
   position: absolute;
   inset: 0;
@@ -2415,7 +3499,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   min-width: 9rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: var(--r-card);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
   padding: var(--sp-1);
   display: flex;
@@ -2433,7 +3517,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   color: var(--text);
   font: inherit;
   padding: 0.4rem 0.6rem;
-  border-radius: 0;
+  border-radius: var(--r-ctrl);
   cursor: pointer;
 }
 .fxlayout-relo-item:hover {
@@ -2450,21 +3534,9 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 
 /* -- NARROW: vertical top / center / bottom dock stack -- */
 .fxlayout--narrow {
-  position: absolute;
-  inset: 0;
+  --fxdiv: 1.5rem;
   display: flex;
   flex-direction: column;
-}
-/* When the drawer is COLLAPSED the stack sits at top:0 (see
- * `.screen--fxedit.fxedit-drawer-collapsed .fxlayout`), so it needs just enough
- * headroom to clear the status bar — the tab strip then rises into the reclaimed
- * drawer space. The floating expand handle lives in the top-RIGHT corner and the
- * tab strip's controls are shifted left to clear it (see the collapsed
- * `.fxlayout-tabctl` rules), so no extra vertical headroom is needed for it.
- * While the drawer is EXPANDED the layout already starts below it
- * (top: --fxdrawer-h), so no padding here — that was the app-background gap. */
-.screen--fxedit.fxedit-drawer-collapsed .fxlayout--narrow {
-  padding-top: env(safe-area-inset-top, 0px);
 }
 /* The three regions stack vertically; grid-template-rows (fr shares + dividers)
    is set inline from the persisted region sizes. */
@@ -2483,35 +3555,110 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   flex: 1;
   min-height: 0;
 }
-/* Match the wide edge-tab strip: a flush bar of zero-gap tabs with hairline
-   separators (not floating pills). */
+.fxlayout--narrow .fxlayout-divider {
+  background: var(--surface);
+}
+.fxlayout--narrow .fxlayout-divider::before {
+  content: none;
+}
+.fxlayout--narrow .fxlayout-divider::after {
+  width: 2rem;
+  height: 4px;
+}
+.fxlayout--narrow .fxlayout-divider:focus-visible::after,
+.fxlayout--narrow .fxlayout-divider:active::after {
+  background: var(--accent);
+}
 .fxlayout-tabs {
   display: flex;
-  align-items: stretch;
   flex: 0 0 auto;
   min-width: 0;
-  overflow-x: auto; /* scroll when tabs overflow; scrollbar hidden above */
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
 }
+.fxlayout-tabs .fxlayout-tabrow {
+  gap: var(--sp-1);
+  padding-inline: var(--sp-2);
+}
+.fxlayout-tabs .fxlayout-tabctl {
+  padding-inline: var(--sp-2);
+  gap: var(--sp-2);
+  border-inline-start: 1px solid var(--border);
+}
 .fxlayout-tab {
   flex: 0 0 auto;
-  background: none;
-  color: var(--text-dim);
+  min-height: 2.75rem;
+  padding: 0 var(--sp-2);
   border: 0;
-  border-right: 1px solid var(--border);
-  border-radius: 0;
-  padding: 0.35rem 0.7rem;
+  background: transparent;
+  color: var(--text-dim);
   font: inherit;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-size: var(--f-caption);
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
 }
 .fxlayout-tab--active {
-  background: var(--surface);
+  box-shadow: inset 0 -2px var(--accent);
   color: var(--text);
+}
+.fxlayout-tab:only-child {
+  box-shadow: none;
+  color: var(--text);
+}
+/* Attention tab: e.g. the Device tab when the device runs a different effect
+ * than the workspace — a warn tint prompts the user to open it and push. */
+.fxlayout-tab--attn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+:is(.fxlayout--narrow, .fxlayout--wide) button:focus-visible {
+  outline-offset: -2px;
+}
+.fxlayout--narrow .fxpane-btn {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  touch-action: manipulation;
+}
+.fxlayout--narrow .fxpane-btn svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+@media (pointer: coarse), (max-width: 719px) {
+  .fxlayout-relo-item,
+  .fxlayout-edgetab {
+    min-height: 2.75rem;
+  }
+  .fxedit-ovbtn,
+  .fxedit-asksend {
+    width: 2.75rem;
+    height: 2.75rem;
+    touch-action: manipulation;
+  }
+  .fxedit-askwrap .fxedit-ask {
+    min-height: 3.55rem;
+    padding-right: 3.55rem;
+  }
+}
+.fxlayout--narrow .fxedit-status {
+  padding: var(--sp-2) var(--sp-3) 0;
+}
+.fxlayout--narrow .fxedit-perf-toggle {
+  width: 2.75rem;
+  height: 2rem;
+  margin: 0;
+  touch-action: manipulation;
+}
+.fxlayout--narrow .fxedit-perf:not(.fxedit-perf--collapsed) .fxedit-budget {
+  padding: var(--sp-1) var(--sp-3) var(--sp-2);
+}
+@media (pointer: coarse) and (min-width: 720px) {
+  .fxpane-btn {
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 50%;
+  }
 }
 
 /* -- preview pane internals -- */
@@ -2585,6 +3732,11 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   max-height: none;
   min-height: 6rem;
 }
+/* With the voice row under the composer, a short docked chat pane (desktop's bottom
+   dock) gives up log height first rather than clipping the voice row off its foot. */
+.fxedit-chatbody:has(.fxvoice-bar:not([hidden])) .fxedit-chatlog {
+  min-height: 2.5rem;
+}
 [data-ime] .fxedit-chatbody:focus-within .fxedit-chatlog {
   min-height: 0;
 }
@@ -2628,6 +3780,12 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 }
 
 /* --- capture (full-screen over the camera video) --- */
+/* The camera preview is behind the page: a <video> under it in a browser, a native
+   layer under the whole web view on iOS. */
+.shell--overlay > .shell-page,
+.shell--overlay .shell-page-content {
+  background: transparent;
+}
 .screen--capture {
   padding: 0;
   animation: none;
@@ -2658,6 +3816,8 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
+  padding-left: calc(env(safe-area-inset-left, 0px) + var(--sp-3));
+  padding-right: calc(env(safe-area-inset-right, 0px) + var(--sp-3));
   background: rgba(10, 10, 14, 0.6);
   color: #fff;
 }
@@ -2673,7 +3833,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 }
 .capture-live {
   position: absolute;
-  right: var(--sp-3);
+  right: calc(env(safe-area-inset-right, 0px) + var(--sp-3));
   bottom: calc(env(safe-area-inset-bottom, 0px) + 5rem);
   width: 38vw;
   max-width: 240px;
@@ -2689,8 +3849,8 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 }
 .capture-guide {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: env(safe-area-inset-left, 0px);
+  right: env(safe-area-inset-right, 0px);
   bottom: calc(env(safe-area-inset-bottom, 0px) + 8.5rem);
   text-align: center;
   color: #ffd97a;
@@ -2698,7 +3858,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 }
 .capture-advanced {
   position: absolute;
-  left: var(--sp-3);
+  left: calc(env(safe-area-inset-left, 0px) + var(--sp-3));
   bottom: calc(env(safe-area-inset-bottom, 0px) + 5rem);
   width: min(70vw, 340px);
   background: rgba(10, 10, 14, 0.72);
@@ -2743,8 +3903,8 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 }
 .capture-solveprog {
   position: absolute;
-  left: var(--sp-4);
-  right: var(--sp-4);
+  left: calc(env(safe-area-inset-left, 0px) + var(--sp-4));
+  right: calc(env(safe-area-inset-right, 0px) + var(--sp-4));
   bottom: calc(env(safe-area-inset-bottom, 0px) + 5rem);
   background: rgba(10, 10, 14, 0.72);
   border-radius: var(--r-ctrl);
@@ -2843,6 +4003,8 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   flex-wrap: wrap;
   gap: var(--sp-2);
   padding: 0 var(--sp-3);
+  padding-left: calc(env(safe-area-inset-left, 0px) + var(--sp-3));
+  padding-right: calc(env(safe-area-inset-right, 0px) + var(--sp-3));
 }
 .capture-layerbtn {
   font: inherit;
@@ -2911,8 +4073,8 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 }
 .capture-review {
   position: absolute;
-  left: var(--sp-3);
-  right: var(--sp-3);
+  left: calc(env(safe-area-inset-left, 0px) + var(--sp-3));
+  right: calc(env(safe-area-inset-right, 0px) + var(--sp-3));
   bottom: calc(env(safe-area-inset-bottom, 0px) + 1.2rem);
   background: rgba(10, 10, 14, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.18);
@@ -3016,16 +4178,45 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 .device-dot[data-state="error"] {
   background: var(--err);
 }
+/* Available, not connected: a hollow ring (amber would look like a fault). */
 .device-dot[data-state="reachable"] {
-  background: var(--warn);
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--ok);
+}
+.device-url::first-letter {
+  text-transform: uppercase;
+}
+/* Said in a whole sentence while a lamp is on its way back (net/chipUpdate.ts): never cut off. */
+.device-dot[data-state="connecting"] + .device-info > .device-url {
+  white-space: normal;
+}
+/* The bridge and its fixtures take the row; the fixtures sit side by side where there's room. */
+.device-bridge-list > .device-mesh {
+  grid-column: 1 / -1;
+}
+.screen--devices-lib .device-bridge-list > .device-mesh > .device-mesh-group > .device-mesh-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  align-items: start;
+}
+.device-bridge-icon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+.bridge-pair-error {
+  margin: 0;
+  color: var(--err);
 }
 
-/* --- device detail popup (long-press) --- */
-.device-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
+.device-library-card {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
 }
+
+/* --- device details --- */
 .device-detail-field {
   display: flex;
   flex-direction: column;
@@ -3043,51 +4234,11 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
 }
 .device-detail-val {
   color: var(--text);
-  word-break: break-all;
+  /* Break at spaces first; split only a word that can't fit (a hash, a URL). */
+  overflow-wrap: anywhere;
   text-align: right;
 }
-/* Inline-editable display name: value/label with a pencil, or input with a
-   floppy, sharing one row. */
-.device-name-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-.device-name-val {
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* Match .sheet-input's box exactly (transparent border + same padding +
-     line-height) so toggling edit mode keeps the row the same height — the
-     content below doesn't shift and the pencil/floppy stays centered. */
-  padding: 0.6rem 0.7rem;
-  border: 1px solid transparent;
-  line-height: 1.4;
-}
-/* `input.` (type + class) outranks the plain `.sheet-input` rule that comes later
-   in the file — otherwise its margin-bottom (edit-mode-only nudge) and `font:
-   inherit` (which resets line-height) win and the row still grows/shifts. */
-input.device-name-input {
-  flex: 1;
-  min-width: 0;
-  line-height: 1.4;
-  margin-bottom: 0;
-}
-.device-detail-divider {
-  width: 100%;
-  border: 0;
-  border-top: 1px solid var(--border);
-  margin: var(--sp-1) 0;
-}
-/* Wi-Fi rejoin policy: the card's status line + the settings section. */
-.device-detail-wifi {
-  color: var(--text);
-}
-.device-detail-wifi[data-state="offline"],
-.device-detail-wifi[data-ota-pending="true"] {
+.wifi-policy-status--warning {
   color: var(--warn);
 }
 .wifi-policy {
@@ -3109,6 +4260,7 @@ input.device-name-input {
   min-width: 0;
 }
 .device-name {
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .device-url,
@@ -3118,23 +4270,6 @@ input.device-name-input {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.device-btns {
-  display: flex;
-  align-items: center;
-  /* ≥ 8 px between Disconnect / Connect and the ⋮ (layout guard). */
-  gap: var(--sp-2);
-  flex-shrink: 0;
-}
-/* A row with a second line of its own (the connected fixture's "Choose an
-   effect", an unreachable fixture's note) wraps it under the row. */
-.device-row--lead,
-.device-row--stale {
-  flex-wrap: wrap;
-}
-.device-next,
-.device-stale {
-  flex-basis: 100%;
 }
 .device-stale {
   display: flex;
@@ -3149,26 +4284,6 @@ input.device-name-input {
   color: var(--text-dim);
   font-size: var(--f-caption);
   line-height: 1.4;
-}
-.device-row--stale .device-url {
-  color: var(--err);
-}
-/* The row's plug: accent to connect, red to disconnect. */
-.k-iconbtn.device-connect {
-  background: var(--accent);
-  color: #fff;
-}
-.k-iconbtn.device-connect:hover {
-  background: var(--accent);
-  filter: brightness(1.12);
-}
-.k-iconbtn.device-disconnect {
-  background: var(--err);
-  color: #fff;
-}
-.k-iconbtn.device-disconnect:hover {
-  background: var(--err);
-  filter: brightness(1.12);
 }
 /* A mesh: the gateway's row, its members in a collapsible group under it. */
 .device-mesh-group .device-collapse-head {
@@ -3190,71 +4305,6 @@ input.device-name-input {
 .device-inactive-list > .device-stale {
   padding: var(--sp-2) 0;
 }
-/* Connecting: gray plug that breathes, with a slash "wave" sweeping across —
-   reads as in-progress, before it settles to the red disconnect. */
-.k-iconbtn.device-connecting {
-  background: var(--surface-2);
-  color: var(--text-dim);
-  position: relative;
-  overflow: hidden;
-  cursor: progress;
-}
-.k-iconbtn.device-connecting:hover {
-  background: var(--surface-2);
-}
-.k-iconbtn.device-connecting svg {
-  animation: plug-pulse 1.2s ease-in-out infinite;
-  /* Negative delay = current phase of the global cycle (set per-render in JS), so
-     re-rendering the button mid-connect doesn't restart the animation. */
-  animation-delay: var(--conn-phase, 0ms);
-}
-.k-iconbtn.device-connecting::after {
-  content: "";
-  position: absolute;
-  top: -20%;
-  left: -30%;
-  width: 2px;
-  height: 140%;
-  background: var(--text);
-  transform: rotate(-45deg);
-  animation: plug-slash-wave 1.2s ease-in-out infinite;
-  animation-delay: var(--conn-phase, 0ms);
-}
-@keyframes plug-pulse {
-  0%,
-  100% {
-    opacity: 0.4;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-/* Static -45° rotation; sweep horizontally by animating `left` so the slash
-   travels straight across (translateX would move along the rotated axis). */
-@keyframes plug-slash-wave {
-  0% {
-    left: -30%;
-    opacity: 0;
-  }
-  35%,
-  65% {
-    opacity: 0.55;
-  }
-  100% {
-    left: 130%;
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .k-iconbtn.device-connecting svg {
-    animation: none;
-    opacity: 0.6;
-  }
-  .k-iconbtn.device-connecting::after {
-    display: none;
-  }
-}
-
 .device-empty {
   color: var(--text-dim);
   text-align: center;
@@ -3280,6 +4330,39 @@ input.device-name-input {
   font-size: 0.9rem;
   line-height: 1.4;
   margin: 0 0 var(--sp-3);
+}
+.flash-sheet .k-btn--block {
+  margin-bottom: var(--sp-3, 12px);
+}
+.recover-steps {
+  margin: 0;
+  padding-left: var(--sp-5, 24px);
+}
+.recover-steps > li {
+  margin-bottom: var(--sp-4, 16px);
+}
+.recover-steps > li > p {
+  margin: 0 0 var(--sp-3, 12px);
+}
+.recover-steps > li > .recover-network + p {
+  margin-top: var(--sp-3, 12px);
+}
+.recover-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.recover-row + .recover-row {
+  margin-top: var(--sp-3, 12px);
+}
+.recover-label {
+  min-width: 5.5em;
+  color: var(--text-dim);
+}
+.recover-value {
+  flex: 1 1 8em;
+  overflow-wrap: anywhere;
 }
 .flash-summary {
   display: flex;
@@ -3421,6 +4504,13 @@ input.device-name-input {
   color: var(--warn);
   font-size: var(--f-caption);
   min-height: 1em;
+  /* Never squeezed under the next field when a phone's keyboard leaves little room. */
+  flex-shrink: 0;
+}
+.wifi-hint {
+  color: var(--warn);
+  font-size: var(--f-caption);
+  flex-shrink: 0;
 }
 .wifi-status--error {
   color: var(--err);
@@ -3446,6 +4536,68 @@ input.device-name-input {
 }
 .device-found-label {
   margin-top: var(--sp-4);
+}
+
+/* --- Devices tab --- */
+.screen--devices-lib:has(> .device-browser-list--empty),
+.device-browser-list--empty {
+  display: flex;
+  flex-direction: column;
+}
+.screen--devices-lib:has(> .device-browser-list--empty) {
+  min-block-size: 100%;
+}
+.device-browser-list--empty,
+.device-browser-empty {
+  flex: 1 0 auto;
+}
+.device-browser-empty {
+  gap: var(--sp-2);
+  padding: var(--sp-6) var(--sp-3);
+}
+.device-browser-empty > svg {
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  margin-block-end: var(--sp-1);
+  opacity: 0.7;
+}
+.device-browser-empty > h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--f-title);
+  font-weight: 600;
+}
+.device-browser-empty > p {
+  max-inline-size: 18rem;
+  margin: 0;
+  text-wrap: balance;
+}
+.device-browser-section + .device-browser-section {
+  margin-top: var(--sp-4);
+}
+.device-browser-section .library-section-head {
+  margin-bottom: var(--sp-2);
+}
+.screen--devices-lib .device-mesh-members,
+.screen--devices-lib .device-inactive-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.screen--devices-lib .device-mesh-members {
+  padding-left: var(--sp-4);
+  margin-left: 0;
+  border-left: 0;
+  /* Clear of the group's header rule (the group starts open: layout guard, 8 px). */
+  padding-top: var(--sp-2);
+}
+.screen--devices-lib .device-inactive {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+.screen--devices-lib .device-add {
+  border-top: 0;
+  padding-top: 0;
 }
 
 /* --- folders (library grouping + picker) --- */
@@ -3487,10 +4639,10 @@ input.device-name-input {
 }
 .folder-chevron {
   transition: transform 0.15s var(--ease);
-  transform: rotate(90deg); /* expanded → points down */
+  transform: rotate(180deg);
 }
 .folder-header--collapsed .folder-chevron {
-  transform: rotate(0deg); /* collapsed → points right */
+  transform: none;
 }
 .folder-header--muted {
   opacity: 0.75;
@@ -3575,15 +4727,9 @@ input.device-name-input {
 }
 
 /* ===========================================================================
-   Wide viewports — desktop and unfolded foldables. Use the horizontal space
-   instead of a narrow phone column; dock drawers to the side as a narrow panel
-   with fixed-width (not full-bleed) controls.
+   Wide viewports fit multiple cards and dock sheets to the side.
    =========================================================================== */
 @media (min-width: 720px) {
-  .shell:not(.shell--overlay) {
-    max-width: 900px;
-  }
-
   /* The map library becomes a responsive card grid rather than one tall
      single column, so a wide screen shows many maps at once. */
   .maps-list {
@@ -3591,6 +4737,13 @@ input.device-name-input {
     grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
     gap: var(--sp-3);
     align-content: start;
+  }
+  .screen--effects-lib .maps-list,
+  .screen--maps .maps-list {
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  }
+  .device-browser-section .maps-list {
+    align-items: start;
   }
 
   /* Bottom sheets dock as a right-side drawer: narrower, full-height, sliding
@@ -3621,49 +4774,77 @@ input.device-name-input {
   }
 }
 
-@media (min-width: 1200px) {
-  .shell:not(.shell--overlay) {
-    max-width: 1040px;
-  }
+/* --- app menu drawer --- */
+.appbar-menu-layer {
+  position: absolute;
+  inset: 0;
+  background: #080809;
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility 0s linear var(--motion-screen);
 }
-
-/* --- app-bar ⋯ overflow menu (PWA install, etc.) --- */
-.appbar-menu-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
+.appbar-menu-layer--open {
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
 }
 .appbar-menu {
   position: absolute;
-  top: 100%;
-  right: 0;
-  margin-top: 4px;
-  z-index: 61;
-  box-sizing: border-box;
-  width: max-content;
-  min-width: min(12rem, calc(100vw - 2 * var(--sp-4)));
-  max-width: calc(100vw - 2 * var(--sp-4));
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
-  padding: var(--sp-1);
+  inset: 0 auto 0 0;
   display: flex;
   flex-direction: column;
+  width: var(--appbar-menu-width);
+  padding: calc(var(--app-bar-safe-top) + var(--sp-1))
+    var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
+  padding-left: max(var(--sp-2), env(safe-area-inset-left, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: #ededf0;
+}
+.appbar-menu-brand {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3) var(--sp-4);
+  font: 400 1.875rem/1 "Bangers", sans-serif;
+  letter-spacing: 0.06em;
+}
+.appbar-menu-brand img {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 22%;
+  background: var(--accent);
+}
+.appbar-menu-items {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell-page,
+  .shell-page-content,
+  .appbar-menu-layer {
+    transition: none;
+  }
 }
 .appbar-menu-item {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: var(--sp-2);
   text-align: left;
   background: none;
   border: 0;
-  color: var(--text);
+  border-radius: var(--r-ctrl);
+  color: inherit;
   font: inherit;
-  padding: 0.5rem 0.7rem;
+  min-height: 2.5rem;
+  padding: var(--sp-2) var(--sp-3);
   cursor: pointer;
 }
 .appbar-menu-item:hover {
-  background: var(--surface);
+  background: rgb(255 255 255 / 9%);
 }
 .appbar-menu-item svg {
   width: 18px;
@@ -3671,9 +4852,31 @@ input.device-name-input {
   flex: none;
 }
 .appbar-menu-divider {
+  flex-shrink: 0;
   height: 1px;
   margin: var(--sp-1) 0;
-  background: var(--border);
+  background: rgb(255 255 255 / 14%);
+}
+
+/* --- why the lamp is dark, after Show Mode (showDarkNotice.ts) --- */
+.show-dark-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  z-index: 51;
+}
+.show-dark-notice[hidden],
+.shell--overlay .show-dark-notice {
+  display: none;
+}
+.show-dark-notice .k-btn {
+  flex: 0 0 auto;
 }
 
 /* --- dismissible install banner (first load) --- */
@@ -4239,7 +5442,7 @@ input.device-name-input {
   border: 0;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
   font: inherit;
   font-size: 14px;
   cursor: pointer;
@@ -4293,4 +5496,505 @@ input.device-name-input {
   font-size: 11px;
   color: var(--text-dim);
   padding: 0 var(--sp-2);
+}
+
+/* -- Code walkthrough (explain_code, D-541 PR 7) ---------------------------
+ * .fxedit-explainlayer repeats the code (transparent) between the highlighted
+ * backdrop and the diagnostics layer; the walkthrough's marks are painted on
+ * it (effects/editor/explainOverlay.ts). .fxexp-bar is the step being read, at
+ * the foot of the Code pane; .fxexp-card the step list in the chat. */
+.fxedit-explainlayer {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  box-sizing: border-box;
+  padding: 0.6rem 0.8rem;
+  font: 13px/1.5 var(--font-mono, ui-monospace, monospace);
+  tab-size: 4;
+  white-space: pre;
+  overflow: hidden;
+  border: 0;
+  color: transparent;
+  background: transparent;
+  pointer-events: none;
+  z-index: 0;
+}
+.fxexp-c-yellow { --mk: #f2c230; }
+.fxexp-c-pink { --mk: #ff5fa2; }
+.fxexp-c-cyan { --mk: #3fc8f0; }
+.fxexp-c-green { --mk: #4fd87e; }
+.fxexp-line {
+  display: inline-block;
+  vertical-align: top;
+  min-width: calc(100% + 0.8rem);
+  margin-left: -0.8rem;
+  padding-left: 0.8rem;
+  box-sizing: border-box;
+}
+.fxexp-band {
+  background: color-mix(in srgb, var(--mk) 18%, transparent);
+  box-shadow: inset 3px 0 0 var(--mk);
+  animation: fxexp-ink 0.3s ease-out;
+}
+.fxexp-box {
+  box-shadow: inset 2px 0 0 var(--mk), inset -2px 0 0 var(--mk);
+  background: color-mix(in srgb, var(--mk) 6%, transparent);
+}
+.fxexp-box.fxexp-top { box-shadow: inset 2px 0 0 var(--mk), inset -2px 0 0 var(--mk), inset 0 2px 0 var(--mk); }
+.fxexp-box.fxexp-bot { box-shadow: inset 2px 0 0 var(--mk), inset -2px 0 0 var(--mk), inset 0 -2px 0 var(--mk); }
+.fxexp-box.fxexp-top.fxexp-bot { box-shadow: inset 0 0 0 2px var(--mk); }
+.fxexp-span {
+  border-radius: 3px;
+  text-decoration-line: underline;
+  text-decoration-color: var(--mk);
+  text-decoration-thickness: 2px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+  animation: fxexp-ink 0.3s ease-out;
+}
+.fxexp-hl {
+  background: color-mix(in srgb, var(--mk) 24%, transparent);
+}
+.fxexp-ul {
+  text-decoration-style: wavy;
+}
+@keyframes fxexp-ink {
+  from { background: transparent; text-decoration-color: transparent; }
+}
+/* A note sits under its mark's last line, anchored at the line start. */
+.fxexp-noteat {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 1.5em;
+  vertical-align: top;
+}
+.fxexp-note {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 1;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--mk);
+  color: #111;
+  font: 600 0.7rem/1.5 var(--font-ui, system-ui, sans-serif);
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+.fxexp-target {
+  display: inline-block;
+  width: 0;
+}
+.fxexp-bar {
+  position: absolute;
+  left: var(--sp-2);
+  right: var(--sp-2);
+  bottom: var(--sp-2);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3, 12px);
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+.fxexp-bar[hidden] {
+  display: none;
+}
+.fxexp-bar-text {
+  flex: 1 1 14rem;
+  min-width: 0;
+  display: flex;
+  gap: var(--sp-2);
+  align-items: baseline;
+  font: 0.875rem/1.4 var(--font-ui, system-ui, sans-serif);
+}
+.fxexp-bar-count {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.fxexp-bar-actions {
+  display: flex;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+.fxexp-steps {
+  margin: 0;
+  padding-left: 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fxexp-step-btn {
+  all: unset;
+  display: block;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  white-space: normal;
+}
+.fxexp-step-btn:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.fxexp-step--now .fxexp-step-btn {
+  background: var(--accent-quiet);
+}
+.fxexp-step--next {
+  color: var(--text-dim);
+}
+/* While the caption bar shows, the code can scroll clear of it. */
+.fxedit-codewrap.fxexp-on .fxedit-code,
+.fxedit-codewrap.fxexp-on .fxedit-backdrop,
+.fxedit-codewrap.fxexp-on .fxedit-diaglayer,
+.fxedit-codewrap.fxexp-on .fxedit-explainlayer {
+  padding-bottom: 8rem;
+}
+
+/* Voice under the editor chat (D-541 PR 8): push-to-talk on the left, the
+   read-aloud toggle on the right, a status between; 12 px apart at least. */
+.fxvoice-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.fxvoice-bar[hidden] {
+  display: none;
+}
+.fxvoice-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: var(--f-caption, 0.8rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fxvoice-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 2.25rem;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.fxvoice-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.fxvoice-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.fxvoice-mic.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent, #fff);
+}
+.vset-sheet p {
+  margin: 0 0 var(--sp-3);
+}
+.vset-sheet .vset-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+
+/* ---- FX editor: Watch pane (D-541 PR 11) --------------------------------- */
+.fxpane[data-pane="watch"] .fxpane-body {
+  padding: 0;
+}
+.fxwatch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 100%;
+  padding-bottom: var(--sp-3);
+  container: fxwatch / inline-size;
+}
+.fxwatch-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.fxwatch-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+/* A wide pane (the bottom dock on desktop): list and plot side by side. */
+@container fxwatch (min-width: 720px) {
+  .fxwatch-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+.fxwatch-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.fxwatch-btn {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+}
+.fxwatch-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.fxwatch-scrub {
+  flex: 1 1 120px;
+  min-width: 100px;
+  accent-color: var(--accent);
+}
+.fxwatch-scrub:disabled {
+  opacity: 0.4;
+}
+.fxwatch-clock {
+  font: 12px/1 var(--font-mono);
+  color: var(--text-dim);
+  white-space: nowrap;
+  min-width: 4.5em;
+}
+.fxwatch-probe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--f-caption);
+  color: var(--text-dim);
+}
+.fxwatch-probe input {
+  width: 4.5em;
+  min-height: 32px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
+  background: var(--bg);
+  color: var(--text);
+  font: 14px var(--font-mono);
+}
+.fxwatch-empty {
+  margin: var(--sp-2) var(--sp-3);
+  font-size: var(--f-caption);
+  color: var(--text-dim);
+  max-width: 60ch;
+}
+.fxwatch-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2);
+}
+.fxwatch-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+.fxwatch-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 6px var(--sp-2);
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: var(--r-ctrl);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.fxwatch-row.is-selected .fxwatch-main {
+  border-color: var(--accent);
+}
+.fxwatch-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.fxwatch-expr {
+  font: 13px var(--font-mono);
+  color: #c9a3ff;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fxwatch-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--f-caption);
+  color: var(--text-dim);
+}
+.fxwatch-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font: 11px var(--font-mono);
+  color: var(--text);
+}
+/* The class chip: text says the class, the dot only reinforces it. */
+.fxwatch-class::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--text-dim);
+}
+.fxwatch-class--frame::before { background: #3987e5; }
+.fxwatch-class--led::before { background: #199e70; }
+.fxwatch-class--dynamic::before { background: #d95926; }
+.fxwatch-err {
+  color: var(--warn);
+}
+.fxwatch-value {
+  font: 13px var(--font-mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.fxwatch-value:empty {
+  display: none;
+}
+.fxwatch-rm {
+  flex: 0 0 auto;
+  width: 36px;
+  min-height: 36px;
+  align-self: center;
+}
+.fxwatch-plot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2);
+}
+.fxwatch-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  font-size: var(--f-caption);
+  color: var(--text-dim);
+}
+.fxwatch-legend-title {
+  font: 12px var(--font-mono);
+  color: var(--text);
+}
+.fxwatch-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fxwatch-legend-item i {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+}
+.fxwatch-legend-item i.is-band {
+  height: 10px;
+}
+.fxwatch-canvas {
+  width: 100%;
+  height: 160px;
+  border-radius: var(--r-ctrl);
+  background: var(--bg);
+  touch-action: pan-y;
+}
+.fxwatch-readout {
+  min-height: 1.2em;
+  font: 12px var(--font-mono);
+  color: var(--text-dim);
+}
+/* Show Mode's Fixtures sheet. */
+.show-lamps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.show-lamp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.show-lamp-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 44px;
+}
+.show-lamp-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.show-lamp-name,
+.show-lamp-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.show-lamp-sub {
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+}
+.show-lamp-room {
+  padding-inline: var(--sp-3);
+}
+.show-lamp-room h3,
+.show-lamp-lock span {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--f-body);
+}
+.show-lamp-lock {
+  padding-inline: var(--sp-3);
+}
+.show-lamp [hidden],
+.show-lamp-line [hidden] {
+  display: none;
+}
+.show-lamp .k-slider {
+  margin: 0;
 }

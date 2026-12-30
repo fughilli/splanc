@@ -182,8 +182,17 @@ pub mod hw_aes {
     const AES_TRIGGER: usize = AES_BASE + 0x48; // write 1 to start
     const AES_STATE: usize = AES_BASE + 0x4C; // typical mode: 0 = idle/done, 1 = busy
     const AES_DMA_ENABLE: usize = AES_BASE + 0x90; // 0 = typical (CPU) mode, 1 = DMA mode
+    // PCR clock/reset words: same bits, but the C5's PCR block has one more word before
+    // them (pcr_reg.h: AES_CONF 0xC8 -> 0xCC, DS_CONF 0xE0 -> 0xE4; on the C5, 0xC8 is
+    // another peripheral's). The AES block itself is identical (aes_reg.h, same base).
+    #[cfg(not(esp32c5))]
     const PCR_AES_CONF: usize = 0x6009_60C8; // bit0 = AES clock enable, bit1 = reset
+    #[cfg(not(esp32c5))]
     const PCR_DS_CONF: usize = 0x6009_60E0; // bit1 = DS reset (holds AES in reset if set)
+    #[cfg(esp32c5)]
+    const PCR_AES_CONF: usize = 0x6009_60CC;
+    #[cfg(esp32c5)]
+    const PCR_DS_CONF: usize = 0x6009_60E4;
 
     pub const MODE_ENC: u32 = 0;
     pub const MODE_DEC: u32 = 4;
@@ -598,18 +607,49 @@ fn ccmp_aad(hdr: &[u8]) -> ([u8; 24], usize) {
 /// || MIC`. Returns the total length. `hdr` is the (24-byte) MAC header; `payload`
 /// is the frame body to protect.
 pub fn ccmp_encap(hdr: &[u8], tk: &[u8; 16], pn: u64, keyid: u8, payload: &[u8], out: &mut [u8]) -> usize {
-    let hlen = mac_hdr_len(hdr);
-    if hdr.len() < hlen {
+    let body = ccmp_body_offset(hdr);
+    if body == 0 || out.len() < body + payload.len() + M {
         return 0;
     }
+    out[body..body + payload.len()].copy_from_slice(payload);
+    ccmp_encap_in_place(hdr, tk, pn, keyid, out, payload.len())
+}
+
+/// Where the frame body starts in a CCMP-protected MPDU with MAC header `hdr`: after the
+/// header and the 8-byte CCMP header (34 for a QoS Data frame). 0 if `hdr` is too short.
+pub fn ccmp_body_offset(hdr: &[u8]) -> usize {
+    let hlen = mac_hdr_len(hdr);
+    if hdr.len() < hlen {
+        0
+    } else {
+        hlen + 8
+    }
+}
+
+/// [`ccmp_encap`] in place: the plaintext body is already at
+/// `frame[ccmp_body_offset(hdr)..][..plen]`. Writes the MAC header and the CCMP header in
+/// front of it, encrypts it in place and appends the MIC, so `frame` must hold
+/// `ccmp_body_offset(hdr) + plen + 8` bytes. Returns the MPDU length (0 if it doesn't fit).
+/// The transmit path uses this to protect a frame inside the one outbound buffer, with no
+/// second frame-sized buffer.
+pub fn ccmp_encap_in_place(hdr: &[u8], tk: &[u8; 16], pn: u64, keyid: u8, frame: &mut [u8], plen: usize) -> usize {
+    let body = ccmp_body_offset(hdr);
+    if body == 0 || frame.len() < body + plen + M {
+        return 0;
+    }
+    let hlen = body - 8;
     let nonce = ccmp_nonce(hdr, pn);
     let (aad, alen) = ccmp_aad(hdr);
-    out[..hlen].copy_from_slice(&hdr[..hlen]);
-    out[hlen..hlen + 8].copy_from_slice(&ccmp_hdr(pn, keyid));
-    let body = hlen + 8;
-    out[body..body + payload.len()].copy_from_slice(payload);
-    let clen = ccm_encrypt(tk, &nonce, &aad[..alen], &mut out[body..], payload.len());
+    frame[..hlen].copy_from_slice(&hdr[..hlen]);
+    frame[hlen..body].copy_from_slice(&ccmp_hdr(pn, keyid));
+    let clen = ccm_encrypt(tk, &nonce, &aad[..alen], &mut frame[body..], plen);
     body + clen
+}
+
+/// The key id (0..=3) a protected MPDU was encrypted under: bits 6-7 of the CCMP header's
+/// fourth byte. None when the frame is too short to hold the header.
+pub fn ccmp_key_id(frame: &[u8]) -> Option<u8> {
+    frame.get(mac_hdr_len(frame) + 3).map(|b| b >> 6)
 }
 
 /// CCMP-decapsulate: verify + decrypt a protected MPDU in `frame` into `out`.
@@ -845,6 +885,39 @@ mod tests {
         let (plen, got_pn) = ccmp_decap(&enc[..n], &tk, &mut dec)
             .unwrap_or_else(|| panic!("QoS TID {tid} MIC verification failed on decap"));
         assert_eq!((&dec[..plen], got_pn), (&payload[..], pn));
+    }
+
+    // The transmit path protects the frame in place inside its one outbound buffer
+    // (ccmp_encap_in_place): it must produce exactly ccmp_encap's bytes, fit a buffer of
+    // exactly body + payload + MIC, and refuse one byte less instead of writing past it.
+    #[test]
+    fn ccmp_in_place_matches_out_of_place() {
+        let tk = [0x5au8; 16];
+        for (tid, plen) in [(0u8, 0usize), (0, 1), (0, 61), (6, 200), (0, 1608)] {
+            let hdr = qos_hdr(tid);
+            let payload: [u8; 1608] = core::array::from_fn(|i| (i * 7 + 3) as u8);
+            let payload = &payload[..plen];
+            let pn = 0x0000_0a0b_0c0du64 + plen as u64;
+            let mut out = [0u8; 1700];
+            let n = ccmp_encap(&hdr, &tk, pn, 0, payload, &mut out);
+            assert_eq!(n, 34 + plen + 8);
+
+            let body = ccmp_body_offset(&hdr);
+            assert_eq!(body, 34);
+            let mut frame = [0xeeu8; 1650];
+            let cap = body + plen + 8;
+            frame[body..body + plen].copy_from_slice(payload);
+            let m = ccmp_encap_in_place(&hdr, &tk, pn, 0, &mut frame[..cap], plen);
+            assert_eq!(m, n, "length, tid {tid} plen {plen}");
+            assert_eq!(&frame[..m], &out[..n], "bytes, tid {tid} plen {plen}");
+            assert!(frame[cap..].iter().all(|&b| b == 0xee), "wrote past the frame");
+            assert_eq!(ccmp_encap_in_place(&hdr, &tk, pn, 0, &mut frame[..cap - 1], plen), 0);
+        }
+        // A non-QoS header: 24-byte header, body at 32.
+        let mut hdr = [0u8; 24];
+        hdr[0] = 0x08;
+        assert_eq!(ccmp_body_offset(&hdr), 32);
+        assert_eq!(ccmp_body_offset(&hdr[..10]), 0);
     }
 
     #[test]

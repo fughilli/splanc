@@ -334,6 +334,35 @@ take about 500 KB. That is too much for L2MEM next to the PARLIO frame, so:
 Measure before tuning this. `board.max_leds` on the P4 comes from the same
 headroom-at-boot rule as on the C6.
 
+**Who gets internal RAM first.** The link to the C6, the LED buffers and the Ethernet driver
+all need internal, DMA-capable RAM; the PSRAM can't stand in for it. The link and Ethernet each
+have a reserve set aside before the LED buffers, which only their own code allocates from
+(`ram-budget.md`, "Reserves"): the link's DMA buffers are static and its driver has a 3 KB
+reserve; Ethernet has a 29 KB block, taken at boot when it is configured (its bring-up runs
+on the DDP sender's task, so no task stack of its own is in it). The LED buffers come
+next: `board.max_leds` is what fits in the DMA heap less `kP4DmaReserve` (what the rest of the
+boot was measured to take, plus 8 KB). The per-LED store (positions, topology, 19 B per LED)
+doesn't need DMA and is in PSRAM.
+
+Measured on the released image at 343 LEDs on the strip and 1,277 over DDP, 810 + 810 and
+1024 + 1024, at boot, switched on later and through cable pulls and a C6 reset: Ethernet's peak
+is 26,208 B of its reserve, with no request falling back to the shared heap. Before the
+reserve it took its memory last: it started with 32,768 B free, and at 30,664 B it failed and
+gave everything back. When Ethernet is switched on and the block isn't free, it reports
+`no_memory` and tries again every 10 s: a C6 update holds some of this memory for the first
+minute after a P4 update. Each relink used to leak the SDMMC driver's 512 B aligned buffer
+(IDF never frees it); `sdio_close` frees it now.
+
+Up to firmware 1.19.4 the order was LEDs, Ethernet, link, and `max_leds` counted PSRAM: a lamp
+with 1024 + 1024 LEDs and Ethernet on came back from its next restart without a link, and only
+an install over USB recovered it. HITL: `//pi/hitl/harness:p4_big_lamp` (stays reachable) and `:p4_eth_ddp`
+(Ethernet stays on and frames keep going out, at the LED counts lamps use).
+
+**When the stored LED counts don't fit**, the lamp starts with as many as do, keeps the counts,
+reports both (`hardware_config_state.led_capacity`; Hardware Setup shows a notice) and takes
+an incident record. If the C6 hasn't heard from the P4 for 60 s, it answers
+`error{player_failed}` instead of "retry in a moment".
+
 ### 3.3 Temporary control path (no C6)
 
 Phase A needs the existing protocol and the existing HITL harnesses (`fx_bench`, `led_timing`,
@@ -797,8 +826,15 @@ A session past the first costs 24,104 B of statics: its TCP slot (6,320 B), its 
 Sessions draw no heap of their own; the TLS region absorbs the handshakes.
 
 **Link failures are surfaced and recovered.** The P4 counts failed ESSL calls (`sdio_err=` on
-its `[net]` line). When the front end's 100 ms heartbeat has been silent for 2 s, the P4 tears
+its `[net]` line). When the front end's 100 ms heartbeat has been silent for 2 s and reads of
+the slave's registers fail (the C6 restarted, or its slave stopped answering), the P4 tears
 the SDIO link down and reopens it (`relinks=`); every third failed attempt resets the C6 first.
+Silence is counted from the P4's own last poll: a loop task that was away (a long dispatch)
+reads what the front end queued meanwhile before judging it. A front end that is silent while
+its slave still answers is never reopened in place: the host's ESSL counters restart at 0 on a
+reopen and the running slave's don't, which leaves the link unable to carry anything (rx noise,
+the C6 never hearing the P4). After 10 s of that the P4 resets its C6 (`c6resets=`) and the
+link starts over on both sides; so does a second loss within 30 s of a reopen.
 
 **Still to do:** async forwarding (a reply table keyed by session and request id, so a slow
 P4 reply doesn't hold up the other session), and pub/sub pushes (every subscribed session
@@ -1005,10 +1041,24 @@ whenever the C6's ELF SHA-256 differs. So the update is a P4 update, and the C6 
    Its link bring-up flashes its C6 images onto the C6. It counts as healthy once the
    `ota_health` deadlines (boot.rs) are met with all of these true:
    - frames render;
-   - the link is up;
-   - the C6 runs the front end this P4 carries (`link_c6_current`).
+   - the link is up, and the front end is heard from;
+   - the front end speaks this link protocol (its HELLO carries `LK_VERSION`).
 
-   That last check proves the pair it ships with is in place and can take the next update.
+   It does **not** require the C6 to run the front end this P4 carries
+   (`link_c6_current`). firmware-v1.19.0 did, and its P4 updates rolled back in the field
+   when the C6 stayed on the previous front end. A front end of another build still
+   carries the lamp, so the image is marked valid; the C6 reflash is retried at every
+   boot, logged, and reported as `ota_status.loader_reason = "c6_stale"` (and `c6=stale`
+   on the `[net]` line) until it takes. The inputs are `p4_health.h` (host test
+   `//firmware/player_app:p4_health_test`, and the stale case in `link_sim_test`).
+
+   **Why a rollback happened** is kept: the failing image stores its unmet check in NVS
+   (`rbwhy`) before it rolls itself back, and the image the bootloader brings back reports
+   it, or else the reset that ended the pending boot (panic, task_wdt, int_wdt, watchdog,
+   brownout, reset), in `ota_status.loader_reason` while `last_result` is `rolled_back`.
+   The app's update dialog shows it (`rollbackMessage`, `web/src/net/otaUpdate.ts`). Only
+   images from 1.19.1 on report it: a rollback to an older image reads nothing.
+
    A crash, a hang or a missed deadline and the IDF bootloader
    (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is set in the P4 SDK) boots the other slot. The
    old P4 then finds a C6 it doesn't carry and puts its own C6 image back. It reports

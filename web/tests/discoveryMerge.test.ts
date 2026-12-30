@@ -12,6 +12,7 @@ import {
   fixtureFromMdns,
   mergeDiscovered,
   normalizeMac,
+  wifiUrl,
   type FoundFixture,
 } from "../src/net/discovery";
 import type { KnownDevice } from "../src/store/deviceStore";
@@ -37,6 +38,20 @@ test("MACs normalize to colon-separated uppercase", () => {
   assert.equal(normalizeMac("58-E6-C5-5E-ED-01"), "58:E6:C5:5E:ED:01");
   assert.equal(normalizeMac("nope"), "");
   assert.equal(normalizeMac(undefined), "");
+});
+
+test("a lamp trusted at its saved address is connected there, not where the bridge heard it", () => {
+  const d = dev("a", "wss://splanc-5eed01.local/ws");
+  const f = found("Arch", "192.168.1.42");
+  const only = (...ok: string[]) => (u: string) => ok.includes(u);
+  assert.equal(wifiUrl(d, f, only(d.wssUrl)), d.wssUrl);
+  assert.equal(wifiUrl(d, f, only()), f.url);
+  assert.equal(wifiUrl(d, f, only(d.wssUrl, f.url)), f.url);
+  assert.equal(wifiUrl(d, undefined, only()), d.wssUrl);
+  const b = dev("b", "ble:xyz", "", "wss://192.168.1.9/ws");
+  assert.equal(wifiUrl(b, undefined, only()), b.lanUrl);
+  assert.equal(wifiUrl(b, f, only(b.lanUrl!)), b.lanUrl);
+  assert.equal(wifiUrl(dev("c", "ble:xyz"), undefined, only()), undefined);
 });
 
 test("an mDNS advert becomes a fixture at its IPv4 address", () => {

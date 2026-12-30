@@ -211,15 +211,17 @@ fn live_set_fits_the_budget() {
 // 161,479 B (headroom 65,974 B).
 // #400: the 512 B OSC_SHADOW is gone (OSC writes only the components it names):
 // 161,479 -> 160,967 B.
+// Boot-heap reclaim: FX_JIT_TARGETS is a bitset (1,025 -> 132 B): 160,967 -> 160,074 B.
 const PINNED_STATES: usize = 73;
-const PINNED_WORST: usize = 160_967;
+const PINNED_WORST: usize = 160_074;
 
 /// The largest config (1024 + 1024 LEDs): the boot-sized buffers grow with it
 /// and the worst state must still fit the budget; the headroom left there is
 /// the max-config cost (docs/design/ram-budget.md "LED capacity").
 /// 208,775 B: 18,678 B of modeled headroom in the worst state (BLE central +
-/// wss + video + map); -512 B with #400's OSC_SHADOW removal.
-const PINNED_WORST_AT_MAX: usize = 208_775;
+/// wss + video + map); -512 B with #400's OSC_SHADOW removal; -893 B with the
+/// FX_JIT_TARGETS bitset (207,882 B).
+const PINNED_WORST_AT_MAX: usize = 207_882;
 
 #[test]
 fn the_max_led_config_still_fits_the_budget() {

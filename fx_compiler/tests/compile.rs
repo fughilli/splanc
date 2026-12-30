@@ -1492,3 +1492,42 @@ fn fixed_literal_suffix_errors() {
     // Q16.16 has the range for it.
     compile(&shade("300.0fx")).unwrap_or_else(|d| panic!("{d:?}"));
 }
+
+/// `else if` is sugar: the same bytecode as `else { if ... }`, chains of any length, and a
+/// final `else` binds to the innermost `if`.
+#[test]
+fn else_if_is_nested_if() {
+    let chained = "vec3 shade(Led led) {\n  vec3 c = vec3(0.0);\n  if (led.s < 0.3) { c = vec3(1.0); } else if (led.s < 0.6) { c = vec3(0.5); } else if (led.s < 0.8) { c = vec3(0.25); } else { c = vec3(0.1); }\n  return c;\n}\n";
+    let nested = "vec3 shade(Led led) {\n  vec3 c = vec3(0.0);\n  if (led.s < 0.3) { c = vec3(1.0); } else { if (led.s < 0.6) { c = vec3(0.5); } else { if (led.s < 0.8) { c = vec3(0.25); } else { c = vec3(0.1); } } }\n  return c;\n}\n";
+    let a = ledmapper_fx_compiler::compile(chained).expect("else if compiles");
+    let b = ledmapper_fx_compiler::compile(nested).expect("nested compiles");
+    assert_eq!(a.fxb, b.fxb, "else if must lower exactly like the nested form");
+    // No trailing else, in a driver too.
+    let drv = "export float x;\nvoid poll() {\n  int g = gpio_read(3);\n  if (g == 1) { x = 1.0; } else if (g == 0) { x = 0.0; }\n}\n";
+    ledmapper_fx_compiler::compile(drv).expect("else if without a final else");
+    // `else` must still be followed by a block or an `if`.
+    assert!(ledmapper_fx_compiler::compile("vec3 shade(Led led) { vec3 c = vec3(0.0); if (led.s < 0.5) { c = vec3(1.0); } else c = vec3(0.0); return c; }").is_err());
+}
+
+/// `cond ? a : b`: lazy (only the chosen arm runs), lowest precedence, right-associative,
+/// the else arm coerced to the then arm's type, and correct inside a larger expression
+/// (values pushed before it stay on the stack across both arms).
+#[test]
+fn ternary_operator() {
+    let led = |s: f32| Led { s, ..Default::default() };
+    let frame = Frame::default();
+    // A three-way chain inside arithmetic: the 0.25 pushed first must survive both arms.
+    let src = "vec3 shade(Led led) {\n  float v = 0.25 + (led.s < 0.3 ? 0.0 : led.s < 0.6 ? 0.25 : 0.5);\n  return vec3(v);\n}\n";
+    assert_eq!(run_shade(src, &[], led(0.1), frame).0, run_shade("vec3 shade(Led led) { return vec3(0.25); }", &[], led(0.1), frame).0);
+    assert_eq!(run_shade(src, &[], led(0.5), frame).0, run_shade("vec3 shade(Led led) { return vec3(0.5); }", &[], led(0.5), frame).0);
+    assert_eq!(run_shade(src, &[], led(0.9), frame).0, run_shade("vec3 shade(Led led) { return vec3(0.75); }", &[], led(0.9), frame).0);
+    // Vector arms, and an int literal arm promoted to the then arm's float.
+    let vsrc = "vec3 shade(Led led) { return led.s > 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0); }";
+    assert_eq!(run_shade(vsrc, &[], led(0.9), frame), (255, 0, 0));
+    assert_eq!(run_shade(vsrc, &[], led(0.1), frame), (0, 0, 255));
+    compile("vec3 shade(Led led) { float x = led.s > 0.5 ? 1.0 : 0; return vec3(x); }").expect("int arm coerced to float");
+    // Errors: a non-bool condition, mismatched arms, a missing ':'.
+    assert!(compile("vec3 shade(Led led) { float x = led.s ? 1.0 : 0.0; return vec3(x); }").is_err());
+    assert!(compile("vec3 shade(Led led) { vec3 x = led.s > 0.5 ? vec3(1.0) : 0.5; return x; }").is_err());
+    assert!(compile("vec3 shade(Led led) { float x = led.s > 0.5 ? 1.0 0.0; return vec3(x); }").is_err());
+}

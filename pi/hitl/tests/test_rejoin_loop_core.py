@@ -100,3 +100,18 @@ def test_lost_lease_banner_is_not_a_stall():
     )
     b = core.parse_boot(log)
     assert b["lease_ip"] == "10.42.0.117" and b["lease_inferred"] and b["lease_ms"] == 5873
+
+
+def test_leased_line_matches_every_lease_proof_parse_boot_accepts():
+    # The reboot loop stops a boot's capture on LEASED_LINE, so it must fire on the banner
+    # and on both evidence lines parse_boot falls back to when the banner was dropped.
+    import re
+
+    rx = re.compile(core.LEASED_LINE)
+    for line in (
+        "[t=7041] *** DHCP LEASE ACQUIRED — IP 10.42.0.52 over heapless WiFi ***",
+        "DHCP reply: type=5 yiaddr=10.42.0.52",
+        "*** TCP LISTEN on 10.42.0.52:443 — heapless server ***",
+    ):
+        assert rx.search(line), line
+    assert not rx.search("DHCP reply: type=2 yiaddr=10.42.0.52")  # an OFFER is not a lease

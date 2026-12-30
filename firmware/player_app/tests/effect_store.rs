@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::effect_store::{
+    lm_fxs_mesh_code,
     encode_prefix, lm_fxs_find, lm_fxs_last_was_store, lm_fxs_load, lm_fxs_set_store, parse_header, summarize,
     MAX_STORED, SUMMARY_CAP,
 };
@@ -266,7 +267,23 @@ fn store_list_load_delete() {
         assert!(matches!(store(&format!("fx{i}"), "", GREEN), Some(SMsg::ResultReady(_))));
     }
     assert_eq!(list().r#effects.len(), MAX_STORED);
+    // One file per slot, named as main.cpp opens them (`fxs.<n>`, decimal).
+    let mut names: Vec<String> = FS.lock().unwrap().as_ref().unwrap().keys().filter(|k| k.starts_with("fxs.")).cloned().collect();
+    names.sort_by_key(|k| k[4..].parse::<usize>().unwrap_or(usize::MAX));
+    assert_eq!(names, (0..MAX_STORED).map(|n| format!("fxs.{n}")).collect::<Vec<_>>());
     assert_eq!(err_code(store("one-too-many", "", GREEN)), "store_full");
+    // ... which a mesh member answers with its code ("mesh_store").
+    let raw = |id: &str| {
+        let mut out = vec![0u8; 4096];
+        let f = store_frame(id, "", &compile(GREEN));
+        let n = unsafe { lm_player_handle(f.as_ptr(), f.len(), 0, 0, out.as_mut_ptr(), out.len()) };
+        out.truncate(n.max(0) as usize);
+        out
+    };
+    let full = raw("one-too-many");
+    assert_eq!(unsafe { lm_fxs_mesh_code(full.as_ptr(), full.len() as u32) }, 0xb030);
+    let other = encode(CMsg::GetLoops(pb::GetLoops::default()));
+    assert_eq!(unsafe { lm_fxs_mesh_code(other.as_ptr(), other.len() as u32) }, 1);
     // Replacing still works when full.
     assert!(matches!(store("fx1", "renamed", GREEN), Some(SMsg::ResultReady(_))));
 
@@ -360,6 +377,28 @@ fn store_list_load_delete() {
     assert!(matches!(reply, Some(SMsg::ResultReady(_))));
     assert!(boot.is_none());
     assert!(effect_list().contains(&("fx2".to_string(), 0, false)));
+
+    // -- the kiosk's effect mask follows list_stored_effects' order -----------------------
+    // A hole in the store (a deleted slot) doesn't shift the bits: bit i = list entry i.
+    let mut d = pb::DeleteStoredEffect::default();
+    d.r#effect_id = "fx3".parse().unwrap();
+    handle(CMsg::DeleteStoredEffect(d));
+    // The reply's own order (ids() sorts).
+    let order: Vec<String> = list().r#effects.iter().map(|e| e.r#effect_id.as_str().to_string()).collect();
+    assert_eq!(order.len(), MAX_STORED - 1);
+    let picks = [order[2].clone(), order[order.len() - 1].clone()];
+    let mut set = pb::KioskEffectSet::default();
+    for p in &picks {
+        set.r#effect_ids.push(p.parse().unwrap()).unwrap();
+    }
+    let mut cfg = pb::SetKioskConfig::default();
+    cfg.set_kiosk_effects(set);
+    let mask = match handle(CMsg::SetKioskConfig(cfg)) {
+        Some(SMsg::KioskStatus(st)) => st.r#kiosk_effect_mask,
+        other => panic!("set_kiosk_config replies kiosk_status, got {other:?}"),
+    };
+    let want = (1u32 << 2) | (1u32 << (order.len() - 1));
+    assert_eq!(mask, want, "mask {mask:#b} over {order:?}");
 }
 
 #[test]
@@ -372,4 +411,31 @@ fn kiosk_classes() {
     assert_eq!(classify(140, &[]), Class::Read);
     assert_eq!(classify(141, &load_msg("x", 0, true)), Class::Play);
     assert_eq!(classify(142, &[]), Class::Refuse);
+}
+
+/// A mesh member's code names one refusal whatever share it answered: the ranges must not
+/// overlap (a full store once answered 0xb021, which the app reads as bad_module), and each
+/// named code lies in its own range.
+#[test]
+fn mesh_member_code_ranges_are_disjoint() {
+    use ledmapper_player_ffi::effect_store::{CODE_NO_STORE, CODE_STORE_FULL, CODE_STORE_NO_SPACE, MESH_MEMBER_CODE_RANGES};
+    use ledmapper_player_ffi::gm::{CODE_BAD_MODULE, CODE_MODULE_TOO_LARGE, CODE_STALE_MODULE};
+    let r = MESH_MEMBER_CODE_RANGES;
+    for (i, a) in r.iter().enumerate() {
+        assert!(a.1 <= a.2, "{a:?}");
+        for b in &r[i + 1..] {
+            assert!(a.2 < b.1 || b.2 < a.1, "{a:?} overlaps {b:?}");
+        }
+    }
+    let within = |name: &str, c: u32| {
+        let (_, lo, hi) = r.iter().find(|x| x.0 == name).unwrap();
+        assert!((*lo..=*hi).contains(&c), "{name}: {c:#x}");
+    };
+    for c in [CODE_STALE_MODULE, CODE_BAD_MODULE, CODE_MODULE_TOO_LARGE] {
+        within("module", c);
+    }
+    for c in [CODE_STORE_FULL, CODE_STORE_NO_SPACE, CODE_NO_STORE] {
+        within("store", c);
+    }
+    within("scene", 0xb011); // mesh_blob.rs LATE
 }

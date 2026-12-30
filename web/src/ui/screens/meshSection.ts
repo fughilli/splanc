@@ -15,24 +15,33 @@
  *  - A dev mesh (no admin key): the M5 status + switch, as before.
  */
 
-import { Button, Sheet, Switch, confirmDialog, icon, toast } from "../kit";
-import { isBridgeFirmware, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
-import { admitPending, ejectMember, ensureUnlocked, leaveMesh, revokeMembers, setMeshMode, MeshAdminFailure } from "../../net/meshAdmin";
+import { Button, Sheet, Switch, confirmDialog, toast } from "../kit";
+import { deviceCanGateway, isBridgeFirmware, MESH_GATEWAY_LAMPS, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
+import { admitPending, canInvite, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, leaveMeshAsAdmin, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
-import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
+import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, checkAgain, CHECK_FOR_MS, inviteExpired, withInvites, OlderKeyWait, type InviteTry, type MeshListenNote, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
 import { installMeshStyles } from "./meshUi.css";
 import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
 import { bridgePaired } from "./bridgeMeshFlow";
+import { deviceHasLog, type DeviceLogClient } from "../../net/deviceLog";
+import { subscribeMeshTelemetry } from "../../net/meshTelemetry";
+import { deviceEvents } from "../../store/deviceEvents";
+import { memberRestartEvent } from "../../store/meshTelemetryEvents";
+import { frontEndOf, type FrontEndInfo } from "../../net/frontEnd";
 
 export interface MeshSectionClient {
   getMesh(timeoutMs?: number): Promise<MeshStateInfo>;
   meshAdmin(op: MeshAdminOp, timeoutMs?: number): Promise<MeshAdminResultInfo>;
   readonly meshAll: boolean;
   setMeshAll(on: boolean): void;
-  /** The fixture's welcome (its MAC keys the remembered whole-mesh switch). */
-  readonly welcome?: { mac?: string } | null;
+  /** The fixture's welcome (its MAC keys the remembered whole-mesh switch; its features say
+   * whether it can pass changes on to the others: net/mesh.ts deviceCanGateway). */
+  readonly welcome?: { mac?: string; features?: string[] } | null;
+  /** A member's device log, read through this gateway (net/deviceLog.ts; feature
+   * "device_log"). Absent: no "Device log" in a member's sheet. */
+  getDeviceLog?: DeviceLogClient["getDeviceLog"];
 }
 
 export interface MeshSectionOpts {
@@ -41,18 +50,40 @@ export interface MeshSectionOpts {
   deviceName: string;
   onChange?: (on: boolean) => void;
   onShown?: (shown: boolean) => void;
+  /** Why it can't join a mesh by itself (null: nothing in the way), for the lamp's details. */
+  onListenNote?: (note: MeshListenNote | null) => void;
   /** Leave the sheet for a route (the flow). */
   navigate?: (hash: string) => void;
+  /** Switch the app to another saved fixture of this mesh (its own connection), by its
+   * saved-device id; null when that fixture is not saved here (no address to reach). */
+  connectTo?: (deviceId: string) => (() => void) | null;
+  /** Connect to a member this app never saved, at the address it told the mesh (it is
+   * saved on connecting). */
+  connectUrl?: (url: string, name: string) => () => void;
 }
 
 /** How often the open section re-reads the mesh (joiners, sync, members). */
 const POLL_MS = 3000;
+/** How often the open section renews the gateway's Nearby watch (it lapses after 60 s). */
+const WATCH_MS = 30_000;
+
+/** Per connection: how long its fixture has had an older key. */
+const olderKeyWaits = new WeakMap<object, OlderKeyWait>();
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+}
+
+/** Why this lamp can't join a mesh by itself, and what to do (meshListenNote). */
+export function meshListenNoteEl(n: MeshListenNote): HTMLElement {
+  installMeshStyles();
+  const box = h("div", `mesh-listen-note mesh-listen-note--${n.tone}`);
+  box.setAttribute("role", n.tone === "warn" ? "alert" : "status");
+  box.append(h("div", "mesh-listen-note-title", n.title), h("div", "mesh-listen-note-body", n.body));
+  return box;
 }
 
 export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): HTMLElement {
@@ -62,6 +93,9 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
   const go = (hash: string): void => (opts.navigate ? opts.navigate(hash) : void (location.hash = hash));
   let lastKey = "";
   let busy = false;
+  /** The invites sent from this section, by node. */
+  const tries = new Map<number, InviteTry>();
+  let watchedAt = 0;
 
   const render = (
     m: MeshSectionModel,
@@ -79,6 +113,8 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     opts.onShown?.(true);
     el.append(h("div", "device-detail-cap", m.kind === "none" ? "Mesh" : m.meshName));
     el.append(h("div", "mesh-status-line", m.status));
+    if (m.listenNote) el.append(meshListenNoteEl(m.listenNote));
+    opts.onListenNote?.(m.listenNote);
 
     if (m.kind === "none") {
       const actions = h("div", "mesh-actions");
@@ -98,10 +134,19 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       el.append(actions);
       return;
     }
-    if (m.kind === "joining") return;
+    if (m.kind === "joining") {
+      // Its mesh may never answer (it is off, or out of reach): the way out is here too.
+      if (rec) el.append(removeSelfRow({ name: opts.deviceName, node: m.node, meshName: m.meshName }, rec, "quiet"));
+      else if (held) el.append(leaveWithTokenRow(held));
+      return;
+    }
+    if (m.olderKey && rec) {
+      el.append(meshListenNoteEl({ tone: "warn", title: "This lamp has an older mesh key.", body: "Remove it and add it again." }));
+      el.append(removeSelfRow({ name: opts.deviceName, node: m.node, meshName: m.meshName }, rec));
+    }
     if (m.mode) el.append(h("div", "mesh-row-hint", meshModeLine(m.mode)));
 
-    if (m.canControl) el.append(controlRow(m.members.length - 1));
+    if (m.canControl) el.append(deviceCanGateway(client.welcome) ? controlRow(m.members.length - 1) : noGatewayRow(frontEndOf(client.welcome)));
 
     el.append(h("div", "mesh-sub", "Fixtures in this mesh"));
     const list = h("ul", "mesh-members");
@@ -144,6 +189,8 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       el.append(box);
     }
 
+    if (m.kind === "admin" && rec?.role === "admin") el.append(nearbyBox(m, rec));
+
     if (m.kind === "foreign") {
       el.append(
         h(
@@ -158,8 +205,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       if (held) {
         // A fixture shared on its own (a "fixture" share link): its token lets this phone
         // take it out of the mesh, though another phone administers the mesh.
-        const out = Button({ label: "Take it out of this mesh", variant: "danger", onClick: () => void leaveWithToken(out, held) });
-        actions.append(out);
+        el.append(leaveWithTokenRow(held));
       }
       actions.append(Button({ label: "Use a mesh from another phone", variant: "quiet", onClick: () => openImportSheet() }));
       el.append(actions);
@@ -176,7 +222,8 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
           Button({ label: "Add bridge to mesh", icon: "wifi", onClick: () => go(`#/mesh/bridge/${rec.meshId}?from=${encodeURIComponent(opts.deviceId)}`) }),
         );
       }
-      actions.append(Button({ label: "Remove from mesh", variant: "quiet", onClick: () => openMemberSheet(m.members[0]!, m, rec) }));
+      // (With an older key the button is above, next to why.)
+      if (!m.olderKey) actions.append(Button({ label: "Remove from mesh", variant: "quiet", onClick: () => openMemberSheet(m.members[0]!, m, rec) }));
       if (rec.role === "delegate") {
         // Revocable access someone shared (docs/design/share-links.md): no blocking, backups
         // or sharing on; the owner can take it back.
@@ -317,6 +364,45 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     });
   };
 
+  const leaveWithTokenRow = (held: { meshId: number; node: number }): HTMLElement => {
+    const row = h("div", "mesh-actions");
+    const out = Button({ label: "Take it out of this mesh", variant: "danger", onClick: () => void leaveWithToken(out, held) });
+    row.append(out);
+    return row;
+  };
+
+  /** "Remove from mesh" for the connected fixture, on a row of its own. */
+  const removeSelfRow = (self: { name: string; node: number; meshName: string }, rec: MeshRecord, variant: "danger" | "quiet" = "danger"): HTMLElement => {
+    const row = h("div", "mesh-actions");
+    const out = Button({ label: "Remove from mesh", variant, onClick: () => void removeSelf(out, self, rec) });
+    row.append(out);
+    return row;
+  };
+
+  /** Take the connected fixture out of its mesh, over its own connection, once confirmed. */
+  const removeSelf = async (btn: HTMLButtonElement, self: { name: string; node: number; meshName: string }, rec: MeshRecord, done?: () => void): Promise<void> => {
+    const ok = await confirmDialog({
+      title: `Remove ${self.name}?`,
+      message: `It leaves “${self.meshName}” and turns its mesh off. You can add it again later.`,
+      confirmLabel: "Remove",
+      danger: true,
+    });
+    if (!ok) return;
+    await act(btn, async () => {
+      const tok = await meshStore.provisionerToken(rec.meshId, self.node).catch(() => null);
+      try {
+        await leaveMeshAsAdmin(client, rec.meshId, tok, meshSignerLookup);
+      } finally {
+        tok?.fill(0);
+      }
+      const device = rec.members.find((x) => x.node === self.node)?.deviceId ?? "";
+      await meshStore.dropMember(rec.meshId, self.node);
+      void deviceEvents.dropMissed(device);
+      toast(`${self.name} removed from the mesh`);
+      done?.();
+    });
+  };
+
   const leaveWithToken = async (btn: HTMLButtonElement, held: { meshId: number; node: number }): Promise<void> => {
     const ok = await confirmDialog({
       title: `Take ${opts.deviceName} out of this mesh?`,
@@ -436,6 +522,48 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     return box;
   };
 
+  // Fixtures in no mesh that the mesh hears (docs/design/mesh-discovery-invite.md): one row
+  // each, its own Join button. The invite goes out from the mesh, not from this phone.
+  const nearbyBox = (m: MeshSectionModel, rec: MeshRecord): HTMLElement => {
+    const box = h("div", "mesh-nearby");
+    box.append(h("div", "mesh-sub", "Nearby fixtures"));
+    if (!m.nearby.length) {
+      box.append(h("div", "mesh-row-hint", "Looking for Splanc fixtures nearby that are in no mesh. New ones show up here within a minute."));
+    }
+    for (const n of m.nearby) {
+      const row = h("div", "mesh-nearby-row");
+      const text = h("div", "mesh-row-text");
+      const hint = h("span", n.invite === "gaveUp" ? "mesh-row-hint mesh-row-hint--strong" : "mesh-row-hint", n.hint);
+      hint.setAttribute("aria-live", "polite");
+      text.append(h("span", "mesh-row-title", n.title));
+      if (n.detail) text.append(h("span", "mesh-row-hint", n.detail));
+      text.append(hint);
+      row.append(text);
+      box.append(row);
+      if (!n.action || !n.info) continue;
+      const join = Button({
+        label: n.action,
+        variant: n.canJoin ? "primary" : "quiet",
+        onClick: () =>
+          void act(join, async () => {
+            // The row says how it goes from here on, until it has joined or gave up.
+            const t: InviteTry = { node: n.node, title: n.title, needsTouch: n.needsTouch, atMs: Date.now() };
+            // Its entry as the gateway has it now: a fixture honours a nonce for 3 to 4 minutes,
+            // and this row may be older (the phone was in a pocket).
+            await ask(t, await client.getMesh(), rec);
+            tries.set(n.node, t);
+          }),
+      });
+      join.disabled = !n.canJoin;
+      join.setAttribute("aria-label", n.invite === "asking" ? `${n.title} is joining` : n.invite === "checking" ? `Checking ${n.title} again` : `${n.invite === "gaveUp" ? "Try again: join" : "Join"} ${n.title} to this mesh`);
+      row.append(join);
+    }
+    if (m.nearbyMeshes) {
+      box.append(h("div", "mesh-row-hint", m.nearbyMeshes === 1 ? "One other mesh is in range." : `${m.nearbyMeshes} other meshes are in range.`));
+    }
+    return box;
+  };
+
   const controlRow = (others: number): HTMLElement => {
     const row = h("div", "mesh-row");
     const text = h("div", "mesh-row-text");
@@ -464,6 +592,32 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     return row;
   };
 
+  // A lamp that can't pass changes on (an ESP32-P4 lamp on firmware before "mesh_gw"): no
+  // switch that would do nothing; say why, and which lamps can.
+  // When the lamp's firmware can, but its Wi-Fi chip (the C6 front end, net/frontEnd.ts) still
+  // runs older firmware: say that, and how the chip gets updated, not "update the firmware".
+  const noGatewayRow = (fe: FrontEndInfo | null): HTMLElement => {
+    const row = h("div", "mesh-row");
+    const text = h("div", "mesh-row-text");
+    text.append(
+      h("span", "mesh-row-title", "Control the whole mesh"),
+      h(
+        "span",
+        "mesh-row-hint",
+        fe?.stale || fe?.updateDue
+          ? "Not from this lamp yet: its Wi-Fi chip runs older firmware that can't pass changes on to the other fixtures. Effects, sliders, brightness and crossfades change this lamp only" +
+            (fe.updateDue
+              ? " until the chip is updated; the lamp tries that by itself once no phone is connected."
+              : fe.usbOnly
+                ? ". The chip can only be updated over USB."
+                : " until the chip is updated; the lamp tries that again by itself with the next firmware update.")
+          : `Not from this lamp: its firmware can't pass changes on to the other fixtures, so effects, sliders, brightness and crossfades change this lamp only. ${MESH_GATEWAY_LAMPS}`,
+      ),
+    );
+    row.append(text);
+    return row;
+  };
+
   const memberItem = (row: MeshMemberRow, m: MeshSectionModel, rec: MeshRecord | undefined): HTMLElement => {
     const li = h("li", "");
     const b = h("button", "mesh-member");
@@ -471,9 +625,8 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     const dot = h("span", row.synced ? "mesh-member-dot mesh-member-dot--ok" : "mesh-member-dot");
     const text = h("span", "mesh-row-text");
     text.append(h("span", "mesh-member-name", row.self ? `${row.name} (this one)` : row.name), h("span", "mesh-member-detail", row.detail));
-    const chev = h("span", "mesh-member-chev");
-    chev.append(icon("chevron"));
-    b.append(dot, text, chev);
+    b.setAttribute("aria-haspopup", "dialog");
+    b.append(dot, text);
     b.addEventListener("click", () => openMemberSheet(row, m, rec));
     li.append(b);
     return li;
@@ -488,6 +641,66 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       return r;
     };
     body.append(kv("Mesh", m.meshName), kv("Status", row.detail), kv("Mesh node", nodeLabel(row.node).replace("Fixture ", "")));
+    // Its own connection (field, 2026-12-23: "once in a mesh it wouldn't let me connect to
+    // them individually"): a member is a fixture like any other, and this sheet is where a
+    // user looks for it. A member this app saved connects here; the mesh keeps playing.
+    const memberDevice = rec?.members.find((x) => x.node === row.node)?.deviceId ?? "";
+    if (!row.self) {
+      const deviceId = memberDevice;
+      // A member added over the mesh (Admit, Nearby, an invite) is not saved here, and a
+      // browser can't find it on the LAN: it tells the mesh its address (lan_ipv4).
+      const connect =
+        (deviceId ? opts.connectTo?.(deviceId) ?? null : null) ??
+        (row.lanUrl && opts.connectUrl ? opts.connectUrl(row.lanUrl, row.name) : null);
+      const own = h("div", "mesh-actions");
+      if (connect) {
+        own.append(Button({
+          label: `Connect to ${row.name}`,
+          icon: "plug",
+          variant: "quiet",
+          onClick: () => {
+            sheet.close();
+            connect();
+          },
+        }));
+        body.append(own);
+      }
+      // No address for it: nothing here. A member with no Wi-Fi link of its own (invited,
+      // camping) is reached through this gateway (its relayed controls below).
+    }
+    // Its health and device log, read through this gateway at the mesh's lowest priority (L3).
+    if (!row.self && client.getDeviceLog && deviceHasLog(client.welcome as never)) {
+      const logRow = h("div", "mesh-actions");
+      logRow.append(Button({
+        label: "Health",
+        icon: "performance",
+        variant: "quiet",
+        onClick: () =>
+          void import("./meshHealthSheet").then((mod) =>
+            mod.openMeshHealthSheet({
+              client: client as unknown as DeviceLogClient,
+              name: row.name,
+              node: row.node,
+              via: opts.deviceName,
+            }),
+          ),
+      }));
+      logRow.append(Button({
+        label: "Device log",
+        icon: "docs",
+        variant: "quiet",
+        onClick: () =>
+          void import("./deviceLogSheet").then((mod) =>
+            mod.openDeviceLogSheet({
+              client: client as unknown as Parameters<typeof mod.openDeviceLogSheet>[0]["client"],
+              name: row.name,
+              node: row.node,
+              via: opts.deviceName,
+            }),
+          ),
+      }));
+      body.append(logRow);
+    }
     if (m.kind !== "admin" || !rec) {
       body.append(h("div", "mesh-row-hint", "Only the phone or browser that created this mesh can remove fixtures from it."));
       sheet.body.append(body);
@@ -504,26 +717,18 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       disabled: !canEject,
       onClick: () =>
         void (async () => {
+          if (row.self) return removeSelf(remove, { name: row.name, node: row.node, meshName: m.meshName }, rec, () => sheet.close());
           const ok = await confirmDialog({
             title: `Remove ${row.name}?`,
-            message: row.self
-              ? `It leaves “${m.meshName}” and turns its mesh off. You can add it again later.`
-              : `It leaves “${m.meshName}” and turns its mesh off. The other fixtures keep playing. You can add it again later.`,
+            message: `It leaves “${m.meshName}” and turns its mesh off. The other fixtures keep playing. You can add it again later.`,
             confirmLabel: "Remove",
             danger: true,
           });
           if (!ok) return;
           await act(remove, async () => {
-            if (row.self) {
-              const tok = await meshStore.provisionerToken(rec.meshId, row.node).catch(() => null);
-              try {
-                await leaveMesh(client, tok);
-              } finally {
-                tok?.fill(0);
-              }
-            }
-            else await ejectMember(client, row.node, row.keyHash!);
+            await ejectMember(client, row.node, row.keyHash!);
             await meshStore.dropMember(rec.meshId, row.node);
+            void deviceEvents.dropMissed(memberDevice);
             toast(`${row.name} removed from the mesh`);
             sheet.close();
           });
@@ -553,6 +758,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
               } finally {
                 r.siteSecret.fill(0);
               }
+              void deviceEvents.dropMissed(memberDevice);
               toast(`${row.name} blocked; the mesh has new keys`);
               sheet.close();
             });
@@ -585,8 +791,54 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     opts.onShown?.(false);
   };
 
+  // Invite `t` with its entry in `s`. If that is too old to name (or the mesh has not heard the
+  // fixture again yet), the mesh is listening for it: `renew` asks once more when it has.
+  const ask = async (t: InviteTry, s: MeshStateInfo, rec: MeshRecord): Promise<void> => {
+    const n = s.nearby?.find((x) => x.node === t.node);
+    if (n && canInvite(n)) {
+      try {
+        await inviteNearby(client, await meshStore.signer(rec.meshId), s, n);
+        t.atMs = Date.now();
+        delete t.checkingMs;
+        // `s` still says how the last invite went.
+        if (s.invites) s.invites = s.invites.filter((i) => i.node !== t.node);
+        return;
+      } catch (e) {
+        if (!(e instanceof MeshAdminFailure) || e.code !== "MESH_ADMIN_STALE_NONCE") throw e;
+      }
+    }
+    checkAgain(t, n?.nonce, Date.now());
+    watchedAt = Date.now();
+    await watchNearby(client, true).catch(() => undefined);
+  };
+
+  // An invite that was refused or expired for its old nonce: asked again, once, with the
+  // fixture's entry of now.
+  const renew = async (s: MeshStateInfo, rec: MeshRecord): Promise<void> => {
+    for (const t of tries.values()) {
+      if (t.unheard) continue;
+      const n = s.nearby?.find((x) => x.node === t.node);
+      if (t.checkingMs === undefined) {
+        if (t.renewed || !inviteExpired(t.node, s)) continue;
+        checkAgain(t, undefined, Date.now());
+      }
+      if (n && canInvite(n) && n.nonce !== t.oldNonce) {
+        try {
+          await ask(t, s, rec);
+        } catch (e) {
+          // The mesh is busy: the next poll asks.
+          console.warn(`mesh section: inviting ${t.title} again failed: ${(e as Error)?.message ?? String(e)}`);
+        }
+      }
+      if (t.checkingMs !== undefined && Date.now() - t.checkingMs > CHECK_FOR_MS) checkAgain(t, undefined, Date.now());
+    }
+  };
+
   const refresh = async (): Promise<void> => {
-    let s = await client.getMesh();
+    let s = await client.getMesh().catch((e: unknown) => {
+      olderKeyWaits.delete(client); // it may have restarted: give it the time again
+      throw e;
+    });
     const meshes = await meshStore.list().catch(() => [] as MeshRecord[]);
     const rec = s.on ? meshes.find((x) => x.meshId === (s.meshId ?? 0) >>> 0) : undefined;
     // Unlock this connection with the stored key (once per connection; renewed near expiry).
@@ -596,6 +848,11 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
         s = await client.getMesh();
       }
     }
+    // Keep the gateway's Nearby list open while the owner looks at this section.
+    if (rec?.role === "admin" && s.session && Date.now() - watchedAt > WATCH_MS) {
+      watchedAt = Date.now();
+      await watchNearby(client, true).catch(() => undefined);
+    }
     const lr = lastMeshResult(client);
     const last = lr ? meshResultSummary(lr, (n) => rec?.members.find((x) => x.node === n)?.label ?? nodeLabel(n), s.node ? { node: s.node, name: opts.deviceName } : undefined) : null;
     let held: { meshId: number; node: number } | null = null;
@@ -604,11 +861,40 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       if (tok) held = { meshId: s.meshId >>> 0, node: s.node };
       tok?.fill(0);
     }
-    render(meshSectionModel(s, rec, opts.deviceName), rec, s.on ? [] : meshes, last, held);
+    if (rec?.role === "admin") await renew(s, rec);
+    const model = meshSectionModel(s, rec, opts.deviceName);
+    let wait = olderKeyWaits.get(client);
+    if (!wait) olderKeyWaits.set(client, (wait = new OlderKeyWait()));
+    model.olderKey = wait.due(model.olderKey, Date.now());
+    if (model.kind === "admin" && rec?.role === "admin") model.nearby = withInvites(model.nearby, tries.values(), s, Date.now());
+    render(model, rec, s.on ? [] : meshes, last, held);
+    watchMembers(model);
+  };
+
+  // Member telemetry (#1424): while the section is open, every member is read in turn through
+  // this gateway (behind controls), and a member's restart goes into this lamp's Events.
+  let members: { node: number; name: string }[] = [];
+  let sub: { stop: () => void } | null = null;
+  const watchMembers = (m: MeshSectionModel): void => {
+    members = m.members.filter((r) => !r.self).map((r) => ({ node: r.node, name: r.name }));
+    if (sub || !client.getDeviceLog || !deviceHasLog(client.welcome as never) || members.length === 0) return;
+    sub = subscribeMeshTelemetry(client as unknown as DeviceLogClient, {
+      nodes: () => (el.isConnected ? members.map((x) => x.node) : []),
+      onRecord: () => undefined,
+      onReboot: (r) => {
+        const name = members.find((x) => x.node === r.node)?.name ?? nodeLabel(r.node);
+        void deviceEvents.record(memberRestartEvent(opts.deviceId, r, name));
+      },
+      gapMs: 1000,
+    });
   };
 
   const tick = (): void => {
-    if (!el.isConnected) return; // the sheet re-rendered or closed
+    if (!el.isConnected) {
+      sub?.stop();
+      sub = null;
+      return; // the sheet re-rendered or closed
+    }
     if (!busy) void refresh().catch(() => (lastKey === "" ? hide() : undefined));
     setTimeout(tick, POLL_MS);
   };
@@ -617,12 +903,15 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     if (!el.isConnected && lastKey !== "") return unsub();
     if (c === client && !busy) void refresh().catch(() => undefined);
   });
-  try {
-    void refresh()
-      .then(() => setTimeout(tick, POLL_MS))
-      .catch(hide);
-  } catch {
-    hide();
-  }
+  // Poll on even when the first read fails: right after a page reload the fixture's
+  // connection may still be settling (a gateway session closing and the admin unlock
+  // redone), and a section hidden by one failed first read must come back on the next
+  // poll, not stay hidden until the sheet is reopened.
+  void refresh()
+    .catch((e: unknown) => {
+      console.warn(`mesh section: first read failed, polling on: ${(e as Error)?.message ?? String(e)}`);
+      hide();
+    })
+    .finally(() => setTimeout(tick, POLL_MS));
   return el;
 }

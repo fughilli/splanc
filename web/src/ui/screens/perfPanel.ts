@@ -47,7 +47,7 @@ interface FramePoint {
 export function PerfPanelScreen(router: Router): Screen {
   installPerfStyles();
   const el = document.createElement("div");
-  el.className = "screen screen--perf";
+  el.className = "screen screen--perf perf-dashboard";
 
   const header = document.createElement("div");
   header.className = "perf-header";
@@ -94,6 +94,7 @@ export function PerfPanelScreen(router: Router): Screen {
 
   const client = appState.client;
   const connected = client !== null && client.isConnected;
+  el.classList.toggle("perf-offline", !connected);
 
   // FUG-82 framerate control: pin the effect's target FPS (or Auto) and show the
   // rate the autoscaler is running it at. Only meaningful with a device.
@@ -451,16 +452,23 @@ export function PerfPanelScreen(router: Router): Screen {
     detail.innerHTML = "";
   }
 
-  el.append(
+  const main = document.createElement("div");
+  main.className = "perf-main";
+  main.append(
     Card(header),
     Card(canvas),
     Card(gauge),
     Card(budgetBar.el),
+  );
+  const controls = document.createElement("div");
+  controls.className = "perf-controls";
+  controls.append(
     Card(fpsRow),
     Card(badges),
     Card(detail),
     actions,
   );
+  el.append(main, controls);
 
   actions.append(
     Button({

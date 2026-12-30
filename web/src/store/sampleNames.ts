@@ -1,6 +1,7 @@
 import { mapStore } from "./mapStore";
 import { effectStore } from "./effectStore";
-import { MAXA_DEMO_NAME, MAXA_TUTORIAL_ID } from "../demo/maxaScene";
+import { COLOR_TEST_ID, COLOR_TEST_NAME } from "../color/colorTestEffect";
+import { MAXA_DEMO_ID, MAXA_DEMO_NAME, MAXA_TUTORIAL_ID } from "../demo/maxaScene";
 import { SHOWCASE_SCENES } from "../demo/showcaseScenes";
 
 export const SAMPLE_DESCRIPTIONS: Record<string, string> = {
@@ -8,6 +9,19 @@ export const SAMPLE_DESCRIPTIONS: Record<string, string> = {
   "sample-tenere": "Tree of Light: luminous leaves and a branching canopy above an unlit trunk. A gray digital twin gives the lights their context. Topology extracted offline; tune it in the topology editor.",
   "sample-primitive-obsession": "Inspired by Wake and Make’s Primitive Obsession: a 20 × 20 × 20 LED volume in a 10-foot open frame. Explore spatial waves, shells and noise. Deliberately no topology. https://wakenmake.shop/projects/primitive_obsession/",
 };
+
+const SAMPLE_CARD_TITLES: Record<string, { name: string; label: string }> = {
+  "synthetic-y-junction": { name: "Sample: Y-junction", label: "Y-junction" },
+  "sample-maxa": { name: "Sample: Resting Deer", label: "Resting Deer" },
+  "sample-tenere": { name: "Sample: Tree of Light", label: "Tree of Light" },
+  "sample-primitive-obsession": { name: "Sample: Primitive Obsession", label: "LED volume" },
+};
+
+/** Shorten only the stock titles in cards. The stored map names are still searchable. */
+export function sampleMapCardTitle(mapId: string | undefined, name: string): string {
+  const sample = mapId ? SAMPLE_CARD_TITLES[mapId] : undefined;
+  return sample?.name === name ? sample.label : name;
+}
 
 const LEGACY_MAPS = [
   {
@@ -43,20 +57,35 @@ export async function migrateSampleMapNames(): Promise<void> {
   } catch (error) { console.warn("Could not update sample map names", error); }
 }
 
+export const SHORT_STARTER_NAMES = {
+  "builtin-comet": "Comet",
+  "builtin-agentic-pulse": "Chasers",
+};
+
+const LEGACY_SHOWCASE_EFFECT_NAMES: Record<string, readonly string[]> = {
+  [MAXA_DEMO_ID]: ["Maxa: spatial bands + topology flood", "Resting Deer: spatial bands + topology flood"],
+  "builtin-tenere-acid": ["Tree of Tenere: spatial bands + topology flood", "Tree of Light: spatial bands + topology flood"],
+  "builtin-primitive-spatial": ["Primitive Obsession: spatial bands"],
+};
+
 export async function migrateSampleEffectNames(): Promise<void> {
-  const flag = "ledmapper.sampleNames.effects.v1";
+  const flag = "ledmapper.sampleNames.effects.v2";
   try {
     if (localStorage.getItem(flag)) return;
     const renames = [
-      { id: SHOWCASE_SCENES[0]!.id, oldName: "Maxa: spatial bands + topology flood", name: SHOWCASE_SCENES[0]!.name },
-      { id: SHOWCASE_SCENES[1]!.id, oldName: "Tree of Tenere: spatial bands + topology flood", name: SHOWCASE_SCENES[1]!.name },
-      { id: MAXA_TUTORIAL_ID, oldName: "Maxa: spatial bands + topology flood (tutorial)", name: `${MAXA_DEMO_NAME} (tutorial)` },
+      { id: "builtin-comet", oldNames: ["Comet along the run"], name: SHORT_STARTER_NAMES["builtin-comet"] },
+      { id: "builtin-agentic-pulse", oldNames: ["Agentic chaser"], name: SHORT_STARTER_NAMES["builtin-agentic-pulse"] },
+      { id: COLOR_TEST_ID, oldNames: ["Color test (gradient)"], name: COLOR_TEST_NAME },
+      ...SHOWCASE_SCENES.map(({ id, name }) => ({ id, name, oldNames: LEGACY_SHOWCASE_EFFECT_NAMES[id] ?? [] })),
+      {
+        id: MAXA_TUTORIAL_ID,
+        oldNames: LEGACY_SHOWCASE_EFFECT_NAMES[MAXA_DEMO_ID]!.map((name) => `${name} (tutorial)`),
+        name: `${MAXA_DEMO_NAME} (tutorial)`,
+      },
     ];
     for (const rename of renames) {
       const record = await effectStore.get(rename.id);
-      if (record?.name === rename.oldName) {
-        // Built-ins cannot be renamed via the editing API; preserve every
-        // other field, including captured values and tutorial source edits.
+      if (record && !record.nameCustomized && rename.oldNames.includes(record.name)) {
         await effectStore.createWithId({ ...record, name: rename.name });
       }
     }

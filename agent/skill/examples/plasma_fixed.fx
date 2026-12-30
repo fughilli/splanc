@@ -7,16 +7,17 @@ uniform float speed : 0.0 .. 4.0 = 1.0;
 uniform float scale : 0.5 .. 4.0 = 1.5;   // waves across the fixture
 uniform float sat   : 0.0 .. 1.0 = 0.85;
 
-state fixed p1;
-state fixed p2;
-state fixed p3;
+// Shared: every fixture running this holds the same phases.
+shared state fixed p1;
+shared state fixed p2;
+shared state fixed p3;
 state fixed k;
 state fixed s;
 
 void update() {
-  p1 = fract(p1 + fixed(dt * speed * 0.16));
-  p2 = fract(p2 - fixed(dt * speed * 0.21));
-  p3 = fract(p3 + fixed(dt * speed * 0.11));
+  phase_sync(p1, speed * 0.16);
+  phase_sync(p2, speed * -0.21);
+  phase_sync(p3, speed * 0.11);
   k = fixed(scale);
   s = fixed(sat);
 }

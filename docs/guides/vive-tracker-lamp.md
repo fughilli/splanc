@@ -36,17 +36,21 @@ The host side is in this repository:
 - Something for the stylus tip to pivot in while it's calibrated: a small dimple in a block of
   wood or plastic is enough.
 
-## 1. Flash the lamp with the tracker built in
+## 1. Flash the lamp
 
-The tracker module is off by default. Build the P4 player with `--//firmware/p4:tracker` and
-flash it over USB:
+The released ESP32-P4 firmware has the tracker built in (since 1.15.0), so flash the lamp from the
+Splanc app like any other board.
+
+If you build the firmware yourself, the tracker is **off by default**. Turn it on with
+`--//firmware/p4:tracker`:
 
 ```sh
 bazel run -c opt --//firmware/p4:tracker //firmware/player_app:flash_esp32p4_player_c6 -- --port <serial port>
 ```
 
-If you leave the flag out, you get a working lamp with no tracker, and nothing warns you. Then
-set the lamp up like any other player: provision Wi-Fi from the Splanc app and map its LEDs.
+If you leave the flag out, you get a working lamp with no tracker, and nothing warns you.
+
+Then set the lamp up like any other player: provision Wi-Fi from the Splanc app and map its LEDs.
 Afterwards the player's uniform pool carries `tracker_pos`, `tracker_quat` and `tracker_ok`.
 
 Opening the P4's USB serial port resets the board on some boards. Keep one serial logger open
@@ -135,5 +139,5 @@ width 12.0 deg …` is the healthy status line. Point the stylus at the lamp.
 | No `locked=True type=timing` for minutes           | No station light is reaching the trackers. A channel-C station blinks until it has synced to B. Check that the stylus points at the stations, not face-down on the table. If the stylus is in view and paired (its buttons show in the log) but still never locks, power cycle the stylus and the stations. |
 | The beam lands in the wrong place on the lamp      | The stations changed since the lamp's mount was probed. Re-run step 3's _Probe LEDs_. Don't hand-edit lhd's calibration file.                                                                                                                                                                               |
 | macOS: `No route to host` when sending to the lamp | Python needs Local Network access (System Settings → Privacy & Security → Local Network). Homebrew's Python may never be prompted; Apple's `/usr/bin/python3` is covered by your terminal's permission.                                                                                                     |
-| The lamp has no `tracker_*` uniforms               | It was flashed without `--//firmware/p4:tracker` (step 1).                                                                                                                                                                                                                                                  |
+| The lamp has no `tracker_*` uniforms               | Its firmware was built without `--//firmware/p4:tracker` (step 1).                                                                                                                                                                                                                                          |
 | You can't find the lamp after moving networks      | Its address changed. Look it up again (`list_players`, or mDNS `_splanc._tcp`).                                                                                                                                                                                                                             |

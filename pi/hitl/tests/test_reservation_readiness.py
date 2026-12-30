@@ -170,10 +170,14 @@ def test_pick_queues_on_a_matching_busy_host_over_a_blind_fallback(monkeypatch):
 def test_pick_errors_when_no_host_is_reachable(monkeypatch):
     _set_pool(monkeypatch, "h1 h2")
     monkeypatch.setattr(hitl_client, "_get", _pool_get({}))  # every /status raises
+    sleeps = []
+    monkeypatch.setattr(hitl_client.time, "sleep", sleeps.append)
     r = Reservation(require_caps=CAPS)
     with pytest.raises(ReserveError) as e:
         r._pick_server()
     assert "no reachable host" in str(e.value)
+    # ...after riding out a possible restart for the bounded window, not at once.
+    assert 0 < sum(sleeps) <= hitl_client.RESTART_WINDOW_S
 
 
 def test_pick_rejects_c6_analyzer_request_when_only_pi_has_tap(monkeypatch):
@@ -333,3 +337,67 @@ def test_await_active_requeue_is_bounded(monkeypatch):
     with pytest.raises(urllib.error.HTTPError):
         r._await_active(timeout=100.0)
     assert r.id == f"res-x{hitl_client._MAX_REQUEUES - 1}"
+
+
+# --- a booking released on purpose is not booked again ---------------------------
+
+METRICS = """# HELP hitl_reservations_total Reservations enqueued since start.
+# TYPE hitl_reservations_total counter
+hitl_reservations_total{host="r",workspace="w"} %d
+hitl_reservation_abandoned_total{caps_class="c6",prio_class="dev"} %d
+hitl_reservation_abandoned_total{caps_class="c6",prio_class="pr-ci"} 8
+hitl_releases_total{host="r",workspace="w"} 80
+"""
+
+
+def test_queue_counters_sum_all_classes():
+    assert hitl_client.queue_counters(METRICS % (115, 3)) == (115, 11)
+    assert hitl_client.queue_counters('hitl_reservations_total{host="r"} 2\n') == (2, 0)
+    assert hitl_client.queue_counters("up 1\n") is None
+
+
+@pytest.mark.parametrize(
+    "before, now, beat, released",
+    [
+        ((115, 11), (120, 12), 20, True),  # same daemon, one more left the queue
+        ((115, 11), (120, 11), 20, False),  # nobody was released: it lost ours
+        ((115, 11), (3, 0), 20, False),  # restarted
+        ((2, 0), (40, 0), 20, False),  # restarted, and busy again already
+        ((115, 11), (120, 12), 700, False),  # our lease ran out
+        (None, (120, 12), 20, False),  # a daemon without the counters
+        ((115, 11), None, 20, False),
+    ],
+)
+def test_was_released(before, now, beat, released):
+    assert hitl_client.was_released(before, now, beat) is released
+
+
+@pytest.mark.parametrize("released", [True, False])
+def test_await_active_stops_when_its_booking_was_released(monkeypatch, released):
+    monkeypatch.setattr(hitl_client.time, "sleep", lambda s: None)
+    monkeypatch.setattr(hitl_client, "_wait_port", lambda *a, **k: True)
+    counters = iter([(115, 11), (120, 12) if released else (1, 0), (2, 0)])
+    monkeypatch.setattr(hitl_client, "_read_counters", lambda server: next(counters))
+    active = {"state": "active", "endpoint": {"port": 2222, "user": "agent"}, "unit": "c6-a"}
+    polls = iter([{"state": "queued", "position": 3}, None, active])
+
+    def fake_get(url, timeout=10.0):
+        view = next(polls)
+        if view is None:
+            raise _http_404(url)
+        return view
+
+    posts = []
+    monkeypatch.setattr(hitl_client, "_get", fake_get)
+    monkeypatch.setattr(
+        hitl_client, "_post", lambda url, body=None, timeout=15.0: posts.append(url) or {"id": "n"}
+    )
+    r = _mk_res()
+    r._reserve_body = {"owner": "o", "ssh_public_key": "k"}
+    if released:
+        with pytest.raises(ReserveError, match="released before activating: res-1 was withdrawn"):
+            r._await_active(timeout=100.0)
+        assert posts == []  # not booked again
+    else:
+        r._await_active(timeout=100.0)
+        assert r.id == "n" and posts == ["http://hitl-rig-1:8087/reserve"]

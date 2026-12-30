@@ -10,6 +10,12 @@ scheduling mistake, or from a concurrency cap, and none of those is fixed by buy
 hardware. The model separates demand (what the hardware has to do) from supply (boards
 that are installed and healthy) and sizes the pool for the peak.
 
+**Which board to buy, and where?** `recommend/` goes one step further: a what-if replay of
+the measured demand through the approved scheduler, per buildable candidate (plain C6, C6 +
+logic analyzer, XIAO pair with an attenuator, P4+C6, a new host rig, ...), ranked by queue
+time saved and by saving per dollar. See [`recommend/README.md`](recommend/README.md); its
+panels are the "What to add to the pool?" section of the same dashboard.
+
 ## Pools
 
 | pool                        | boards (supply `caps_class`) | requests it serves (demand `caps_class`)       |

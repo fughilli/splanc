@@ -36,14 +36,16 @@ import asyncio
 import base64
 import json
 import os
-import shlex
 import sys
 import threading
 import time
 import uuid
 from urllib.parse import urlparse
 
+import dut_console
+import la_timing
 import wifi_cadence_core as core
+from phase_timer import phase
 
 PHASES = ("steady", "scan", "dhcp", "wrongpsk", "missing", "rejoin", "giveup")
 GATED = ("scan", "dhcp", "wrongpsk", "missing", "rejoin", "giveup")
@@ -80,17 +82,7 @@ def _console_window(res, seconds: float, line: str | None) -> str:
     attached (the same tty recipe as provision.wire_provision_dut). The lead keeps the
     console attach itself (USB CDC line-state change + the buffered log flush) out of the
     analyzer window, which starts 1 s after the attach."""
-    write = (
-        "printf '%s\\n' {} > /dev/ttyACM0".format(shlex.quote(line))
-        if line
-        else "printf '\\n' > /dev/ttyACM0"
-    )
-    cmd = (
-        "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-        + f"timeout {seconds + LEAD_S:g} cat /dev/ttyACM0 & sleep {LEAD_S:g}; "
-        + write
-        + "; wait"
-    )
+    cmd = dut_console.window_cmd(seconds + LEAD_S, line, LEAD_S)
     proc = res.ssh_serialized(cmd, capture=True, timeout=seconds + 60)
     return (proc.stdout or "") + (proc.stderr or "")
 
@@ -98,14 +90,20 @@ def _console_window(res, seconds: float, line: str | None) -> str:
 def _la(server: str, unit: str, duration_ms: int) -> dict:
     import urllib.request
 
-    body = {"op": "timing", "unit": unit, "duration_ms": duration_ms, "include_frames": True}
+    body = la_timing.timing_request(unit, duration_ms, include_frames=True)
     req = urllib.request.Request(
         server.rstrip("/") + "/shared/logic-analyzer",
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=120 + duration_ms / 1000.0) as r:
-        return json.loads(r.read())
+
+    def call() -> dict:
+        with urllib.request.urlopen(req, timeout=120 + duration_ms / 1000.0) as r:
+            return json.loads(r.read())
+
+    from hitl_client import daemon_call
+
+    return daemon_call(call, "analyzer timing")
 
 
 def _phase(res, unit: str | None, seconds: float, line: str | None) -> tuple[str, dict | None]:
@@ -205,7 +203,8 @@ def run(args) -> int:
                 continue
             with res.forward(urlparse(url).hostname, 443) as port:
                 asyncio.run(_load_effect(f"wss://localhost:{port}/ws", fxb, args.leds))
-            time.sleep(args.settle)
+            with phase(f"{name}/settle"):
+                time.sleep(args.heavy_settle if name == "heavy" else args.settle)
             bogus = f"hitl-no-such-ap-{uuid.uuid4().hex[:6]}"
             lines = {
                 "steady": None,
@@ -227,8 +226,16 @@ def run(args) -> int:
             }
             raw: dict = {}
             for ph in args.phases.split(","):
-                _log(f"[{name}/{ph}] {lines[ph] or '(no command)'} for {secs[ph]:g}s")
-                log, la = _phase(res, unit, secs[ph], lines[ph])
+                what = " ".join((lines[ph] or "(no command)").split()[:2])  # PROV: the SSID
+                _log(f"[{name}/{ph}] {what} for {secs[ph]:g}s")
+                with phase(f"{name}/{ph}"):
+                    log, la = _phase(res, unit, secs[ph], lines[ph])
+                short = core.capture_short(la)
+                if short:
+                    # An analyzer overrun, not the DUT: measure the phase once more.
+                    _log(f"  [{name}/{ph}] analyzer capture stopped early ({short}); once more")
+                    with phase(f"{name}/{ph}-again"):
+                        log, la = _phase(res, unit, secs[ph], lines[ph])
                 raw[ph] = (log, la)
                 with open(os.path.join(args.out, f"{name}_{ph}.log"), "w") as f:
                     f.write(log)
@@ -237,9 +244,12 @@ def run(args) -> int:
                         json.dump(la, f)
             steady_log, steady_la = raw.get("steady", ("", None))
             steady_frames = (steady_la or {}).get("frames") or []
-            base = (
-                core.baseline(core.wire_periods(steady_frames)) if len(steady_frames) > 2 else None
-            )
+            base = core.baseline(core.wire_periods(steady_frames))
+            if steady_la and base is None:
+                # No wire periods to grade against: an analyzer fault fails the gate with
+                # its reason (pi/hitl/ci/README.md: a broken rig is a failure, not a skip).
+                why = core.capture_short(steady_la) or f"{len(steady_frames)} frame(s)"
+                policy_problems.append(f"{name}/steady: no wire baseline from the analyzer ({why})")
             steady_dev = core.device_view(steady_log)
             results[name] = {"baseline": base}
             for ph, (log, la) in raw.items():
@@ -253,7 +263,8 @@ def run(args) -> int:
                 results[name][ph] = {"wire": w, "device": d}
                 _log(f"  {name}/{ph}: wire={json.dumps(w)} device={json.dumps(d)}")
         if args.policy:
-            policy_problems += _policy_round_trip(res, args.out)
+            with phase("policy"):
+                policy_problems += _policy_round_trip(res, args.out)
     finally:
         res.release()
 
@@ -294,6 +305,13 @@ def main() -> None:
     # ordinary tail as an excursion (desk D-425). The limits themselves are unchanged.
     ap.add_argument("--steady-seconds", type=float, default=22.0)
     ap.add_argument("--settle", type=float, default=4.0, help="after loading an effect (s)")
+    # The cache-lock prober settles in frames: kProbe unlocked + up to kTries x (relock +
+    # kProbe locked) = 44, 8.1 s of 183 ms heavy frames. Within 4 s its last relocks (a
+    # disturbed one locks fewer lines: 195 ms frames) ran into the steady capture, past the
+    # analyzer warm-up in train 1225-433's second attempt, and loosened the baseline.
+    ap.add_argument(
+        "--heavy-settle", type=float, default=10.0, help="after loading the heavy effect (s)"
+    )
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--gate", action="store_true", help="exit 1 on FAIL")
     ap.add_argument(

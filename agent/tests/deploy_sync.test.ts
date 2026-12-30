@@ -75,6 +75,13 @@ test("deployLeadMs: two round trips of the slowest player plus slack, within bou
 describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN_PROTO ? false : "no FX decks in this bundle" }, () => {
   let players: FakePlayer[] = [];
   let hub: Hub;
+  /** The hub's skew bound from the last clock alignment (time_base.skew_bound_ms): each
+   * player's epoch is the hub's plus an offset measured to within half its round trip, so
+   * two players' dues for one instant may differ by that much beyond whole-ms rounding.
+   * Idle that is well under a ms; on a loaded CI runner a few ms (3430/3426/3429 seen). */
+  let skewMs = 0;
+  /** Two players' dues for one instant: rounding plus what the hub measured it could promise. */
+  const together = () => SAME_INSTANT_MS + skewMs;
   let client: Client;
 
   before(async () => {
@@ -109,6 +116,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
 
   beforeEach(() => {
     players = [];
+    skewMs = 0;
   });
   afterEach(async () => {
     await client?.close();
@@ -125,6 +133,8 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     } catch {
       /* error text */
     }
+    const bound = json?.time_base?.skew_bound_ms ?? json?.skew_bound_ms;
+    if (typeof bound === "number") skewMs = bound;
     return { isError: r.isError === true, text, json };
   }
 
@@ -147,6 +157,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     const first = await call("deploy_effect", { effect_id: "calm", source: CALM, players: "all" });
     assert.equal(first.isError, false, first.text);
     for (const p of players) assert.equal(p.effect?.id, "calm");
+    assert.equal(typeof first.json.time_base?.skew_bound_ms, "number", "the first deploy aligns the clocks and says how well");
 
     players[1]!.slow.set("submit_effect", 400); // B takes far longer to take the upload
     const marks = players.map((p) => p.shown.length);
@@ -163,13 +174,13 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     // One instant everywhere, after the slow upload finished, each sent ahead of it.
     const c = cuts();
     assert.ok(c.every((x) => x), "every player got a scheduled cut");
-    for (const x of c) assert.ok(Math.abs(x!.dueHubMs - c[0]!.dueHubMs) <= SAME_INSTANT_MS, `same instant: ${c.map((y) => y!.dueHubMs)}`);
+    for (const x of c) assert.ok(Math.abs(x!.dueHubMs - c[0]!.dueHubMs) <= together(), `same instant (±${together()} ms): ${c.map((y) => y!.dueHubMs)}`);
     assert.ok(c[0]!.dueHubMs >= t0 + 400, "after the slowest player was loaded");
     for (const x of c) assert.ok(x!.at <= x!.dueHubMs, "arrived before it is due");
     // The deck B start rides the same instant as the cut (parked until then).
     for (const p of players) {
       const se = p.scheduled.filter((s) => s.type === "set_effect").at(-1)!;
-      assert.ok(Math.abs(se.dueHubMs - c[0]!.dueHubMs) <= SAME_INSTANT_MS);
+      assert.ok(Math.abs(se.dueHubMs - c[0]!.dueHubMs) <= together(), `${p.name}: deck B start with the cut`);
       const sub = p.received.filter((m) => m.type === "submit_effect" && m["effectId"] === "storm");
       assert.equal(sub[0]!["deck"], 1, "loaded on the idle deck B first");
       assert.equal(sub[0]!["activate"], false, "parked: its state starts at the switch");
@@ -208,7 +219,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     const r = await call("deploy_effect", { effect_id: "drift", source: DRIFT, players: "all" });
     assert.equal(r.isError, false, r.text);
     const c = cuts();
-    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= SAME_INSTANT_MS);
+    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= together());
     for (const [name, x] of Object.entries(byName(r.json))) {
       assert.equal(x.result.deck, "B", name);
       assert.equal(x.result.persists_reboot, true, "a copy waits on deck A for a reboot");
@@ -245,7 +256,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     const r = await call("deploy_effect", { effect_id: "storm", source: STORM, players: "all" });
     assert.equal(r.isError, false, r.text);
     const c = cuts();
-    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= SAME_INSTANT_MS);
+    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= together());
     for (const [i, p] of players.entries()) {
       const sub = p.received.filter((m) => m.type === "submit_effect" && m["effectId"] === "storm");
       assert.equal(sub.length, 1, "one upload: deck A was the idle deck");
@@ -276,7 +287,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     assert.deepEqual(r.json.start.not_started, ["Fixture C"]);
     assert.match(r.json.start.note, /Fixture C didn't start/);
     const c = cuts();
-    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= SAME_INSTANT_MS, "the two that loaded switch together");
+    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= together(), "the two that loaded switch together");
     assert.equal(players[2]!.scheduled.length, n[2], "nothing scheduled on the failed one");
     assert.equal(players[2]!.effect?.id, "calm", "it keeps playing what it had");
     assert.equal(players[0]!.effect?.id, "storm");
@@ -352,7 +363,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     assert.equal(r.json.start.together, 3);
     // The held loads' starts: one instant, after the slowest upload, each sent ahead of it.
     const starts = players.map((p) => p.scheduled.filter((x) => x.type === "set_effect").at(-1)!);
-    for (const x of starts) assert.ok(Math.abs(x.dueHubMs - starts[0]!.dueHubMs) <= 2, `same instant: ${starts.map((y) => y.dueHubMs)}`);
+    for (const x of starts) assert.ok(Math.abs(x.dueHubMs - starts[0]!.dueHubMs) <= together(), `same instant (±${together()} ms): ${starts.map((y) => y.dueHubMs)}`);
     assert.ok(starts[0]!.dueHubMs >= t0 + 300);
     for (const x of starts) assert.ok(x.at <= x.dueHubMs, "arrived before it is due");
     for (const [i, p] of players.entries()) {
@@ -393,7 +404,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     assert.equal(r.isError, false, r.text);
     const held = players[0]!.scheduled.filter((x) => x.type === "set_effect").at(-1)!;
     const cut = players[1]!.scheduled.filter((x) => x.type === "set_crossfade").at(-1)!;
-    assert.ok(Math.abs(held.dueHubMs - cut.dueHubMs) <= 2, "the held load and the deck-B cut on one instant");
+    assert.ok(Math.abs(held.dueHubMs - cut.dueHubMs) <= together(), "the held load and the deck-B cut on one instant");
     assert.equal(players[0]!.received.find((m) => m.type === "submit_effect" && m["effectId"] === "storm")!["hold"], true);
     const old = players[1]!.received.filter((m) => m.type === "submit_effect" && m["effectId"] === "storm");
     assert.notEqual(old[0]!["hold"], true, "never a hold to firmware without fx_hold");
@@ -444,7 +455,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     assert.equal(subs[1]!["deck"], 1, "then the idle deck B");
     const held = players[0]!.scheduled.filter((x) => x.type === "set_effect").at(-1)!;
     const cut = players[1]!.scheduled.filter((x) => x.type === "set_crossfade").at(-1)!;
-    assert.ok(Math.abs(held.dueHubMs - cut.dueHubMs) <= 2);
+    assert.ok(Math.abs(held.dueHubMs - cut.dueHubMs) <= together(), "the held load and the other player's cut on one instant");
     for (const [i, p] of players.entries()) {
       assert.equal(p.effect?.id, "storm");
       assertNoBlip(p, marks[i]!, "calm", "storm");

@@ -28,7 +28,10 @@ import sys
 
 FN = re.compile(r"^([0-9a-f]{8}) <(.+)>:$")
 INS = re.compile(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$")
-TGT = re.compile(r"([0-9a-f]{8}) <([^>+]+)(\+0x[0-9a-f]+)?>")
+# The call target objdump annotates at the end of the line. Anchored there and
+# lazy, so a demangled name holding `<..>` (a C++ template, a Rust `<impl ..>`)
+# stays whole: `[^>]` stopped at its first `>` and dropped the edge.
+TGT = re.compile(r"([0-9a-f]{8}) <(.+?)(\+0x[0-9a-f]+)?>\s*$")
 CALLS = ("jal", "jalr", "c.jal", "c.jalr", "call")
 JUMPS = CALLS + ("j", "jr", "c.j", "c.jr", "tail")
 
@@ -40,15 +43,33 @@ def _int(s):
         return None
 
 
+def _names(lines):
+    """Function start address -> a unique name. `objdump -C` drops Rust's symbol
+    hashes, so the monomorphizations of one generic (57 `encode_len_delimited`s in
+    the C6 player) demangle to one name: keyed by name they overwrote each other
+    and every call to any of them looked like a call to the same node (a phantom
+    cycle). The first keeps the plain name, the rest get ` @<addr>`."""
+    by_addr, seen = {}, set()
+    for line in lines:
+        m = FN.match(line)
+        if m:
+            n = m.group(2)
+            by_addr[m.group(1)] = n if n not in seen else f"{n} @{m.group(1)}"
+            seen.add(n)
+    return by_addr
+
+
 def parse(disassembly):
     """name -> {frame, calls, tails, indirect, dyn}"""
     funcs, cur, regval = {}, None, {}
-    for line in disassembly.splitlines():
+    lines = disassembly.splitlines()
+    by_addr = _names(lines)
+    for line in lines:
         m = FN.match(line)
         if m:
             cur = dict(frame=0, calls=set(), tails=set(), indirect=0, dyn=False)
-            funcs[m.group(2)] = cur
-            name, regval = m.group(2), {}
+            name, regval = by_addr[m.group(1)], {}
+            funcs[name] = cur
             continue
         m = INS.match(line) if cur is not None else None
         if not m:
@@ -82,9 +103,10 @@ def parse(disassembly):
             )
             t = TGT.search(args)
             if t:
-                tname = t.group(2)
                 if t.group(3):
                     continue  # a branch inside a function
+                # By address: same-named functions are distinct nodes (_names).
+                tname = by_addr.get(t.group(1), t.group(2))
                 if tname == name and not is_call:
                     continue
                 (cur["calls"] if is_call else cur["tails"]).add(tname)
@@ -106,10 +128,13 @@ class Bound:
         self.dyn_allow = manifest.get("dynamic_allocations", {})
         self.cycles_ok = set(manifest.get("accepted_cycles", []))
 
+        # Functions whose indirect calls a manifest entry resolves (reach() trusts those).
+        self.resolved = set()
         for e in manifest.get("indirect_edges", []):
             callers = re.compile(e["callers"])
             for n, fn in funcs.items():
                 if fn["indirect"] and callers.search(n):
+                    self.resolved.add(n)
                     fn["calls"] |= {c for c in funcs if any(c.startswith(x) for x in e["callees"])}
                     # ...or a ROM function (rom_frames), named exactly.
                     fn["calls"] |= {c for c in e["callees"] if c in self.rom}
@@ -160,6 +185,41 @@ class Bound:
         self.onstack.discard(name)
         self.memo[name] = res
         return res
+
+    def reach(self, root):
+        """Every function reachable from `root` (direct calls, tail jumps, the manifest's
+        indirect edges, pruned callees left out), each with the caller it was first reached
+        from: {name: caller}. ROM callees are followed into the firmware syscalls they
+        reach (rom_frames)."""
+        seen, todo = {root: None}, [root]
+        while todo:
+            n = todo.pop()
+            fn = self.f.get(n)
+            nxt = sorted(fn["calls"] | fn["tails"]) if fn else self.rom.get(n, [0, []])[1]
+            for c in nxt:
+                if c not in seen and not self.pruned(c):
+                    seen[c] = n
+                    todo.append(c)
+        return seen
+
+    @staticmethod
+    def path_to(seen, name):
+        """The call chain from the root to `name` in reach()'s result."""
+        out = []
+        while name is not None:
+            out.append(name)
+            name = seen[name]
+        return out[::-1]
+
+    def unresolved(self, names):
+        """Of `names`, those with an indirect call no manifest edge resolves (a hole in
+        reach(): what it calls isn't followed). By base name (Rust monomorphizations
+        carry their address, which changes from build to build)."""
+        return {
+            n.split(" @")[0]
+            for n in names
+            if n in self.f and self.f[n]["indirect"] and n not in self.resolved
+        }
 
     def frame(self, name):
         if name.endswith(" (ROM)"):

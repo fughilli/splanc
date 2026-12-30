@@ -69,6 +69,8 @@ const CLIENT_ARMS: Record<string, string> = {
   get_keypoint: "getKeypoint",
   blend_keypoints: "blendKeypoints",
   get_tls_info: "getTlsInfo",
+  get_storage: "getStorage",
+  reset_storage: "resetStorage",
   set_fps: "setFps",
   get_sensors: "getSensors",
   calibrate_sensors: "calibrateSensors",
@@ -76,6 +78,7 @@ const CLIENT_ARMS: Record<string, string> = {
   submit_driver: "submitDriver",
   remove_driver: "removeDriver",
   get_driver_state: "getDriverState",
+  driver_blob: "driverBlob",
   set_sensor_mount: "setSensorMount",
   set_capture_profile: "setCaptureProfile",
   get_capture_profile: "getCaptureProfile",
@@ -122,6 +125,21 @@ const CLIENT_ARMS: Record<string, string> = {
   set_schedule: "setSchedule",
   delete_schedule: "deleteSchedule",
   get_schedule: "getSchedule",
+  // Loop mode (docs/design/loop-mode.md; the "loop" feature) and the kiosk guest pass
+  // ("kiosk_pass", docs/design/kiosk-mode.md).
+  set_loop: "setLoop",
+  delete_loop: "deleteLoop",
+  get_loops: "getLoops",
+  loop_control: "loopControl",
+  kiosk_visitor_hello: "kioskVisitorHello",
+  // The device log (docs/design/device-log.md; the "device_log" feature).
+  get_device_log: "getDeviceLog",
+  // Topics (docs/design/mesh-messaging.md §5; the "mesh_topics" feature).
+  set_topic: "setTopic",
+  // Scenes (docs/design/mesh-messaging.md §4; the "mesh_scenes" feature).
+  cue_scene: "cueScene",
+  store_scene: "storeScene",
+  get_scenes: "getScenes",
 };
 const SERVER_ARMS: Record<string, string> = {
   welcome: "welcome",
@@ -148,6 +166,7 @@ const SERVER_ARMS: Record<string, string> = {
   keypoint_list: "keypointList",
   keypoint: "keypoint",
   tls_info: "tlsInfo",
+  storage_info: "storageInfo",
   fps_state: "fpsState",
   sensor_state: "sensorState",
   i2c_scan_result: "i2cScanResult",
@@ -166,6 +185,9 @@ const SERVER_ARMS: Record<string, string> = {
   power_state: "powerState",
   clock_state: "clockState",
   schedule_state: "scheduleState",
+  loop_state: "loopState",
+  device_log: "deviceLog",
+  scene_state: "sceneState",
 };
 const CLIENT_TYPES: Record<string, string> = Object.fromEntries(
   Object.entries(CLIENT_ARMS).map(([snake, camel]) => [camel, snake]),
@@ -457,6 +479,10 @@ export interface EffectUniformsMessage {
   manifest: Uint8Array;
   current: UniformValueFlat[];
   deck?: number;
+  /** Set by the client, never by the device: the effect has too many controls for this
+   * firmware to send, so `manifest` and `current` are empty (net/uniformsGate.ts). `fxbBytes`: the size of
+   * the running effect, 0 if the lamp didn't say. */
+  unavailable?: { fxbBytes: number };
 }
 
 /** Set the global FX crossfade (proto SetCrossfade, FUG-110). `position` is
@@ -696,6 +722,28 @@ export interface TlsInfoMessage {
   persisted: boolean;
 }
 
+/** Ask how full the device's storage is (proto GetStorage; the "storage" feature).
+ * Reply: storage_info. */
+export interface GetStorageMessage {
+  type: "get_storage";
+}
+
+/** Reply to get_storage (proto StorageInfo): the device's littlefs as it last measured it. */
+export interface StorageInfoMessage {
+  type: "storage_info";
+  /** Bytes in use. */
+  usedBytes: number;
+  /** The filesystem's size; 0 = not measured (no filesystem). */
+  totalBytes: number;
+  /** Space kept free for replacing the map: a saved effect or keypoint is refused before it. */
+  reserveBytes: number;
+  /** The storage holds something but couldn't be read at the start; nothing can be saved. */
+  unavailable?: boolean;
+  /** With `unavailable`, on an ESP32-P4 lamp: only the Wi-Fi chip's own storage (certificate,
+   * mesh membership). The lamp says nothing about its main storage then. */
+  linkOnly?: boolean;
+}
+
 // -- framerate autoscaler (FUG-82; the "fps" feature) ------------------------
 // The player runs effects at a consistent rate on a 5-fps ladder (25..80),
 // adapted to each frame's cost with 5% headroom. An effect too heavy for the
@@ -860,6 +908,20 @@ export interface SetKioskConfigMessage {
   captureAttractFromCurrent?: boolean;
   /** Set / replace the owner secret (1..32 bytes). */
   ownerSecret?: string;
+  // -- kiosk v2 (features "kiosk_pass", "kiosk_mesh"; net/kioskSetup.ts) --
+  /** Make a new guest pass (old QR codes stop working). */
+  rotateGuestPass?: boolean;
+  guestPassRequired?: boolean;
+  /** UTC seconds, 0 = never. */
+  guestPassNotAfterS?: number;
+  /** The effects visitors may pick (<= 8 stored effect ids; none = every stored effect). */
+  kioskEffects?: { effectIds: string[] };
+  loopOnIdle?: boolean;
+  /** Set this exact 16-byte pass (proto3 JSON: base64). */
+  guestPass?: string;
+  visitorMesh?: boolean;
+  visitorMeshGroup?: number;
+  visitorAi?: boolean;
 }
 
 /** Owner-unlock this connection until it drops (proto KioskUnlock). Reply:
@@ -891,6 +953,30 @@ export interface KioskStatusMessage {
   ownerUnlocked?: boolean;
   hasSecret?: boolean;
   event?: KioskEventName;
+  // -- kiosk v2 (read with net/kioskSetup.ts kioskV2From) --
+  guestPassRequired?: boolean;
+  guestPassGen?: number;
+  visitorOk?: boolean;
+  kioskEffectMask?: number;
+  /** The loop run, for the visitor's "now playing" (loopId 0 = none; net/loop.ts flatLoopNow). */
+  loop?: {
+    loopId?: number;
+    entryIndex?: number;
+    nEntries?: number;
+    effectId?: string;
+    showingDeck?: number;
+    endsInMs?: number;
+    paused?: string | number;
+    resumeInS?: number;
+  };
+  scratchActive?: boolean;
+  /** The pass (base64), only in an owner-unlocked reply. */
+  guestPass?: string;
+  loopOnIdle?: boolean;
+  guestPassNotAfterS?: number;
+  visitorMesh?: boolean;
+  visitorMeshGroup?: number;
+  visitorAi?: boolean;
 }
 
 // -- Lamp power (docs/design/lamp-power.md; the "power" feature) --------------
@@ -1111,6 +1197,9 @@ export interface DriverStateMessage {
   heapBytes: number;
   jitterUsMax: number;
   feedImu: boolean;
+  /** The driver blob (driver_blob): its size and how much of it arrived. */
+  blobBytes?: number;
+  blobReceived?: number;
 }
 
 // -- The on-device effect store (docs/design/effect-store.md) ----------------
@@ -1196,6 +1285,9 @@ export interface UploadChunkMessage {
   last: boolean;
   kind: UploadKind; // proto enum rides the JSON boundary as its name
   payload: Uint8Array;
+  /** The whole frame's length, on the first window: the player takes one block of
+   * exactly that size (or refuses at once) instead of its largest-frame buffer. */
+  total?: number;
 }
 
 /** Reply to a non-final UploadChunk (proto ChunkAck): the player has the
@@ -1450,6 +1542,126 @@ export interface SubmitModuleMessage {
   fxm: Uint8Array;
 }
 
+// -- Topics (docs/design/mesh-messaging.md §5; firmware feature "mesh_topics") ----
+
+/** set_topic (proto SetTopic): a topic's value on this member, as a value heard from the
+ * mesh would set it (never published on from there), and/or how the member publishes its
+ * own topics. Relayed by mesh_send. No reply. */
+export interface SetTopicMessage {
+  type: "set_topic";
+  /** [a-z0-9_/], 1-23 bytes; may be empty with only `publish`. */
+  name?: string;
+  /** 1..16 values (empty: leave the value). */
+  values?: number[];
+  publish?: { set: true; hz?: number; meshScope?: boolean; prefix?: string };
+}
+
+// -- Scenes (docs/design/mesh-messaging.md §4; firmware feature "mesh_scenes") ----
+
+/** One lamp set's part of a scene (proto SceneEntry). */
+export interface SceneEntryMessage {
+  /** A mesh group id 1..255; 0/absent: `nodes`, or every member when none. */
+  lampSet?: number;
+  nodes?: number[];
+  effectId: string;
+  transitionMs?: number;
+  brightness?: number;
+}
+
+/** proto Scene. */
+export interface SceneMessage {
+  id: string;
+  name?: string;
+  entries: SceneEntryMessage[];
+}
+
+/** store_scene: keep a scene (replacing one with its id), or delete one. Relayed by
+ * mesh_send. Reply: scene_state. */
+export interface StoreSceneMessage {
+  type: "store_scene";
+  scene?: SceneMessage;
+  deleteId?: string;
+}
+
+/** cue_scene: show this member's own entry of a stored scene from `anchorUnixMs` (mesh
+ * time; 0 = at once). Relayed by mesh_send. Reply: scene_state. uint64 as a decimal string. */
+export interface CueSceneMessage {
+  type: "cue_scene";
+  sceneId: string;
+  anchorUnixMs?: string | number;
+  transitionMs?: number;
+}
+
+/** get_scenes: what the member holds (and with `id`, that scene whole). Reply: scene_state. */
+export interface GetScenesMessage {
+  type: "get_scenes";
+  id?: string;
+}
+
+/** proto SceneResult, as its JSON name. */
+export type SceneResultName =
+  | "SCENE_OK"
+  | "SCENE_FULL"
+  | "SCENE_BAD"
+  | "SCENE_NOT_FOUND"
+  | "SCENE_NO_EFFECT"
+  | "SCENE_NO_STORE"
+  | "SCENE_BUSY";
+
+/** scene_state (proto SceneState), as it arrives. */
+export interface SceneStateMessage {
+  type: "scene_state";
+  ids?: string[];
+  current?: string;
+  entry?: number;
+  effectId?: string;
+  cuedUnixMs?: string | number;
+  missing?: string[];
+  result?: SceneResultName;
+  scene?: SceneMessage;
+}
+
+// -- Device log (docs/design/device-log.md; firmware feature "device_log") ----
+
+/** proto DeviceLogPart, as its JSON name. */
+export type DeviceLogPart = "DEVICE_LOG_TEXT" | "DEVICE_LOG_CLOSES" | "DEVICE_LOG_INCIDENTS" | "DEVICE_LOG_TELEMETRY" | "DEVICE_LOG_MEMBER";
+
+/** Read part of a device's retained diagnostics (proto GetDeviceLog). Reply: device_log.
+ * Page by asking again from the reply's `next`. uint64 fields go as decimal strings (or
+ * numbers) — proto3 JSON. */
+export interface GetDeviceLogMessage {
+  type: "get_device_log";
+  part?: DeviceLogPart;
+  offset?: number | string;
+  maxBytes?: number;
+  /** 0 = the chip that answers; 1 = the P4 behind a C6 front end. */
+  source?: number;
+  /** A mesh member's node id; 0 = this device. */
+  node?: number;
+}
+
+/** One page of a device's retained diagnostics (proto DeviceLog). The uint64 positions
+ * arrive as decimal strings (proto3 JSON); `data` and `counters` stay base64 strings
+ * (b64ToBytes): TEXT data is UTF-8 log bytes, CLOSES data whole 12-byte close records,
+ * counters a little-endian u16 per close reason. A non-empty `error` = not served. */
+export interface DeviceLogMessage {
+  type: "device_log";
+  part: DeviceLogPart;
+  source: number;
+  node: number;
+  start: string;
+  end: string;
+  offset: string;
+  next: string;
+  data: string;
+  layout: number;
+  recordSize: number;
+  bootCount: number;
+  bootStart: string;
+  counters: string;
+  error: string;
+}
+
 /** proto FxLinkState (StoredEffect.link), as its JSON name. */
 export type FxLinkState =
   | "FX_LINK_NONE"
@@ -1458,8 +1670,14 @@ export type FxLinkState =
   | "FX_LINK_PARTIAL"
   | "FX_LINK_STALE";
 
+/** Encode a bundle's proto fields (map, topology, groups) and nothing else: a
+ * bundle read back with `LedMapperClient.pullStoredMap` carries the
+ * device's `groupsHash` beside them, and a pulled, edited bundle must encode
+ * without the caller stripping it first. */
 export function encodeMappingBundle(bundle: MappingBundle): Uint8Array {
-  const inner = trajectoryToProto(stripNulls(bundle)) as Json;
+  const { map, topology, groups } = bundle;
+  const fields: MappingBundle = groups === undefined ? { map, topology } : { map, topology, groups };
+  const inner = trajectoryToProto(stripNulls(fields)) as Json;
   return toBinary(MappingBundleSchema, fromJson(MappingBundleSchema, inner as JsonValue));
 }
 
@@ -1467,6 +1685,12 @@ export function decodeMappingBundle(data: Uint8Array): MappingBundle {
   const msg = fromBinary(MappingBundleSchema, data);
   const json = toJson(MappingBundleSchema, msg, { alwaysEmitImplicit: true }) as Json;
   const flat = trajectoryFromProto(json) as Json;
+  // The lamp hands back the map as it was sent. Firmware up to 1.19.5 always filled these in.
+  const map = flat["map"] as Json | undefined;
+  if (map) {
+    map["units"] ||= "meters";
+    map["frame"] ||= "gravity_leveled";
+  }
   const out: MappingBundle = {
     map: (flat["map"] ?? null) as unknown as OutputMap,
     topology: (flat["topology"] ?? null) as unknown as Topology,

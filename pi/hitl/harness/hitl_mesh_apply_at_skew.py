@@ -20,7 +20,8 @@ console of every DUT is saved under --out, so a failure comes with its firmware 
   coex      the same while DUT b holds a BLE central connection (mesh_ble_hold.py)
   rejoin    DUT b leaves the AP and joins it again: agreement during and after, then rounds
   reboot    DUT c resets (USB reset): it rejoins the running mesh time (never founds a new
-            one); time to synced, then rounds
+            one); time to synced, then rounds. Gated: after the settle its MESH TIME
+            (`[mt] time st=`) must say synced
   off       MESH OFF
 
 **The reference.** Every member hears each beacon of the rig AP at the same instant and logs
@@ -55,9 +56,12 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager
 
+import hitl_metrics
+import phase_timer
 from hitl_mesh_smoke import MeshDut, _load_effect, _wait_lease
 from hitl_mesh_spike import _BLE_MAC_RE, _ble_hold, _flash, _runfile
 from mesh_apply_at_skew_core import (
+    GATE_MS,
     Line,
     agreement,
     ap_pairs,
@@ -69,7 +73,7 @@ from mesh_apply_at_skew_core import (
 )
 from mesh_gang import acquire_gang
 from mesh_smoke_core import formed, is_reset, render
-from provision import ble_advertising
+from provision import SILENT_RESET, ble_advertising
 from sync import best_sample, sync_sample
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -86,6 +90,8 @@ class TimeDut(MeshDut):
     def __init__(self, *a, **kw) -> None:
         super().__init__(*a, **kw)
         self.stamped: list[Line] = []
+        # Each entry of self.lines' rig-clock stamp in µs (None: an unstamped line), same index.
+        self.line_us: list[int | None] = []
 
     def start(self, seconds: float) -> None:  # the --abs bridge
         since = self.mark()
@@ -115,13 +121,24 @@ class TimeDut(MeshDut):
             self.log.flush()
             head, _, text = raw.partition(" ")
             now = time.monotonic()
+            try:
+                us: int | None = int(head)
+            except ValueError:
+                us = None
             with self.cv:
                 self.lines.append((now, text))
-                try:
-                    self.stamped.append(Line(int(head), text, int(now * 1e6)))
-                except ValueError:
-                    pass
+                self.line_us.append(us)
+                if us is not None:
+                    self.stamped.append(Line(us, text, int(now * 1e6)))
                 self.cv.notify_all()
+
+    def since_timed(self, i: int) -> list[tuple[float | None, str]]:
+        """(rig-clock seconds or None, text) of every line from mark `i` on."""
+        with self.cv:
+            return [
+                (None if u is None else u / 1e6, t)
+                for (_, t), u in zip(self.lines[i:], self.line_us[i:])
+            ]
 
     def window(self, t0: float, t1: float | None = None) -> list[Line]:
         a, b = int(t0 * 1e6), int((t1 or 1e18) * 1e6)
@@ -146,9 +163,6 @@ class TimeDut(MeshDut):
             elif "[mt] peer " in t:
                 out["peers"].append(kv)
         return out
-
-    def state(self) -> str:
-        return self.time_report().get("time", {}).get("st", "?")
 
 
 def _ssl() -> ssl.SSLContext:
@@ -256,6 +270,35 @@ async def _rounds(
                 pass
 
 
+def lease_all(duts: list, start, wait_ip, lease) -> None:
+    """Onto the AP, the DUTs' DHCP waits in parallel (one after another cost ~3x one
+    lease): `start(d)` (send PROV) on every DUT, `wait_ip(d, mark)` per DUT in its own
+    thread, then `lease(d, mark, ip)` (tunnels etc.) one DUT at a time, in order. Raises
+    the first DUT's error."""
+    marks = {}
+    for d in duts:
+        marks[d.label] = d.mark()
+        start(d)
+    ips: dict[str, str] = {}
+    errs: dict[str, BaseException] = {}
+
+    def one(d) -> None:
+        try:
+            ips[d.label] = wait_ip(d, marks[d.label])
+        except BaseException as e:  # noqa: BLE001 — re-raised below, in the caller
+            errs[d.label] = e
+
+    ts = [threading.Thread(target=one, args=(d,)) for d in duts]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    for d in duts:
+        if d.label in errs:
+            raise errs[d.label]
+        lease(d, marks[d.label], ips[d.label])
+
+
 def run(args: argparse.Namespace) -> int:
     os.makedirs(args.out, exist_ok=True)
     os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
@@ -272,7 +315,10 @@ def run(args: argparse.Namespace) -> int:
     duts: list[TimeDut] = []
 
     @contextmanager
-    def phase(name: str):
+    def phase(name: str, snapshot: bool = True):
+        """A timed step. `snapshot`: ask every DUT for its MESH TIME report after it
+        (off while the mesh is off: nobody answers, and each DUT's two 8 s timeouts cost
+        48 s for a report the verdict never reads)."""
         t0 = time.monotonic()
         marks = {d.label: d.mark() for d in duts}
         p = phases.setdefault(name, {})
@@ -282,15 +328,19 @@ def run(args: argparse.Namespace) -> int:
             record.setdefault("errors", {})[name] = repr(e)
             _log(f"{name}: FAILED {e!r}")
         p["seconds"] = round(time.monotonic() - t0, 1)
+        # Also as a `[phase]` line: the step's JSON log line is cut at 1500 chars, which
+        # drops "seconds" for the big steps.
+        phase_timer.record(f"step/{name}", t0, time.monotonic())
         p["resets"] = sum(1 for d in duts for t in d.since(marks[d.label]) if is_reset(t))
         p["render"] = {d.label: render(d.since(marks[d.label])) for d in duts}
-        snap = {}
-        for d in duts:
-            try:
-                snap[d.label] = d.time_report()
-            except Exception as e:  # noqa: BLE001
-                snap[d.label] = {"error": repr(e)}
-        p["time"] = snap
+        if snapshot:
+            snap = {}
+            for d in duts:
+                try:
+                    snap[d.label] = d.time_report()
+                except Exception as e:  # noqa: BLE001
+                    snap[d.label] = {"error": repr(e)}
+            p["time"] = snap
         _log(
             f"{name}: {json.dumps({k: v for k, v in p.items() if k not in ('time',)}, default=str)[:1500]}"
         )
@@ -325,7 +375,8 @@ def run(args: argparse.Namespace) -> int:
                 before_wait,
             )
         )
-        time.sleep(args.lead_ms / 1000 + 1.0)
+        # The last change, and a console that lags it by up to 2 s (seen: 1.0-1.5 s).
+        time.sleep(args.lead_ms / 1000 + 2.5)
         apps = {d.label: applies(d.window(t0)) for d in duts if d.label in urls}
         rs = rounds([s for s, _ in sent], int(args.round_gap * 1e6), apps, pairs_all())
         p["skew"] = skew_summary(rs)
@@ -379,7 +430,7 @@ def run(args: argparse.Namespace) -> int:
                 with open(path, "w") as f:
                     f.write(boot[d.label])
                 _log(f"{d.label} ({d.res._unit}): app silent after flash (log {path}); resetting")
-                p = d.res.ssh("hitl-monitor --reset --seconds 12", capture=True, timeout=90)
+                p = d.res.ssh(SILENT_RESET, capture=True, timeout=90)
                 boot[d.label] = (p.stdout or "") + (p.stderr or "")
             if not ble_advertising(boot[d.label]):
                 raise SystemExit(f"[mesh_apply_at_skew] {d.label}: app never came up")
@@ -394,8 +445,8 @@ def run(args: argparse.Namespace) -> int:
         # ---- onto the AP, then a map + an effect on every DUT -------------------------------
         fwd: dict[str, ExitStack] = {}
 
-        def lease(d: TimeDut, since: int) -> None:
-            d.ip = _wait_lease(d, since, args.lease_timeout)
+        def lease(d: TimeDut, since: int, ip: str | None = None) -> None:
+            d.ip = ip or _wait_lease(d, since, args.lease_timeout)
             if d.label in fwd:
                 fwd.pop(d.label).close()
             es = ExitStack()
@@ -405,10 +456,15 @@ def run(args: argparse.Namespace) -> int:
             d.url = f"wss://localhost:{port}/ws"
             _log(f"{d.label} ({d.res._unit}) leased {d.ip} (wss {d.url})")
 
-        for d in duts:
-            m = d.mark()
-            d.send(f"PROV {ssid} {psk}", secret=True)
-            lease(d, m)
+        t_prov = time.monotonic()
+        lease_all(
+            duts,
+            lambda d: d.send(f"PROV {ssid} {psk}", secret=True),
+            lambda d, m: _wait_lease(d, m, args.lease_timeout),
+            lease,
+        )
+        phase_timer.record("setup/lease", t_prov, time.monotonic())
+        t_fx = time.monotonic()
         for d in duts:
             asyncio.run(_load_effect(d.url, fxb, args.leds))
             if not d.alive():  # resized its LED buffers: a reboot before any mesh state
@@ -423,6 +479,7 @@ def run(args: argparse.Namespace) -> int:
         record["discovery_at_entry"] = {d.label: d.discovery_off() for d in duts}
         _log(f"discovery at entry (now off): {record['discovery_at_entry']}")
         time.sleep(args.settle)
+        phase_timer.record("setup/effect", t_fx, time.monotonic())
         record["units"] = {
             d.label: {"unit": d.res._unit, "ip": d.ip, "ble": d.ble_mac} for d in duts
         }
@@ -432,7 +489,7 @@ def run(args: argparse.Namespace) -> int:
             if not args.no_ap_lock:
                 ap.enter_context(duts[0].res.ap_lock("mesh_apply_at_skew"))
 
-            with phase("baseline"):
+            with phase("baseline", snapshot=False):  # mesh not on yet
                 time.sleep(args.render_seconds)
 
             mesh_id = f"{secrets.randbits(31) | 1:08x}"
@@ -570,16 +627,21 @@ def run(args: argparse.Namespace) -> int:
                 mk = c.mark()
                 t_key = mesh_on(c)
                 p["synced_s"] = wait_synced([c], {c.label: (mk, t_key)}, args.sync_timeout)
-                tr = c.time_report().get("time", {})
+                time.sleep(args.settle_time)
+                t0 = time.monotonic()
+                time.sleep(10.0)
+                p["agreement"] = agree(t0, time.monotonic())
+                # Gated (verdict): by now, well past the joiner's Forming window (FORM_US,
+                # 10 s), its MESH TIME must report synced.
+                try:
+                    tr = c.time_report().get("time", {})
+                except TimeoutError:
+                    tr = {}
                 p["rejoined"] = {
                     "joined": tr.get("joined"),
                     "founded": tr.get("founded"),
                     "state": tr.get("st"),
                 }
-                time.sleep(args.settle_time)
-                t0 = time.monotonic()
-                time.sleep(10.0)
-                p["agreement"] = agree(t0, time.monotonic())
                 do_rounds(p, args.rejoin_rounds)
 
             if args.scan:
@@ -594,7 +656,7 @@ def run(args: argparse.Namespace) -> int:
                         p.setdefault("regs", []).extend(t for t in a.since(m) if "[mesh] reg " in t)
                     p["floor_off"] = a.time_report().get("time", {}).get("floor_off")
 
-            with phase("off") as p:
+            with phase("off", snapshot=False) as p:  # MESH OFF: nothing answers
                 for d in duts:
                     m = d.mark()
                     d.send("MESH OFF")
@@ -612,6 +674,13 @@ def run(args: argparse.Namespace) -> int:
         lines = ["# mesh_apply_at_skew", "", f"verdict: {'PASS' if ok else 'FAIL'} {why}", ""]
         for name, p in phases.items():
             s = p.get("skew") or {}
+            for stat, key in (("p50", "median"), ("p95", "p95"), ("max", "max")):
+                if s.get(f"skew_{key}_us") is not None:
+                    gate = {"limit": GATE_MS * 1000, "cmp": "<"} if stat == "max" else {}
+                    v = s[f"skew_{key}_us"]
+                    hitl_metrics.emit(
+                        "mesh_apply_at_skew", "apply_skew", v, "us", phase=name, stat=stat, **gate
+                    )
             ag = p.get("agreement") or p.get("agreement_after") or {}
             lines.append(
                 f"- {name}: skew max {s.get('skew_max_us', '-')} µs p95 {s.get('skew_p95_us', '-')} "

@@ -18,7 +18,10 @@
 
   description = "LED Mapper — Raspberry Pi image + live-deploy (sbc-deploy consumer)";
 
-  inputs.sbc-deploy.url = "github:fughilli/sbc-deploy/build-data?dir=nix";
+  # sbc-deploy main @ 23c03bd, the same rev as //MODULE.bazel on main. This used to
+  # track the long-merged `build-data` branch (990f071, sbc-deploy #12); both revs
+  # evaluate the ledmapper system to the identical toplevel derivation.
+  inputs.sbc-deploy.url = "github:fughilli/sbc-deploy/23c03bdcefa0cd4b90ea1ec611456984d91a389a?dir=nix";
 
   outputs = { self, sbc-deploy, ... }:
     let
@@ -27,15 +30,26 @@
         board = "raspberry-pi-5"; # or "raspberry-pi-4"
         # ota.nix: over-the-air updates (docs/design/max-ota.md).
         # mesh.nix: Wi-Fi power save off for the mesh (docs/design/mesh-pi-transport.md).
+        # network.nix: reachable over Ethernet and Wi-Fi on the same LAN.
         # brcmfmac-actframe.nix: the patched brcmfmac (plain nl80211 mesh radio, mesh-pi-transport.md §2.1).
-        appModules = [ ./apps.nix ./improv.nix ./fpga.nix ./ota.nix ./mesh.nix ./brcmfmac-actframe.nix ];
+        appModules = [ ./apps.nix ./improv.nix ./fpga.nix ./ota.nix ./mesh.nix ./network.nix ./brcmfmac-actframe.nix ];
         # Baked into BOTH the base and full images: hardware SPI (SK9822/APA102)
         # for the driver. WiFi can be added here too (sbcDeploy.wifi.networks).
         systemModules = [ sbc-deploy.nixosModules.spi ];
       };
       system = project.nixosConfigurations.ledmapper;
+      pkgs = sbc-deploy.inputs.nixpkgs.legacyPackages.aarch64-linux;
     in
     project // {
+      checks.aarch64-linux.dual-homed = import ./vm-test-dual-homed.nix {
+        inherit pkgs;
+        # The settings the image really ships (the options apps.nix & co. feed).
+        imageFirewall = {
+          inherit (system.config.networking.firewall)
+            enable checkReversePath allowPing allowedTCPPorts allowedUDPPorts;
+        };
+      };
+
       images = project.images // {
         # The OTA unit: the full system's toplevel, for tools/max_ota_release.py.
         # Built like an image (`ledmapper_pi3.image_sd -- --no-write --attr

@@ -5,7 +5,8 @@ Holds two C6 DUTs of one rig, flashes the spike image on both, drives each DUT's
 console through a non-resetting bridge (mesh_serial_bridge.py; the full console of every
 DUT is saved under --out, so a failure always comes with its firmware log), and measures:
 
-  idle   radio up, NOT associated, both on --channel: broadcast both ways (with and
+  idle   radio up, NOT associated, both on the rig's least interfered channel (its
+         hitl-autochan estimate; --channel pins one): broadcast both ways (with and
          without BLE advertising), a PHY-rate
          sweep (the receiver's RX vector says what went on air), unicast with ACK and
          MAC retries both ways, unicast to a MAC nobody answers (retries proven by the
@@ -36,24 +37,39 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import ExitStack
+import urllib.parse
+import urllib.request
+from contextlib import ExitStack, nullcontext
+from datetime import datetime, timezone
 
-from hitl_client import Reservation
+from hitl_client import Reservation, ReserveError, _get, unit_health, with_ap_health
 from mesh_gang import acquire_gang, export_serial_log
 from mesh_spike_core import (
+    AUTOCHAN_PORT,
     DELIVERY_MIN,
     DISCOVERY_ANSWER,
+    NEAR_PWR,
     RxStat,
     Scenario,
     TxStat,
+    bad_path,
     discovery_state,
+    full_power_short,
     lost_seqs,
     parse_line,
+    pick_idle_channel,
     retries_proven,
+    sound_pair,
     timestamp_found,
     verdict,
 )
-from provision import ble_advertising
+from provision import (
+    SILENT_RESET,
+    DutInLoaderError,
+    FlashError,
+    ble_advertising,
+    check_not_in_loader,
+)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 GHOST = "0a:5c:4d:f3:00:99"  # locally administered unicast nobody answers
@@ -251,7 +267,16 @@ class Bench:
         tx.mesh("txstart", m, 5.0, tag=tag)
         tries = int(kw.get("tries", 1))
         budget = n * (iv_us / 1e6) * 1.5 + n * tries * 0.012 + 10
-        tx.mesh("txend", m, budget, tag=tag)
+        try:
+            tx.mesh("txend", m, budget, tag=tag)
+        except TimeoutError:
+            # The console can drop a line. The job's own totals say whether it ran to the end:
+            # `tx tag=` with every frame counted, asked for again (train 1226-445: no txend for
+            # one job of 53, the lamp idle again two seconds after its start).
+            _, done, _ = tx.stats()
+            if not done or done.tag != int(tag) or done.frames != n:
+                raise
+            _log(f"[mesh_spike] {name}: no txend line for tag {tag}, but all {n} frames went out")
         time.sleep(0.5)  # the last frames / pongs land
         for _ in range(3):
             rxs, _, got = rx.stats()
@@ -284,6 +309,23 @@ class Bench:
         self.job(f"{prefix}.a_to_b", self.a, self.b, n, iv, **kw)
         self.job(f"{prefix}.b_to_a", self.b, self.a, n, iv, **kw)
 
+    def both_ways_gated(self, prefix: str, n: int, iv: int, **kw) -> None:
+        """both_ways for a gated scenario: a direction short at the template's full power
+        (mesh_spike_core.full_power_short, any RSSI) is measured again at NEAR_PWR under
+        the gated name; the full-power result stays as `<name>.full_pwr`."""
+        for name, tx, rx in (
+            (f"{prefix}.a_to_b", self.a, self.b),
+            (f"{prefix}.b_to_a", self.b, self.a),
+        ):
+            s = self.job(name, tx, rx, n, iv, **kw)
+            if full_power_short(s) and "pwr" not in kw:
+                _log(
+                    f"[mesh_spike] {name}: {s.delivery:.0%} at full power (rssi max {s.rx.rssi_max} dBm);"
+                    f" again at pwr={NEAR_PWR:#x}"
+                )
+                self.scenarios[f"{name}.full_pwr"] = s
+                self.job(name, tx, rx, n, iv, pwr=NEAR_PWR, **kw)
+
     def dump_rxv(self, label: str, rates: tuple[int, ...] = ()) -> None:
         """RX vectors for contrasting frames (length, broadcast vs unicast, rate), so the
         field offsets can be read off silicon."""
@@ -301,6 +343,21 @@ class Bench:
                 self.rxv.append({"phase": label, **p[1]})
 
 
+def _autochan_state(server: str | None) -> dict | None:
+    """The rig's hitl-autochan GET /state (same host as its reservation daemon), or None.
+    CI already reaches every rig's agent on this port (hitl.yaml's link-health push)."""
+    host = urllib.parse.urlparse(server or "").hostname
+    if not host:
+        return None
+    url = f"http://{host}:{AUTOCHAN_PORT}/state"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as r:
+            return json.load(r)
+    except Exception as e:  # noqa: BLE001 - best effort: pick_idle_channel falls back
+        _log(f"[mesh_spike] autochan state unavailable ({url}: {e})")
+        return None
+
+
 def _flash(res: Reservation, bundle: str, label: str) -> str:
     res.scp_to([bundle])
     p = res.ssh_serialized(
@@ -309,6 +366,10 @@ def _flash(res: Reservation, bundle: str, label: str) -> str:
         timeout=240,
     )
     text = (p.stdout or "") + (p.stderr or "")
+    try:
+        check_not_in_loader(text, res)
+    except (DutInLoaderError, FlashError) as e:
+        raise SystemExit(f"[mesh_spike] {label}: {e}") from None
     if p.returncode != 0:
         raise SystemExit(f"[mesh_spike] {label}: flash failed rc={p.returncode}: {text[-800:]}")
     return text
@@ -318,6 +379,67 @@ def _ble_hold(res: Reservation, address: str, seconds: float, out: list) -> None
     cmd = f"cd {res.tmp} && python3 -u mesh_ble_hold.py --address {address} --seconds {seconds:.0f}"
     p = res.ssh(cmd, capture=True, timeout=seconds + 120)
     out.append(((p.stdout or "") + (p.stderr or "")).strip())
+
+
+def _acquire_sound_pair(
+    stack: ExitStack, args: argparse.Namespace, results: dict
+) -> list[Reservation]:
+    """Two C6s of one rig with no known bad radio path between them (KNOWN_BAD_PATHS).
+
+    The daemon hands out any two. If that is a listed pair, it goes back and another pair of
+    that rig is reserved by name; the skip is logged and goes into the results. A rig with no
+    other pair fails as a rig fault. Boards named with --units are measured as asked."""
+    today = datetime.now(timezone.utc).date()
+    with ExitStack() as first:
+        res = acquire_gang(first, args.units or [None, None], args.server, args.owner)
+        names = [r._unit or "?" for r in res]
+        bad = bad_path(names, today)
+        if bad is None or args.units:
+            if bad is not None:
+                _log(f"[mesh_spike] NOTE {'/'.join(names)} is a known bad path: {bad.evidence}")
+            stack.enter_context(first.pop_all())
+            return res
+        base = res[0].server
+        st = with_ap_health(_get(f"{base}/status"))
+    skip = {
+        "units": sorted(names),
+        "found": str(bad.found),
+        "expires": str(bad.expires),
+        "evidence": bad.evidence,
+    }
+    results["skipped_paths"] = [skip]
+    # Free now (the two just let go count as free), or usable once its holder or a failing
+    # health probe is done; a suspended board never is.
+    usable = {
+        u["name"]: unit_health(u) == "ok" and (u.get("active") is None or u["name"] in names)
+        for u in st.get("units") or []
+        if u.get("type") == res[0].sku and unit_health(u) != "suspended"
+    }
+    pair = sound_pair(usable, today)
+    skip["instead"] = pair
+    _log(f"[mesh_spike] {_skip_line(skip)}")
+    if pair is None:
+        _write_results(args.out, results)
+        raise ReserveError(
+            f"no reachable rig can run 2 {res[0].sku} DUTs over a sound radio path: the only"
+            f" pair is a known bad one ({_skip_line(skip)}) (rig {base})"
+        )
+    return acquire_gang(stack, pair, base, args.owner)
+
+
+def _skip_line(skip: dict) -> str:
+    return (
+        f"SKIPPED known bad radio path {'/'.join(skip['units'])} (found {skip['found']}, measured"
+        f" again from {skip['expires']}): {skip['evidence']}; used instead:"
+        f" {'/'.join(skip['instead'] or []) or 'none, the rig has no other pair'}"
+    )
+
+
+def _write_results(out: str, results: dict) -> None:
+    with open(os.path.join(out, "results.json"), "w") as f:
+        json.dump(results, f, indent=1, default=str)
+    with open(os.path.join(out, "results.md"), "w") as f:
+        f.write(markdown(results))
 
 
 def run(args: argparse.Namespace) -> int:
@@ -332,9 +454,7 @@ def run(args: argparse.Namespace) -> int:
     with ExitStack() as stack:
         duts: list[Dut] = []
         # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
-        for i, r in enumerate(
-            acquire_gang(stack, args.units or [None, None], args.server, args.owner)
-        ):
+        for i, r in enumerate(_acquire_sound_pair(stack, args, results)):
             _log(f"[mesh_spike] reserved {r._unit} ({r.id})")
             d = Dut(r, "ab"[i], args.out)
             stack.callback(d.close)
@@ -369,7 +489,7 @@ def run(args: argparse.Namespace) -> int:
                     {"dut": d.label, "unit": d.res._unit, "log": path}
                 )
                 p = d.res.ssh(
-                    "ls -la /dev/ttyACM*; hitl-monitor --reset --seconds 12",
+                    SILENT_RESET,
                     capture=True,
                     timeout=90,
                 )
@@ -407,20 +527,34 @@ def run(args: argparse.Namespace) -> int:
         n, iv = args.frames, args.interval_us
 
         # ---- idle: radio up, not associated ----------------------------------------------
+        # On the rig's least interfered channel (pick_idle_channel), unless --channel pins
+        # one. On the rig AP's own channel the gated scenarios take the AP lock, as assoc's
+        # do, so a sibling DUT's stream can't share their airtime.
+        ac = _autochan_state(a.res.server)
+        if args.channel is not None:
+            idle_ch, why = args.channel, "--channel"
+        else:
+            idle_ch, why = pick_idle_channel(ac)
+        rig_ch = (ac or {}).get("channel")
+        results["idle_channel"] = {"channel": idle_ch, "why": why, "rig_ap_channel": rig_ch}
+        _log(f"[mesh_spike] idle channel {idle_ch}: {why}; rig AP on {rig_ch}")
         for d in duts:
             d.cmd("MESH IDLE")
-            d.cmd(f"MESH CH {args.channel}")
+            d.cmd(f"MESH CH {idle_ch}")
         time.sleep(2)
         results["idle_info"] = {d.label: d.info() for d in duts}
         bench.dump_rxv("idle", tuple(args.rates))
         bench.both_ways("idle.bcast_1M", n, iv, da="bc", rate=0)
-        # Root-causing broadcast loss: the same with BLE advertising stopped on both.
-        for d in duts:
-            d.cmd("MESH BLEADV 0")
-        bench.both_ways("idle.bcast_1M_noadv", n, iv, da="bc", rate=0)
-        for d in duts:
-            d.cmd("MESH BLEADV 1")
-        bench.both_ways("idle.ucast_ack", n, iv, da="peer", rate=0, ack=1, tries=args.tries)
+        with a.res.ap_lock("mesh_spike idle") if idle_ch == rig_ch else nullcontext():
+            # Root-causing broadcast loss: the same with BLE advertising stopped on both.
+            for d in duts:
+                d.cmd("MESH BLEADV 0")
+            bench.both_ways_gated("idle.bcast_1M_noadv", n, iv, da="bc", rate=0)
+            for d in duts:
+                d.cmd("MESH BLEADV 1")
+            bench.both_ways_gated(
+                "idle.ucast_ack", n, iv, da="peer", rate=0, ack=1, tries=args.tries
+            )
         bench.job("idle.ucast_noack.a_to_b", a, b, n, iv, da="peer", rate=0, ack=0)
         bench.job(
             "idle.ghost_retry", a, b, 30, 30000, da=GHOST, rate=0, ack=1, tries=args.tries, dbg=8
@@ -516,10 +650,10 @@ def run(args: argparse.Namespace) -> int:
                 bench.both_ways("assoc.bcast_1M", n, iv, da="bc", rate=0)
                 for d in duts:
                     d.cmd("MESH BLEADV 0")
-                bench.both_ways("assoc.bcast_1M_noadv", n, iv, da="bc", rate=0)
+                bench.both_ways_gated("assoc.bcast_1M_noadv", n, iv, da="bc", rate=0)
                 for d in duts:
                     d.cmd("MESH BLEADV 1")
-                bench.both_ways(
+                bench.both_ways_gated(
                     "assoc.ucast_ack", n, iv, da="peer", rate=0, ack=1, tries=args.tries
                 )
                 bench.job(
@@ -582,10 +716,9 @@ def run(args: argparse.Namespace) -> int:
         if any(r["resets"] for r in render.values()):
             ok, why = False, why + ["a DUT reset during the run"]
         results["verdict"] = {"pass": ok, "reasons": why, "delivery_min": DELIVERY_MIN}
-        with open(os.path.join(args.out, "results.json"), "w") as f:
-            json.dump(results, f, indent=1, default=str)
-        with open(os.path.join(args.out, "results.md"), "w") as f:
-            f.write(markdown(results))
+        _write_results(args.out, results)
+        for skip in results.get("skipped_paths", []):
+            _log(f"[mesh_spike] {_skip_line(skip)}")
         _log(
             f"RESULT verdict={'PASS' if ok else 'FAIL'} retries_proven={results['retries_proven']} "
             f"timestamp_found={results['timestamp_found']} reasons={why}"
@@ -613,9 +746,10 @@ def markdown(r: dict) -> str:
         "air_p50",
     ]
     out = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
-    for row in r["scenarios"].values():
+    for row in r.get("scenarios", {}).values():
         out.append("| " + " | ".join(str(row.get(c, "")) for c in cols) + " |")
-    return "\n".join(out) + "\n"
+    skips = [_skip_line(s) for s in r.get("skipped_paths", [])]
+    return "\n".join(skips + [""] * bool(skips) + out) + "\n"
 
 
 def main() -> int:
@@ -633,7 +767,13 @@ def main() -> int:
     ap.add_argument(
         "--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", "/tmp/mesh_spike")
     )
-    ap.add_argument("--channel", type=int, default=6, help="the idle (AP-less) mesh channel")
+    ap.add_argument(
+        "--channel",
+        type=int,
+        default=None,
+        help="the idle (AP-less) mesh channel (default: the rig's least interfered, from"
+        " hitl-autochan; 6 if that can't be read)",
+    )
     ap.add_argument("--frames", type=int, default=200)
     ap.add_argument("--interval-us", type=int, default=10000)
     ap.add_argument("--length", type=int, default=200, help="probe payload bytes")

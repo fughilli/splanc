@@ -1,0 +1,134 @@
+Take incoming TLS records up to 16 KB (desk D-889).
+
+A peer may send TLS records up to the protocol maximum of 16 KB: a browser or Node
+socket that backs up merges queued WebSocket messages into one record. mbedtls drops
+any record over MBEDTLS_SSL_IN_CONTENT_LEN (6 KB here until now), and the device
+closes the connection. This raises the incoming limit to 16 KB and keeps the outgoing
+one at 6 KB.
+
+With CONFIG_MBEDTLS_DYNAMIC_BUFFER the RX buffer is allocated per record at that
+record's size, so the larger limit costs nothing until a big record arrives. The one
+place that allocated a buffer at the full limit is Espressif's connection reset
+(esp_mbedtls_reset_add_rx_buffer, ~6.7 KB at 6 KB, ~16.7 KB at 16 KB, on every new
+connection). The reset only needs the record pointers (mbedtls skips the buffer
+memset under DYNAMIC_BUFFER), so mbedtls_src.nix now gives it a header-sized buffer.
+
+Before the handshake ends, the RX sizing is capped at 6 KB. This is OUR DEVIATION from
+esp-idf's fix for the pre-handshake overflow (embedded-mbedtls-prehs-overflow.patch,
+applied first). That fix sizes a record that makes mbedtls pull an unknown further
+record into the same buffer (an encrypted handshake record, an alert, a fragmented
+handshake message) for the largest record, MBEDTLS_SSL_IN_CONTENT_LEN. At 16 KB that
+is ~16.7 KB of contiguous heap for every handshake's encrypted Finished, which a C6
+player does not have (largest free block 14-15 KB). Nothing a legitimate peer sends
+before the handshake ends comes near 6 KB, and the fix's BIO bounds check still
+refuses any read past the real buffer: a bigger follow-on record fails the handshake
+instead of overflowing. After the handshake, sizing is per record, up to 16 KB.
+
+ABI-safe vs the prebuilt esp-tls / esp_https_server: the lengths live off the
+ssl-context struct. Applied to the pinned embedded archive via
+archive_override(patches=...) in //MODULE.bazel; upstream to embedded next.
+
+diff --git a/nix/mbedtls_src.BUILD b/nix/mbedtls_src.BUILD
+index 359efc5..a230867 100644
+--- a/nix/mbedtls_src.BUILD
++++ b/nix/mbedtls_src.BUILD
+@@ -140,24 +140,30 @@ _PORT_SRCS = [
+ # IDF's own `if(CONFIG_SOC_ECC_SUPPORTED)` gate. mbedtls then uses its software ECP.
+ _PORT_SRCS_ESP32C3 = [s for s in _PORT_SRCS if not s.startswith("port/ecc/")]
+ 
+-# Wrapper mbedtls config: include the ESP port config, then shrink the TLS
+-# record length 16 KB -> 8 KB. On the C6 the per-handshake dynamic buffer alloc
+-# (~17 KB contiguous) was failing (-0x7F00 / "alloc(17058) failed") in a
+-# fragmented heap even with ~27 KB free; an 8 KB record needs only ~8.7 KB
+-# contiguous. A -D can't do this (esp_config.h aliases the macro to the
+-# CONFIG_ value from sdkconfig.h, which wins), so override AFTER including it.
+-# DYNAMIC_BUFFER keeps the record buffer off the ssl-context struct, so the
+-# smaller length is ABI-safe vs the prebuilt esp-tls / esp_https_server. Our
+-# largest message (a ~4 KB 256-LED submit_map) stays well under 8 KB.
++# Wrapper mbedtls config: include the ESP port config, then set the TLS record
++# lengths. A -D can't do this (esp_config.h aliases the macro to the CONFIG_ value
++# from sdkconfig.h, which wins), so override AFTER including it. DYNAMIC_BUFFER
++# keeps the record buffers off the ssl-context struct, so the lengths are ABI-safe
++# vs the prebuilt esp-tls / esp_https_server.
++#   OUT 6 KB: every record this device writes fits ~6.7 KB; the idle and per-write
++#     TX buffers stay small.
++#   IN 16 KB (the TLS maximum): a peer may send records up to 16 KB (a browser or
++#     Node socket that backs up coalesces queued messages into one), and any record
++#     over IN_CONTENT_LEN closes the connection. With dynamic buffers the RX buffer
++#     is allocated per record at that record's size, so a bigger limit costs
++#     nothing until a big record arrives; then it is held only while that record is
++#     read. (Was 16 KB -> 8 KB -> 6 KB: the per-handshake alloc that once failed on
++#     a fragmented heap is the full-size buffer the connection reset took, now
++#     header-sized; see mbedtls_src.nix.)
+ genrule(
+     name = "ledmapper_mbedtls_config",
+     outs = ["cfg/mbedtls/esp_config_ledmapper.h"],
+     cmd = """cat > $@ <<'HDR'
+ #include "mbedtls/esp_config.h"
+ #undef MBEDTLS_SSL_MAX_CONTENT_LEN
+-#define MBEDTLS_SSL_MAX_CONTENT_LEN 6144
++#define MBEDTLS_SSL_MAX_CONTENT_LEN 16384
+ #undef MBEDTLS_SSL_IN_CONTENT_LEN
+-#define MBEDTLS_SSL_IN_CONTENT_LEN 6144
++#define MBEDTLS_SSL_IN_CONTENT_LEN 16384
+ #undef MBEDTLS_SSL_OUT_CONTENT_LEN
+ #define MBEDTLS_SSL_OUT_CONTENT_LEN 6144
+ /* On-device self-signed cert (re)issuance needs the X.509/PK/PEM writers, which
+diff --git a/nix/mbedtls_src.nix b/nix/mbedtls_src.nix
+index de75e12..8dc24c0 100644
+--- a/nix/mbedtls_src.nix
++++ b/nix/mbedtls_src.nix
+@@ -354,5 +354,53 @@ IDFFIX
+ EOF
+     sed -i -e '/^#define TX_IDLE_BUFFER_SIZE (MBEDTLS_SSL_HEADER_LEN + CACHE_BUFFER_SIZE)$/{r idle.h' -e 'd}' $f
+     grep -q '^#define TX_IDLE_ALERT_LEN' $f
++
++    # Connection-reset RX buffer: header-sized, not full-size. Espressif's
++    # __wrap_mbedtls_ssl_session_reset allocates a full MBEDTLS_SSL_IN_BUFFER_LEN
++    # in_buf (esp_mbedtls_reset_add_rx_buffer) around the real reset and frees it
++    # right after. The real reset only re-derives the record pointers from in_buf:
++    # under CONFIG_MBEDTLS_DYNAMIC_BUFFER espressif's mbedtls skips its memset of the
++    # buffer (in_buf_len = 0 in mbedtls_ssl_session_reset_msg_layer, checked below).
++    # At a 16 KB IN_CONTENT_LEN that full buffer is ~16.7 KB of contiguous heap on
++    # every new connection, which a loaded C6 may not have. Allocate the header plus
++    # the 16-byte counter/IV cache instead, and mark it NO_CACHED like the idle RX
++    # buffer, so that if the real reset fails and the buffer outlives it, the next
++    # read swaps in a record-sized buffer rather than reading into this one.
++    grep -q 'in_buf_len = 0;' $out/mbedtls/library/ssl_tls.c || {
++      echo "mbedtls_src.nix: the DYNAMIC_BUFFER reset memset skip is gone from ssl_tls.c" >&2
++      exit 1
++    }
++    [ "$(grep -c 'SSL_BUF_HEAD_OFFSET_SIZE + MBEDTLS_SSL_IN_BUFFER_LEN' $f)" = 2 ] || {
++      echo "mbedtls_src.nix: esp_mbedtls_reset_add_rx_buffer not as expected in $f" >&2
++      exit 1
++    }
++    sed -i \
++      -e 's/^#define CACHE_BUFFER_SIZE (CACHE_IV_SIZE + COUNTER_SIZE)$/&\n#define RX_RESET_BUFFER_SIZE (MBEDTLS_SSL_HEADER_LEN + 16)/' \
++      -e '/^int esp_mbedtls_reset_add_rx_buffer(/,/^}/{s/MBEDTLS_SSL_IN_BUFFER_LEN/RX_RESET_BUFFER_SIZE/g;s/^    init_rx_buffer(ssl, esp_buf->buf);$/&\n    esp_mbedtls_set_buf_state(ssl->MBEDTLS_PRIVATE(in_buf), ESP_MBEDTLS_SSL_BUF_NO_CACHED);/}' \
++      $f
++    grep -q '^#define RX_RESET_BUFFER_SIZE' $f
++    [ "$(grep -c 'MBEDTLS_SSL_IN_BUFFER_LEN' $f)" = 0 ]
++    [ "$(grep -c 'ESP_MBEDTLS_SSL_BUF_NO_CACHED);' $f)" = 4 ]
++
++    # Cap the RX buffer sizing before the handshake ends at 6 KB. OUR DEVIATION
++    # from esp-idf's fix (applied above): rx_reassembly_content_len sizes a record
++    # that makes mbedtls pull an unknown further record into the same buffer (an
++    # encrypted handshake record, an alert, a fragmented handshake message) for the
++    # largest record, MBEDTLS_SSL_IN_CONTENT_LEN. At 16 KB that is ~16.7 KB of
++    # contiguous heap for every handshake's encrypted Finished, which a C6 player
++    # does not have (largest free block 14-15 KB): every handshake would fail.
++    # Nothing a legitimate peer sends before the handshake ends comes near 6 KB (a
++    # ClientHello is < 2 KB, we ask for no client certificate), and the BIO bounds
++    # check (rx_read_rejected) still refuses any read past the real buffer, so a
++    # bigger follow-on record fails the handshake instead of overflowing. After the
++    # handshake the sizing is per record, up to 16 KB.
++    [ "$(sed -n '/^static int rx_reassembly_content_len(/,/^}/p' $f | grep -c 'MBEDTLS_SSL_IN_CONTENT_LEN')" = 5 ] || {
++      echo "mbedtls_src.nix: rx_reassembly_content_len not as expected in $f" >&2
++      exit 1
++    }
++    sed -i -e '/^static int rx_reassembly_content_len(/,/^}/s/MBEDTLS_SSL_IN_CONTENT_LEN/RX_PREHS_CONTENT_LEN/g' $f
++    sed -i -e 's/^static int rx_reassembly_content_len(mbedtls_ssl_context \*ssl,$/#define RX_PREHS_CONTENT_LEN (MBEDTLS_SSL_IN_CONTENT_LEN < 6144 ? MBEDTLS_SSL_IN_CONTENT_LEN : 6144)\n\n&/' $f
++    [ "$(sed -n '/^static int rx_reassembly_content_len(/,/^}/p' $f | grep -c 'RX_PREHS_CONTENT_LEN')" = 5 ]
++    grep -q '^#define RX_PREHS_CONTENT_LEN' $f
+   '';
+ }

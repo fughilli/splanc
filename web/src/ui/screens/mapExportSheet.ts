@@ -66,17 +66,15 @@ export function openMapExportSheet(input: {
 }): void {
   installStyles();
   const { name, map, topology } = input;
-  const sheet = Sheet("Export map");
+  const sheet = Sheet("Export map", { desktop: "details" });
   const n = exportLedCount(map);
   let channels: number[] | null = null;
   let up: UpAxis = "y";
 
-  const summary = document.createElement("p");
-  summary.className = "sheet-hint metric";
   const renderSummary = (): void => {
     const unmapped = exportRows(map, { channels }).filter((r) => !r.mapped).length;
     const chans = channels ? `${channels.length} channel${channels.length === 1 ? "" : "s"} (${channels.join(" + ")})` : "1 channel";
-    summary.textContent =
+    sheet.subtitle.textContent =
       `${n} LEDs in output order · ${unmapped} unmapped (interpolated, mapped=0) · ${chans} · metres`;
   };
   renderSummary();
@@ -121,7 +119,7 @@ export function openMapExportSheet(input: {
     }),
   );
 
-  sheet.body.append(summary, upRow, actions);
+  sheet.body.append(upRow, actions);
 
   void deviceChannelLayout(n).then((layout) => {
     if (!layout) return;

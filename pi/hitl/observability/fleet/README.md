@@ -15,7 +15,7 @@ catalogs (`pi/hitl/reserve/catalog*.json`), which the daemons read but never
 export. And two catalog realities make the fleet un-derivable from metrics alone:
 
 - `catalog.json` (the Pi rigs) is **fleet-identical and discovery-based** — it
-  never names `hitl-rig-1/2/3` and lists no concrete DUTs (they're auto-discovered
+  never names `hitl-rig-1/2` and lists no concrete DUTs (they're auto-discovered
   at runtime).
 - `amd-rig` runs **two** daemons off two catalogs (`catalog-sdr.json` +
   `catalog-phone.json`); the Mac has its own (`catalog-mac.json`).

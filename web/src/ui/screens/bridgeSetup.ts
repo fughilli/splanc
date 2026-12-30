@@ -34,7 +34,7 @@ import { savedNetworks } from "../../store/savedNetworks";
 import { wifiDraft } from "../../store/wifiDraft";
 import { BridgeSetupRunner } from "./bridgeSetupRun";
 import { bridgeSetupIO, takeBridgeHandoff } from "./bridgeSetupIO";
-import { defaultName, loadCreds } from "./bridgeLive";
+import { defaultName, loadCreds } from "../../net/bridgeHub";
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);

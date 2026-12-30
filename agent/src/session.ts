@@ -61,6 +61,8 @@ import {
   type WifiPolicyRequest,
 } from "../../web/src/net/wifiPolicy";
 import {
+  deviceBoard,
+  keepPoweredText,
   OtaError,
   pullsImage,
   updateFirmware,
@@ -92,15 +94,23 @@ import {
   type RelinkReport,
 } from "../../web/src/fx/groupLink";
 import { normalizeGroups, resolveGroups, validateGroups, type LedGroupsDoc } from "../../web/src/geom/ledGroups";
-import { groupTreeLines, groupTreeText } from "../../web/src/geom/groupTree";
+import { groupTreeText } from "../../web/src/geom/groupTree";
+import { summarizeFixture } from "../../web/src/geom/fixtureSummary";
 import { cancellation, progress } from "./progress";
 import type { ClockSync } from "./timesync";
 import { pushWallClock, rtcChipName, type ClockState, type RtcChip } from "../../web/src/net/wallClock";
 import { scanLabel } from "../../web/src/hardware/sensorDb";
+import {
+  driverConfigFor,
+  instantiateDriver,
+  peripheralsAtAddress,
+  type PeripheralRegistryEntry,
+} from "../../web/src/hardware/peripheralRegistry";
 import { hostPosixTz } from "./hostTz";
 import { clockView, timeFromInput, zoneFromInput } from "./wallclock";
 import { applyAtOf, type Scheduled } from "./schedule";
 import { BRIDGE_FIRMWARE, MESH_INNER_MAX, MESH_LEAD_MS, meshResultError, type MeshResultInfo } from "../../web/src/net/mesh";
+import { fnv1a } from "../../web/src/net/meshMember";
 import { deviceHasMeshCue, type MeshShareOptions } from "../../web/src/net/meshEffect";
 import {
   readSchedule,
@@ -111,6 +121,24 @@ import {
   type ScheduleState,
 } from "../../web/src/net/schedule";
 import { assignIds, overwrites, ruleView, scheduleView } from "./wallSchedule";
+import {
+  freeBlock,
+  loopFromInput,
+  loopOverwrites,
+  loopsView,
+  nowView,
+  pickLoopId,
+  type LoopInput,
+} from "./loops";
+import {
+  loopControlMessage,
+  loopResultError,
+  readLoop,
+  saveLoop,
+  type Loop,
+  type LoopAction,
+  type LoopState,
+} from "../../web/src/net/loop";
 import {
   currentByName,
   describe,
@@ -659,6 +687,21 @@ export class DeviceSession {
     }
   }
 
+  /** An app changed what the decks hold (bridge/frames.ts): forget what this session thought
+   * they hold. It asks the lamp when it needs to know. */
+  noteAppChange(): void {
+    this.effectGen++;
+    this.current = null;
+    this.previous = null;
+  }
+
+  /** An app moved the crossfade. */
+  noteAppCrossfade(position: number, mode: number): void {
+    this.xf = Math.min(1, Math.max(0, position));
+    this.xfMode = mode;
+    this.live = this.xf >= 0.5 ? 1 : 0;
+  }
+
   /** Refuse a mutation while someone else holds the show lock. */
   private assertUnlocked(): void {
     const l = this.liveLock;
@@ -1070,7 +1113,8 @@ export class DeviceSession {
     const t0 = Date.now();
     const st: ClockState | null = await this.run(() =>
       pushWallClock(this.client, {
-        pushedBy: at !== undefined ? "manual" : "bridge",
+        // A time or a zone asked for is the user's choice: it holds until the next one.
+        pushedBy: at !== undefined || opts.tz !== undefined ? "manual" : "bridge",
         zone,
         ...(opts.writeRtc ? { writeRtc: true } : {}),
         // An explicit time is "now is T": carried forward from when it was asked for.
@@ -1146,6 +1190,15 @@ export class DeviceSession {
           ". Ask the user, then call again with overwrite: true (or leave id out to add a new rule).",
       );
     }
+    // A loop's start + stop ("until") share a block no rule on the lamp uses (-1 = pick).
+    if (rules.some((r) => r.block === -1)) {
+      const block = freeBlock(opts.replace ? [] : before.rules);
+      rules = rules.map((r) => (r.block === -1 ? { ...r, block } : r));
+    }
+    if (rules.some((r) => r.action?.kind === "loop")) this.requireLoops();
+    if (rules.some((r) => r.action?.kind === "scene") && !this.features().has("mesh_scenes")) {
+      throw new ToolError(`the player's firmware (${this.fwVersion}) has no scenes (it needs mesh_scenes); update it (update_firmware)`);
+    }
     const all = assignIds(opts.replace ? [] : before.rules, rules);
     if (!opts.replace && before.capacity > 0) {
       const kept = before.rules.filter((r) => !all.some((n) => n.id === r.id)).length;
@@ -1209,6 +1262,149 @@ export class DeviceSession {
     if (why) throw new ToolError(why);
     const { st, clock } = await this.readRules();
     return scheduleView(st, clock);
+  }
+
+  // -- the effect store and loops (docs/design/loop-mode.md; "effect_store", "loop") ----
+
+  private requireStore(): void {
+    if (!this.has("effect_store")) {
+      throw new ToolError(`the player's firmware (${this.fwVersion}) has no effect store; update it (update_firmware)`);
+    }
+  }
+
+  private requireLoops(): void {
+    if (!this.has("loop")) {
+      throw new ToolError(`the player's firmware (${this.fwVersion}) has no loops; update it (update_firmware)`);
+    }
+  }
+
+  /** The lamp's stored effects: ids, names, sizes, uniforms and capacity (list_stored_effects). */
+  async listStoredEffectsView(): Promise<Record<string, unknown>> {
+    this.requireStore();
+    const l = await this.run(() => this.client.listStoredEffects());
+    const raw = l as unknown as {
+      effects?: { effectId?: string; name?: string; size?: number; uniforms?: string[]; uniformNames?: string[] }[];
+      capacity?: number;
+    };
+    const effects = (raw.effects ?? []).map((e) => ({
+      effect_id: e.effectId ?? "",
+      name: e.name ?? "",
+      ...(e.size !== undefined ? { size_bytes: e.size } : {}),
+      uniforms: e.uniforms ?? e.uniformNames ?? [],
+    }));
+    const capacity = raw.capacity ?? 16;
+    return { effects, used: effects.length, capacity, free: Math.max(0, capacity - effects.length) };
+  }
+
+  /** Store effects (compiled here) on the lamp first: a loop entry's library_id / source. */
+  private async storeSources(stores: readonly { effectId: string; name: string; source: string }[]): Promise<void> {
+    for (const e of stores) {
+      this.requireStore();
+      const c = await this.compile(e.source);
+      if (!c.ok) {
+        throw new ToolError(
+          `${e.effectId} doesn't compile:\n${c.diagnostics.map((x) => `${x.line}:${x.col}: ${x.msg}`).join("\n")}`,
+        );
+      }
+      await this.run(() => this.client.storeEffect(e.effectId, e.name, c.fxb));
+    }
+  }
+
+  private async readLoops(): Promise<{ st: LoopState; loops: Loop[] }> {
+    const st = await this.run(() => this.client.getLoops(0, 0));
+    const loops: Loop[] = [];
+    for (const s of st.loops) {
+      const l = await this.run(() => readLoop(this.client, s.id));
+      if (l) loops.push(l);
+    }
+    return { st, loops };
+  }
+
+  /** The lamp's loops with their entries, the run and missing effects (list_loops). */
+  async listLoops(): Promise<Record<string, unknown>> {
+    this.requireLoops();
+    const { st, loops } = await this.readLoops();
+    return loopsView(st, loops);
+  }
+
+  /**
+   * Add or change a loop (set_loop). Changing a loop the lamp already has is the user's
+   * playlist: refused unless `overwrite` (the agent asks first). Effects given as
+   * library_id / source are stored first.
+   */
+  async setLoop(
+    input: LoopInput,
+    opts: { overwrite?: boolean; ids: string[]; stores?: { effectId: string; name: string; source: string }[] },
+  ): Promise<Record<string, unknown>> {
+    this.assertUnlocked();
+    this.requireLoops();
+    const st = await this.run(() => this.client.getLoops(0, 0));
+    const id = pickLoopId(input.id, st.loops.map((l) => l.id));
+    if (id === 0) throw new ToolError(`the lamp already holds ${st.capacity} loops; delete one first`);
+    const hit = loopOverwrites(st.loops, id);
+    if (hit.length > 0 && !opts.overwrite) {
+      throw new ToolError(
+        `this would change loop #${id} "${hit[0]!.name}" on the lamp. Ask the user, then call again with ` +
+          "overwrite: true (or leave id out to add a new loop).",
+      );
+    }
+    let loop: Loop;
+    try {
+      loop = loopFromInput(input, id, opts.ids);
+    } catch (e) {
+      throw new ToolError(e instanceof Error ? e.message : String(e));
+    }
+    await this.storeSources(opts.stores ?? []);
+    try {
+      await this.run(() => saveLoop(this.client, loop));
+    } catch (e) {
+      throw new ToolError(e instanceof Error ? e.message : String(e));
+    }
+    const after = await this.readLoops();
+    const view = loopsView(after.st, after.loops);
+    view["saved"] = id;
+    return view;
+  }
+
+  /** Delete a loop (delete_loop); refused unless `confirmed` (ask the user first). */
+  async deleteLoop(opts: { id: number; confirmed?: boolean }): Promise<Record<string, unknown>> {
+    this.assertUnlocked();
+    this.requireLoops();
+    const st = await this.run(() => this.client.getLoops(0, 0));
+    const hit = st.loops.find((l) => l.id === opts.id);
+    if (!hit) throw new ToolError(`no loop #${opts.id} on the lamp`);
+    if (!opts.confirmed) {
+      throw new ToolError(
+        `this deletes loop #${hit.id} "${hit.name}"${st.now.loopId === hit.id ? " (it is playing now)" : ""}. ` +
+          "Ask the user, then call again with confirmed: true.",
+      );
+    }
+    const r = await this.run(() => this.client.deleteLoop({ id: opts.id }));
+    const why = loopResultError(r.result);
+    if (why) throw new ToolError(why);
+    const after = await this.readLoops();
+    return loopsView(after.st, after.loops);
+  }
+
+  /** Play / stop / skip / pause / resume a loop (play_loop). `anchorUnixMs`: the shared
+   * start (one value for every lamp, so they show the same entry together). */
+  async playLoop(action: LoopAction, opts: { loopId?: number; anchorUnixMs?: number; crossfadeMs?: number }): Promise<Record<string, unknown>> {
+    this.assertUnlocked();
+    this.requireLoops();
+    if (action === "play" && !opts.loopId) throw new ToolError("play needs loop_id (list_loops)");
+    const r = await this.run(() =>
+      this.client.loopControl(
+        loopControlMessage(action, {
+          ...(opts.loopId ? { loopId: opts.loopId } : {}),
+          ...(action === "play" && opts.anchorUnixMs !== undefined ? { anchorUnixMs: opts.anchorUnixMs } : {}),
+          ...(opts.crossfadeMs ? { crossfadeMs: opts.crossfadeMs } : {}),
+        }),
+      ),
+    );
+    const why = loopResultError(r.result);
+    if (why) throw new ToolError(why);
+    const name = r.loops.find((l) => l.id === r.now.loopId)?.name;
+    return nowView(r.now, name);
   }
 
   /** When the last schedule hold was sent (performance.now), or null when none is held. */
@@ -1506,20 +1702,381 @@ export class DeviceSession {
   /** The driver compiler (the bundled host compiler; a test may stub it). */
   driverCompile: (source: string) => Promise<CompileOutcome> = (source) => compile(source);
 
-  async deployDriver(source: string, intervalMs: number, feedImu: boolean): Promise<Record<string, unknown>> {
+  async deployDriver(source: string, intervalMs: number, feedImu: boolean, name?: string): Promise<Record<string, unknown>> {
     this.requireDrivers();
     const c = await this.driverCompile(source);
     if (!c.ok) throw new ToolError(`driver doesn't compile: ${JSON.stringify(c.diagnostics)}`);
     const r = await this.rpc<DriverStateReply>(
-      { type: "submit_driver", fxb: c.fxb, pollIntervalMs: intervalMs, feedImu },
+      // `name` (a library id) is what the member records report (older firmware ignores it).
+      { type: "submit_driver", fxb: c.fxb, pollIntervalMs: intervalMs, feedImu, ...(name ? { name } : {}) },
       "driver_state",
     );
     return DeviceSession.driverView(r);
   }
 
+  /** Load a driver on mesh members through this fixture, the gateway (feature
+   * "mesh_topics"; docs/design/mesh-messaging.md §5): compiled here, shared to `nodes` (not
+   * the gateway itself), each loading it on arrival. Resolves with their answers. */
+  async meshDeployDriver(
+    source: string,
+    d: { intervalMs: number; feedImu: boolean; name?: string },
+    nodes: number[],
+    timeoutMs = 12_000,
+  ): Promise<{ fxbBytes: number; hash: number; result: MeshResultInfo }> {
+    this.requireDrivers();
+    if (!this.has("mesh_topics")) {
+      throw new ToolError(`the gateway's firmware (${this.fwVersion}) can't load drivers on mesh members (it needs mesh_topics)`);
+    }
+    const c = await this.driverCompile(source);
+    if (!c.ok) throw new ToolError(`driver doesn't compile: ${JSON.stringify(c.diagnostics)}`);
+    const result = await this.run(() =>
+      this.client.meshShareDriver(
+        c.fxb,
+        { pollIntervalMs: d.intervalMs, ...(d.feedImu ? { feedImu: true } : {}), ...(d.name ? { name: d.name } : {}) },
+        { nodes, skipGateway: true, timeoutMs },
+      ),
+    );
+    const err = meshResultError(result);
+    if (err) throw new ToolError(`the mesh gateway: ${err}`);
+    return { fxbBytes: c.fxb.length, hash: fnv1a(c.fxb), result };
+  }
+
   async driverState(): Promise<Record<string, unknown>> {
     this.requireDrivers();
     return DeviceSession.driverView(await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state"));
+  }
+
+  // -- the peripheral registry (peripherals/README.md) ------------------------------
+
+  /** Read an I2C ID register the way a driver would: deploy a one-shot probe driver,
+   * read its export, remove it. Returns the value, or -1 when nothing answered. */
+  async probeI2cRegister(address: number, reg: number, width: 1 | 2): Promise<number> {
+    const read = width === 2 ? "i2c_read16" : "i2c_read8";
+    const src = `export float probe_value;\nvoid poll() { probe_value = float(${read}(${address}, ${reg})); }\n`;
+    await this.deployDriver(src, 5, false);
+    let v = -1;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      const st = await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state");
+      const e = (st.exports ?? []).find((x) => x.name === "probe_value");
+      if ((st.polls ?? 0) > 0 && e) {
+        v = st.lastPoll === "ok" ? Math.round(e.value[0] ?? -1) : -1;
+        break;
+      }
+    }
+    await this.removeDriver();
+    return v;
+  }
+
+  /** Registry entries for what answers on this player's bus, each checked with its ID
+   * register when it has one (`identified`: true / false / null = no ID register). */
+  async identifyPeripherals(): Promise<Record<string, unknown>[]> {
+    this.requireDrivers();
+    const r = await this.rpc<{ addresses?: number[] }>({ type: "scan_i2c" }, "i2c_scan_result");
+    // The ID check runs a probe driver, which would replace a running one: skip it then.
+    const running = (await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state")).running === true;
+    const out: Record<string, unknown>[] = [];
+    for (const a of r.addresses ?? []) {
+      for (const e of peripheralsAtAddress(a)) {
+        const id = e.manifest.i2c?.identify;
+        let identified: boolean | null = null;
+        if (id && running) {
+          out.push({ id: e.manifest.id, address: `0x${a.toString(16)}`, identified: null, note: "a driver is running: ID not checked" });
+          continue;
+        }
+        if (id) identified = (await this.probeI2cRegister(a, id.reg, id.width)) === id.value;
+        out.push({ id: e.manifest.id, address: `0x${a.toString(16)}`, identified });
+      }
+    }
+    return out;
+  }
+
+  /** Deploy a registry entry's reference driver at `address` (its default when omitted). */
+  async deployPeripheralDriver(
+    entry: PeripheralRegistryEntry,
+    address: number | undefined,
+    settings: Record<string, number>,
+    intervalMs: number | undefined,
+  ): Promise<Record<string, unknown>> {
+    const m = entry.manifest;
+    const addr = address ?? m.i2c?.default_address;
+    if (addr !== undefined && m.i2c && !m.i2c.addresses.includes(addr)) {
+      throw new ToolError(`${m.id} answers on ${m.i2c.addresses.map((a) => "0x" + a.toString(16)).join(", ")}, not 0x${addr.toString(16)}`);
+    }
+    let source: string;
+    try {
+      source = instantiateDriver(entry.driverSource, { ...driverConfigFor(entry, addr), ...settings });
+    } catch (e) {
+      throw new ToolError(`${m.id}: ${(e as Error).message}`);
+    }
+    const driver = await this.deployDriver(source, intervalMs ?? m.driver.poll_interval_ms ?? 10, false);
+    return { peripheral: m.id, address: addr === undefined ? null : `0x${addr.toString(16)}`, driver };
+  }
+
+  /**
+   * Re-address a registry module without soldering (manifest `i2c.commissioning`): the
+   * module at `from` moves to `to` (or, with `to` undefined, back to its hardware-selected
+   * address). Runs a one-shot driver (replacing any running one), then checks the bus:
+   * `to` answers with the module's ID and `from` is free. Only one module may sit at
+   * `from`: modules sharing an address answer as one, and all of them would move.
+   */
+  async setPeripheralAddress(entry: PeripheralRegistryEntry, from: number, to: number | undefined): Promise<Record<string, unknown>> {
+    this.requireDrivers();
+    const m = entry.manifest;
+    const c = m.i2c?.commissioning;
+    const id = m.i2c?.identify;
+    if (!c || !id) throw new ToolError(`${m.id} can't be re-addressed by command`);
+    const hex = (a: number) => `0x${a.toString(16)}`;
+    if (to !== undefined && !c.addresses.includes(to)) {
+      throw new ToolError(`${m.id} takes addresses ${c.addresses.map(hex).join(", ")}, not ${hex(to)}`);
+    }
+    const scan = async () =>
+      (await this.rpc<{ addresses?: number[] }>({ type: "scan_i2c" }, "i2c_scan_result")).addresses ?? [];
+    const before = await scan();
+    if (!before.includes(from)) throw new ToolError(`nothing answers at ${hex(from)} (bus: ${before.map(hex).join(", ") || "empty"})`);
+    if (to !== undefined && to !== from && before.includes(to)) {
+      throw new ToolError(`${hex(to)} is already taken on this bus: pick a free address (bus: ${before.map(hex).join(", ")})`);
+    }
+    if ((await this.probeI2cRegister(from, id.reg, id.width)) !== id.value) {
+      throw new ToolError(`the part at ${hex(from)} doesn't identify as ${m.id}`);
+    }
+    if (c.version_reg !== undefined && c.version_min !== undefined) {
+      const v = await this.probeI2cRegister(from, c.version_reg, 1);
+      if (v < c.version_min) {
+        throw new ToolError(`${m.id} at ${hex(from)} runs firmware 0x${v.toString(16)}: re-addressing needs ${c.min_firmware ?? "newer"} (flash_peripheral)`);
+      }
+    }
+    const write = to === undefined ? "" : `i2c_write(${from}, ${c.new_address_reg}, ${to}) == 1 && `;
+    const cmd = to === undefined ? c.clear_command : c.set_command;
+    const src =
+      "export float addr_step;\nstate int step;\nvoid poll() {\n" +
+      `  if (step == 0) {\n    if (${write}i2c_write(${from}, ${c.command_reg}, ${cmd}) == 1) { step = 1; } else { step = 9; }\n` +
+      "  } else if (step < 5) {\n    step = step + 1;\n  }\n  addr_step = float(step);\n}\n";
+    await this.deployDriver(src, 20, false);
+    let step = 0;
+    for (let i = 0; i < 40 && step < 5; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      const st = await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state", 3000);
+      step = (st.exports ?? []).find((e) => e.name === "addr_step")?.value[0] ?? 0;
+    }
+    await this.removeDriver();
+    if (step === 9) throw new ToolError(`the module at ${hex(from)} didn't accept the command (nothing changed)`);
+    const after = await scan();
+    const landed = to ?? after.find((a) => !before.includes(a) && c.addresses.includes(a)) ?? (after.includes(from) ? from : undefined);
+    const ok =
+      landed !== undefined &&
+      after.includes(landed) &&
+      (landed === from || !after.includes(from)) &&
+      (await this.probeI2cRegister(landed, id.reg, id.width)) === id.value;
+    if (!ok) {
+      throw new ToolError(`re-addressing didn't verify: bus before ${before.map(hex).join(", ")}, after ${after.map(hex).join(", ")}`);
+    }
+    return {
+      peripheral: m.id,
+      from: hex(from),
+      address: hex(landed!),
+      saved: to !== undefined,
+      bus: after.map(hex),
+      next: `deploy_peripheral_driver id=${m.id} i2c_address=${landed}`,
+    };
+  }
+
+  /**
+   * Update a registry module's firmware over its own I2C connection (manifest
+   * firmware.dfu, e.g. splanc.touch's bootloader): upload the APP image as the driver blob,
+   * run the I2C updater at `address`, follow it to done or error, unload it, free the blob.
+   * A cut or failed run leaves the module in its bootloader at the same address: run again.
+   */
+  async updatePeripheral(
+    entry: PeripheralRegistryEntry,
+    updaterSource: string,
+    image: Uint8Array,
+    address: number,
+    onProgress?: (fraction: number, phase: string) => void,
+  ): Promise<Record<string, unknown>> {
+    const dfu = entry.manifest.firmware?.dfu;
+    if (!dfu || dfu.method !== "i2c") throw new ToolError(`${entry.manifest.id} has no I2C firmware update`);
+    this.requireDriverBlob();
+    const settings: Record<string, number> = { cfg_addr: address, cfg_app_start: dfu.app_start };
+    if (entry.manifest.i2c?.identify) settings["cfg_app_who"] = entry.manifest.i2c.identify.value;
+    if (dfu.bootloader_who !== undefined) settings["cfg_boot_who"] = dfu.bootloader_who;
+    const source = instantiateDriver(updaterSource, settings);
+    const PHASES = ["wait", "find", "entering the bootloader", "write", "verify", "", "boot", "starting the app", "done", "error"];
+    const ERRORS = [
+      "",
+      `nothing answers as ${entry.manifest.id} (app or bootloader) at 0x${address.toString(16)}`,
+      "the module didn't enter its bootloader",
+      "the image is empty or bigger than the app section",
+      "the bootloader refused a page",
+      "a page didn't read back as written",
+      "the app didn't start after the update (the module stays in its bootloader: update again)",
+    ];
+    let st: DriverStateReply = {};
+    const exp = (name: string): number => (st.exports ?? []).find((e) => e.name === name)?.value[0] ?? NaN;
+    let said = "";
+    const blob = await this.uploadDriverBlob(image);
+    try {
+      onProgress?.(0, "uploading the image");
+      await this.deployDriver(source, 5, false);
+      let lost = 0;
+      let movedAt = Date.now();
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 200));
+        try {
+          st = await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state", 3000);
+          lost = 0;
+        } catch (e) {
+          if (++lost >= 10) throw new ToolError(`the lamp stopped answering during the update (${(e as Error).message})`);
+          continue;
+        }
+        const ph = exp("dfu_phase");
+        const f = exp("dfu_progress") || 0;
+        const phase = PHASES[ph] || String(ph);
+        const key = `${Math.round(f * 100)} ${phase}`;
+        if (key !== said) {
+          said = key;
+          movedAt = Date.now();
+          onProgress?.(f, phase);
+        }
+        if (ph === 8 || ph === 9) break;
+        if (Date.now() - movedAt > 30_000) throw new ToolError(`the update made no progress for 30 s (phase ${phase})`);
+      }
+    } finally {
+      await this.removeDriver().catch(() => undefined);
+      await this.uploadDriverBlob(new Uint8Array()).catch(() => undefined);
+    }
+    if (exp("dfu_phase") !== 8) {
+      const code = Math.round(exp("dfu_error"));
+      throw new ToolError(`update failed: ${ERRORS[code] ?? `error ${code}`}`);
+    }
+    const v = Math.round(exp("dfu_version"));
+    return {
+      peripheral: entry.manifest.id,
+      address: `0x${address.toString(16)}`,
+      image_bytes: blob.blob_bytes,
+      firmware: `${v >> 4}.${v & 15}`,
+      updated: true,
+      next: `deploy_peripheral_driver id=${entry.manifest.id} i2c_address=${address}`,
+    };
+  }
+
+  private requireDriverBlob(): void {
+    this.requireDrivers();
+    if (!this.has("driver_blob")) {
+      throw new ToolError(
+        `the player's firmware (${this.fwVersion}) can't take a driver blob (no UPDI flashing); update its firmware`,
+      );
+    }
+  }
+
+  /** Upload the driver blob (driver_blob: 4 KB stop-and-wait chunks; an empty image frees it). */
+  async uploadDriverBlob(image: Uint8Array): Promise<{ blob_bytes: number; blob_received: number }> {
+    this.requireDriverBlob();
+    let r: DriverStateReply = {};
+    if (image.length === 0) {
+      r = await this.rpc<DriverStateReply>({ type: "driver_blob", offset: 0, total: 0, data: new Uint8Array() }, "driver_state");
+    }
+    for (let off = 0; off < image.length; off += 4096) {
+      const data = image.subarray(off, Math.min(off + 4096, image.length));
+      r = await this.rpc<DriverStateReply>({ type: "driver_blob", offset: off, data, total: image.length }, "driver_state");
+      if ((r.blobReceived ?? 0) !== off + data.length) {
+        throw new ToolError(`driver_blob: the player holds ${r.blobReceived ?? 0} bytes after the chunk at ${off}`);
+      }
+    }
+    return { blob_bytes: r.blobBytes ?? 0, blob_received: r.blobReceived ?? 0 };
+  }
+
+  /**
+   * Program a registry module's MCU over UPDI from this lamp (peripherals/README.md):
+   * upload `image` as the driver blob, run the UPDI flasher driver on `txPin` (and
+   * `rxPin`), follow it to done or error, remove it and free the blob.
+   */
+  async flashPeripheral(
+    entry: PeripheralRegistryEntry,
+    flasherSource: string,
+    image: Uint8Array,
+    txPin: number,
+    rxPin: number | undefined,
+    onProgress?: (fraction: number, phase: string) => void,
+  ): Promise<Record<string, unknown>> {
+    const fl = entry.manifest.firmware?.flash;
+    if (!fl || fl.method !== "updi") throw new ToolError(`${entry.manifest.id} has no UPDI-flashable firmware`);
+    this.requireDriverBlob();
+    const settings: Record<string, number> = { cfg_tx_pin: txPin, cfg_rx_pin: rxPin ?? txPin };
+    if (fl.signature !== undefined) settings["cfg_signature"] = fl.signature;
+    if (fl.bootend !== undefined) settings["cfg_bootend"] = fl.bootend;
+    if (fl.page_bytes !== undefined) settings["cfg_page"] = fl.page_bytes;
+    const source = instantiateDriver(flasherSource, settings);
+    const blob = await this.uploadDriverBlob(image);
+    const PHASES = ["wait", "link", "prog_mode", "signature", "erase", "write", "verify", "finish", "done", "error"];
+    const ERRORS = [
+      "",
+      "no UPDI answer (check the UPDI, 3V3 and GND wires and the pin)",
+      "the chip refused the NVMProg key",
+      "the chip is locked and the chip-erase key failed",
+      "wrong chip: its signature differs from the registry's",
+      "chip erase failed",
+      "a page write failed",
+      "verify: flash differs from the image",
+      "the lamp refused the UART pin(s): use a free header GPIO",
+      "the image is empty",
+      "the BOOTEND fuse didn't take (the image's bootloader won't be protected)",
+    ];
+    let st: DriverStateReply = {};
+    const exp = (name: string): number => (st.exports ?? []).find((e) => e.name === name)?.value[0] ?? NaN;
+    let said = "";
+    try {
+      onProgress?.(0, "uploading the image");
+      await this.deployDriver(source, 5, false);
+      const deadline = Date.now() + 180_000;
+      // A status reply can be lost while the lamp is busy on the UART: each poll waits 3 s
+      // and is retried; 10 lost in a row, or 30 s without progress outside the wait for
+      // the probe, ends the run (the flasher stops on its own; finally{} unloads it).
+      let lost = 0;
+      let movedAt = Date.now();
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 200));
+        try {
+          st = await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state", 3000);
+          lost = 0;
+        } catch (e) {
+          if (++lost >= 10) throw new ToolError(`the lamp stopped answering during UPDI flashing (${(e as Error).message})`);
+          continue;
+        }
+        const ph = exp("updi_phase");
+        const f = exp("updi_progress") || 0;
+        const phase =
+          exp("updi_waiting") === 1 ? "waiting for the chip (put the probe on the UPDI/3V3/GND pads)" : (PHASES[ph] ?? String(ph));
+        // One message per change (whole percent or phase), not one per 200 ms poll.
+        const key = `${Math.round(f * 100)} ${phase}`;
+        if (key !== said) {
+          said = key;
+          movedAt = Date.now();
+          onProgress?.(f, phase);
+        }
+        if (exp("updi_waiting") !== 1 && ph !== 8 && ph !== 9 && Date.now() - movedAt > 30_000) {
+          throw new ToolError(`UPDI flashing made no progress for 30 s in phase ${PHASES[ph] ?? ph}`);
+        }
+        if (ph === 8 || ph === 9) break;
+        if (Date.now() > deadline) throw new ToolError(`UPDI flashing timed out in phase ${PHASES[ph] ?? ph}`);
+      }
+      // One more poll: on an error the flasher releases the chip and the pin.
+      await new Promise((r) => setTimeout(r, 100));
+    } finally {
+      await this.removeDriver().catch(() => undefined);
+      await this.uploadDriverBlob(new Uint8Array()).catch(() => undefined);
+    }
+    const sig = exp("updi_signature");
+    const result = {
+      peripheral: entry.manifest.id,
+      image_bytes: blob.blob_bytes,
+      signature: Number.isFinite(sig) ? `0x${Math.round(sig).toString(16).padStart(6, "0")}` : null,
+    };
+    if (exp("updi_phase") !== 8) {
+      const code = Math.round(exp("updi_error"));
+      throw new ToolError(`UPDI flashing failed: ${ERRORS[code] ?? `error ${code}`} (${JSON.stringify(result)})`);
+    }
+    return { ...result, flashed: true, next: `deploy_peripheral_driver id=${entry.manifest.id}` };
   }
 
   async removeDriver(): Promise<Record<string, unknown>> {
@@ -1547,10 +2104,11 @@ export class DeviceSession {
     };
   }
 
-  /** A request/reply on the device session (single-flight per reply type). */
-  private rpc<T>(msg: Record<string, unknown> & { type: string }, reply: string): Promise<T> {
+  /** A request/reply on the device session (single-flight per reply type). `timeoutMs`
+   * gives up on a reply that never comes (the waiter is reaped) instead of waiting forever. */
+  private rpc<T>(msg: Record<string, unknown> & { type: string }, reply: string, timeoutMs?: number): Promise<T> {
     const c = this.client as unknown as { request(m: unknown, t: string, ms?: number): Promise<unknown> };
-    return this.run(() => c.request(msg, reply)) as Promise<T>;
+    return this.run(() => c.request(msg, reply, timeoutMs)) as Promise<T>;
   }
 
   private static keypointList(r: KeypointListReply): Record<string, unknown> {
@@ -2779,6 +3337,8 @@ export class DeviceSession {
       at?: Scheduled;
       sleep?: (ms: number) => Promise<void>;
       glide?: boolean;
+      /** EXPERIMENTAL (P4 lamps): blend the glide on the 2-D accelerator (SetCrossfade.ppa_blend; not bit-exact). */
+      ppaBlend?: boolean;
     } = {},
   ): Promise<{ from: number; to: number; seconds: number; steps: number; glide?: boolean; members: MeshResultInfo }> {
     this.assertUnlocked();
@@ -2793,7 +3353,12 @@ export class DeviceSession {
     const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const curve = opts.curve ?? "ease";
     if (seconds > 0 && opts.glide) {
-      const r = await this.glideCrossfade(target, seconds, { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}) }, (m) => this.meshControl(m, targets));
+      const r = await this.glideCrossfade(
+        target,
+        seconds,
+        { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}), ...(opts.ppaBlend ? { ppaBlend: true } : {}) },
+        (m) => this.meshControl(m, targets),
+      );
       this.live = target >= 0.5 ? 1 : 0;
       return { from: +from.toFixed(3), to: target, seconds, steps: r.steps, glide: true, members: r.sent as MeshResultInfo };
     }
@@ -3172,7 +3737,7 @@ export class DeviceSession {
   private async glideCrossfade(
     target: number,
     seconds: number,
-    o: { curve: Curve; mode: number; from: number; t0: number; lead: number; at?: Scheduled; sleep: (ms: number) => Promise<void> },
+    o: { curve: Curve; mode: number; from: number; t0: number; lead: number; at?: Scheduled; sleep: (ms: number) => Promise<void>; ppaBlend?: boolean },
     send: (m: { type: string } & Record<string, unknown>) => Promise<unknown>,
   ): Promise<{ steps: number; sent: unknown }> {
     const ms = Math.round(seconds * 1000);
@@ -3185,6 +3750,7 @@ export class DeviceSession {
       durationMs: ms,
       curve: CURVE_CODE[o.curve],
       ...(startAt !== undefined ? { applyAtMs: startAt } : {}),
+      ...(o.ppaBlend ? { ppaBlend: true } : {}),
     });
     this.xfMode = o.mode;
     // Wait it out (progress at each quarter); the end goes a lead (at least 250 ms) early.
@@ -3239,6 +3805,9 @@ export class DeviceSession {
       /** As one glide the player advances every frame ("xf_ramp"; default: when both
        * ends can). False: steps at up to `hz`. */
       glide?: boolean;
+      /** EXPERIMENTAL (P4 lamps): blend the glide on the 2-D accelerator
+       * (SetCrossfade.ppa_blend): cheaper, NOT bit-exact. Glides only. */
+      ppaBlend?: boolean;
     } = {},
   ): Promise<{ from: number; to: number; seconds: number; steps: number; glide?: boolean }> {
     this.assertUnlocked();
@@ -3255,8 +3824,11 @@ export class DeviceSession {
     const curve = opts.curve ?? "ease";
     if (seconds > 0 && (opts.glide ?? this.canGlide())) {
       const c = this.client as unknown as { request(m: unknown, t: string): Promise<unknown> };
-      const r = await this.glideCrossfade(target, seconds, { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}) }, (m) =>
-        this.run(() => c.request(m, "welcome")),
+      const r = await this.glideCrossfade(
+        target,
+        seconds,
+        { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}), ...(opts.ppaBlend ? { ppaBlend: true } : {}) },
+        (m) => this.run(() => c.request(m, "welcome")),
       );
       this.live = target >= 0.5 ? 1 : 0;
       return { from: +from.toFixed(3), to: target, seconds, steps: r.steps, glide: true };
@@ -3550,6 +4122,7 @@ export class DeviceSession {
     let lastPhase: OtaPhase | null = null;
     let lastPct = -1;
     const t0 = Date.now();
+    progress(`${name}: ${keepPoweredText(deviceBoard(this.client.welcome))}`);
     try {
       const r = await this.run(() =>
         updateFirmware(this.client, pkg, {
@@ -3722,38 +4295,10 @@ function makeGenerator(src: TextureSource, w: number, h: number): (t: number, i:
   }
 }
 
-/** The fixture at a glance (spec splanc://fixture/summary). */
-export function summarize(b: MappingBundle): Record<string, unknown> {
-  const leds = b.map?.leds ?? [];
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  for (const l of leds) {
-    for (let k = 0; k < 3; k++) {
-      min[k] = Math.min(min[k]!, l.xyz[k]!);
-      max[k] = Math.max(max[k]!, l.xyz[k]!);
-    }
-  }
-  const segs = b.topology?.segments ?? [];
-  const r3 = (v: number) => +v.toFixed(3);
-  return {
-    map_id: b.map?.mapId ?? null,
-    led_count: b.map?.ledCount ?? leds.length,
-    mapped_leds: leds.length,
-    unmapped_leds: b.map?.unmapped?.length ?? 0,
-    units: "meters",
-    frame: b.map?.frame ?? null,
-    up_axis: "+y",
-    bounding_box_m: leds.length ? { min: min.map(r3), max: max.map(r3), size: max.map((m, k) => r3(m - min[k]!)) } : null,
-    topology: b.topology
-      ? {
-          segments: segs.length,
-          total_length_m: r3(segs.reduce((s, g) => s + g.length, 0)),
-          branch_points: b.topology.branchPoints?.length ?? 0,
-          associated_leds: b.topology.associations?.length ?? 0,
-        }
-      : null,
-    groups: groupsSummary(b),
-  };
+/** The fixture at a glance (spec splanc://fixture/summary). The same summary feeds the
+ * in-app agents' FIXTURE prompt block (web/src/geom/fixtureSummary.ts). */
+export function summarize(b: MappingBundle & { groupsHash?: number }): Record<string, unknown> {
+  return { ...summarizeFixture(b) };
 }
 
 const hex8 = (v: number) => (v >>> 0).toString(16).padStart(8, "0");
@@ -3771,19 +4316,6 @@ export interface GroupLink {
   /** The fixture has no groups at all. */
   noGroups: boolean;
   warnings: string[];
-}
-
-/** The fixture summary's `groups` block (§6): count, hash and the top two levels of the
- * tree (<= 64 entries); null without groups. */
-export function groupsSummary(b: MappingBundle & { groupsHash?: number }): Record<string, unknown> | null {
-  const g = b.groups;
-  if (!g || g.groups.length === 0) return null;
-  const leds = b.map?.ledCount ?? 0;
-  return {
-    count: g.groups.length,
-    hash: hex8(b.groupsHash ?? 0),
-    tree: groupTreeLines({ mapId: g.mapId, groups: g.groups }, leds, 64),
-  };
 }
 
 /** get_groups' per-player shape (§6). */
@@ -3846,6 +4378,8 @@ interface DriverStateReply {
   heapBytes?: number;
   jitterUsMax?: number;
   feedImu?: boolean;
+  blobBytes?: number;
+  blobReceived?: number;
 }
 
 interface SensorStateReply {

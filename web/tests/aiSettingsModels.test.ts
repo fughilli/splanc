@@ -28,6 +28,7 @@ import { installFakeDom, asFake, textOf, typeInto, fire, type FakeElement } from
 installFakeDom();
 
 import { aiSettingsPanel } from "../src/ui/screens/aiSettings";
+import { Router } from "../src/ui/app/router";
 import { getAiConfig, isAiConfigured, updateAiConfig } from "../src/effects/ai/provider";
 import { unloadWllamaModel } from "../src/effects/ai/providers/wllama";
 import { unloadWebLlmModel } from "../src/effects/ai/providers/webllm";
@@ -51,9 +52,9 @@ function manualBody(): { stream: ReadableStream<Uint8Array>; push: (b: Uint8Arra
 }
 
 function mount(): FakeElement {
-  const s = { el: aiSettingsPanel() };
-  document.body.appendChild(s.el);
-  screen = asFake(s.el);
+  const el = aiSettingsPanel(new Router(document.body));
+  document.body.appendChild(el);
+  screen = asFake(el);
   return screen;
 }
 
@@ -281,4 +282,17 @@ test("API key fields get the show-password eye toggle, hidden by default", () =>
   assert.equal(key.getAttribute("type"), "text");
   assert.equal(key.value, "sk-local");
   assert.equal(toggle.getAttribute("aria-pressed"), "true");
+});
+
+test("sent problem reports: shown here as soon as one was sent from this device, gone when none is left", () => {
+  const KEY = "splanc.feedback.receipts.v1";
+  localStorage.removeItem(KEY);
+  assert.doesNotMatch(textOf(mount()), /Reports you sent/);
+  localStorage.setItem(KEY, JSON.stringify([{ id: "fb_1", receipt: "rc", relay: "https://r", sentAt: "2026-12-01T10:00:00Z", reasons: [], surface: "web-editor", status: "received" }]));
+  const el = mount();
+  assert.match(textOf(el), /1 sent from this device/);
+  button(el, "Sent reports…").click();
+  assert.match(textOf(document.body), /Received/);
+  localStorage.removeItem(KEY);
+  assert.doesNotMatch(textOf(mount()), /Reports you sent/);
 });

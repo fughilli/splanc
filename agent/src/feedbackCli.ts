@@ -7,6 +7,9 @@
  *   feedback replay <id> | --file f [--runs 5] [--host …]      re-run its tool calls against a player
  *   feedback status <id> <received|reproduced|not_reproduced|fixed|wontfix> [--fixed-in X] [--message m]
  *   feedback fixture <id> | --file f --out f.json --expect ok/ok/sent [--note n]
+ *   feedback compile [--file f ...] [--limit 200] [--examples 2] [--json]
+ *                                                              compile failures after agent edits,
+ *                                                              ranked by agent-retry cost
  *
  * Reports come from the relay's private store (SPLANC_FEEDBACK_TOKEN = the
  * relay's FEEDBACK_ADMIN_TOKEN; --relay or SPLANC_RELAY) or from files the app
@@ -22,8 +25,11 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { FeedbackReport } from "../../web/src/feedback/agentTrace";
 import { relayUrl } from "./bridge/relayLink";
 import { flag, type Parsed } from "./cliArgs";
+import { rankCompileFailures, renderCompileRanking } from "../../web/src/feedback/compileFailure";
 import {
+  compileReports,
   getReport,
+  isCompileReport,
   groupReports,
   listReports,
   readReportFile,
@@ -81,6 +87,17 @@ export async function runFeedback(p: Parsed, makeHub: () => Hub): Promise<number
       console.log(flag(p, "json") ? JSON.stringify(groupReports(rows), null, 2) : renderGroups(groupReports(rows)));
       return 0;
     }
+    case "compile": {
+      // What drives "remove footguns next": signatures by the retries they cost agents.
+      const files = p.flags.get("file") ?? [];
+      const all = files.length
+        ? files.flatMap((f) => readReportFile(f)).filter((r) => isCompileReport(summaryOf(r)))
+        : await compileReports(source(p), Number(flag(p, "limit") ?? 200));
+      const examples = Number(flag(p, "examples") ?? 2);
+      const rows = rankCompileFailures(all, { examples });
+      console.log(flag(p, "json") ? JSON.stringify(rows, null, 2) : `${all.length} report(s)\n${renderCompileRanking(rows, { examples })}`);
+      return 0;
+    }
     case "show": {
       for (const r of await reports(p, id)) console.log(flag(p, "json") ? JSON.stringify(r, null, 2) : renderReport(r));
       return 0;
@@ -117,6 +134,6 @@ export async function runFeedback(p: Parsed, makeHub: () => Hub): Promise<number
       return 0;
     }
     default:
-      throw new Error("feedback list | show <id> | replay <id> | status <id> <status> | fixture <id> (see `splanc-agent help`)");
+      throw new Error("feedback list | show <id> | replay <id> | status <id> <status> | fixture <id> | compile (see `splanc-agent help`)");
   }
 }

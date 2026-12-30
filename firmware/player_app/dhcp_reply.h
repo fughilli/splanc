@@ -26,6 +26,20 @@ inline bool dhcp_reply_for_client(const uint8_t *data, size_t size,
   return false;
 }
 
+// The BOOTP flags field (RFC 2131 §2) for the client's `attempt`-th DHCP message since the
+// last lease (0 = the first DISCOVER). Even attempts ask for a broadcast reply (0x8000), odd
+// ones for a unicast reply (0).
+//
+// A broadcast reply is a group-addressed 802.11 frame: no ACK and no retry at the MAC, so
+// one lost frame costs a whole 1.2 s client retry. A unicast reply to chaddr is ACKed and
+// retried by the AP. On rig-2, c6-003f08 lost most of the AP's group-addressed frames from
+// 2026-12-21 06:26 on, while its unicast traffic was fine: dnsmasq answered every DISCOVER
+// and REQUEST, yet a boot needed up to 19 DISCOVERs and 14 REQUESTs (lease at 38 s, p95 31-38 s
+// in rejoin_loop). Alternating keeps the broadcast request a server that cannot unicast to an
+// unconfigured client still needs, and gives a lossy group path a retried unicast reply one
+// try later.
+inline uint16_t dhcp_request_flags(uint32_t attempt) { return (attempt & 1u) ? 0 : 0x8000; }
+
 // The lease's network options a client needs past its address (RFC 2132): the subnet mask
 // (1), the routers (3), the DNS servers (6) and the NTP servers (42; the SNTP client,
 // sntp_ffi.rs). Up to two addresses each; zero-length or odd-length lists are ignored.

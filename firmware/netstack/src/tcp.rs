@@ -9,7 +9,14 @@
 const IP_HDR: usize = 20;
 const TCP_HDR: usize = 20;
 // Receive buffer / max advertised window. ~3 TLS records in flight (see the `rx` field note).
+#[cfg(not(feature = "big_windows"))]
 const RX_BUF: usize = 4096;
+/// `big_windows`: a C6 with RAM to spare (a P4's front end: the P4 holds the LED buffers)
+/// takes a bulk transfer (an OTA, a big reply) a window at a time rather than ~4 KB per
+/// network-loop round trip: the small windows capped every bulk transfer through a C6 at
+/// ~25-30 KB/s (6 min for a P4 package; //pi/hitl/harness:ota_bench, 2026-11-18).
+#[cfg(feature = "big_windows")]
+const RX_BUF: usize = 12288;
 /// Out-of-order ranges we remember (each a [start, end) sequence span whose bytes already
 /// sit in `rx` past the in-order data). Holes beyond this many are simply not buffered.
 const OOO_MAX: usize = 4;
@@ -22,6 +29,21 @@ const SYN: u8 = 0x02;
 const RST: u8 = 0x04;
 const PSH: u8 = 0x08;
 const ACK: u8 = 0x10;
+
+/// Why a connection reached `State::Done` (`TcpConn::done_why`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DoneWhy {
+    None = 0,
+    /// The peer stopped ACKing: MAX_RTO_RETRIES retransmit timeouts in a row.
+    RtoGiveUp = 1,
+    /// The peer's RST.
+    PeerRst = 2,
+    /// The peer's FIN.
+    PeerFin = 3,
+    /// We reset it (`abort`).
+    Aborted = 4,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -95,6 +117,11 @@ pub struct TcpStats {
     pub rx_dup: u32,
     /// In-order segments only partly accepted (the receive buffer was nearly full).
     pub rx_trunc: u32,
+    /// Data segments whose ACK was deferred (`delay_ack`): folded into a later ACK,
+    /// a reply segment, or the end-of-pass `ack_flush`.
+    pub ack_deferred: u32,
+    /// Bare ACKs sent by `ack_flush` (a deferred ACK nothing else carried).
+    pub ack_flushed: u32,
     /// ACKs we sent advertising a zero window.
     pub zero_wnd: u32,
     /// Our retransmission timeouts (go-back-N) and dup-ACK fast retransmits.
@@ -120,6 +147,9 @@ pub struct TcpConn {
     rcv_nxt: u32, // next sequence we expect
     ip_id: u16,
     pub state: State,
+    /// Why the connection went `Done` ([`DoneWhy`] as u8; 0 while it hasn't): the device
+    /// log's session-close reason when no layer above named one (a peer FIN / RST / gone).
+    pub done_why: u8,
     // Received application bytes, delivered to the caller via `take_rx`. Sized to hold several
     // ~1.2 KB TLS records in flight: a 1-record (1600 B) window forced a stop-and-wait cadence
     // (one inbound frame per window round-trip) that capped a wss video stream at ~one frame per
@@ -139,6 +169,18 @@ pub struct TcpConn {
     // window on EVERY probe until data flows again, so a single lost window-update ACK
     // can't wedge a large transfer on a lossy link. Cleared only on data receipt.
     window_closed: bool,
+    // Delayed ACK (RFC 1122 4.2.3.2 / RFC 5681 4.2), off unless the app turns it on
+    // (`delay_ack`). On a lossy link every frame the device sends costs it a synchronous
+    // MAC exchange with software retries, so a bare ACK per inbound segment, plus another
+    // per duplicate retransmit, kept its loop busy transmitting while its receive window
+    // filled. With it on, an in-order segment's ACK waits for the next segment we send (a
+    // reply carries it), every 2nd new segment, or `ack_flush` at the end of the app's
+    // pass; duplicates fold into that one ACK too, so a resent burst costs one ACK, and
+    // the "always re-ACK" guarantee (see on_ip) still holds once per pass. Out-of-order
+    // data, a segment that fills a hole, and a nearly full window still ACK at once.
+    pub delay_ack: bool,
+    ack_pending: bool,
+    ack_segs: u8,
     // Outbound SEND WINDOW (replaces the old stop-and-wait single segment). `snd_buf`
     // holds unacknowledged application bytes; `snd_buf[0]` is sequence `snd_una`. Bytes
     // [0..sent) are in flight (transmitted, unacked); [sent..len) are buffered but not yet
@@ -238,6 +280,9 @@ pub struct TcpConn {
 
 const RTO_INITIAL_MS: u32 = 300;
 const RTO_MAX_MS: u32 = 2000;
+/// Times an unanswered SYN-ACK is sent again: 0.3, 0.9 and 2.1 s after the first, all
+/// before the app's 4 s half-open gate frees the slot.
+const SYNACK_RESENDS: u32 = 3;
 /// Floor for the RTT-estimated RTO. The measured LAN RTT is ~ms; without a floor the
 /// computed RTO (SRTT + 4·RTTVAR) would drop into the tens of ms and, under the
 /// concurrent-DUT airtime contention that this change targets, fire spurious go-back-N
@@ -267,7 +312,10 @@ const MAX_RTO_RETRIES: u32 = 8;
 /// is a byte off the contiguous heap that mbedtls's ~8.5KB record buffer must fit into on
 /// each new connection (the C6's tight, un-growable Arduino-mbedtls budget). 2KB still lets
 /// many small replies coalesce + pipeline (the uniform-blast / LED-stream win) vs stop-and-wait.
+#[cfg(not(feature = "big_windows"))]
 const SND_BUF: usize = 2048;
+#[cfg(feature = "big_windows")]
+const SND_BUF: usize = 4096;
 /// Max TCP payload per segment (matches the MSS we advertise on SYN).
 const SND_MSS: usize = 1400;
 
@@ -281,9 +329,11 @@ impl TcpConn {
             src, dst, sport, dport,
             snd_nxt: iss, iss, snd_una: iss, rcv_nxt: 0, ip_id: 1,
             state: State::Closed,
+            done_why: 0,
             rx: [0; RX_BUF], rx_len: 0,
             last_adv_wnd: 0,
             window_closed: false,
+            delay_ack: false, ack_pending: false, ack_segs: 0,
             snd_buf: [0; SND_BUF], snd_len: 0, sent: 0, sent_max: 0, peer_wnd: 0,
             peer_wscale: 0, peer_sack: false,
             ooo: [(0, 0); OOO_MAX], ooo_n: 0, ooo_recent: (0, 0),
@@ -576,6 +626,19 @@ impl TcpConn {
         self.rto_ms = rto.clamp(RTO_MIN_MS, RTO_MAX_MS);
     }
 
+    /// Send the ACK that `delay_ack` deferred, if no segment has carried it since. The app
+    /// calls this at the end of each pass (after its replies went out) and while it spins
+    /// on a full send window. Returns the ACK's length, or 0.
+    pub fn ack_flush(&mut self, out: &mut [u8]) -> usize {
+        if !self.ack_pending || !matches!(self.state, State::Established | State::FinWait) {
+            self.ack_pending = false;
+            return 0;
+        }
+        self.stats.ack_flushed = self.stats.ack_flushed.wrapping_add(1);
+        let seq = self.snd_nxt;
+        self.build(ACK, seq, &[], out)
+    }
+
     /// Emit a bare window-update ACK when the receive window has re-opened since our last
     /// advertisement (the app drained rx). We only ACK on receive, so on a big inbound
     /// transfer that filled rx to window=0 the peer would stall forever waiting for space to
@@ -600,6 +663,9 @@ impl TcpConn {
     /// The caller drives this once per poll with a millisecond clock — the app never decides
     /// *whether* to retransmit, only supplies the time and carries the bytes.
     pub fn tick(&mut self, now_ms: u32, out: &mut [u8]) -> usize {
+        if self.state == State::SynRcvd {
+            return self.tick_synack(now_ms, out);
+        }
         if self.sent == 0 {
             return 0; // nothing in flight
         }
@@ -633,6 +699,7 @@ impl TcpConn {
         self.stats.rto = self.stats.rto.wrapping_add(1);
         if self.rto_count > MAX_RTO_RETRIES {
             self.state = State::Done;
+            self.done_why = DoneWhy::RtoGiveUp as u8;
             return 0;
         }
         // Otherwise go back N — rewind the window and resend from the oldest unacked byte.
@@ -650,6 +717,26 @@ impl TcpConn {
         self.tx_at_ms = 0;
         self.in_recovery = true;
         self.pump_tx(now_ms, out)
+    }
+
+    /// Resend our SYN-ACK while the handshake's final ACK is missing. A lost SYN-ACK
+    /// otherwise holds the slot until the app's half-open gate (4 s), and every other
+    /// client's SYN is dropped meanwhile. A client still waiting completes the handshake;
+    /// one that gave up answers with a RST, which frees the slot at once.
+    fn tick_synack(&mut self, now_ms: u32, out: &mut [u8]) -> usize {
+        if self.tx_at_ms == 0 {
+            self.tx_at_ms = now_ms.max(1);
+            return 0;
+        }
+        if self.rto_count >= SYNACK_RESENDS
+            || now_ms.wrapping_sub(self.tx_at_ms) < RTO_INITIAL_MS << self.rto_count
+        {
+            return 0;
+        }
+        self.rto_count += 1;
+        self.stats.rto = self.stats.rto.wrapping_add(1);
+        self.tx_at_ms = now_ms.max(1);
+        self.build(SYN | ACK, self.snd_nxt.wrapping_sub(1), &[], out)
     }
 
     /// Begin an active close: send FIN|ACK. Returns its length.
@@ -690,6 +777,7 @@ impl TcpConn {
             State::SynRcvd | State::Established | State::FinWait => {
                 let n = self.build(RST | ACK, self.snd_nxt, &[], out);
                 self.state = State::Done;
+                self.done_why = DoneWhy::Aborted as u8;
                 n
             }
             _ => 0,
@@ -776,6 +864,7 @@ impl TcpConn {
                 return 0;
             }
             self.state = State::Done;
+            self.done_why = DoneWhy::PeerRst as u8;
             return 0;
         }
 
@@ -897,6 +986,8 @@ impl TcpConn {
                 // The final ACK completes the 3-way handshake.
                 if flags & ACK != 0 && ack == self.snd_nxt {
                     self.state = State::Established;
+                    self.tx_at_ms = 0; // the data timer starts afresh
+                    self.rto_count = 0;
                 }
                 // The client often piggybacks its first data (e.g. TLS ClientHello) here.
                 if !payload.is_empty() && seq == self.rcv_nxt {
@@ -921,9 +1012,12 @@ impl TcpConn {
                 let mut reply = 0;
                 if !payload.is_empty() {
                     self.stats.rx_segs = self.stats.rx_segs.wrapping_add(1);
-                    if seq_gt(seq, self.rcv_nxt) {
+                    let ooo = seq_gt(seq, self.rcv_nxt);
+                    let dup = !ooo && !seq_gt(seq.wrapping_add(payload.len() as u32), self.rcv_nxt);
+                    let had_holes = self.ooo_n > 0;
+                    if ooo {
                         self.stats.rx_ooo = self.stats.rx_ooo.wrapping_add(1);
-                    } else if !seq_gt(seq.wrapping_add(payload.len() as u32), self.rcv_nxt) {
+                    } else if dup {
                         self.stats.rx_dup = self.stats.rx_dup.wrapping_add(1);
                     }
                     // In-order bytes extend rx; out-of-order ones inside the window are
@@ -937,7 +1031,24 @@ impl TcpConn {
                     // we never re-ACK it because rcv_nxt has moved past it). Re-ACKing our
                     // true rcv_nxt on every retransmit lets the peer resync and advance.
                     // (Observed stalling a multi-record upload mid-first-chunk on silicon.)
-                    reply = self.build(ACK, self.snd_nxt, &[], out);
+                    // With `delay_ack` that ACK may wait for the end of the app's pass (see
+                    // the field), never longer.
+                    let new_seg = !dup && !ooo;
+                    let free = self.rx.len() - self.rx_len;
+                    let at_once = !self.delay_ack
+                        || ooo
+                        || had_holes
+                        || free < SND_MSS
+                        || (new_seg && self.ack_segs >= 1);
+                    if at_once {
+                        reply = self.build(ACK, self.snd_nxt, &[], out);
+                    } else {
+                        self.ack_pending = true;
+                        if new_seg {
+                            self.ack_segs += 1;
+                        }
+                        self.stats.ack_deferred = self.stats.ack_deferred.wrapping_add(1);
+                    }
                 } else if self.window_closed && self.rx.len() - self.rx_len > 0 {
                     // A bare zero-window probe, and our window has since re-opened (the app
                     // drained rx). Re-advertise it. We keep answering probes until the peer
@@ -949,6 +1060,7 @@ impl TcpConn {
                     self.rcv_nxt = self.rcv_nxt.wrapping_add(1); // FIN consumes a seq
                     reply = self.build(ACK, self.snd_nxt, &[], out);
                     self.state = State::Done;
+                    self.done_why = DoneWhy::PeerFin as u8;
                 }
                 reply
             }
@@ -1045,6 +1157,10 @@ impl TcpConn {
         t[2..4].copy_from_slice(&self.dport.to_be_bytes());
         t[4..8].copy_from_slice(&seq.to_be_bytes());
         t[8..12].copy_from_slice(&self.rcv_nxt.to_be_bytes());
+        if flags & ACK != 0 {
+            self.ack_pending = false; // this segment acknowledges everything received
+            self.ack_segs = 0;
+        }
         t[12] = (((TCP_HDR + opt_len) / 4) as u8) << 4; // data offset in 32-bit words
         t[13] = flags;
         // Advertise the free receive-buffer space (never more than we can hold).
@@ -1385,6 +1501,7 @@ mod tests {
             let _ = srv.tick(t, &mut b);
         }
         assert_eq!(srv.state, State::Done, "dead peer -> connection torn down");
+        assert_eq!(srv.done_why, DoneWhy::RtoGiveUp as u8, "the device log names it: peer gone");
 
         // A LIVE peer that keeps ACKing never trips it: the counter resets on each ACK.
         let mut srv2 = TcpConn::listen(srv_ip, 443, 7000);
@@ -1425,6 +1542,28 @@ mod tests {
         assert_eq!(srv.state, State::SynRcvd);
     }
 
+    // The device log's close reason when no layer above names one: the peer's FIN.
+    #[test]
+    fn a_peer_fin_is_named_done_why() {
+        let cli_ip = [10, 0, 0, 2];
+        let srv_ip = [10, 0, 0, 1];
+        let mut cli = TcpConn::new(cli_ip, srv_ip, 50000, 443, 1000);
+        let mut srv = TcpConn::listen(srv_ip, 443, 9000);
+        let mut a = [0u8; 1600];
+        let mut b = [0u8; 1600];
+        let n = cli.connect(&mut a);
+        let r = srv.on_ip(1, &a[..n], &mut b);
+        let n = cli.on_ip(1, &b[..r], &mut a);
+        let _ = srv.on_ip(1, &a[..n], &mut b);
+        assert_eq!(srv.state, State::Established);
+        assert_eq!(srv.done_why, DoneWhy::None as u8);
+        let n = cli.close(&mut a);
+        assert!(n > 0);
+        let _ = srv.on_ip(2, &a[..n], &mut b);
+        assert_eq!(srv.state, State::Done);
+        assert_eq!(srv.done_why, DoneWhy::PeerFin as u8);
+    }
+
     // A browser preconnect: the peer completes the handshake and then sits idle. When the
     // server reclaims the slot it must ABORT the connection (RST to the peer) so the peer's
     // pooled socket is dead before it is reused, instead of discovering it by sending a
@@ -1449,9 +1588,11 @@ mod tests {
         assert_eq!(&b[16..20], &cli_ip, "addressed to the idle peer");
         assert!(b[ihl + 13] & RST != 0, "carries RST");
         assert_eq!(srv.state, State::Done);
+        assert_eq!(srv.done_why, DoneWhy::Aborted as u8);
         // The client accepts it (in-window RST) and tears down without having sent a byte.
         let _ = cli.on_ip(2, &b[..r], &mut a);
         assert_eq!(cli.state, State::Done, "the idle client learns its socket is dead");
+        assert_eq!(cli.done_why, DoneWhy::PeerRst as u8, "the peer's RST, as the device log names it");
 
         // Nothing to abort on a listener or an already-dead slot.
         let mut lst = TcpConn::listen(srv_ip, 443, 1);
@@ -1500,6 +1641,69 @@ mod tests {
         let r = srv.on_ip(1, &a[..n], &mut b);
         assert!(r > 0);
         assert_eq!(srv.state, State::SynRcvd, "a fresh SYN latches normally");
+    }
+
+    /// A SYN latched, its SYN-ACK lost on the air: the server half of that handshake.
+    fn synack_lost() -> (TcpConn, TcpConn) {
+        let (cli_ip, srv_ip) = ([10, 0, 0, 1], [10, 0, 0, 2]);
+        let mut cli = TcpConn::new(cli_ip, srv_ip, 5000, 443, 1000);
+        let mut srv = TcpConn::listen(srv_ip, 443, 0x3000);
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        let n = cli.connect(&mut a);
+        assert!(srv.on_ip(1, &a[..n], &mut b) > 0);
+        assert_eq!(srv.state, State::SynRcvd);
+        (cli, srv)
+    }
+
+    /// The ms at which `srv` sends its next segment by itself, and its length.
+    fn next_tick(srv: &mut TcpConn, from: u32, until: u32, b: &mut [u8]) -> Option<(u32, usize)> {
+        (from..until).find_map(|t| {
+            let n = srv.tick(t, b);
+            (n > 0).then_some((t, n))
+        })
+    }
+
+    #[test]
+    fn a_lost_synack_is_sent_again_and_the_waiting_client_connects() {
+        let (mut cli, mut srv) = synack_lost();
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        let (t, n) = next_tick(&mut srv, 1, 4000, &mut b).expect("the SYN-ACK is resent");
+        assert_eq!(t, 1 + RTO_INITIAL_MS);
+        let r = cli.on_ip(t, &b[..n], &mut a);
+        assert_eq!(cli.state, State::Established);
+        let _ = srv.on_ip(t, &a[..r], &mut b);
+        assert_eq!(srv.state, State::Established);
+        // The handshake's timer does not leak into the data phase.
+        assert_eq!(next_tick(&mut srv, t, t + 10_000, &mut b), None);
+        assert_eq!((srv.rto_count, srv.rto_ms), (0, RTO_INITIAL_MS));
+    }
+
+    #[test]
+    fn a_client_that_gave_up_frees_the_slot_on_the_resent_synack() {
+        let (_gone, mut srv) = synack_lost();
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        let (t, n) = next_tick(&mut srv, 1, 4000, &mut b).expect("the SYN-ACK is resent");
+        // The client's socket is closed: its host answers our SYN-ACK with a RST.
+        let mut host = TcpConn::listen([10, 0, 0, 1], 5000, 1);
+        let r = host.on_ip(t, &b[..n], &mut a);
+        assert!(r > 0 && a[IP_HDR + 13] & RST != 0);
+        let _ = srv.on_ip(t, &a[..r], &mut b);
+        assert_eq!(srv.state, State::Done, "the app re-listens on Done");
+    }
+
+    #[test]
+    fn a_silent_client_gets_three_more_synacks_and_no_others() {
+        let (_gone, mut srv) = synack_lost();
+        let mut b = [0u8; 1600];
+        let (mut at, mut t) = (std::vec::Vec::new(), 1);
+        while let Some((s, n)) = next_tick(&mut srv, t, 60_000, &mut b) {
+            assert_eq!(b[IP_HDR + 13] & (SYN | ACK), SYN | ACK);
+            assert!(n > 0);
+            at.push(s);
+            t = s;
+        }
+        assert_eq!(at, [301, 901, 2101]);
+        assert_eq!(srv.state, State::SynRcvd); // the app's gate decides what happens next
     }
 
     // While the single slot is a LIVE, actively-serving session (serving_live armed by the
@@ -1648,6 +1852,98 @@ mod tests {
     }
     // Establish a client<->server pair (both Established) and return them, with the peer
     // window pinned large so pump_tx can put several segments in flight.
+    fn ack_no(seg: &[u8]) -> u32 {
+        u32::from_be_bytes([seg[IP_HDR + 8], seg[IP_HDR + 9], seg[IP_HDR + 10], seg[IP_HDR + 11]])
+    }
+
+    #[test]
+    fn delayed_ack_defers_one_segment_and_acks_every_second() {
+        let (mut cli, mut srv) = established_pair();
+        srv.delay_ack = true;
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        assert_eq!(cli.enqueue(&[1u8; 1000]), 1000);
+        let n = cli.pump_tx(10, &mut a);
+        assert_eq!(srv.on_ip(10, &a[..n], &mut b), 0, "the 1st segment's ACK waits");
+        assert_eq!(srv.stats.ack_deferred, 1);
+        assert_eq!(cli.enqueue(&[2u8; 500]), 500);
+        let n = cli.pump_tx(11, &mut a);
+        assert!(n > 0);
+        let r = srv.on_ip(11, &a[..n], &mut b);
+        assert!(r > 0, "every 2nd new segment is ACKed at once");
+        assert_eq!(ack_no(&b[..r]), srv.rcv_nxt());
+        assert_eq!(srv.ack_flush(&mut b), 0, "nothing left to flush");
+    }
+
+    #[test]
+    fn delayed_ack_rides_the_reply_or_the_flush() {
+        let (mut cli, mut srv) = established_pair();
+        srv.delay_ack = true;
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        cli.enqueue(&[1u8; 300]);
+        let n = cli.pump_tx(10, &mut a);
+        assert_eq!(srv.on_ip(10, &a[..n], &mut b), 0);
+        // The app answers: the reply segment carries the ACK, so no bare ACK follows.
+        srv.enqueue(&[9u8; 40]);
+        let r = srv.pump_tx(11, &mut b);
+        assert!(r > 0);
+        assert_eq!(ack_no(&b[..r]), srv.rcv_nxt());
+        assert_eq!(srv.ack_flush(&mut b), 0);
+        // No reply this time: the end-of-pass flush sends the ACK.
+        cli.on_ip(12, &b[..r], &mut a);
+        cli.enqueue(&[2u8; 300]);
+        let n = cli.pump_tx(13, &mut a);
+        assert_eq!(srv.on_ip(13, &a[..n], &mut b), 0);
+        let f = srv.ack_flush(&mut b);
+        assert!(f > 0);
+        assert_eq!(ack_no(&b[..f]), srv.rcv_nxt());
+        assert_eq!(srv.stats.ack_flushed, 1);
+    }
+
+    #[test]
+    fn delayed_ack_folds_a_duplicate_burst_into_one_ack() {
+        let (mut cli, mut srv) = established_pair();
+        srv.delay_ack = true;
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        cli.enqueue(&[1u8; 300]);
+        let n = cli.pump_tx(10, &mut a);
+        let seg = a;
+        let r = srv.on_ip(10, &seg[..n], &mut b);
+        assert_eq!(r, 0);
+        assert!(srv.ack_flush(&mut b) > 0);
+        // The peer missed that ACK and resends the segment five times in one pass.
+        for _ in 0..5 {
+            assert_eq!(srv.on_ip(20, &seg[..n], &mut b), 0, "a duplicate's re-ACK waits");
+        }
+        assert_eq!(srv.stats.rx_dup, 5);
+        let f = srv.ack_flush(&mut b);
+        assert!(f > 0, "the pass still re-ACKs the duplicates, once");
+        assert_eq!(ack_no(&b[..f]), srv.rcv_nxt());
+        assert_eq!(srv.ack_flush(&mut b), 0);
+    }
+
+    #[test]
+    fn delayed_ack_still_acks_out_of_order_data_at_once() {
+        let (mut cli, mut srv) = established_pair();
+        srv.delay_ack = true;
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        cli.enqueue(&[1u8; 300]);
+        let _lost = cli.pump_tx(10, &mut a);
+        cli.enqueue(&[2u8; 300]);
+        let n = cli.pump_tx(10, &mut a);
+        let r = srv.on_ip(10, &a[..n], &mut b);
+        assert!(r > 0, "out-of-order data is ACKed at once (dup-ACK / SACK for the peer)");
+    }
+
+    #[test]
+    fn delay_ack_off_acks_every_segment() {
+        let (mut cli, mut srv) = established_pair();
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        cli.enqueue(&[1u8; 300]);
+        let n = cli.pump_tx(10, &mut a);
+        assert!(srv.on_ip(10, &a[..n], &mut b) > 0);
+        assert_eq!(srv.ack_flush(&mut b), 0);
+    }
+
     fn established_pair() -> (TcpConn, TcpConn) {
         let (cli_ip, srv_ip) = ([10, 0, 0, 1], [10, 0, 0, 2]);
         let mut cli = TcpConn::new(cli_ip, srv_ip, 5000, 443, 1000);
@@ -2156,8 +2452,9 @@ mod tests {
     /// overlaps of what the receiver holds, probes past its window), while the app reads at
     /// random sizes and sometimes stalls long enough to close the window. The byte stream
     /// the app reads must be exactly the sent stream, and all of it must arrive.
-    fn lossy_link_run(seed: u32, total: u32) -> TcpStats {
+    fn lossy_link_run(seed: u32, total: u32, delay_ack: bool) -> TcpStats {
         let (mut cli, mut srv) = established_pair();
+        srv.delay_ack = delay_ack;
         let mut rng = Rng(seed);
         let base = srv.rcv_nxt;
         // The peer's view of the receiver: highest cumulative ACK and advertised right edge.
@@ -2241,6 +2538,17 @@ mod tests {
                     right = right.max(a + win);
                 }
             }
+            // End of the transport's pass: a deferred ACK goes out (ack_flush), lost or not.
+            let f = srv.ack_flush(&mut ack);
+            if f > 0 && rng.below(10) >= 3 {
+                let t = &ack[IP_HDR..f];
+                let a = u32::from_be_bytes([t[8], t[9], t[10], t[11]]).wrapping_sub(base);
+                let win = ((t[14] as u32) << 8) | t[15] as u32;
+                if seq_gt(a, acked) {
+                    acked = a;
+                }
+                right = right.max(a + win);
+            }
             // The peer may also learn the window from a later ACK; keep it honest.
             right = right.max(srv.rcv_nxt.wrapping_sub(base) + (RX_BUF - srv.rx_len) as u32);
         }
@@ -2255,7 +2563,7 @@ mod tests {
     fn lossy_link_delivers_the_exact_byte_stream() {
         let mut agg = TcpStats::default();
         for seed in 1..=300u32 {
-            let s = lossy_link_run(seed.wrapping_mul(0x2545_f491) | 1, 60_000);
+            let s = lossy_link_run(seed.wrapping_mul(0x2545_f491) | 1, 60_000, false);
             agg.rx_ooo += s.rx_ooo;
             agg.rx_dup += s.rx_dup;
             agg.rx_trunc += s.rx_trunc;
@@ -2264,5 +2572,20 @@ mod tests {
         // The run must actually exercise the paths it is guarding.
         assert!(agg.rx_ooo > 1000 && agg.rx_dup > 1000, "{agg:?}");
         assert!(agg.rx_trunc > 0 && agg.zero_wnd > 0, "{agg:?}");
+    }
+
+    /// The same lossy link with delayed ACKs (the C6 transport's setting): every byte still
+    /// arrives in order, and ACKs really are deferred and folded.
+    #[test]
+    fn lossy_link_delivers_the_exact_byte_stream_with_delayed_acks() {
+        let mut agg = TcpStats::default();
+        for seed in 1..=300u32 {
+            let s = lossy_link_run(seed.wrapping_mul(0x2545_f491) | 1, 60_000, true);
+            agg.rx_dup += s.rx_dup;
+            agg.ack_deferred += s.ack_deferred;
+            agg.ack_flushed += s.ack_flushed;
+        }
+        assert!(agg.rx_dup > 1000 && agg.ack_deferred > 1000, "{agg:?}");
+        assert!(agg.ack_flushed < agg.ack_deferred, "{agg:?}");
     }
 }

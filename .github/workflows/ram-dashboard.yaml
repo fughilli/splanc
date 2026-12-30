@@ -1,0 +1,82 @@
+# Firmware RAM attribution dashboard (pi/hitl/observability/ram).
+#
+# Every main commit's Test run attributes the static RAM of each shipping firmware image
+# (test.yaml's firmware job: snapshot.py -> the `ram-attribution` artifact), and every main
+# HITL run leaves the DUT serial logs (`hitl-serial-logs`) with the runtime heap and stack
+# figures. This workflow ingests both into the dataset on the `ram-data` release, which the
+# Grafana dashboard (pi/hitl/observability/dashboards/ram-attribution.json) reads through the
+# Infinity datasource. The state lives on the release (ram-state.json.gz): nothing is
+# committed.
+#
+# It runs when a Test or HITL run on main completes, every 6 hours as a catch-up, and on
+# demand (max_pages = how far back to look; 100 runs per page; artifacts expire after 14 days).
+# PRs that touch the pipeline run the unit tests and the dashboard freshness check only.
+name: RAM dashboard
+on:
+  workflow_run:
+    workflows: [Test, HITL tests]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      max_pages:
+        description: 'Actions run pages to scan per workflow (100 runs/page)'
+        default: '2'
+  push:
+    branches: [main]
+    paths:
+      - 'pi/hitl/observability/ram/**'
+      - '.github/workflows/ram-dashboard.yaml'
+  pull_request:
+    paths:
+      - 'pi/hitl/observability/ram/**'
+      - 'pi/hitl/observability/dashboards/ram-attribution.json'
+      - '.github/workflows/ram-dashboard.yaml'
+
+permissions:
+  contents: write # manage the ram-data release
+  actions: read # list runs, download their artifacts
+
+concurrency:
+  group: ram-dashboard-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Unit tests
+        working-directory: pi/hitl/observability/ram
+        run: python3 -m unittest discover -p 'test_*.py' -v
+      - name: Fail if the committed dashboard is stale
+        run: python3 pi/hitl/observability/ram/gen_dashboard.py --check
+
+  publish:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Ingest new runs and refresh the ram-data release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 pi/hitl/observability/ram/publish.py \
+            --repo "${{ github.repository }}" \
+            --max-pages "${{ github.event.inputs.max_pages || '1' }}" \
+            --seed-from-release \
+            --upload-release

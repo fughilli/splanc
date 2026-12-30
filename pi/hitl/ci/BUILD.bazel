@@ -26,9 +26,25 @@ py_binary(
 )
 
 py_library(
+    name = "hitl_select_lib",
+    srcs = ["hitl_select.py"],
+    data = ["overrides.toml"],
+    imports = ["."],
+    deps = [":select_core"],
+)
+
+py_library(
+    name = "infra_incidents",
+    srcs = ["infra_incidents.py"],
+    data = ["infra_incidents.toml"],
+    imports = ["."],
+)
+
+py_library(
     name = "verdict_core",
     srcs = ["verdict_core.py"],
     imports = ["."],
+    deps = [":infra_incidents"],
 )
 
 py_binary(
@@ -79,6 +95,45 @@ py_binary(
 )
 
 exports_files([
+    "infra_incidents.toml",
     "overrides.toml",
     "quarantine.toml",
 ])
+
+# Proof from a CI runner that rig hosts refuse its root login:
+# .github/workflows/rig-root-login.yaml.
+py_library(
+    name = "rig_root_login",
+    srcs = ["rig_root_login.py"],
+    imports = ["."],
+)
+
+# The optional sim lane's plan (which tests on which shard) and report (simulator
+# verdicts next to the real rig's for the same commit): .github/workflows/hitl-sim.yaml.
+py_library(
+    name = "sim_compare_lib",
+    srcs = [
+        "sim_compare.py",
+        "sim_plan.py",
+        "sim_trend.py",
+    ],
+    imports = ["."],
+)
+
+# The scheduled full run's reservation class while a rig is out (hitl.yaml).
+py_library(
+    name = "full_run_class",
+    srcs = ["full_run_class.py"],
+    imports = ["."],
+)
+
+# Merge trains in hitl.yaml: what a train's diff is taken against, and the post-merge gate
+# (did a train already test this main commit's tree?).
+py_library(
+    name = "train_gate_lib",
+    srcs = [
+        "train_base.py",
+        "train_gate.py",
+    ],
+    imports = ["."],
+)

@@ -889,8 +889,13 @@ paid, and self-serve. Its "paid" tier is this feature. So that the two PRs
 merge in either order, the integration surface is a few stable exports from
 `web/src/effects/ai/providers/credits.ts`:
 
-- `aiCreditsEnabled()`: the feature flag (`AI_CREDITS_FLAG` =
-  `localStorage["splanc.flags.aiCredits"] === "1"`; off by default);
+- `aiCreditsEnabled()` (`web/src/effects/ai/creditsAvailability.ts`, D-149):
+  on where the relay sells credits for real on this platform. Its last
+  `GET /billing/pricing?channel=…` (checked at every launch, cached) said
+  `environment: "production"` and listed a pack for this channel. On iOS
+  that means an Apple pack, so iOS stays off until `--apple-packs on`. The
+  override `AI_CREDITS_FLAG` = `localStorage["splanc.flags.aiCredits"]` forces
+  it on (`"1"`, the sandbox and smoke tests) or off (`"0"`);
 - `CREDITS_KIND` (`"credits"`, a `ProviderKind`) and `CREDITS_LABEL`. Select
   the tier with `updateAiConfig({ kind: CREDITS_KIND })`;
 - `getCreditsSession()` / `setCreditsSession()`, `fetchCreditsBalance()`,
@@ -1037,7 +1042,9 @@ re-check before signing up.
   e-mail, no device name.
 - **Anthropic.** It keeps API inputs and outputs for up to 30 days (2 years if
   flagged) and doesn't train on them. The app asks for consent before the first
-  credits request (Apple 5.1.2(i)) and the privacy notice says this.
+  credits request (Apple 5.1.2(i)) and the privacy notice says this. The question
+  is in `web/src/effects/ai/creditsConsent.ts`: the credits provider calls it before
+  every request, so no screen can skip it. The answer is kept per account and device.
 - **Stores.** We keep the transaction id, sku and channel, never the receipt
   itself after verification, and never payment details (Apple and Stripe hold
   those).

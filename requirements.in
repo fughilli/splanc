@@ -79,3 +79,8 @@ anthropic>=1
 # Feature-preview clips (tools/release_clips): a static ffmpeg (H.264, VP9, GIF)
 # so recording works the same on CI runners and in the container.
 imageio-ffmpeg
+
+# The P4 image carries the C6 front end deflate-compressed (firmware/p4/c6flash/
+# c6_bundle.py): zopfli emits a standard zlib stream about 1.6% smaller than zlib -9,
+# which keeps the P4 image inside its 3 MiB OTA slot.
+zopfli

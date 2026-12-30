@@ -222,9 +222,9 @@ pub static LANG: &[LangEntry] = &[
         name: "if",
         kind: Kind::Keyword,
         category: "control",
-        sigs: &["if (cond) { ... }", "if (cond) { ... } else { ... }"],
+        sigs: &["if (cond) { ... }", "if (cond) { ... } else { ... }", "if (cond) { ... } else if (cond) { ... } else { ... }"],
         summary: "conditional branch",
-        doc: "Runs a block when a bool condition holds. The braces are required, and `else` must be followed by a block, so `else if` is written as a nested `if` inside `else { }`. Comparisons (`< <= > >= == !=`) and `&&` / `||` produce bools.",
+        doc: "Runs a block when a bool condition holds. The braces are required. `else` is followed by a block or by another `if` (an `else if` chain). Comparisons (`< <= > >= == !=`) and `&&` / `||` produce bools.",
         example: "float d = led.s;\nvec3 c = vec3(0.0);\nif (d < 0.5) { c = vec3(1.0, 0.0, 0.0); } else { c = vec3(0.0, 0.0, 1.0); }",
         related: &["else", "step", "bool"],
         ..E
@@ -233,10 +233,10 @@ pub static LANG: &[LangEntry] = &[
         name: "else",
         kind: Kind::Keyword,
         category: "control",
-        sigs: &["if (cond) { ... } else { ... }"],
+        sigs: &["if (cond) { ... } else { ... }", "if (cond) { ... } else if (cond) { ... }"],
         summary: "the alternative branch of an if",
-        doc: "The block after `else` runs when the `if` condition is false. It must be a braced block: write `else { if (...) { ... } }` for a chain.",
-        example: "vec3 c = vec3(0.0);\nif (led.s < 0.3) { c = vec3(1.0); } else { if (led.s < 0.6) { c = vec3(0.5); } }",
+        doc: "The block after `else` runs when the `if` condition is false. `else if (...) { ... }` chains another test; it compiles exactly like `else { if (...) { ... } }`.",
+        example: "vec3 c = vec3(0.0);\nif (led.s < 0.3) { c = vec3(1.0); } else if (led.s < 0.6) { c = vec3(0.5); } else { c = vec3(0.1); }",
         related: &["if"],
         ..E
     },
@@ -327,7 +327,7 @@ pub static LANG: &[LangEntry] = &[
         scope: Scope::Driver,
         sigs: &["void poll() { ... }"],
         summary: "a sensor driver's entry point (instead of shade()): read the bus and write the `export`s",
-        doc: "A program that defines `void poll()` is a sensor driver, not an effect: the firmware runs it on its own schedule, with I2C and GPIO access, and copies its `export`s into the uniform pool. A driver has no shade() or update() and takes no uniforms. The i2c_* and gpio_* intrinsics only reach hardware inside poll().",
+        doc: "A program that defines `void poll()` is a sensor driver, not an effect: the firmware runs it on its own schedule, with I2C and GPIO access, and copies its `export`s into the uniform pool. A driver has no shade() or update() and takes no uniforms. The i2c_* and gpio_* intrinsics only reach hardware inside poll(). The submitter picks the poll interval (5 ms to 10 s): poll as slowly as the data allows, since each poll interrupts render; a sensor with a FIFO can be read in batches (see i2c_prefetch). Limits: 20,000 instructions per poll, 8 exports, a 1.5 KiB program.",
         example: "export float pressed;\nvoid poll() {\n  int m = gpio_mode(9, 1);\n  pressed = float(1 - gpio_read(9));\n}",
         related: &["export", "i2c_read8", "gpio_read", "fire"],
         ..E
@@ -1373,6 +1373,116 @@ pub static LANG: &[LangEntry] = &[
         ..E
     },
     LangEntry {
+        name: "i2c_present",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["i2c_present(addr)"],
+        summary: "1 when a device answers at the 7-bit I2C address, else 0 (never a bus error)",
+        doc: "Probes an address on the driver's I2C bus without reading a register: 1 when a device ACKs it, 0 when none does. Unlike a failed i2c_read8, a 0 here is not a bus error, so the poll's exports still publish: use it to notice a module unplugged and plugged back (hot-plug) and re-initialize it.",
+        example: "export float present;\nvoid poll() { present = float(i2c_present(48)); }",
+        related: &["i2c_read8", "i2c_write", "poll"],
+        ..E
+    },
+    LangEntry {
+        name: "uart_cfg",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["uart_cfg(reg, val)"],
+        summary: "configure the driver UART (8E2, half-duplex): reg 3 open at val x 1200 baud (0 closes), 4 TX pin, 5 RX pin, 6 RX timeout ms; returns 1 when applied",
+        doc: "Sets up the driver's serial port, for talking to a module's single-wire bootloader (UPDI). Set the TX pin (4) and optionally a separate RX pin (5; by default RX is the TX pin, driven open-drain: single-wire), the receive timeout in ms (6, default 20), then open it (3) at val x 1200 baud; 3 with 0 closes it. Only pins with no other duty are allowed. Every byte sent comes back as an echo, which uart_tx checks.",
+        example: "export float ok;\nvoid poll() {\n  ok = float(uart_cfg(4, 22) * uart_cfg(3, 96));\n}",
+        related: &["uart_tx", "uart_rx", "uart_break"],
+        ..E
+    },
+    LangEntry {
+        name: "uart_tx",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["uart_tx(byte)"],
+        summary: "send one byte on the driver UART; returns 1 when its echo matched",
+        doc: "Sends a byte and reads back its echo (the line is half-duplex, so the sender hears itself). Returns 1 when the echo matched, 0 when the UART is closed or the echo was wrong or missing. The argument is an int 0..255.",
+        example: "export float sent;\nvoid poll() { sent = float(uart_tx(85)); }",
+        related: &["uart_rx", "uart_cfg"],
+        ..E
+    },
+    LangEntry {
+        name: "uart_rx",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["uart_rx()"],
+        summary: "the next byte received on the driver UART, or -1 after the timeout",
+        doc: "Returns the next received byte (0..255), waiting up to the RX timeout (uart_cfg reg 6), or -1 when none came or the UART is closed.",
+        example: "export float b;\nvoid poll() { b = float(uart_rx()); }",
+        related: &["uart_tx", "uart_avail"],
+        ..E
+    },
+    LangEntry {
+        name: "uart_avail",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["uart_avail()"],
+        summary: "bytes waiting on the driver UART (capped at 255)",
+        doc: "The number of received bytes not yet read with uart_rx, or -1 when the UART is closed.",
+        example: "export float n;\nvoid poll() { n = float(uart_avail()); }",
+        related: &["uart_rx"],
+        ..E
+    },
+    LangEntry {
+        name: "uart_break",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["uart_break(n)"],
+        summary: "send n UPDI BREAKs on the driver UART; returns 1 when sent",
+        doc: "Sends n BREAK conditions (each a 0x00 at 300 baud, about 40 ms low), the way a UPDI programmer resets a target's UPDI link, then restores the baud rate and drops what was received.",
+        example: "export float ok;\nvoid poll() { ok = float(uart_break(2)); }",
+        related: &["uart_cfg", "uart_tx"],
+        ..E
+    },
+    LangEntry {
+        name: "blob_len",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["blob_len()"],
+        summary: "size of the driver blob in bytes (0 when none was uploaded)",
+        doc: "The driver blob is a payload (up to 16 KB, e.g. a module's firmware image) uploaded to the lamp separately from the driver (driver_blob). blob_len returns its total size; 0 when there is none.",
+        example: "export float size;\nvoid poll() { size = float(blob_len()); }",
+        related: &["blob_next", "blob_seek", "blob_pos"],
+        ..E
+    },
+    LangEntry {
+        name: "blob_next",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["blob_next()"],
+        summary: "the driver blob's byte at the cursor (then the cursor advances); -1 past the end",
+        doc: "Reads the byte at the blob cursor and moves the cursor on by one. Returns -1 past the uploaded part.",
+        example: "export float first;\nvoid poll() {\n  int s = blob_seek(0);\n  first = float(blob_next());\n}",
+        related: &["blob_seek", "blob_len"],
+        ..E
+    },
+    LangEntry {
+        name: "blob_seek",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["blob_seek(page)"],
+        summary: "move the driver blob cursor to byte page x 64; returns 1 when inside the blob",
+        doc: "Moves the cursor to a 64-byte page boundary (page 0..255, so up to 16 KB). Returns 0, leaving the cursor, when that is past the uploaded part.",
+        example: "export float b;\nvoid poll() {\n  int s = blob_seek(1);\n  b = float(blob_next());\n}",
+        related: &["blob_next", "blob_pos"],
+        ..E
+    },
+    LangEntry {
+        name: "blob_pos",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["blob_pos()"],
+        summary: "the driver blob cursor, in bytes",
+        doc: "The cursor's position in the blob: the offset blob_next reads next.",
+        example: "export float at;\nvoid poll() { at = float(blob_pos()); }",
+        related: &["blob_seek", "blob_next"],
+        ..E
+    },
+    LangEntry {
         name: "i2c_write",
         category: "driver",
         scope: Scope::Driver,
@@ -1413,7 +1523,18 @@ pub static LANG: &[LangEntry] = &[
         summary: "read a big-endian signed 16-bit word (MEMS sensor data) from an I2C register in a driver",
         doc: "Reads two bytes starting at `reg` as a big-endian signed word (-32768..32767), the format of most MEMS accelerometers and gyroscopes.",
         example: "export vec3 accel;\nvoid poll() {\n  accel = vec3(float(i2c_read16s(104, 59)), float(i2c_read16s(104, 61)), float(i2c_read16s(104, 63))) / 16384.0;\n}",
-        related: &["i2c_read16", "export"],
+        related: &["i2c_read16", "i2c_prefetch", "export"],
+        ..E
+    },
+    LangEntry {
+        name: "i2c_prefetch",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["i2c_prefetch(addr, reg, n)"],
+        summary: "read n consecutive I2C registers in ONE bus transaction; this poll's i2c_read8/16/16s of them come from it",
+        doc: "Reads registers `reg` .. `reg + n - 1` of device `addr` (n at most 32) as one I2C transaction. For the rest of this poll(), `i2c_read8`, `i2c_read16` and `i2c_read16s` of registers inside that window return those bytes without touching the bus (an `i2c_write` to the device discards the window). Returns 1 on success, 0 on failure (the reads then go to the bus one by one). One transaction costs the core far less than one per register: prefetch whenever a poll reads adjacent registers. A FIFO register (e.g. the MPU-6050's FIFO_R_W) streams: the window's offsets index the stream, so one prefetch reads several queued samples. Batching a sensor's FIFO (poll less often, read every sample queued since) is the author's trade-off: fewer polls interrupt render less (on HITL, an MPU-6050 at 20 ms with 2 samples per poll held 35 fps where 10 ms polls often dropped to 30, ~1 point less frame time), but each sample waits up to one poll longer (+5 ms average, +10 ms worst there) and the values update at the poll rate. For an IMU with feed_imu, export imu_raw_*_1 / _2 and imu_fifo = (count, period s) to hand the fusion every sample (see firmware/sensor/drivers/mpu6050_fifo.fx).",
+        example: "export vec3 accel;\nvoid poll() {\n  if (i2c_prefetch(104, 59, 6) == 1) {\n    accel = vec3(float(i2c_read16s(104, 59)), float(i2c_read16s(104, 61)), float(i2c_read16s(104, 63))) / 4096.0;\n  }\n}",
+        related: &["i2c_read16s", "i2c_read8", "poll"],
         ..E
     },
     // -- uniform / storage annotations ---------------------------------------------
@@ -1502,6 +1623,21 @@ pub static LANG: &[LangEntry] = &[
         doc: "A string after the annotation (or alone after `:`) names the uniform's unit, shown next to its control and given to agents in the manifest. A sensor driver's `export` takes one after its name.",
         example: "uniform float speed : 0.0 .. 4.0 \"Hz\" = 1.0;\nstate float ph;\nvoid update() { ph = fract(ph + dt * speed); }\nvec3 shade(Led led) { return vec3(ph); }",
         related: &["uniform", "range", "export"],
+        ..E
+    },
+    LangEntry {
+        name: "topic",
+        kind: Kind::Annotation,
+        category: "uniform ui",
+        sigs: &[
+            "uniform float name : topic \"a/b\" = v;",
+            "uniform float name : lo .. hi topic \"a/b\" age = v;",
+            "export float name : topic \"a/b\";",
+        ],
+        summary: "follow (a uniform) or publish (a driver's export) a named mesh topic",
+        doc: "On a uniform, `topic \"name\"` makes it follow the topic's latest value, from a driver or the IMU on this lamp or, over the mesh, on another; `age` after the name reads the value's age in seconds instead. On a driver's `export`, `: topic \"name\"` publishes the export under that name instead of its own. Names are 1-23 characters of a-z, 0-9, _ and /, not starting or ending in /. Until a value arrives the uniform keeps its default. Older firmware ignores the clause.",
+        example: "uniform float level : 0.0 .. 1.0 topic \"show/level\" = 0.2;\nvec3 shade(Led led) { return vec3(level); }",
+        related: &["uniform", "export", "unit"],
         ..E
     },
     LangEntry {

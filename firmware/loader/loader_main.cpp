@@ -40,11 +40,16 @@
 #include "firmware/loader/build_info.h"
 #include "device_cert.h"
 #include "firmware/ota/ota_ffi.h"
+#include "firmware/player_app/fs_mount_idf.h"
 #include "firmware/ota/ota_key.h"
 #include "improv_ble.h"
 #include "improv_codec.h"
 #include "netstack_transport.h"
 #include "firmware/loader/ota_kat.h"
+#include "firmware/player_app/boot_mark.h"
+#include "firmware/player_app/wifi_creds.h"
+
+extern "C" uint32_t g_saved_pc __attribute__((weak));  // esp32c6.rom.ld: the ROM sets it at boot
 
 extern "C" {
 void loader_set_identity(const char *mac, const char *name, const char *version);
@@ -96,6 +101,24 @@ void log_line(const char *fmt, ...) {
   vsnprintf(buf, sizeof buf, fmt, ap);
   va_end(ap);
   Serial.printf("[t=%lu] [loader] %s\n", (unsigned long)millis(), buf);
+}
+
+// The app's RTC no-init block (its clock carry, crash counter, boot mark, incident ring):
+// both images start .rtc_noinit at the bottom of LP RAM, and this image has nothing else
+// there, so this array covers the app's block and keeps it out of the loader's heap (which
+// otherwise takes all of LP RAM and writes its control structures over the app's records on
+// every loader boot). Never written here, except the boot mark's stamp.
+RTC_NOINIT_ATTR __attribute__((used, aligned(4))) uint8_t g_app_rtc_keep[lm_bootmark::kKeepBytes];
+
+// A boot of the app that died before finishing (boot_mark.h): stamp what this reset says
+// (reason, the ROM's saved PC) and log it once; the app's next boot reports it again.
+void report_app_boot_mark() {
+  lm_bootmark::Mark *m = lm_bootmark::find(g_app_rtc_keep, sizeof g_app_rtc_keep);
+  if (m == nullptr) return;
+  if (!lm_bootmark::loader_stamp(m, (uint8_t)esp_reset_reason(), &g_saved_pc ? g_saved_pc : 0)) return;
+  char line[160];
+  lm_bootmark::format(*m, line, sizeof line);
+  log_line("app boot %s", line);
 }
 
 uint8_t reset_class() {
@@ -335,6 +358,9 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m) {
 }
 
 int on_chunk(const uint8_t *frame, const OtaClientMsg &m) {
+  // Compressed chunks are the P4's ("ota_deflate"); writing these bytes as-is would only
+  // fail the digest at the end.
+  if (m.inflated_len != 0) return reply_refusal("bad_chunk");
   OtaPlanC p;
   const char *err =
       ota_session_plan(m.offset, frame + m.data_off, m.data_len, OTA_CHIP_ESP32C6, &p);
@@ -503,13 +529,7 @@ bool tls_store_write(const uint8_t *buf, size_t len) {
 
 const DeviceCertStore kTlsStore = {tls_store_read, tls_store_write};
 
-bool fs_mount(bool format) {
-  esp_vfs_littlefs_conf_t conf = {};
-  conf.base_path = kFsBase;
-  conf.partition_label = kFsPartition;
-  conf.format_if_mount_failed = format;
-  return esp_vfs_littlefs_register(&conf) == ESP_OK;
-}
+lm_fs::IdfOps g_fs_ops = {kFsBase, kFsPartition};
 
 // -- littlefs migration (docs/design/ota.md "Migration") ------------------------------
 //
@@ -544,7 +564,13 @@ bool legacy_mount() {
   conf.partition = &g_legacy_part;
   conf.read_only = 1;
   conf.format_if_mount_failed = 0;
-  return esp_vfs_littlefs_register(&conf) == ESP_OK;
+  // Retried too: one failed read here would pass for "nothing to move", and the app that is
+  // installed next overwrites this area.
+  for (int n = 0; n < lm_fs::kMountTries; n++) {
+    if (n > 0) g_fs_ops.wait_ms(lm_fs::retry_wait_ms(n));
+    if (esp_vfs_littlefs_register(&conf) == ESP_OK) return true;
+  }
+  return false;
 }
 
 // Copy every regular file in the legacy root across (the app keeps a flat namespace:
@@ -589,25 +615,28 @@ int copy_legacy(int *failed) {
 }
 
 bool fs_prepare() {
-  bool mounted = fs_mount(false);
+  // Retried, and formatted only when the area is blank (#2041): a failed read here must not
+  // cost the user their map.
+  bool mounted = lm_fs::mount_keep_data(g_fs_ops) != lm_fs::State::kFailed;
   struct stat st;
   if (mounted && stat(kMigratedMarker, &st) == 0) return true;
   bool legacy = legacy_mount();
-  if (!mounted || legacy) {
-    // Fresh partition, or a copy a reset interrupted: start from a clean format.
+  if (legacy) {
+    // The old file system is intact, so it is the source: start the copy (or one a reset
+    // interrupted) from a clean format.
     if (mounted) esp_vfs_littlefs_unregister(kFsPartition);
-    esp_littlefs_format(kFsPartition);
-    mounted = fs_mount(false);
+    mounted = g_fs_ops.format() && g_fs_ops.mount();
   }
   if (!mounted) {
     if (legacy) esp_vfs_littlefs_unregister_partition(&g_legacy_part);
-    log_line("migrate: littlefs unavailable");
+    log_line("storage: does not mount and is not blank: left untouched");
     return false;
   }
   int failed = 0, copied = legacy ? copy_legacy(&failed) : 0;
   if (legacy) esp_vfs_littlefs_unregister_partition(&g_legacy_part);
   FILE *m = fopen(kMigratedMarker, "wb");
   if (m) {
+    // The USB installer finds this text in the raw storage (web/src/flash): keep its format.
     fprintf(m, "legacy=%d copied=%d failed=%d\n", legacy, copied, failed);
     fflush(m);
     fsync(fileno(m));
@@ -649,7 +678,8 @@ int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
 // The loader answers no live-control frames: every reply is a must-deliver.
 bool lm_ws_reply_droppable() { return false; }
 // The updater's session is never taken over (#444): an OTA must not be cut by a newcomer.
-bool lm_ws_session_busy() { return true; }
+lm_takeover::Busy lm_ws_session_busy() { return lm_takeover::Busy::kHold; }
+void lm_ws_session_handover() {}
 // ...and runs no effect, so native OSC datagrams are ignored.
 void lm_netstack_osc_rx(const uint8_t *, size_t) {}
 
@@ -683,14 +713,16 @@ int lm_mdns_reply(const uint8_t *query, size_t qlen, uint16_t src_port, const ui
                : (int)loader_mdns_announce(ip, out, cap);
 }
 
+// The loader never renames itself, so there is never an old name to withdraw.
+int lm_mdns_goodbye_reply(const uint8_t *, uint8_t *, size_t) { return 0; }
+
 // #311: credentials a BLE provision in the loader leases on are kept, same keys as the app.
 bool lm_store_wifi_credentials(const char *ssid, const char *pass) {
   Preferences p;
   if (!p.begin("ledmapper", false)) return false;
-  size_t sn = p.putString("ssid", ssid);
-  size_t pn = p.putString("pass", pass);
+  const bool ok = lm_wifi::store_pair(p, ssid, pass);
   p.end();
-  return sn == strlen(ssid) && pn == strlen(pass);
+  return ok;
 }
 
 void setup() {
@@ -729,6 +761,7 @@ void setup() {
            in.update_incomplete, in.handoff, in.reset, (unsigned long)ota_key::kRingMask,
            ota_key::kRing[0].name, (unsigned long)g_keys.epoch, (unsigned long)g_keys.revoked,
            g_keys.security_floor, kat ? "ok" : "FAILED");
+  report_app_boot_mark();
 
   uint32_t idle = 0;
   const char *reason = "";
@@ -756,7 +789,8 @@ void setup() {
   loader_set_identity(g_mac, g_name, ver);
   Preferences p;
   String ssid, pass;
-  if (p.begin("ledmapper", true)) {
+  if (p.begin("ledmapper", false)) {
+    lm_wifi::finish_pair(p);
     ssid = p.getString("ssid", "");
     pass = p.getString("pass", "");
     p.end();

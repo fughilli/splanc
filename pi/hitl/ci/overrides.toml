@@ -28,11 +28,12 @@ why = "the selection and verdict code and this map; not a dependency of any test
 paths = ["pi/hitl/ci/**"]
 pool = "all"
 
-[[rule]]
-id = "rig-catalogs"
-why = "the reservation catalogs the rig daemons serve route every test to a DUT; the tests reach them through the deployed daemon, not the build graph"
-paths = ["pi/hitl/reserve/**"]
-pool = "all"
+# No rule for the reservation catalogs (pi/hitl/reserve/): a rig serves the catalog baked into
+# its image, so a change to one reaches the tests when the rig is deployed, not when a CI run
+# checks it out. Running the pool on such a diff tested nothing of it, and could only fail for
+# other reasons (#1612, one board's type, was rejected over mesh_range). The one test that reads
+# the file, rig_isolation, has it in its data, so Bazel selects it. The phone catalogs keep their
+# lanes below.
 
 [[rule]]
 id = "bazel-version"
@@ -103,3 +104,117 @@ paths = [
   "web/src/net/capacitorImprov.ts",
 ]
 lanes = ["ios"]
+
+# The long single-DUT soak tests (owner decision 2026-12-17; ~22% of the suite's board
+# time and its critical path). On a PR / merge train each runs only if the diff touches
+# the DUT image it flashes or the soak's own files. Otherwise it is dropped, with this
+# reason in the step summary. The workflow passes the image's main-repo sources from
+# `bazel query` (deps of the soaks' //firmware/... data). `image` below is the reviewed
+# superset for what the query can't see (MODULE.bazel, patches/, the embedded/ module,
+# deleted files), and the static list the merge-train runner uses to put firmware and
+# non-firmware PRs in separate trains. push and workflow_dispatch always run them.
+[soak]
+why = "long soak, gates only changes to the DUT image (firmware/ and what Bazel builds into it); periodic main runs keep it"
+image = [
+  "firmware/**",
+  "shared/protocol/**",
+  "patches/**",
+  "embedded/**",
+  "MODULE.bazel",
+  "MODULE.bazel.lock",
+  ".bazelrc",
+  ".bazelversion",
+  "tools/BUILD.bazel",
+  "tools/flash_bundle.bzl",
+  "tools/mk_flashbundle.py",
+  "tools/ram_chart.bzl",
+  "tools/build_info/**",
+  "tools/html/**",
+  "tools/jinja/**",
+  "tools/toolchains/**",
+  "tools/transitions/**",
+]
+
+[soak.tests]
+"//pi/hitl/harness:rejoin_loop" = [
+  "pi/hitl/harness/hitl_rejoin_loop.py",
+  "pi/hitl/harness/rejoin_loop_core.py",
+]
+"//pi/hitl/harness:schedule_fire_netstack" = [
+  "pi/hitl/harness/hitl_schedule.py",
+  "pi/hitl/harness/hitl_clock_app.py",
+  "pi/hitl/harness/hitl_effect_store.py",
+  "pi/hitl/harness/hitl_led_capture.py",
+  "fx_compiler/**",
+]
+"//pi/hitl/harness:fx_bench_groups_netstack" = [
+  "pi/hitl/harness/fx_bench.py",
+  "pi/hitl/harness/benchmarks_groups/**",
+  "web/tests/testdata/device-bench-esp32c6.json",
+  "fx_compiler/**",
+]
+"//pi/hitl/harness:ble_player_e2e_netstack" = [
+  "pi/hitl/harness/hitl_ble_player.py",
+  "pi/hitl/harness/hitl_ble_player_e2e.py",
+  "pi/hitl/harness/hitl_e2e.py",
+]
+"//pi/hitl/harness:ota_gate" = [
+  "pi/hitl/harness/hitl_ota.py",
+  "pi/hitl/harness/ota_core.py",
+]
+
+# Path-gated tests (pi/hitl/ci/select_core.py gated_stage). On a PR / merge train each
+# runs only if the diff touches one of its paths; push and workflow_dispatch (the
+# periodic main runs) always run it. For a test that only a narrow part of the tree can
+# break and that costs board time.
+[gated]
+why = "gates only changes to what it tests; periodic main runs keep it"
+
+[gated.tests]
+# Discovery after a phone's BLE link with the app on wss (~10-15 min, one C6): the
+# discovery pause/retry, the mesh block (its size and allocation) and the headroom rule,
+# and the BLE link retirement the set-up flow goes through.
+"//pi/hitl/harness:mesh_reform_heap" = [
+  "firmware/player_app/mesh_glue.h",
+  "firmware/player_app/mesh_disc_pause.h",
+  "firmware/player_app/mesh_ffi.rs",
+  "firmware/player_app/mesh_heap.rs",
+  "firmware/player_app/mesh_topic.rs",
+  "firmware/player_app/ble_retire.h",
+  "pi/hitl/harness/hitl_mesh_reform_heap.py",
+  "pi/hitl/harness/mesh_reform_core.py",
+  "pi/hitl/harness/mesh_ble_hold.py",
+]
+# A Bluetooth-only lamp gets every change, whichever member repeats it first (~3 min, but
+# four C6s of one rig at once): the mesh crate (relay, envelope, the BLE leg), its
+# glue in the player, the Bluetooth host and link, and the radio shared with Wi-Fi.
+"//pi/hitl/harness:mesh_ble_relay" = [
+  "firmware/mesh/src/**",
+  "firmware/mesh/swarm/src/**",
+  "firmware/blehost/**",
+  "firmware/netstack/src/ble.rs",
+  "firmware/netstack/src/blemesh.rs",
+  "firmware/netstack/src/coex.rs",
+  "firmware/netstack/src/gap.rs",
+  "firmware/netstack/src/gatt.rs",
+  "firmware/netstack/src/hci.rs",
+  "firmware/player_app/improv_ble_netstack.cpp",
+  "firmware/player_app/mesh_disc.rs",
+  "firmware/player_app/mesh_ffi.rs",
+  "firmware/player_app/mesh_glue.h",
+  "firmware/player_app/mesh_gw.rs",
+  "pi/hitl/harness/hitl_mesh_ble_relay.py",
+  "pi/hitl/harness/mesh_ble_relay_core.py",
+]
+
+# Scheduled-only tests (select_core.scheduled_only_tests). They need something only the
+# scheduled workflow_dispatch runs on main get, so PR, push and merge-train runs skip them
+# (hitl.yaml passes --skip-scheduled-only there). Unlike a quarantined test they GATE in
+# the runs that have it.
+[scheduled]
+why = "needs a repository secret only the scheduled runs on main get"
+tests = [
+  # The bridge DUT is reached as root over SSH with the bridge test key (a key that opens
+  # only that DUT): secret BRIDGE_TEST_KEY (D-967), in a private temp file for these runs only.
+  "//pi/hitl/harness:bridge_mesh_join",
+]

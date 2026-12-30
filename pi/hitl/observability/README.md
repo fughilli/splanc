@@ -34,6 +34,10 @@ class) and a validation of the model against measured waits. A scheduled workflo
 (`hitl-capacity.yaml`) computes it from the journal backfill + the hitl-reserved
 capacity series and publishes it on the `hitl-capacity-data` release for the
 `hitl-capacity` dashboard (Infinity). See [`capacity/README.md`](capacity/README.md).
+**`capacity/recommend/`** turns that into a shopping list: it replays the measured demand
+through the approved scheduler with each buildable addition and ranks them by queue time
+saved and saving per dollar (`hitl-capacity-recommend.yaml`, `recommendations.json` on the
+same release). See [`capacity/recommend/README.md`](capacity/recommend/README.md).
 
 ## Fleet coverage of the metrics push
 
@@ -210,7 +214,10 @@ Grafana yet — it stays dormant until `seed_grafana` drops the creds in.
 `dashboards/*.json` are Grafana dashboard models, versioned and reviewed like
 code. `dashboards/hitl-rigs.json` covers the rig metrics above;
 `dashboards/hitl-fleet.json` is the fleet-inventory + live-status table (see
-[`fleet/README.md`](fleet/README.md)). Both carry **no template variables** (so
+[`fleet/README.md`](fleet/README.md)); `dashboards/hitl-autochan.json` shows
+each rig's AP channel, the per-channel congestion estimates and the switch
+events of hitl-autochan (`pi/hitl/autochan`, textfile metrics
+`hitl_autochan_*`). They carry **no template variables** (so
 they can be shared via Grafana's public/shared link — those reject
 `datasource`/`query` variables): every panel pins its datasource (`grafanacloud-prom`
 for Prometheus, `grafanacloud-infinity` for the catalog-inventory JSON), and each

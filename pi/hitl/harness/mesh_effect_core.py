@@ -80,6 +80,19 @@ def frame_aligned(per_dut: dict[str, list[dict]]) -> tuple[bool, dict[str, int |
     return ok and -1 not in vals, ks
 
 
+GRID_MS = 12.5  # the mesh's frame grid (firmware mesh_grid.h kGridUs)
+
+
+def switch_err_ms(per_dut: dict[str, list[dict]], apply_at_ms: int) -> dict[str, float | None]:
+    """How far after `apply_at_ms` each DUT switched, by the grid frame k it logged (frame k
+    is k * 12.5 ms on the show clock), so a log line that reaches the host late changes
+    nothing. The first frame due gives 0 .. < 12.5. None: no line, or a load off the grid."""
+    return {
+        d: (a[-1]["k"] * GRID_MS - apply_at_ms if a and a[-1]["k"] >= 0 else None)
+        for d, a in per_dut.items()
+    }
+
+
 def round_ok(r: dict) -> bool:
     """One share round: the direct reply was result_ready, every member answered OK, every
     DUT runs the effect, all switched on one frame, none late."""
@@ -94,11 +107,12 @@ def round_ok(r: dict) -> bool:
     )
 
 
-def cue_ok(p: dict, max_at_err_ms: float) -> list[str]:
+def cue_ok(p: dict) -> list[str]:
     """The `cue` phase (mesh_cue, mesh-m6.md "Cue, then switch at a given time"): the held
     cue loaded nothing anywhere; the switch at an explicit apply_at loaded every DUT on one
-    frame, within `max_at_err_ms` of the instant (host clock, serial lag included), none
-    late (no 0xb011), the fetch skipped (the gateway's `cued_ms`), and every DUT runs it."""
+    frame (`aligned`: the loads compared on the AP's clock), the first one due at the instant
+    (`at_err_ms`, see switch_err_ms; a DUT without a value fails), none late (no 0xb011), the
+    fetch skipped (the gateway's `cued_ms`), and every DUT runs it."""
     why: list[str] = []
     if p.get("cue_members") is None or any(
         v != "MESH_MEMBER_OK" for v in p["cue_members"].values()
@@ -121,8 +135,8 @@ def cue_ok(p: dict, max_at_err_ms: float) -> list[str]:
     ):
         why.append(f"cue: start values (set_uniforms{{effect_id}} with the switch) {sv}")
     err = sw.get("at_err_ms") or {}
-    if not err or any(abs(v) > max_at_err_ms for v in err.values()):
-        why.append(f"cue: switched off the instant by {err} ms (> {max_at_err_ms})")
+    if not err or any(v is None or not 0 <= v < GRID_MS for v in err.values()):
+        why.append(f"cue: not on the first frame due: {err} ms off (0 .. < {GRID_MS})")
     if not sw.get("gw_cued"):
         why.append("cue: the gateway fetched again (no `gw cue apply`)")
     return why
@@ -251,7 +265,6 @@ def verdict(
     phases: dict[str, dict],
     max_share_s: float,
     allow_save_late: bool = True,
-    max_at_err_ms: float = 250.0,
 ) -> tuple[bool, list[str]]:
     """The gate. Rounds of shared effects all pass, within `max_share_s` each; the late joiner
     and the rebooted member catch up (effect and uniforms); render never drops below the
@@ -275,7 +288,7 @@ def verdict(
     if bl is not None and not bl.get("pass"):
         why.append(f"BLE round: {bl}")
     if "cue" in phases:
-        why += cue_ok(phases["cue"], max_at_err_ms)
+        why += cue_ok(phases["cue"])
     if "deck_b" in phases:
         why += deck_b_ok(phases["deck_b"])
     rb = phases.get("reboot", {})
@@ -287,7 +300,11 @@ def verdict(
         xf = crossfade_lates(p)
         for d, lates in (p.get("late") or {}).items():
             for x in lates:
-                if x.get("save_us") is not None and allow_save_late:
+                if (
+                    x.get("save_us") is not None
+                    and allow_save_late
+                    and x.get("max_us", 0) <= SAVE_LATE_LIMIT_US
+                ):
                     continue
                 if x.get("effect_load") or x.get("tls"):
                     continue
@@ -311,9 +328,27 @@ def crossfade_lates(p: dict) -> dict:
 
 _LATE = re.compile(r"\[late\] n=(\d+) max=(\d+) ago_ms=(\d+)")
 _FT_LINE = re.compile(r"\[ft\] r\d+:")
-_SAVE = re.compile(
-    r"\[mesh\] state (?:saved|erased) |\[mesh\] shared effect persisted |\[upload\](?!.*\(ram\))"
+# A save that says how long it ran, among the lines today's rule counted as saves: the mesh's
+# state save, a shared effect's persist (its queue time on loopTask), and an upload's decode
+# (`decoded in <ms> ms`: the frame streamed back off flash). It ran from (log time -
+# duration) to its log time; a late frame that started inside that span is excused (up to
+# SAVE_LATE_LIMIT_US). The writer's own `[fs] wrote <path> <n> B us=<µs>` lines excuse
+# NOTHING (desk 2026-12-27: those are the 1.2-1.6 s writes #1932 fixes, and a user sees
+# their late frames); a late frame inside one is reported with the write (`fs_write`).
+_SPAN_US = re.compile(
+    r"\[mesh\] state (?:saved|erased) \S* ?us=(\d+)|\[mesh\] shared effect persisted \S+ \d+ B us=(\d+)"
 )
+_FS_WROTE = re.compile(r"\[fs\] wrote (\S+) (\d+) B us=(\d+)")
+_SPAN_MS = re.compile(r"\[upload\] .*decoded in (\d+) ms")
+# The excuse's upper limit: the longest save-time late frame a run may have. Set by a rule
+# fixed before the data was read: p99 (nearest rank) of the late frames inside a write's span
+# in main's full HITL runs 2026-12-13 .. run 52134734622 (that run, the 74.6 ms case,
+# excluded), rounded up to 0.1 ms: n=143 frames, 64 runs, p99 128.6 ms. A save-time late
+# frame above it fails. TEMPORARY: fx.pb saves on main run 1.2-1.6 s until #1932 (the
+# writer's priority) lands. Once #1932 is on main and at least 30 full runs carry it, re-set
+# it by the same method, downwards only; if the values do not fall, that is a finding on
+# #1932, not a reason to keep this limit.
+SAVE_LATE_LIMIT_US = 128_700
 # A TLS server handshake (the harness opening a connection to check what a fixture runs):
 # its ECDHE competes with render for the CPU. Not mesh work; reported, not gated.
 _TLS = re.compile(r"TLS HANDSHAKE COMPLETE|TLS hs state ->")
@@ -326,59 +361,122 @@ _LOAD = re.compile(
 )
 
 
-def late_frames(lines: list[str]) -> list[dict]:
+def write_spans(lines: list) -> list[tuple[float, float, int]]:
+    """(start s, end s, duration µs) of every timed flash write in `lines` ((t, text) pairs;
+    a line with no time is no span)."""
+    out = []
+    for item in lines:
+        t, text = item if isinstance(item, tuple) else (None, item)
+        if t is None:
+            continue
+        if m := _SPAN_US.search(text):
+            us = int(next(g for g in m.groups() if g is not None))
+        elif m := _SPAN_MS.search(text):
+            us = int(m.group(1)) * 1000
+        else:
+            continue
+        out.append((t - us / 1e6, t, us))
+    return out
+
+
+def fs_spans(lines: list) -> list[tuple[float, float, str, int]]:
+    """(start s, end s, path, duration µs) of the writer's `[fs] wrote` lines (reported only)."""
+    out = []
+    for item in lines:
+        t, text = item if isinstance(item, tuple) else (None, item)
+        if t is not None and (m := _FS_WROTE.search(text)):
+            us = int(m.group(3))
+            out.append((t - us / 1e6, t, m.group(1), us))
+    return out
+
+
+def late_frames(lines: list) -> list[dict]:
     """The firmware's `[late]` windows (a render-start interval over 1.5 frame periods),
     attributed: `effect_load` when an effect was loaded in that [ft] window or the one before
-    (the load itself: any effect switch, mesh or not, costs its frame), `save_us` (0) when
-    a flash write was (a littlefs write stalls the whole chip). Unattributed ones are what
-    effect sharing must never cause (transfers, hashing, scenes)."""
+    (the load itself: any effect switch, mesh or not, costs its frame); `save_us` (the
+    write's duration) when a timed flash write's own span (log time - duration .. log time)
+    covers the late frame's start (log time - ago_ms): a littlefs write stalls the chip.
+    A write line without a duration, or a line without a time, excuses nothing. Lines are
+    (rig-clock s, text) pairs; plain strings carry no time. Unattributed late frames are
+    what effect sharing must never cause (transfers, hashing, scenes)."""
+    spans = write_spans(lines)
+    fss = fs_spans(lines)
     out: list[dict] = []
-    cur = {"load": False, "save": False, "tls": False}
+    cur = {"load": False, "tls": False}
     prev = dict(cur)
-    # A sharded upload logs only its first window; it writes /lfs/upload.tmp until the
-    # reassembled frame is handed on (the gateway's `gw share` line), so the windows in
-    # between are flash-write windows too.
-    uploading = False
-    for t in lines:
-        if _LOAD.search(t):
+    for item in lines:
+        t, text = item if isinstance(item, tuple) else (None, item)
+        if _LOAD.search(text):
             cur["load"] = True
-        if _SAVE.search(t):
-            cur["save"] = True
-        if _TLS.search(t):
+        if _TLS.search(text):
             cur["tls"] = True
-        if "[upload] " in t and "first window" in t and "(ram)" not in t:
-            uploading = True  # (an EFFECT upload reassembled in RAM writes no flash)
-        if uploading:
-            cur["save"] = True
-            if "[mesh] gw share " in t or "[upload] " in t and ("decoded" in t or "NOT" in t):
-                uploading = False
-        if _FT_LINE.search(t):
-            prev, cur = cur, {"load": False, "save": False, "tls": False}
-        elif _SAVE.search(t) or _LOAD.search(t):
-            # A write (or load) logged after the [late] line of its window, before the
-            # next [ft]: it ended there (its log line comes when it is done).
+        if _FT_LINE.search(text):
+            prev, cur = cur, {"load": False, "tls": False}
+        elif _LOAD.search(text):
+            # A load logged after the [late] line of its window, before the next [ft].
             for x in reversed(out):
                 if x.get("_win") != id(prev):
                     break
-                if _SAVE.search(t):
-                    x["save_us"] = 0
-                else:
-                    x["effect_load"] = True
-        elif m := _LATE.search(t):
+                x["effect_load"] = True
+        elif m := _LATE.search(text):
+            ago = int(m.group(3))
+            at = None if t is None else t - ago / 1000.0
+            cover = [s for s in spans if at is not None and s[0] <= at <= s[1]]
+            fsw = [f for f in fss if at is not None and f[0] <= at <= f[1]]
             out.append(
                 {
                     "n": int(m.group(1)),
                     "max_us": int(m.group(2)),
-                    "ago_ms": int(m.group(3)),
+                    "ago_ms": ago,
                     "effect_load": prev["load"] or cur["load"],
-                    "save_us": 0 if (prev["save"] or cur["save"]) else None,
+                    "save_us": max(s[2] for s in cover) if cover else None,
                     "tls": prev["tls"] or cur["tls"],
+                    "fs_write": {"path": fsw[0][2], "us": fsw[0][3]} if fsw else None,
                     "_win": id(prev),
                 }
             )
     for x in out:
         x.pop("_win", None)
     return out
+
+
+def in_fs_writes(phases: dict[str, dict]) -> list[dict]:
+    """Every late frame that started inside an `[fs] wrote` span (not excused): phase, DUT,
+    file, write duration and frame length. The cause of those retries until #1932."""
+    return [
+        {
+            "phase": name,
+            "dut": d,
+            "path": x["fs_write"]["path"],
+            "write_us": x["fs_write"]["us"],
+            "max_us": x["max_us"],
+            "n": x.get("n", 1),
+        }
+        for name, p in phases.items()
+        for d, lates in (p.get("late") or {}).items()
+        for x in lates
+        if x.get("fs_write")
+    ]
+
+
+def save_excused(phases: dict[str, dict]) -> dict:
+    """The late frames excused as save-time (inside a write's span, at most the limit):
+    count and the longest, over every phase and DUT."""
+    xs = [
+        x
+        for p in phases.values()
+        for lates in (p.get("late") or {}).values()
+        for x in lates
+        if x.get("save_us") is not None and x.get("max_us", 0) <= SAVE_LATE_LIMIT_US
+    ]
+    return {
+        "count": sum(x.get("n", 1) for x in xs),
+        "longest_us": max((x["max_us"] for x in xs), default=0),
+        "limit_us": SAVE_LATE_LIMIT_US,
+        # Excused frames that also overlapped a TLS handshake (the next re-set can tell the
+        # two causes apart).
+        "with_tls": sum(x.get("n", 1) for x in xs if x.get("tls")),
+    }
 
 
 _AP = re.compile(r"\[mt\] ap tsf=(\d+) rx=(-?\d+)")

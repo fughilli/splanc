@@ -23,6 +23,8 @@ upload are reused, so one scheduled workflow fetches each log once):
   hitl-metrics-summary.json   per series x lane x scope (all / rig / rig+DUT): n,
                               p50, p95, max, limit, limit/p50, limit/p95, slack
                               flag, p50 drift vs its baseline window
+  hitl-limits*.json           each requirement limit against what is measured, and its
+                              margin per week (limit_audit.py)
   hitlm-<series>.json         one per series: the trailing RECENT_DAYS of points
                               + the limit / p50 / p95 as flat reference lines (what
                               each repeated dashboard panel fetches)
@@ -46,14 +48,17 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "fxbench"))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "harness"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "ci"))
 sys.path.insert(0, HERE)
 
 import hitl_metrics  # noqa: E402  (pi/hitl/harness, stdlib only)
+import infra_incidents  # noqa: E402  (pi/hitl/ci, stdlib only)
 import ingest_fx_bench as fxb  # noqa: E402  (API helpers, job_log cache, release upload)
 import legacy_extractors  # noqa: E402
 
@@ -200,6 +205,31 @@ def parse_log(text: str, run: dict) -> list[dict]:
 
 
 # ---- derived datasets -----------------------------------------------------------
+
+
+def drop_incident_rows(rows: list[dict]) -> list[dict]:
+    """Rows measured on a unit in a bench incident (pi/hitl/ci/infra_incidents.toml: a
+    wrong-chip unit, ...) say nothing about the gate: drop them. Applied to the whole
+    history on every ingest, so an incident added later scrubs rows already ingested."""
+    return [
+        r
+        for r in rows
+        if infra_incidents.match(r.get("dut") or "", r.get("rig") or "", r.get("time")) is None
+    ]
+
+
+def drop_repeated_runs(rows: list[dict]) -> list[dict]:
+    """Undo runs that were ingested more than once: every row of such a run is there the same
+    number of times over. (Some rows of one run may well be equal: equal measurements.)"""
+    runs: dict[int, list[str]] = {}
+    for r in rows:
+        runs.setdefault(r["run_id"], []).append(json.dumps(r, sort_keys=True))
+    out: list[dict] = []
+    for keys in runs.values():
+        counts = Counter(keys)
+        times = math.gcd(*counts.values())
+        out.extend(json.loads(k) for k, n in counts.items() for _ in range(n // times))
+    return out
 
 
 def series_key(r: dict) -> str:
@@ -374,7 +404,10 @@ def write_outputs(rows: list[dict], out_dir: str, now: datetime | None = None) -
         if name.startswith(SERIES_PREFIX):
             os.remove(os.path.join(out_dir, name))
     summary = summarize(rows, now)
+    import limit_audit  # here, not at the top: it imports this module
+
     files = {SUMMARY_ASSET: summary}
+    files |= limit_audit.assets(rows, now or datetime.now(timezone.utc))
     for key, pts in series_rows(rows, summary, now).items():
         files[series_file(key)] = pts
     for name, data in files.items():
@@ -434,6 +467,12 @@ def seed_from_release(token: str, path: str) -> None:
             return
 
 
+def _gates(run: dict) -> bool:
+    """A run on main or a merge train (not a PR's own)."""
+    branch = run.get("branch") or ""
+    return bool(_MAIN_BRANCH_RE.match(branch)) or branch.startswith("mergetrain/")
+
+
 def _local_runs(log_dir: str) -> list[dict]:
     """Runs from a local log mirror (`<run_id>.log.gz` + runs.json metadata)."""
     with open(os.path.join(log_dir, "runs.json")) as f:
@@ -456,6 +495,11 @@ def main() -> int:
     ap.add_argument("--out", default=DATA_DIR)
     ap.add_argument("--log-dir", help="read <run>.log.gz + runs.json from here, not the API")
     ap.add_argument("--force", action="store_true", help="re-parse every run (rebuild)")
+    ap.add_argument(
+        "--backfill",
+        help="re-parse the main and merge-train runs already ingested whose logs GitHub still "
+        "has, and add the metrics matching this regex (gate.metric) that they lack",
+    )
     ap.add_argument("--seed-from-release", action="store_true")
     ap.add_argument("--upload-release", action="store_true")
     args = ap.parse_args()
@@ -474,13 +518,20 @@ def main() -> int:
         digests = state.get("asset_digests", {})
         if not args.force:
             seen = set(state.get("ingested_run_ids", []))
-    rows = [] if args.force else load_jsonl(jsonl)
+    rows = [] if args.force else drop_repeated_runs(load_jsonl(jsonl))
+    # the published history, not the committed ledger, says what is in: a ledger whose push
+    # failed would have these runs added again
+    seen |= {r["run_id"] for r in rows}
 
     runs = _local_runs(args.log_dir) if args.log_dir else fxb.list_runs(token, args.max_pages)
     new_rows: list[dict] = []
+    have = {(r["run_id"], r["gate"], r["metric"]) for r in rows}
+    with_rows = {r["run_id"] for r in rows}
     for run in runs:
         rid = int(run["run_id"])
-        if rid in seen:
+        # only runs with rows had a log; asking for the others' would use up the API limit
+        again = rid in with_rows and args.backfill and _gates(run)
+        if rid in seen and not again:
             continue
         if not run.get("conclusion"):
             continue  # still running: its log is incomplete, take it next time
@@ -489,10 +540,22 @@ def main() -> int:
         if not text:
             continue
         got = parse_log(text, run)
+        if again:
+            got = [
+                r
+                for r in got
+                if re.fullmatch(args.backfill, f"{r['gate']}.{r['metric']}")
+                and (rid, r["gate"], r["metric"]) not in have
+            ]
         new_rows.extend(got)
         if got:
             _log(f"  run {rid} ({run.get('branch')}): {len(got)} metric rows")
     rows.extend(new_rows)
+    before = len(rows)
+    rows = drop_incident_rows(rows)
+    dropped = before - len(rows)
+    if dropped:
+        _log(f"dropped {dropped} row(s) measured on bench-incident units (infra_incidents.toml)")
     rows.sort(key=lambda r: (r.get("time", ""), r.get("run_id", 0)))
     with open(jsonl, "w") as f:
         for r in rows:
@@ -517,7 +580,7 @@ def main() -> int:
     if args.upload_release:
         # The history only changes when runs were added; series/summary when their
         # content did (a 3-hourly run usually touches a handful of series).
-        todo = [HISTORY_ASSET] if new_rows or HISTORY_ASSET not in digests else []
+        todo = [HISTORY_ASSET] if new_rows or dropped or HISTORY_ASSET not in digests else []
         todo += [n for n in names if digests.get(n) != _digest(os.path.join(args.out, n))]
         _log(f"uploading {len(todo)} changed asset(s)")
         for name in todo:

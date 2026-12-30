@@ -4,7 +4,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BleSocket, bleDeviceUrl } from "../src/net/bleTransport";
+import {
+  BLE_FAST_UPLOAD_BYTES,
+  BLE_FAST_UPLOAD_DEPTH,
+  BleSocket,
+  bleDeviceUrl,
+  parseCredit,
+} from "../src/net/bleTransport";
 import { FrameReassembler, frameWithLength } from "../src/net/bleFrame";
 
 // bleDeviceUrl is the drawer's dedup key for a BLE device. It keys on Web
@@ -136,4 +142,108 @@ test("FrameReassembler and frameWithLength round-trip (transport uses both)", ()
   const out = r.push(a);
   assert.equal(out.length, 1);
   assert.deepEqual(Array.from(out[0]!), [1, 2, 3]);
+});
+
+// --- Flow control (the credit characteristic: writes without response) --------------
+
+/** A credit characteristic: read returns the current value; `grant` notifies a new one. */
+class FakeCreditChar extends FakeChar {
+  consumed = 0;
+  window = 2;
+  mtu = 247;
+  private dv(): DataView {
+    const b = new DataView(new ArrayBuffer(8));
+    b.setUint32(0, this.consumed >>> 0, true);
+    b.setUint8(4, this.window);
+    b.setUint16(6, this.mtu, true);
+    return b;
+  }
+  async readValue(): Promise<DataView> {
+    return this.dv();
+  }
+  grant(consumed: number): void {
+    this.consumed = consumed;
+    const d = this.dv();
+    this.fire(new Uint8Array(d.buffer));
+  }
+}
+
+/** An RX characteristic that also takes writes without response (recorded apart). */
+class FakeRxNoRsp extends FakeChar {
+  noRsp: Uint8Array[] = [];
+  async writeValueWithoutResponse(data: BufferSource): Promise<void> {
+    const u = data instanceof Uint8Array ? data : new Uint8Array(data as ArrayBuffer);
+    this.noRsp.push(u.slice());
+  }
+}
+
+class FlowDevice extends FakeDevice {
+  override rx = new FakeRxNoRsp();
+  credit = new FakeCreditChar();
+  override gatt = {
+    connect: async () => ({
+      getPrimaryService: async (_uuid: string) => ({
+        getCharacteristic: async (uuid: string) =>
+          uuid.startsWith("9f5b0001") ? this.rx : uuid.startsWith("9f5b0003") ? this.credit : this.tx,
+      }),
+    }),
+    disconnect: () => undefined,
+  };
+}
+
+test("parseCredit reads [consumed u32][window u8][0][mtu u16], little-endian", () => {
+  const b = new DataView(new ArrayBuffer(8));
+  b.setUint32(0, 0xfffffffe, true);
+  b.setUint8(4, 4);
+  b.setUint16(6, 247, true);
+  assert.deepEqual(parseCredit(b), { consumed: 0xfffffffe, window: 4, mtu: 247 });
+  assert.equal(parseCredit(new DataView(new ArrayBuffer(4))), null);
+});
+
+test("BleSocket streams writes without response, MTU-sized, within the device's credit window", async () => {
+  const dev = new FlowDevice();
+  dev.credit.consumed = 0xfffffffe; // the count wraps mid-test
+  const sock = new BleSocket(dev as never);
+  await opened(sock);
+  assert.equal(sock.flowControlled, true);
+  assert.deepEqual(sock.uploadWindow, { bytes: BLE_FAST_UPLOAD_BYTES, depth: BLE_FAST_UPLOAD_DEPTH });
+  const payload = Uint8Array.from({ length: 1000 }, (_, i) => i & 0xff); // 1004 framed = 5 writes of <= 244
+  sock.send(payload);
+  for (let i = 0; i < 5; i++) await tick();
+  // Window 2: two writes out, then it waits for the device.
+  assert.equal(dev.rx.noRsp.length, 2);
+  assert.equal(dev.rx.writes.length, 0, "no write-with-response on a flow-controlled link");
+  dev.credit.grant(0xffffffff); // one consumed
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(dev.rx.noRsp.length, 3);
+  dev.credit.grant(1); // wrapped: all three sent are consumed, the last two may go
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(dev.rx.noRsp.length, 5);
+  for (const w of dev.rx.noRsp) assert.ok(w.length <= 244);
+  const all = new Uint8Array(dev.rx.noRsp.reduce((n, w) => n + w.length, 0));
+  let o = 0;
+  for (const w of dev.rx.noRsp) {
+    all.set(w, o);
+    o += w.length;
+  }
+  assert.deepEqual(Array.from(all), Array.from(frameWithLength(payload)));
+});
+
+test("BleSocket falls back to writes with response while the device's window is 0", async () => {
+  const dev = new FlowDevice();
+  dev.credit.window = 0; // a link still at 27-octet LL PDUs
+  const sock = new BleSocket(dev as never);
+  await opened(sock);
+  sock.send(new Uint8Array(10));
+  for (let i = 0; i < 3; i++) await tick();
+  assert.equal(dev.rx.noRsp.length, 0);
+  assert.equal(dev.rx.writes.length, 1);
+});
+
+test("BleSocket stays on the legacy path without the credit characteristic", async () => {
+  const dev = new FakeDevice();
+  const sock = new BleSocket(dev as never);
+  await opened(sock);
+  assert.equal(sock.flowControlled, false);
+  assert.equal(sock.uploadWindow, undefined);
 });

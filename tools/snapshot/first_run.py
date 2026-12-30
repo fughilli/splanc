@@ -79,7 +79,12 @@ def bridge(scenario_id, title, caption, kind=""):
         caption,
         kind,
         route=ONBOARD,
-        steps=[*PICKER, ("click", 'button:has-text("Set up a Splanc bridge")'), *scenario.steps],
+        steps=[
+            *PICKER,
+            ("click", 'button:has-text("Add a Splanc bridge")'),
+            ("click", 'button:has-text("Set up a new bridge")'),
+            *scenario.steps,
+        ],
         init_js=init_js(),
     )
 

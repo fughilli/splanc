@@ -6,7 +6,10 @@ With an effect rendering on a netstack C6:
 1. setup (not gated): flash (fresh: no carried time, no stored config), wire-provision, a
    60-LED map, a moving effect. The harness never sends set_wall_clock.
 2. sync: get_clock every 2 s until the clock is valid with source SNTP (the DUT resolved
-   pool.ntp.org through the rig AP's DNS and NAT, or asked the lease's NTP server).
+   pool.ntp.org through the rig AP's DNS and NAT, or asked the lease's NTP server), within
+   30 s plus, for each round the lamp reports failed, the wait its own retry schedule allows
+   (clock_sntp_core.sync_bound: the public pool loses an answer now and then; the lamp must
+   keep to its schedule, not the pool to a fixed window).
 3. read: get_clock six times, 2 s apart: SNTP, within 50 ms of the harness's UTC window
    [sent, received] and within the device's own error; then set_clock_config{sync_now} must
    run another round.
@@ -84,8 +87,15 @@ async def drive(
         # bounds the sync from above.
         t0 = time.time()
         st = {}
-        while time.time() - t0 < timeout_s + 30:
+        # Polled up to the bound for MAX_FAILS failed rounds (the verdict judges the rest).
+        horizon = (
+            timeout_s
+            + sum(core.scheduled_waits(["timeout"] * core.MAX_FAILS))
+            + core.ROUND_S * (core.MAX_FAILS + 1)
+        )
+        while time.time() - t0 < horizon:
             st = await read(c, "sync", rep)
+            rep.sync_ntp.append(st.get("ntp") or {})
             src = str(st.get("source", ""))
             if st.get("valid") and src in core.SNTP:
                 rep.synced_after_s = time.time() - t0

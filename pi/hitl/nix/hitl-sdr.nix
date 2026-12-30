@@ -40,6 +40,9 @@ let
   unitPorts = lib.genList (i: sshPort + i) maxUnits;
 in
 {
+  # hitl.planner (the daemon's --planner mode, per rig; default off).
+  imports = [ ./hitl-planner.nix ];
+
   # Headless bench: drop the NixOS manual + man-page closure.
   documentation.enable = false;
   documentation.nixos.enable = false;
@@ -65,6 +68,20 @@ in
   services.avahi = {
     enable = true;
     nssmdns4 = true;
+  };
+
+  # Keep avahi up across a crash-at-boot (hitl-rig-1, 2026-12-15 21:24 boot): openresolv's
+  # avahi hook signalled the daemon while it was still starting, systemd logged that as a
+  # clean exit ("Deactivated successfully", so on-failure would not restart it), and the
+  # PID file it left made every later start fail "Failed to create PID file: File exists".
+  # The rig then resolved no *.local name for two days, and fpga_ws281x (seeded with
+  # splanc-max-2.local) failed every attempt. Same fix as the Pi DUT image
+  # (pi/provisioning/nix/ota.nix): clear a stale PID file before each start, and restart
+  # on any exit.
+  systemd.services.avahi-daemon.serviceConfig = {
+    Restart = lib.mkForce "always";
+    RestartSec = "2";
+    ExecStartPre = [ "-${pkgs.coreutils}/bin/rm -f /run/avahi-daemon/pid" ];
   };
 
   # `tailscale up` only sets --hostname on a fresh login; pin it on every boot with
@@ -226,15 +243,20 @@ in
         "--host ${config.networking.hostName}"
         "--image ${imageRef}"
         "--podman ${pkgs.podman}/bin/podman"
-        # Single-unit bench: privileged (reaches the tty-less HackRF's raw USB),
-        # per-unit raw-USB isolation off (nothing to isolate from).
+        # Privileged (reaches the tty-less HackRF's raw USB), per-unit raw-USB isolation
+        # off. A privileged env sees ALL of /dev (both tee'd C6s + the HackRF), so the
+        # bench stays single-tenant: --max-concurrent 1. The catalog's three units
+        # (c6-sdr, and since 2026-12-17 the wired-only c6-sdr-0 / c6-sdr-1) share
+        # hardware anyway, and one live reservation at a time keeps one test from
+        # touching another's board.
         "--privileged=true"
         "--raw-usb=false"
+        "--max-concurrent 1"
         # Host networking so the reservation env can drive amd-rig's WiFi radio
         # directly (nl80211: iw/wpa_supplicant/hostapd) — the SDR agent gets a full
-        # protocol stack to talk to the ESP while capturing on the HackRF. Safe here
-        # because this host has exactly one unit (net-host units would otherwise
-        # collide on sshd ports); the env's sshd binds the unit port via HITL_SSH_PORT.
+        # protocol stack to talk to the ESP while capturing on the HackRF. Each unit
+        # has its own sshd port (the env's sshd binds it via HITL_SSH_PORT), and
+        # --max-concurrent 1 means only one env is up at a time anyway.
         "--net-host"
         # Share the host system D-Bus socket so the env's BlueZ tooling (bluetoothctl
         # /hitl-ble) drives the host bluetoothd for full BT (BLE + classic, central +
@@ -242,6 +264,8 @@ in
         # down. (Same mechanism the Pi rigs use for in-container BLE.)
         "--mount /run/dbus/system_bus_socket:/run/dbus/system_bus_socket"
         "--state-dir /var/lib/hitl"
+        # Planner mode, per rig (nix/hitl-planner.nix; default off).
+        "--planner ${config.hitl.planner}"
         "--broker-url http://host.containers.internal:${toString apiPort}"
       ];
       StateDirectory = "hitl";

@@ -18,6 +18,7 @@
 import { Button, Card } from "../kit";
 import { appState } from "../app/state";
 import { discovery } from "../../net/discovery";
+import { prefs } from "../../store/prefs";
 import { ConnectActions, FoundList } from "./connectPicker";
 import type { Router, Screen } from "../app/router";
 
@@ -29,7 +30,10 @@ export function OnboardingScreen(router: Router): Screen {
   intro.className = "screen-sub";
   intro.textContent = "Connect a fixture, or skip and work offline — you can add one later.";
 
-  const done = (): void => router.navigate("/effects"); // home: pick an effect
+  const done = (): void => {
+    prefs.completeOnboarding();
+    router.navigate("/effects");
+  };
 
   // Adding a device here does NOT whisk the user away — provisioning connects in
   // the background and the bottom CTA flips to "Choose an effect" once it lands, so they

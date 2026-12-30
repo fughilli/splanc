@@ -46,6 +46,10 @@ from contextlib import ExitStack, contextmanager
 from hitl_mesh_spike import Dut, _flash, _runfile
 from mesh_gang import acquire_gang
 from mesh_smoke_core import (
+    BENCH_PWR,
+    REPLAY_BURSTS,
+    REPLAY_MIN,
+    STATS_ATTEMPTS,
     Delivery,
     Results,
     formed,
@@ -57,9 +61,10 @@ from mesh_smoke_core import (
     neighbours,
     render,
     rx_counters,
+    stats_complete,
     verdict,
 )
-from provision import ble_advertising
+from provision import SILENT_RESET, ble_advertising
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 LABELS = "abc"
@@ -87,27 +92,38 @@ class MeshDut(Dut):
         return self.since(i)
 
     def nb(self) -> dict:
-        m = self.mark()
-        self.send("MESH NB")
-        self.mesh("nbend", m, 5.0)
+        # The console drops what its CDC buffer can't hold, input included: a MESH NB the
+        # firmware never saw has no reply at all (CI: c's third NB of a formation poll got no
+        # `nbend`, and the TimeoutError failed a mesh that had formed). One resend, like stats().
+        for attempt in (1, 2):
+            m = self.mark()
+            self.send("MESH NB")
+            try:
+                self.mesh("nbend", m, 5.0)
+                break
+            except TimeoutError:
+                if attempt == 2:
+                    raise
         return neighbours(self.since(m))
 
     def stats(self) -> dict:  # type: ignore[override]
-        # The console drops what its CDC buffer can't hold (input and output): a reply whose
-        # end marker was lost still counts if its counter lines arrived; else one retry.
-        for attempt in (1, 2):
+        # The console drops what its CDC buffer can't hold (input and output), end marker or
+        # counter lines alike. A reply counts only with all three counter lines in it: one
+        # missing (e.g. `env` lost while `statsend` arrived) used to read as all zeros, and the
+        # replay check's dup delta came out at minus the whole count (#842). Else retry.
+        for attempt in range(1, STATS_ATTEMPTS + 1):
             m = self.mark()
             self.send("MESH STATS")
             try:
                 self.mesh("statsend", m, 12.0)
-                break
             except TimeoutError:
-                got = self.since(m)
-                if kv_line(got, "link") and kv_line(got, "env"):
-                    break
-                if attempt == 2:
-                    raise
-        lines = self.since(m)
+                pass
+            lines = self.since(m)
+            if stats_complete(lines):
+                break
+            _log(f"{self.label}: MESH STATS reply {attempt} missing a counter line; again")
+        else:
+            raise TimeoutError(f"{self.label}: no complete MESH STATS reply in {STATS_ATTEMPTS}")
         return {
             "link": ints(kv_line(lines, "link")),
             "env": ints(kv_line(lines, "env")),
@@ -257,7 +273,7 @@ def run(args: argparse.Namespace) -> int:
                     {"dut": d.label, "unit": d.res._unit, "log": path}
                 )
                 p = d.res.ssh(
-                    "ls -la /dev/ttyACM*; hitl-monitor --reset --seconds 12",
+                    SILENT_RESET,
                     capture=True,
                     timeout=90,
                 )
@@ -322,6 +338,7 @@ def run(args: argparse.Namespace) -> int:
                     if len(w) > 3:
                         heap[w[2]] = dict(kv.split("=", 1) for kv in w[3:] if "=" in kv)
                 R.heap[d.label] = {"on": on, **heap}
+                d.cmd(f"MESH PWR {args.pwr}")
                 d.send(f"MESH KEY {mesh_id} {site}", secret=True)
                 key_t[d.label] = time.monotonic()
                 d.mesh("ok", m, 5.0, mesh_id=mesh_id)
@@ -330,6 +347,10 @@ def run(args: argparse.Namespace) -> int:
             ids = {d.label: d.node_id for d in duts}
             _log(f"node ids: {ids}, mesh {mesh_id}")
 
+            # Set before the phases: a phase that raises (formation timing out) must not leave
+            # the later phases an UnboundLocalError that hides the original failure.
+            mk_on = {d.label: d.mark() for d in duts}
+            tag = 10
             with phase("formation"):
                 # ---- formation --------------------------------------------------------------
                 pending = {d.label for d in duts}
@@ -339,7 +360,11 @@ def run(args: argparse.Namespace) -> int:
                     for d in duts:
                         if d.label not in pending:
                             continue
-                        nb = d.nb()
+                        try:
+                            nb = d.nb()
+                        except TimeoutError as e:  # no reply twice: not formed yet, poll on
+                            _log(f"formation: {e}; polling again until the deadline")
+                            continue
                         others = [ids[o.label] for o in duts if o is not d]
                         if formed(nb, others):
                             R.formation_s[d.label] = round(time.monotonic() - key_t[d.label], 2)
@@ -356,7 +381,6 @@ def run(args: argparse.Namespace) -> int:
                 }
 
                 mk_on = {d.label: d.mark() for d in duts}
-                tag = 10
             with phase("delivery"):
                 # ---- delivery, policy ucast (ACKed unicast fan-out) --------------------------
                 for d in duts:
@@ -446,36 +470,58 @@ def run(args: argparse.Namespace) -> int:
             with phase("replay"):
                 # ---- envelope: replay --------------------------------------------------------
                 a, rest = duts[0], duts[1:]
-                tag += 1
-                _stream(a, rest, "pre_replay", tag, 5, 20000, dst="all", port=18, len=args.length)
+                # ONE frame, held on the sender and watched by each receiver at its replay
+                # table: every copy that arrives is counted there as rejected or opened. A
+                # receiver that never opened the frame would rightly open its first copy, so
+                # take another one until all have it.
 
-                # Receivers drop duplicates all the time (overheard relays), so the replays
-                # must show up ABOVE an equal window without them.
-                def dups(r):
-                    e = r.stats()["env"]
-                    return e.get("dup", 0) + e.get("too_old", 0)
+                def ask(d: MeshDut, line: str) -> dict:
+                    """An idempotent question again if the console dropped its answer."""
+                    for left in (2, 1, 0):
+                        try:
+                            return d.cmd(line, "ok")
+                        except TimeoutError:
+                            if not left:
+                                raise
+                    return {}
 
-                time.sleep(2.0)  # the stream's last relays settle
-                t0 = time.monotonic()
-                d0 = {r.label: dups(r) for r in rest}
-                time.sleep(3.0)
-                d1 = {r.label: dups(r) for r in rest}
-                quiet_s = time.monotonic() - t0
+                held = {}
+                for _ in range(3):
+                    tag += 1
+                    _stream(
+                        a, rest, "pre_replay", tag, 5, 20000, dst="all", port=18, len=args.length
+                    )
+                    time.sleep(2.0)  # the stream's last relays settle
+                    held = ask(a, "MESH REPLAY hold")
+                    watch = f"MESH WATCH {held.get('src')} {held.get('ctr')}"
+                    if all(ask(r, watch).get("seen") == "1" for r in rest):
+                        break
+                    ask(a, "MESH REPLAY free")
+                    held = {}
+                if not held:
+                    raise RuntimeError("replay: no frame that every receiver had opened")
                 rx_before = {
                     r.label: r.test_rx().get((a.node_id, tag), {}).get("uniq", 0) for r in rest
                 }
-                rep = a.cmd(f"MESH REPLAY {args.replays}", "ok")
-                queued = int(rep.get("queued", "0"))
-                t1 = time.monotonic()
-                time.sleep(max(0.0, quiet_s - (time.monotonic() - t1)))
-                d2 = {r.label: dups(r) for r in rest}
+                queued, got = 0, {}
+                for _ in range(REPLAY_BURSTS):  # the outbox queues 4 at a time
+                    rep = a.cmd(f"MESH REPLAY {args.replays}", "ok")
+                    queued += int(rep.get("queued", "0"))
+                    time.sleep(0.5)
+                    got = {r.label: ask(r, "MESH WATCH") for r in rest}
+                    if all(int(v.get("rejected", "0")) >= REPLAY_MIN for v in got.values()):
+                        break
+                time.sleep(1.0)
+                got = {r.label: ask(r, "MESH WATCH") for r in rest}
+                ask(a, "MESH REPLAY free")
                 rx_after = {
                     r.label: r.test_rx().get((a.node_id, tag), {}).get("uniq", 0) for r in rest
                 }
                 R.replay = {
                     "replayed": queued,
-                    "background": {k: d1[k] - d0[k] for k in d0},
-                    "dup_delta": {k: (d2[k] - d1[k]) - (d1[k] - d0[k]) for k in d0},
+                    "frame": f"{held['src']}:{held['ctr']}",
+                    "rejected": {k: int(v.get("rejected", "0")) for k, v in got.items()},
+                    "opened": {k: int(v.get("opened", "-1")) for k, v in got.items()},
                     "extra_rx": sum(rx_after[k] - rx_before[k] for k in rx_after),
                 }
                 _log(f"replay: {R.replay}")
@@ -487,6 +533,7 @@ def run(args: argparse.Namespace) -> int:
                 before = {o.label: o.stats()["env"] for o in others}
                 c.cmd("MESH OFF")
                 c.cmd("MESH ON")
+                c.cmd(f"MESH PWR {args.pwr}")
                 m = c.mark()
                 c.send(f"MESH KEY {mesh_id} {secrets.token_hex(32)}", secret=True)
                 c.mesh("ok", m, 5.0, mesh_id=mesh_id)
@@ -510,6 +557,7 @@ def run(args: argparse.Namespace) -> int:
                 # Back with the right key: it re-forms.
                 c.cmd("MESH OFF")
                 c.cmd("MESH ON")
+                c.cmd(f"MESH PWR {args.pwr}")
                 m = c.mark()
                 c.send(f"MESH KEY {mesh_id} {site}", secret=True)
                 c.mesh("ok", m, 5.0, mesh_id=mesh_id)
@@ -525,7 +573,7 @@ def run(args: argparse.Namespace) -> int:
                 # (A PROV for the network it is on keeps the link: kKeepJoined. So B is sent to
                 # a network that does not exist first: it drops the link and sweeps for it, as
                 # wifi_cadence's "missing" phase; then back: a fresh scan + join.)
-                b = duts[1]
+                a, b = duts[0], duts[1]  # (a was bound in replay: not if replay raised early)
                 peers = [o for o in duts if o is not b]
                 tag += 1
                 rej_tag = tag
@@ -669,7 +717,13 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=200)
     ap.add_argument("--interval-us", type=int, default=20000)
     ap.add_argument("--length", type=int, default=100, help="test packet bytes (<= 200)")
-    ap.add_argument("--replays", type=int, default=10)
+    ap.add_argument("--replays", type=int, default=10, help="MESH REPLAY n per burst")
+    ap.add_argument(
+        "--pwr",
+        type=lambda v: int(v, 0),
+        default=BENCH_PWR,
+        help="mesh TX power byte on every DUT (MESH PWR; mesh_smoke_core.BENCH_PWR)",
+    )
     ap.add_argument("--rejoin-frames", type=int, default=1500)
     ap.add_argument("--render-seconds", type=float, default=20.0)
     ap.add_argument("--wrong-key-seconds", type=float, default=12.0)

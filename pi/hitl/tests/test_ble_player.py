@@ -9,10 +9,13 @@ stubbed with a fake client; the exchange logic runs offline.
 """
 
 import asyncio
+import contextlib
 import importlib
 import struct
 import sys
 import types
+
+import pytest
 
 
 def _install_bleak_stub():
@@ -226,3 +229,55 @@ def test_link_loss_summary():
     assert core.MAX_LINK_LOSSES >= 1
     s = core.link_loss_summary([{"frame": 10, "t_s": 17.2, "error": "BleakError: " + ATT_0E}])
     assert s.startswith("[ble-capture] link losses: 1 (frame 10 @17.2s: BleakError:")
+
+
+def test_find_scans_again_until_the_device_is_seen(monkeypatch):
+    """One scan can hear nothing at all: the rig's adapter was connecting for another test
+    (ble_player_e2e, train 1226-443). A device that never advertises still fails in time."""
+    clock = [0.0]
+    scans = []
+    dev = _Dev()
+
+    def finder(seen_on):
+        async def find(address, name_filter, scan_seconds):
+            scans.append((address, name_filter))
+            clock[0] += scan_seconds
+            return (dev, dev.name) if len(scans) == seen_on else (None, None)
+
+        return find
+
+    monkeypatch.setattr(player.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(player, "find", finder(3))
+    assert asyncio.run(player.find_by(dev.address, "", 8.0, 40.0)) == (dev, dev.name)
+    assert scans == [(dev.address, "")] * 3 and clock[0] == 24.0
+    scans.clear()
+    clock[0] = 0.0
+    monkeypatch.setattr(player, "find", finder(99))
+    r = asyncio.run(player.exchange([b"x"], dev.address, "", 8.0, 1, 1, 1, find_seconds=40.0))
+    assert not r["ok"] and "no player device found in scan" in r["error"]
+    assert len(scans) == 5 and clock[0] == 40.0
+
+
+def test_the_exchange_waits_for_the_adapter_as_long_as_it_is_told(monkeypatch, capsys):
+    """Another test may hold the rig's BLE adapter for minutes. The wait is the caller's
+    (PROVISION_LOCK_WAIT_S), never a short limit of the script's own; a call without one is
+    refused."""
+    waits = []
+
+    @contextlib.contextmanager
+    def lock(timeout=None):
+        waits.append(timeout)
+        yield
+
+    async def exchange(*_a):
+        return {"ok": True}
+
+    monkeypatch.setattr(player, "_adapter_lock", lock)
+    monkeypatch.setattr(player, "exchange", exchange)
+    argv = ["hitl_ble_player.py", "exchange", "--frames-b64", "eA=="]
+    monkeypatch.setattr(sys, "argv", [*argv, "--lock-wait", "1200"])
+    assert player.main() == 0 and waits == [1200.0]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit):
+        player.main()
+    assert "--lock-wait" in capsys.readouterr().err

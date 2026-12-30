@@ -1,0 +1,86 @@
+{
+  "format_version": 1,
+  "schema_version": 0,
+  "layer": "manufacturing",
+  "created_at": "2026-11-18T20:51:41Z",
+  "high_water_mark": "2026-11-18T20:51:41Z",
+  "dirty": false,
+  "record_count_total": 7,
+  "record_count_live": 7
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "TF59nSUzUHsHhz5B_PK5Ig",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.StackupLayer",
+    "name": "front_conductor",
+    "id": "TF59nSUzUHsHhz5B_PK5Ig"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "DAGAez9gQBCEXUQo0l3Gkw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:TF59nSUzUHsHhz5B_PK5Ig",
+    "shape": "@shape:3yMLSWFdF1MH1YDDPW_aYQ",
+    "id": "DAGAez9gQBCEXUQo0l3Gkw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "qK8SajJBUgxwjY-2XLXDkw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.StackupLayer",
+    "name": "front_mask",
+    "id": "qK8SajJBUgxwjY-2XLXDkw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "ALgRf99XTfCC8sj67Rn_vw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:qK8SajJBUgxwjY-2XLXDkw",
+    "shape": "@shape:_Hua7JHfD1waXr47jL_uAg",
+    "id": "ALgRf99XTfCC8sj67Rn_vw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "qAFEvcwDcQ4m8ddldV0gvQ",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.StackupLayer",
+    "name": "front_courtyard",
+    "id": "qAFEvcwDcQ4m8ddldV0gvQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "uTlQaT8aRJyrDSvQOqDsdw",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PatternOperation",
+    "layer": "@manufacturing:qAFEvcwDcQ4m8ddldV0gvQ",
+    "shape": "@shape:6l5Kr-sEyn6ajfBXd8NDBQ",
+    "id": "uTlQaT8aRJyrDSvQOqDsdw"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "S86ueg9rSi29xFVFgK_cBA",
+  "object": {
+    "__type__": "Type:pcb.manufacturing.PickAndPlaceOperation",
+    "side": "top",
+    "x_pm": 0,
+    "y_pm": 0,
+    "rotation_deg": 0,
+    "id": "S86ueg9rSi29xFVFgK_cBA"
+  }
+}

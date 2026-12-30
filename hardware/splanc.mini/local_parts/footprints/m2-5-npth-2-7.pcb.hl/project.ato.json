@@ -1,0 +1,93 @@
+{
+  "format_version": 1,
+  "schema_version": 0,
+  "layer": "project",
+  "created_at": "2026-11-18T20:51:41Z",
+  "high_water_mark": "2026-11-18T20:51:41Z",
+  "dirty": false,
+  "record_count_total": 5,
+  "record_count_live": 5
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "aJnBBjKEhFD8TarpPQfqEA",
+  "object": {
+    "__type__": "Type:pcb.project.PCBADocumentation.PhysicalGeometry",
+    "locked": false,
+    "manufacturing_operation": "@manufacturing:y-KmexlHTMaGIYVaUbK-Jg",
+    "id": "aJnBBjKEhFD8TarpPQfqEA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "wQyWQ0NVrhog5_oQnxMEGA",
+  "object": {
+    "__type__": "Type:pcb.project.PCBADocumentation.PhysicalGeometry",
+    "locked": false,
+    "manufacturing_operation": "@manufacturing:Os9zu3cES3-PHsUNgUxXvQ",
+    "id": "wQyWQ0NVrhog5_oQnxMEGA"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "-hCsuOeQ1xD3lhTd_yt9Zg",
+  "object": {
+    "__type__": "Type:pcb.project.PCBADocumentation.PhysicalGeometry",
+    "locked": false,
+    "manufacturing_operation": "@manufacturing:OuQK4b7RT-m72x7ueeg_qQ",
+    "id": "-hCsuOeQ1xD3lhTd_yt9Zg"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "qAT80NMgRqDDnK8wEohQHQ",
+  "object": {
+    "__type__": "Type:pcb.project.PCBADocumentation.PhysicalGeometry",
+    "locked": false,
+    "manufacturing_operation": "@manufacturing:JYbk-KJrSailH5DZlAtlEA",
+    "id": "qAT80NMgRqDDnK8wEohQHQ"
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "ofVZasMcTYyn60RUTbK8WA",
+  "object": {
+    "__type__": "Type:pcb.project.Assembly.Footprint",
+    "designator": "",
+    "populated": true,
+    "pads": [
+      {
+        "__type__": "Type:pcb.project.THTPad",
+        "layers": [],
+        "hole": {
+          "__type__": "Type:pcb.project.HoleRule",
+          "plated": false
+        },
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:oEA9mqGeT9uLN7rXUCHInw"
+        ]
+      }
+    ],
+    "geometry": [
+      "@project:aJnBBjKEhFD8TarpPQfqEA",
+      "@project:wQyWQ0NVrhog5_oQnxMEGA",
+      "@project:-hCsuOeQ1xD3lhTd_yt9Zg",
+      "@project:qAT80NMgRqDDnK8wEohQHQ"
+    ],
+    "properties": [],
+    "pick_and_place": "@manufacturing:rdPKwPUOS4KJYOcGOE4oQQ",
+    "models_3d": [],
+    "max_abs_z_pm": 0,
+    "locked": false,
+    "id": "ofVZasMcTYyn60RUTbK8WA"
+  }
+}

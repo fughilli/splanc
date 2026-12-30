@@ -110,9 +110,9 @@ def _nav(prefix: str, info: dict, current: str) -> str:
             '<span style="flex-basis:100%">'
             f"The hardware evidence is from <code>{html.escape(hw_commit[:8])}</code>, "
             f"not <code>{html.escape(info['commit'][:8])}</code>: this combined report "
-            "counts it as STALE, so requirements only hardware verifies read "
-            "under-verified until the HITL run for this commit finishes (the "
-            "Hardware page shows that run's own verdicts).</span>"
+            "counts it as STALE, so a requirement whose verification set holds "
+            "any hardware case reads under-verified until the HITL run for this "
+            "commit finishes (the Hardware page shows that run's own verdicts).</span>"
         )
     return f'<nav class="rr-site" style="{_NAV_STYLE}">{items}</nav>'
 
@@ -198,9 +198,25 @@ def main(argv: list[str] | None = None) -> int:
             os.path.join(out, "traceability-report.json"),
             "--queue-out",
             os.path.join(out, "traceability-queue.json"),
+            # The site reports; it does not gate. A quarantined case (one test
+            # case naming two requirements) still fails the Test and HITL runs'
+            # own reports, but must not take the published page down.
+            "--on-attribution-error",
+            "warn",
         ],
         check=True,
     )
+    # Re-prove from the published JSON alone that no test case counts for two
+    # requirements (FUG-89 S9). The site does not gate, so a failure is a
+    # workflow warning, not a missing page.
+    audit = subprocess.run(
+        ["rr", "check-report", os.path.join(out, "traceability-report.json")],
+        capture_output=True,
+        text=True,
+    )
+    if audit.returncode != 0:
+        detail = (audit.stdout + audit.stderr).strip().replace("\n", " | ")
+        print(f"::warning::rr check-report failed on the combined report: {detail}")
     _inject(os.path.join(out, "index.html"), _nav("", info, "combined"))
     if _copy_report(
         args.software_report, os.path.join(out, "software"), "traceability-report.html"

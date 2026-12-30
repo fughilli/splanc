@@ -6,16 +6,16 @@
  * boot), then shows its uniforms as live controls, and deletes it.
  *
  * One primary action per screen: the list only opens an effect; the effect's
- * sheet has "Play on this device" as its primary and "Delete from device" on its
- * own row below the controls.
+ * sheet has "Play on this device" as its primary and "Delete from device" in
+ * the header.
  *
- * Effects get into the store from the effect editor ("Store on device") or any
+ * Effects get into the store from the effect editor's Device pane ("Save") or any
  * client sending submit_effect{store: true}: the device needn't have come from
  * this phone's library, so the controls come from the manifest the device
  * reports, not from a local source.
  */
 
-import { Button, Sheet, confirmDialog, icon, toast } from "../kit";
+import { Button, IconButton, Sheet, confirmDialog, toast } from "../kit";
 import { UniformPanel } from "../../effects/editor/uniform-panel";
 import {
   displayName,
@@ -32,13 +32,21 @@ import type {
   StoredEffectListMessage,
   UniformValueFlat,
 } from "../../net/proto";
+import { CONTROLS_UNAVAILABLE_TEXT } from "../../net/uniformsGate";
+import { SocketClosedError } from "../../net/client";
+import { controlsFromSource } from "../../effects/controlsFromSource";
 import { installStoredEffectsStyles } from "./storedEffects.css";
 
+/** Over controls that come from this app's copy of the effect. */
+const STARTING_VALUES_TEXT = "The lamp's firmware can't show the current values, so these are the starting ones.";
+
 export interface StoredEffectsClient {
+  readonly welcome?: { features?: string[] } | null;
   listStoredEffects(): Promise<StoredEffectListMessage>;
   loadStoredEffect(effectId: string, deck?: number, activate?: boolean): Promise<unknown>;
   deleteStoredEffect(effectId: string): Promise<StoredEffectListMessage>;
   getEffectUniforms(effectId?: string, deck?: number): Promise<EffectUniformsMessage>;
+  waitForWelcome?(pred: () => boolean, timeoutMs: number): Promise<unknown>;
   /** A committed set (persisted on the device: the opened effect boots with it). */
   setUniforms(values: UniformValueFlat[], commit?: boolean, deck?: number): boolean;
   readonly live: { setUniform(slot: number, value: number[], deck?: number): void };
@@ -46,6 +54,9 @@ export interface StoredEffectsClient {
 
 /** Quiet time after the last control move before the values are committed. */
 const COMMIT_AFTER_MS = 800;
+
+/** How long the lamp may take to be back after a dropped connection. */
+const RECONNECT_MS = 15_000;
 
 /** Whether `e` is the running deck-A effect. */
 const playing = (e: StoredEffectEntry): boolean => e.decks.includes(0);
@@ -73,7 +84,7 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
     usage.className = "muted stored-effects-usage";
     usage.textContent =
       store.effects.length === 0
-        ? "None yet. Store one from the effect editor (Store on device)."
+        ? "None yet. Open the effect editor’s Device pane and tap Save."
         : storeUsage(store);
     el.append(usage);
     const list = document.createElement("ul");
@@ -103,7 +114,7 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
         badge.textContent = "Playing";
         btn.append(badge);
       }
-      btn.append(icon("chevron"));
+      btn.setAttribute("aria-haspopup", "dialog");
       btn.addEventListener("click", () => openSheet(e.effectId));
       li.append(btn);
       list.append(li);
@@ -128,36 +139,47 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
     let commitTimer: ReturnType<typeof setTimeout> | null = null;
     let busy = false;
     let controls = false;
+    /** A line in place of, or over, the controls. */
+    let note = "";
+    /** Only the controls moved here are known: save those, never the starting values. */
+    let partial = false;
+    const moved = new Set<number>();
+    const toSave = (): UniformValueFlat[] => panel.values().filter((v) => !partial || moved.has(v.slot));
     const sheet = Sheet(displayName(first), {
       onClose: () => {
         if (commitTimer !== null) {
           clearTimeout(commitTimer);
           commitTimer = null;
-          client.setUniforms(panel.values(), true);
+          client.setUniforms(toSave(), true);
         }
       },
     });
     sheet.body.classList.add("stored-effect-sheet");
+    const deleteButton = IconButton("trash", {
+      title: "Delete from device",
+      className: "k-sheet-danger",
+      onClick: () => void remove(),
+    });
+    sheet.actions.append(deleteButton);
 
     const panelHost = document.createElement("div");
-    panelHost.className = "uniform-panel stored-effects-uniforms";
+    panelHost.className = "stored-effects-uniforms";
     const panel = new UniformPanel(panelHost, (slot, value) => {
+      moved.add(slot);
       client.live.setUniform(slot, value);
       if (commitTimer !== null) clearTimeout(commitTimer);
       commitTimer = setTimeout(() => {
         commitTimer = null;
-        client.setUniforms(panel.values(), true);
+        client.setUniforms(toSave(), true);
       }, COMMIT_AFTER_MS);
     });
 
     const draw = (): void => {
       const e = find();
       sheet.body.replaceChildren();
+      deleteButton.disabled = busy || !e;
       if (!e) return;
-      const detail = document.createElement("p");
-      detail.className = "muted stored-effect-detail";
-      detail.textContent = storedEffectDetail(e);
-      sheet.body.append(detail);
+      sheet.subtitle.textContent = storedEffectDetail(e);
       const isPlaying = playing(e) && controls;
       sheet.body.append(
         Button({
@@ -173,17 +195,15 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
         const cap = document.createElement("div");
         cap.className = "device-detail-cap stored-effect-controls-cap";
         cap.textContent = "Controls";
-        sheet.body.append(cap, panelHost);
+        sheet.body.append(cap);
+        if (note) {
+          const p = document.createElement("p");
+          p.className = "muted stored-effect-note";
+          p.textContent = note;
+          sheet.body.append(p);
+        }
+        if (!note || partial) sheet.body.append(panelHost);
       }
-      const del = Button({
-        label: "Delete from device",
-        variant: "quiet",
-        block: true,
-        disabled: busy,
-        onClick: () => void remove(),
-      });
-      del.classList.add("stored-effect-delete");
-      sheet.body.append(del);
     };
 
     const run = async (what: () => Promise<void>): Promise<void> => {
@@ -201,12 +221,29 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
       }
     };
 
+    /** Asking can end the connection on some firmware (net/uniformsGate.ts). The client learns
+     * that from the second time on, so come back and ask again. */
+    const readControls = async (): Promise<EffectUniformsMessage> => {
+      for (let tries = 1; ; tries++) {
+        try {
+          return await client.getEffectUniforms();
+        } catch (e) {
+          if (!(e instanceof SocketClosedError) || tries >= 3 || !client.waitForWelcome) throw e;
+          await client.waitForWelcome(() => true, RECONNECT_MS);
+        }
+      }
+    };
+
     const play = (): Promise<void> =>
       run(async () => {
         await client.loadStoredEffect(effectId, 0, true);
         // The device now runs it: its manifest + live values drive the controls.
-        const u = await client.getEffectUniforms();
-        panel.setManifest(uniformsFromManifest(u.manifest));
+        const u = await readControls();
+        const own = u.unavailable ? await controlsFromSource(u.effectId, u.unavailable.fxbBytes, client.welcome?.features ?? []) : null;
+        partial = own !== null;
+        moved.clear();
+        note = u.unavailable ? (own ? STARTING_VALUES_TEXT : CONTROLS_UNAVAILABLE_TEXT) : "";
+        panel.setManifest(own ?? uniformsFromManifest(u.manifest));
         panel.hydrate(u.current.map((x) => ({ slot: x.slot, value: x.value })));
         controls = true;
         store = normalizeStoredEffects(await client.listStoredEffects());

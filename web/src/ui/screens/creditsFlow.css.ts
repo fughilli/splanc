@@ -104,7 +104,7 @@ const CSS = `
   width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
   border: 2px solid var(--border); color: transparent;
 }
-.cf-pack.on .cf-pack-mark { background: var(--accent); border-color: var(--accent); color: #fff; }
+.cf-pack.on .cf-pack-mark { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
 .cf-pack-mark svg { width: 14px; height: 14px; }
 /* A two-way choice (the iOS refund-request consent): the pack cards' look,
    one per row so neither option is favoured, nothing preselected. */

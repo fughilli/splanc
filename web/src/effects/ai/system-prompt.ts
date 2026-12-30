@@ -62,8 +62,8 @@ const EXAMPLES = `EXAMPLE 1 — a moving band along the trunk:
 uniform float speed : 0.0 .. 5.0 = 1.0;
 uniform float width : 0.02 .. 0.5 = 0.12;
 uniform vec3 tint : color = 0.2, 0.6, 1.0;
-state float head;
-void update() { head = fract(head + dt * speed); }
+shared state float head;   // shared + phase_sync: every fixture running this is in step
+void update() { phase_sync(head, speed); }
 vec3 shade(Led led) {
   float phase = fract(led.s - head);
   float band = smoothstep(width, 0.0, abs(phase - 0.5));
@@ -74,13 +74,13 @@ EXAMPLE 2 — a rotating rainbow with a vertical wobble, per-LED maths all fixed
 uniform float speed : 0.0 .. 4.0 = 1.0;
 uniform float waves : 0.5 .. 8.0 = 3.0;
 uniform float sat   : 0.0 .. 1.0 = 0.9;
-state fixed ph1;
-state fixed ph2;
+shared state fixed ph1;
+shared state fixed ph2;
 state fixed k;
 state fixed s;
 void update() {
-  ph1 = fract(ph1 + fixed(dt * speed * 0.25));   // phases in TURNS, advanced once per frame
-  ph2 = fract(ph2 + fixed(dt * speed * 0.17));
+  phase_sync(ph1, speed * 0.25);   // phases in TURNS, advanced once per frame
+  phase_sync(ph2, speed * 0.17);
   k = fixed(waves);
   s = fixed(sat);
 }
@@ -95,10 +95,10 @@ vec3 shade(Led led) {
 EXAMPLE 3 — a breathing pulse driven by state (rate in breaths per second):
 uniform float rate : 0.02 .. 0.5 = 0.1;
 uniform vec3 base : color = 1.0, 0.3, 0.1;
-state float ph;
+shared state float ph;
 state float glow;
 void update() {
-  ph = fract(ph + dt * rate);
+  phase_sync(ph, rate);
   glow = 0.5 + 0.5 * sin(ph * 6.2832);
 }
 vec3 shade(Led led) { return base * glow; }
@@ -233,8 +233,8 @@ ${PERF_GUIDE_COMPACT}
 
 EXAMPLE 1 — rotating pinwheel (fixed point: phase in turns, atan2 of fixed args gives turns):
 uniform float speed : 0.0 .. 5.0 = 0.5;
-state fixed ph;
-void update() { ph = fract(ph + fixed(dt * speed)); }
+shared state fixed ph;   // shared + phase_sync: every fixture running this is in step
+void update() { phase_sync(ph, speed); }
 vec3 shade(Led led) {
   fixed ang = atan2(fixed(led.uv.y) - fixed(0.5), fixed(led.uv.x) - fixed(0.5));
   return hsv2rgb(fract(ang * fixed(4.0) + ph), fixed(1.0), fixed(1.0));
@@ -243,15 +243,15 @@ vec3 shade(Led led) {
 EXAMPLE 2 — whole-map breathing glow (an integrated phase in state):
 uniform float rate : 0.1 .. 3.0 = 0.6;
 uniform vec3 base : color = 1.0, 0.2, 0.1;
-state float ph;
+shared state float ph;
 state float glow;
-void update() { ph = fract(ph + dt * rate); glow = 0.5 + 0.5 * sin(ph * 6.2832); }
+void update() { phase_sync(ph, rate); glow = 0.5 + 0.5 * sin(ph * 6.2832); }
 vec3 shade(Led led) { return base * glow; }
 
 EXAMPLE 3 — bright head moving along the strip with a fading tail (led.s):
 uniform float speed : 0.0 .. 3.0 = 0.7;
-state fixed head;
-void update() { head = fract(head + fixed(dt * speed)); }
+shared state fixed head;
+void update() { phase_sync(head, speed); }
 vec3 shade(Led led) {
   fixed t = fixed(1.0) - fract(head - fixed(led.s));
   t = t * t;

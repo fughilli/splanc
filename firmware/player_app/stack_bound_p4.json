@@ -1,0 +1,263 @@
+{
+  "_doc": "The ESP32-P4 player's roots for //firmware/player_app:p4_stack_bound_test (:esp32p4_player_c6, main.cpp with LM_NETSTACK + LM_LINK + LM_NETOUT). Edges, never-returning callees, allowances and margin are stack_bound.json's; this file replaces its roots and its rom_frames (the P4's mask ROM differs from the C6's), and adds to its accepted_cycles / dynamic_allocations.",
+  "roots": [
+    {
+      "name": "loopTask",
+      "symbol": "loopTask(void*)",
+      "reserved_from": [
+        "firmware/player_app/main.cpp",
+        "SET_LOOP_TASK_STACK_SIZE\\((\\d+) \\* 1024\\)",
+        1024
+      ]
+    },
+    {
+      "name": "render",
+      "symbol": "render_task(void*)",
+      "reserved_from": ["firmware/player_app/main.cpp", "kRenderTaskStackP4 = (\\d+);", 1]
+    },
+    {
+      "name": "fxsmp",
+      "symbol": "smp_worker_task(void*)",
+      "reserved_from": ["firmware/player_app/main.cpp", "kSmpTaskStack = (\\d+);", 1]
+    },
+    {
+      "name": "xmit",
+      "symbol": "xmit_task(void*)",
+      "reserved_from": ["firmware/player_app/main.cpp", "kXmitTaskStackP4 = (\\d+);", 1]
+    },
+    {
+      "name": "held_load",
+      "symbol": "held_load_on_stack()",
+      "reserved_from": ["firmware/player_app/main.cpp", "kHeldLoadStack = (\\d+);", 1]
+    },
+    {
+      "name": "eth_up",
+      "_doc": "Ethernet's bring-up task (eth_p4.cpp): applies a config, then ends.",
+      "symbol": "(anonymous namespace)::bring_up_task(void*)",
+      "reserved_from": ["firmware/player_app/eth_p4.cpp", "kTaskStack = (\\d+);", 1]
+    },
+    {
+      "name": "mesh_load",
+      "_doc": "A staged mesh share: the render task loads it on link_transport.cpp's load stack (lm_mesh_on_tick_stack -> load_trampoline, an indirect call to this).",
+      "symbol": "lm_fx_staged_apply",
+      "reserved_from": ["firmware/player_app/link_transport.cpp", "kLoadStack = (\\d+);", 1]
+    },
+    {
+      "name": "logdrain",
+      "symbol": "log_drain_task(void*)",
+      "reserved_from": ["firmware/player_app/serial_log.h", "StackType_t stack\\[(\\d+) /", 1]
+    },
+    {
+      "name": "net_out",
+      "symbol": "(anonymous namespace)::sender_task(void*)",
+      "reserved_from": ["firmware/player_app/net_output.cpp", "kStackBytes = (\\d+);", 1]
+    },
+    {
+      "name": "wled_disc",
+      "symbol": "(anonymous namespace)::discovery_task(void*)",
+      "psram_stack": true,
+      "reserved_from": ["firmware/player_app/wled_discovery.cpp", "\"wled_disc\", (\\d+),", 1]
+    },
+    {
+      "name": "fsw",
+      "_doc": "The littlefs writer (main.cpp fs_writer_task): static and permanent on the P4, every save goes through it.",
+      "symbol": "fs_writer_task(void*)",
+      "reserved_from": ["firmware/player_app/main.cpp", "kFsWriterStackP4 = (\\d+);", 1]
+    },
+    {
+      "name": "ddp_rx",
+      "_doc": "The DDP receive counter (net_output.cpp), stack in PSRAM: it only reads a socket.",
+      "symbol": "(anonymous namespace)::ddp_rx_task(void*)",
+      "psram_stack": true,
+      "reserved_from": ["firmware/player_app/net_output.cpp", "kRxStackBytes = (\\d+);", 1]
+    },
+    {
+      "name": "lhrec",
+      "_doc": "The tracker recording's sender (tracker_service.cpp rec_sender), stack in PSRAM.",
+      "symbol": "(anonymous namespace)::rec_sender(void*)",
+      "psram_stack": true,
+      "reserved_from": ["firmware/p4/tracker/tracker_service.cpp", "kRecStack = (\\d+);", 1]
+    },
+    {
+      "name": "tracker",
+      "_doc": "The Vive tracker's task (tracker_service.cpp; the released image has the tracker). Its 12 KB stack is internal RAM (in PSRAM it cost LED frames on the bench).",
+      "symbol": "(anonymous namespace)::tracker_task(void*)",
+      "psram_stack": false,
+      "reserved_from": [
+        "firmware/p4/tracker/tracker_service.cpp",
+        "kTaskStack = (\\d+) \\* 1024;",
+        1024
+      ]
+    },
+    {
+      "name": "lh_solve",
+      "_doc": "The tracker's solve worker (tracker_service.cpp): a bootstrap's or a calibration's solve, stack in PSRAM.",
+      "symbol": "(anonymous namespace)::solve_worker(void*)",
+      "psram_stack": true,
+      "reserved_from": [
+        "firmware/p4/tracker/tracker_service.cpp",
+        "kWorkerStack = (\\d+) \\* 1024;",
+        1024
+      ]
+    }
+  ],
+  "_accepted_cycles": "Vendor recursion only the P4 image links, each one level deep: lwip_send forwards a UDP socket's send to lwip_sendto, which re-enters lwip_send only for TCP sockets; netconn_drain frees a listening netconn's queued accepted netconns (netconn_free -> netconn_drain), and those have no accept queue of their own; newlib's __sbprintf re-runs _vfprintf_r once on a buffered temporary FILE for an unbuffered stream; IDF esp_sha_dma_process splits an input larger than one DMA run (ours: mbedtls blocks and OTA chunks, one split at most). The C6's esp_aes_process_dma is the same kind.",
+  "accepted_cycles": [
+    "<alloc::collections::btree::map::IntoIter<K,V,A> as core::ops::drop::Drop>::drop",
+    "_vfprintf_r",
+    "core::ptr::drop_in_place<alloc::vec::Vec<serde_json::value::Value>>",
+    "core::slice::sort::shared::pivot::median3_rec",
+    "core::slice::sort::stable::drift::sort",
+    "core::slice::sort::stable::quicksort::quicksort",
+    "core::slice::sort::unstable::quicksort::quicksort",
+    "esp_sha_dma_process",
+    "lh_kernel::kernel::Kernel::calibrate",
+    "lwip_sendto",
+    "netconn_drain",
+    "netconn_free",
+    "serde_json::read::parse_escape",
+    "serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize"
+  ],
+  "_dynamic_allocations": "IDF mdns (P4 build): mdns_priv_pcb_enable / mdns_priv_init_pcb_probe build a VLA of one pointer per registered service, rounded to 16 B; the player registers one (_http, main.cpp), 64 B covers 16.",
+  "dynamic_allocations": {
+    "mdns_priv_pcb_enable": 64,
+    "mdns_priv_init_pcb_probe": 64
+  },
+  "_rom_frames": "Generated by tools/stack_bound/rom_frames.py from esp-rom-elfs esp32p4_rev0_rom.elf (sha256 948f2c7d...ce44) against :esp32p4_player_c6. The P4 image links newlib's printf family itself (not from ROM), so the stdio ROM entries are small.",
+  "rom_frames": {
+    "Cache_Disable_L2_Cache": [16, []],
+    "Cache_Enable_L2_Cache": [16, []],
+    "Cache_Invalidate_Addr": [64, []],
+    "Cache_Invalidate_All": [16, []],
+    "Cache_Resume_L1_CORE0_ICache": [16, []],
+    "Cache_Resume_L1_CORE1_ICache": [16, []],
+    "Cache_Resume_L1_DCache": [16, []],
+    "Cache_Resume_L2_Cache": [16, []],
+    "Cache_Suspend_L1_CORE0_ICache": [16, []],
+    "Cache_Suspend_L1_CORE1_ICache": [16, []],
+    "Cache_Suspend_L1_DCache": [16, []],
+    "Cache_Suspend_L2_Cache": [16, []],
+    "Cache_WriteBack_Addr": [64, []],
+    "Cache_WriteBack_All": [16, []],
+    "MD5Final": [160, []],
+    "MD5Init": [16, []],
+    "MD5Update": [16, []],
+    "__ashldi3": [32, []],
+    "__bswapdi2": [16, []],
+    "__eqdf2": [48, []],
+    "__fixdfdi": [32, []],
+    "__floatdisf": [64, []],
+    "__floatundisf": [80, []],
+    "__popcountsi2": [16, []],
+    "__smakebuf_r": [176, ["_fstat_r", "_malloc_r"]],
+    "__swhatbuf_r": [144, ["_fstat_r"]],
+    "__swsetup_r": [192, ["_free_r", "_fstat_r", "_malloc_r"]],
+    "__udivdi3": [16, []],
+    "_fflush_r": [80, ["_free_r", "_write_r"]],
+    "atoi": [48, []],
+    "div": [16, []],
+    "esp_rom_output_set_as_console": [16, []],
+    "esp_rom_output_tx_wait_idle": [16, []],
+    "esp_rom_printf": [224, []],
+    "esp_rom_spi_cmd_start": [80, []],
+    "esp_rom_spi_set_op_mode": [16, []],
+    "fflush": [80, ["_free_r", "_write_r"]],
+    "itoa": [80, []],
+    "qsort": [176, []],
+    "strdup": [48, ["_malloc_r"]],
+    "strlcat": [16, []],
+    "strndup": [48, ["_malloc_r"]],
+    "strrchr": [16, []],
+    "strtol": [48, []],
+    "strtoul": [48, []],
+    "systimer_hal_counter_value_advance": [80, []],
+    "systimer_hal_set_alarm_period": [64, []],
+    "systimer_hal_set_alarm_target": [16, []],
+    "tinfl_decompress": [256, []],
+    "wdt_hal_init": [32, []]
+  },
+  "flash_entries": [
+    "^esp_flash_(read|write|erase)",
+    "^spi_flash_(disable_interrupts_caches|read|write|erase|mmap|munmap)",
+    "^nvs_",
+    "^esp_partition_(read|write|erase|mmap)",
+    "^lfs_",
+    "^esp_littlefs",
+    "^esp_vfs_littlefs"
+  ],
+  "flash_op_assert": {
+    "function": "spi_flash_disable_interrupts_caches_and_other_cpu",
+    "calls": "__assert_func"
+  },
+  "psram_indirect_accepted": {
+    "ddp_rx": [
+      "Print::vprintf(char const*, void*)",
+      "_reclaim_reent",
+      "_svfprintf_r",
+      "esp_log",
+      "esp_timer_get_time",
+      "get_arg.isra.0",
+      "heap_caps_alloc_failed",
+      "netconn_recv_data",
+      "netconn_recv_data_tcp",
+      "pbuf_free",
+      "tlsf_free",
+      "tlsf_realloc",
+      "vPortTCBPreDeleteHook"
+    ],
+    "lhrec": ["essl_send_packet"],
+    "wled_disc": [
+      "Print::vprintf(char const*, void*)",
+      "_close_r",
+      "_fcntl_r",
+      "_svfprintf_r",
+      "call_end_selects",
+      "esp_log",
+      "esp_netif_lwip_ipc_call_msg",
+      "esp_timer_get_time",
+      "esp_vfs_select",
+      "get_arg.isra.0",
+      "heap_caps_alloc_failed",
+      "netconn_recv_data",
+      "netconn_recv_data_tcp",
+      "pbuf_free",
+      "tlsf_free",
+      "tlsf_realloc"
+    ],
+    "tracker": [
+      "<serde_json::error::ErrorCode as core::fmt::Display>::fmt",
+      "OUTLINED_FUNCTION_0",
+      "OUTLINED_FUNCTION_1",
+      "Print::write(char const*)",
+      "__sfvwrite_r",
+      "_fstat_r",
+      "_svfprintf_r",
+      "_vfprintf_r",
+      "_write_r",
+      "core::fmt::Formatter::write_str",
+      "core::fmt::write",
+      "esp_log",
+      "esp_timer_get_time",
+      "get_arg.isra.0",
+      "hcd_pipe_command",
+      "heap_caps_alloc_failed",
+      "lh_device::Decoder::report",
+      "lh_device::get",
+      "lh_device::handshake",
+      "lh_kernel::kernel::Kernel::push",
+      "lh_kernel::kernel::Kernel::timing_event",
+      "lh_p4::Tracker::drain_events",
+      "miniz_oxide::inflate::core::decompress_with_limit",
+      "serde_json::read::parse_escape",
+      "serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize",
+      "tlsf_free",
+      "tlsf_realloc",
+      "usbh_dev_close"
+    ],
+    "lh_solve": ["esp_log", "esp_timer_get_time", "heap_caps_alloc_failed", "tlsf_free"]
+  },
+  "_doc_psram": "Roots with psram_stack run on a PSRAM stack: no path may reach flash_entries (the cache, and PSRAM with it, is off during a flash operation). psram_indirect_accepted lists, per root, the reachable functions with indirect calls the walk can't follow; each was checked to reach no flash (vtables of the kernel's own types, the console's write). A new one fails the test. flash_op_assert: IDF's flash-op entry must keep calling the assert that the caller's stack is internal.",
+  "_doc_psram_indirect": "Checked 2026-12-26 on the released image, by group: stdio (_vfprintf_r, _svfprintf_r, get_arg, __sfvwrite_r, _write_r, _fstat_r) writes the console fds only (the tracker opens no file; littlefs is reachable only through an fd); esp_log is the player's sink (serial_log.h idf_log_vprintf: the RAM log ring); Print::write is RingLog (RAM ring, its keep ring in RTC no-init RAM); heap_caps_alloc_failed calls on_heap_alloc_failed (main.cpp: logs only); tlsf_free / tlsf_realloc / esp_timer_get_time / OUTLINED_FUNCTION_* are the heap's, the timer's and the outliner's own jumps; hcd_pipe_command / usbh_dev_close call the USB host's and usb_tracker.cpp's callbacks (semaphores, queues); the Rust ones (lh_device, lh_kernel, lh_p4, serde_json, miniz_oxide, core::fmt) are trait objects and closures inside no_std crates whose only way out is lh_p4.rs's extern C list (heap, USB feature reports, delay, log, clock).",
+  "_doc_psram_indirect_p4mem": "wled_disc: the task holds sockets only, so close / fcntl / select / the netconn calls reach lwIP (its fds, not littlefs's); the rest as above. lhrec: essl_send_packet is the C6 link's SDIO bus driver. ddp_rx: its own end (no socket) runs FreeRTOS's and newlib's task cleanup.",
+  "_doc_tracker_cycles": "Recursion the tracker's tasks reach, bounded: Rust's slice sorts (depth ~log n, introsort's limit), serde_json's parser and Value drop on the tracker's config JSON (serde_json's recursion limit, 128), btree IntoIter drop (depth of a B-tree), Kernel::calibrate -> dispatch -> apply_calibration -> calibrate (at most once more: the one request held while a calibration was out). The tracker task's static bound (9.2 KB) leaves its 32 KB stack the rest for them."
+}

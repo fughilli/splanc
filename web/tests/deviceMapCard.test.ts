@@ -32,6 +32,7 @@ import {
   type LocalMapRef,
 } from "../src/store/deviceMap";
 import { appState } from "../src/ui/app/state";
+import { deviceMapMeta } from "../src/ui/screens/deviceMapCard";
 import { FakeLan, settle, type FakePlayer } from "./deviceFakes";
 
 // -- fixtures --------------------------------------------------------------------
@@ -192,7 +193,7 @@ test("a map this phone already has: saved, matched by id with ONE small request"
 });
 
 test("a small map not on this phone: unsaved, pulled once for counts, cached across visits", async () => {
-  const bytes = bundleBytes("dev-9", 40, [7, 8, 9]);
+  const bytes = bundleBytes("dev-9", 40, [7, 8, 9], "2026-10-02T09:30:00Z");
   const p = await connect((p) => (p.storedMap = bytes));
   const st = await drive(svc.probe(appState.client));
   assert.equal(st.kind, "unsaved");
@@ -201,6 +202,11 @@ test("a small map not on this phone: unsaved, pulled once for counts, cached acr
   assert.equal(st.info.mapped, 37);
   assert.equal(st.info.interpolated, 3);
   assert.equal(st.info.totalLen, bytes.length);
+  assert.deepEqual(deviceMapMeta(st.info), {
+    ledCount: 40,
+    detail: "3 interpolated",
+    date: new Date("2026-10-02T09:30:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }),
+  });
   const afterFirst = p.count("get_stored_map");
 
   const again = await drive(svc.probe(appState.client));
@@ -336,4 +342,36 @@ test("a device with no map can't be calibrated against: the error says so", asyn
     p.sensorStatus = "SENSOR_STATUS_RUNNING";
   });
   await assert.rejects(drive(deviceCalibrationRoute(svc, appState.client!)), (e: { code?: string }) => e.code === "no_map");
+});
+
+// -- a partial map (lamps up to 1.19.6 list only the LEDs they drive this start) ----
+
+/** A bundle that names `ledCount` LEDs but lists only the first `listed` (as a lamp up to
+ * 1.19.6 hands out a map longer than what it drives this start). */
+function partialBundleBytes(mapId: string, ledCount: number, listed: number): Uint8Array {
+  const m = outputMap(mapId, listed);
+  m.ledCount = ledCount;
+  return encodeMappingBundle({ map: m, topology: topology(mapId) });
+}
+
+test("a partial map from the lamp is marked partial: viewable, its missing LEDs not counted as interpolated", async () => {
+  await connect((p) => (p.storedMap = partialBundleBytes("cut-1", 120, 64)));
+  const st = await drive(svc.probe(appState.client));
+  assert.equal(st.kind, "unsaved");
+  if (st.kind !== "unsaved") return;
+  assert.ok(st.bundle, "pulled for the summary");
+  assert.equal(st.info.partial, true);
+  assert.equal(st.info.ledCount, 120);
+  assert.equal(st.info.mapped, 64);
+  assert.equal(st.info.interpolated, 0);
+  assert.equal(svc.lastPulled()?.bundle.map.leds.length, 64, "the preview still shows what was loaded");
+  assert.equal(deviceMapMeta(st.info).detail, "64 loaded");
+});
+
+test("a whole map is never marked partial", async () => {
+  await connect((p) => (p.storedMap = bundleBytes("whole-1", 40, [7, 8, 9])));
+  const st = await drive(svc.probe(appState.client));
+  assert.equal(st.kind, "unsaved");
+  if (st.kind !== "unsaved") return;
+  assert.equal(st.info.partial, undefined);
 });

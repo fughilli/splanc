@@ -1,8 +1,8 @@
 /**
  * The phone slot's proxy: the stage connects to the phone's ScreenStream page
- * itself and presents it to the stage page as http://localhost:<port>/, so the
- * browser never meets the phone's self-signed certificate (no "proceed anyway"
- * in the loop) and the page still has a secure context (localhost is one), which
+ * itself and presents it to the stage page as http://127.0.0.1:<port>/ (the page's
+ * own host), so the browser never meets the phone's self-signed certificate (no
+ * "proceed anyway" in the loop) and the page still has a secure context (loopback is one), which
  * ScreenStream's hardware video (WebCodecs) needs.
  *
  * - TLS: the certificate the phone presents first after pairing is pinned (its
@@ -190,7 +190,7 @@ export function responseHeaders(raw: string[], t: URL, local: string): [string, 
 }
 
 function localOrigin(req: IncomingMessage, port: number): string {
-  return `http://${req.headers.host ?? `localhost:${port}`}`;
+  return `http://${req.headers.host ?? `127.0.0.1:${port}`}`;
 }
 
 function fail(res: ServerResponse, e: unknown): void {

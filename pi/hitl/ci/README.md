@@ -69,6 +69,58 @@ A failure marker in the test's own output (`AssertionError`, `FAIL`, `verdict=FA
 `PROBLEM:`, `off-margin`) always makes the attempt a test failure, unless the line is
 itself the reserve error the harness reports.
 
+A logic analyzer that stops without data twice in a row (`analyzer stopped without data
+on <rig>`) is a test failure too, and gates like one, but under its own name: the test never
+saw the lamp's LED signal, so it says nothing about the lamp. If the test had already failed
+before that, the failure keeps the test's name.
+
+## Merge trains
+
+The merge runner tests PRs in trains, each built on the one ahead (`mergetrain/<id>` PRs).
+
+**What a train tests.** Its diff is taken against the commit it was built on, not main
+(`train_base.py`): the tip of the nearest train ahead that runs HITL, or, with none ahead, the
+last main commit such a train landed. The runner names it in the PR body (`Base-commit: <sha>`).
+Without a usable base the diff is taken against main, as for any PR.
+
+**Why that covers everything that reaches main.** Say main is covered up to commit B, and train T
+was built on B.
+
+1. A test T skipped has the same inputs on T's tree as on B's (that is what the selection
+   establishes), so its result on B's tree stands. T ran the others. So T passing covers T's tree.
+2. T merges only after the train that produced B has passed and merged. If that train fails, is
+   rebuilt or changes, the runner rebuilds T on something else and tests it again.
+3. A change that lands without HITL (a `nohitl` train, a merge by hand) covers nothing, so the base
+   stays behind it: the next train's diff includes it.
+
+By induction every change on main went through a selection that saw it.
+
+**Skipping main's repeat of the suite** (`train_gate.py`) rests on the same chain, and checks it
+instead of trusting the runner. T vouches for main's tree only if the tree is T's, T's own
+`hitl_tests` passed, and T's base is covered: a train that passed HITL was tested on the base's tree,
+that train's base is covered in turn, and so on back through the train PRs the gate reads. Where they
+end, the last base must be a tree main has had. A train known not to have passed breaks the chain, and
+the suite runs. So does any error. Commits are compared by tree, not sha: a train is built on the
+runner's own copies of the commits ahead, which reach main as different (squash) commits.
+
+A later train can also land a red one ahead of it. When that one failed on rig trouble only, and the
+later train is green on a run that holds every test both selected, the runner lands their members
+together, on exactly the later train's tree. If the later selection lacked tests, an extra train PR on
+that same tree runs them first. A missing test, a real failure or another tree refuses it. The red run
+is no evidence and stays red. The runner names what was covered in the later train's body (`Covers: #N`,
+`Extra-run: #M`), and the gate then asks for no passing run of N, but for one of the later train and
+one of M on its tree.
+
+**After a `nohitl` train** main runs the suite itself, since no train tried that tree on hardware. That
+run reserves boards in the `pr-ci` class, so it uses spare capacity instead of slowing the trains; a
+failure is still main's and pauses merges. The next push to main cancels it if it is still going
+(all pushes share one concurrency group). Nothing is lost: the next hardware train's base stays
+behind the `nohitl` change (3. above), so its selection covers it, and any other push runs the suite.
+
+**What this does not catch.** An input the selection can't see (that is what `overrides.toml` is
+for), and a flaky failure that happened to pass. The full run on main every 6 hours is the backstop
+for both; it always runs every test.
+
 ## Flakes
 
 A test that fails and then passes on a retry (`--flaky_test_attempts`) is **FLAKY**
@@ -86,6 +138,17 @@ never silent:
 
 A quarantined test that flaked is listed too. A rig availability failure is never
 downgraded to FLAKY: it stays RIG_DOWN and gates.
+
+### Bench incidents
+
+A unit that was broken in a way the test's own output can't show (a wrong-chip unit, a
+mis-cabled board) goes in `infra_incidents.toml`: its id, the unit names, the rig, the
+UTC window and what fixed it. Every attempt on such a unit is graded a rig failure
+(`infra:<id> on <rig>`), so it is never a test's FLAKY or FAIL and is never filed;
+`flake_report.py` counts it with the rig failures, outside the flake budget; and
+`ingest_hitl_metrics.py` drops its rows from the HITL performance data (on every
+ingest, so an entry added after the fact scrubs rows already ingested). The first entry
+is rig-4's three ESP32-C5 boards that ran as `c6-*` units on 2026-12-21 06:18-07:47Z.
 
 ### Filing (D-647)
 
@@ -108,6 +171,14 @@ tested in `//pi/hitl/tests:hitl_test`):
 
 Run it by hand with `python3 pi/hitl/ci/file_flakes.py --flakes hitl-flakes.json
 --dry-run` (with GITHUB_TOKEN/GITHUB_REPOSITORY set, it reads the existing issues too).
+
+## Board time budget
+
+A pool test may hold a board for 15 minutes per suite (`BOARD_BUDGET_MIN` in
+`verdict_core.py`), its wait for the board not counted. A passing test above that gets a
+`HITL board time` warning on the run (it doesn't gate): run its steps in one reservation,
+or limit it to the changes it tests with `[gated]` in `overrides.toml`. Tests already listed
+under `[soak]` or `[gated]` are not flagged.
 
 ## Flake budget
 

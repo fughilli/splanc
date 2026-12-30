@@ -3,6 +3,8 @@ per-reservation AP station stats (GET/POST /reservation/<id>/wifi, hitl-reserve
 package wifi). Pure logic: the daemon HTTP is stubbed."""
 
 import io
+import json
+import subprocess
 import urllib.error
 
 import hitl_client
@@ -66,3 +68,75 @@ def test_old_daemon_or_no_ap_raises_reserve_error(monkeypatch):
 def test_requires_a_reservation():
     with pytest.raises(ReserveError):
         Reservation(server="http://hitl-rig-1:8087").wifi_stations()
+
+
+def _wifi(monkeypatch, provisioning, out="", rc=0):
+    """wifi() against a /status and a container whose `cat` answers (out, rc)."""
+    cmds = []
+    r = _res()
+    r.host = "hitl-rig-1"
+    monkeypatch.setattr(hitl_client, "_get", lambda *a, **k: {"provisioning": provisioning})
+
+    def ssh(cmd, capture=False, timeout=None):
+        cmds.append((cmd, capture))
+        return subprocess.CompletedProcess(cmd, rc, out, "")
+
+    monkeypatch.setattr(r, "ssh", ssh)
+    return r, cmds
+
+
+def test_wifi_reads_the_containers_file(monkeypatch):
+    r, cmds = _wifi(monkeypatch, {"ssid": "n"}, json.dumps({"ssid": "n", "psk": "p w<&"}))
+    assert r.wifi() == ("n", "p w<&")
+    assert cmds == [("cat /run/hitl/wifi.json", True)]
+
+
+def test_wifi_from_status_needs_no_login(monkeypatch):
+    r, cmds = _wifi(monkeypatch, {"ssid": "n", "psk": "p"})
+    assert r.wifi() == ("n", "p") and cmds == []
+
+
+def test_no_rig_network_is_none(monkeypatch):
+    r, cmds = _wifi(monkeypatch, None)
+    assert r.wifi() is None and cmds == []
+
+
+@pytest.mark.parametrize("out,rc", [("", 1), ("half a pass", 0), ('{"ssid": "n"}', 0), ("[]", 0)])
+def test_an_unusable_file_is_an_error(monkeypatch, out, rc):
+    r, _ = _wifi(monkeypatch, {"ssid": "n"}, out, rc)
+    with pytest.raises(ReserveError, match="no usable") as e:
+        r.wifi()
+    assert "half a pass" not in str(e.value)
+
+
+def _slow_status(monkeypatch, good_after):
+    """wifi() against a rig that leaves the first `good_after` queries unanswered (None =
+    all). Each runs into its timeout, on a fake clock. Returns (reservation, clock, tries)."""
+    r, _ = _wifi(monkeypatch, None)
+    clock, tries = [1000.0], []
+
+    def get(url, timeout=10.0):
+        tries.append(url)
+        if good_after is None or len(tries) <= good_after:
+            clock[0] += timeout
+            raise TimeoutError("timed out")
+        return {"provisioning": {"ssid": "n", "psk": "p"}}
+
+    monkeypatch.setattr(hitl_client, "_get", get)
+    monkeypatch.setattr(hitl_client.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(hitl_client.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    return r, clock, tries
+
+
+def test_a_slow_status_is_asked_again(monkeypatch):
+    r, _, tries = _slow_status(monkeypatch, good_after=1)
+    assert r.wifi() == ("n", "p")
+    assert tries == ["http://hitl-rig-1:8087/status"] * 2
+
+
+def test_a_status_that_keeps_failing_is_the_error_not_a_missing_network(monkeypatch):
+    r, clock, tries = _slow_status(monkeypatch, good_after=None)
+    with pytest.raises(ReserveError, match="hitl-rig-1: GET /status failed .*timed out"):
+        r.wifi()
+    assert len(tries) > 1
+    assert clock[0] - 1000.0 <= hitl_client.STATUS_PATIENCE_S + 2

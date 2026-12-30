@@ -89,6 +89,8 @@ export function meshEffectMessage(effectId: string, fxb: Uint8Array, o: MeshShar
 /** What {@link meshLargeShare} needs of a client (LedmapperClient has it). */
 export interface MeshShareClient {
   meshShareEffect(effectId: string, fxb: Uint8Array, opts?: MeshShareOptions): Promise<unknown>;
+  /** The nodes live control is limited to (empty: every member). */
+  readonly meshTargetNodes?: readonly number[];
 }
 
 /** For a message the app already sent to the connected fixture (it loaded it there): share
@@ -98,7 +100,11 @@ export interface MeshShareClient {
 export function meshLargeShare(client: object, msg: ClientMessage): Promise<unknown> | null {
   const m = msg as unknown as { type: string; effectId?: string; fxb?: Uint8Array; activate?: boolean; deck?: number };
   if (m.type !== "submit_effect" || !m.fxb) return null;
-  return (client as MeshShareClient).meshShareEffect(m.effectId ?? "", m.fxb, { activate: m.activate ?? true, deck: m.deck ?? 0, skipGateway: true });
+  const c = client as MeshShareClient;
+  const nodes = c.meshTargetNodes ?? [];
+  return c.meshShareEffect(m.effectId ?? "", m.fxb, {
+    activate: m.activate ?? true, deck: m.deck ?? 0, skipGateway: true, ...(nodes.length > 0 ? { nodes: [...nodes] } : {}),
+  });
 }
 
 // -- LED group modules over the mesh (docs/design/led-groups.md §5.2) ---------------------
@@ -112,9 +118,35 @@ export const MESH_MEMBER_BAD_MODULE = 0xb021;
 /** The module is over the member's FX_MAX_BYTES. */
 export const MESH_MEMBER_MODULE_TOO_LARGE = 0xb022;
 
+/** A member's answer to a store share ("mesh_store"): its effect store is full, it is low
+ * on flash (room is kept for a map), or it has no effect store. */
+export const MESH_MEMBER_STORE_FULL = 0xb030;
+export const MESH_MEMBER_STORE_NO_SPACE = 0xb031;
+export const MESH_MEMBER_NO_STORE = 0xb032;
+
+/** Every range of member codes, by what answered it (firmware effect_store.rs
+ * MESH_MEMBER_CODE_RANGES). A code names one refusal whatever share it answered, so the
+ * ranges never overlap. */
+export const MESH_MEMBER_CODE_RANGES: ReadonlyArray<readonly [string, number, number]> = [
+  ["scene", 0xb010, MESH_MEMBER_LATE],
+  ["module", MESH_MEMBER_STALE_MODULE, MESH_MEMBER_MODULE_TOO_LARGE],
+  ["store", MESH_MEMBER_STORE_FULL, MESH_MEMBER_NO_STORE],
+];
+
 /** The `submit_module` a module send carries (feature "fx_link"). */
 export function meshModuleMessage(fxm: Uint8Array): ClientMessage {
   return { type: "submit_module", fxm } as unknown as ClientMessage;
+}
+
+/** The `submit_driver` a driver share carries (docs/design/mesh-messaging.md §5). */
+export function meshDriverMessage(fxb: Uint8Array, d: { name?: string; pollIntervalMs?: number; feedImu?: boolean } = {}): ClientMessage {
+  return {
+    type: "submit_driver",
+    fxb,
+    ...(d.pollIntervalMs ? { pollIntervalMs: d.pollIntervalMs } : {}),
+    ...(d.feedImu ? { feedImu: true } : {}),
+    ...(d.name ? { name: d.name } : {}),
+  } as unknown as ClientMessage;
 }
 
 /** Options of a module send ({@link LedMapperClient.meshShareModule}). */

@@ -4,11 +4,12 @@ Everything in this directory is gitignored except this README and `.gitignore`.
 It holds the per-operator, locally-generated/provisioned secrets for the `pi/*`
 rigs. None of it is baked into the nix store or git.
 
-| file                | what it is                                         | how to (re)create                                         |
-| ------------------- | -------------------------------------------------- | --------------------------------------------------------- |
-| `deploy_key[.pub]`  | SSH key for `deploy_live` / `hitl.ssh` (root@rig)  | `bazel run //pi/hitl:hitl.keys -- init`                   |
-| `tailscale-authkey` | Tailscale auth key, pre-seeded to the rig          | mint at <https://login.tailscale.com/admin/settings/keys> |
-| `wifi-seed.yaml`    | extra WiFi networks seeded onto the rig at runtime | hand-written (schema below)                               |
+| file                    | what it is                                                      | how to (re)create                                         |
+| ----------------------- | --------------------------------------------------------------- | --------------------------------------------------------- |
+| `deploy_key[.pub]`      | SSH key for `deploy_live` / `hitl.ssh` (root@rig)               | `bazel run //pi/hitl:hitl.keys -- init`                   |
+| `deploy_key.HOST[.pub]` | that one rig host's own key; replaces `deploy_key` host by host | `pi/hitl/scripts/rig-keys.sh` (order of steps at its top) |
+| `tailscale-authkey`     | Tailscale auth key, pre-seeded to the rig                       | mint at <https://login.tailscale.com/admin/settings/keys> |
+| `wifi-seed.yaml`        | extra WiFi networks seeded onto the rig at runtime              | hand-written (schema below)                               |
 
 ## Runtime WiFi (`wifi-seed.yaml`)
 

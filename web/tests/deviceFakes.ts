@@ -103,7 +103,8 @@ export interface PlayerIdentity {
   fwGitDirty?: boolean;
 }
 
-export type PlayerMode = "answer" | "refuse" | "silent";
+/** "absent": nobody has the address, which a browser reports as a failure after about 3 s. */
+export type PlayerMode = "answer" | "refuse" | "silent" | "absent";
 
 type ClientMsg = { type: string } & Record<string, unknown>;
 
@@ -125,6 +126,10 @@ export class FakePlayer {
   storedMap: Uint8Array | null | "unsupported" = null;
   /** get_sensors status (null = never answers, like firmware without sensors). */
   sensorStatus: string | null = null;
+  /** The certificate SHA-256 get_tls_info reports (add "tls_info" to features). */
+  certSha256 = "";
+  /** Its Wi-Fi address (Welcome.address), told to a hello that asks; 0 = firmware up to 1.19.5. */
+  address = 0;
 
   constructor(public identity: PlayerIdentity) {}
 
@@ -147,10 +152,12 @@ export class FakePlayer {
   handle(msg: ClientMsg, reply: (m: ServerMessage) => void): void {
     this.received.push(msg);
     switch (msg.type) {
-      case "hello":
-        if (this.welcomeDelayMs > 0) setTimeout(() => reply(this.welcome()), this.welcomeDelayMs);
-        else reply(this.welcome());
+      case "hello": {
+        const w = { ...this.welcome(), ...(msg["wantAddress"] && this.address ? { address: this.address } : {}) } as ServerMessage;
+        if (this.welcomeDelayMs > 0) setTimeout(() => reply(w), this.welcomeDelayMs);
+        else reply(w);
         return;
+      }
       case "time_sync_ping":
         reply({ type: "time_sync_pong", t0: msg["t0"] as number, t1: 5000, t2: 5000 } as ServerMessage);
         return;
@@ -194,10 +201,23 @@ export class FakePlayer {
         } as unknown as ServerMessage);
         return;
       }
+      case "get_tls_info":
+        reply({ type: "tls_info", state: "ready", certSha256: this.certSha256, persisted: true } as unknown as ServerMessage);
+        return;
       case "get_sensors":
         if (this.sensorStatus !== null) {
           reply({ type: "sensor_state", status: this.sensorStatus, part: "MPU-6050" } as unknown as ServerMessage);
         }
+        return;
+      case "set_counting_pattern":
+        reply({ type: "counting_state", epochMs: 0 } as unknown as ServerMessage);
+        return;
+      case "start_mapping":
+        reply({
+          type: "mapping_started",
+          codeParams: (this.welcome() as unknown as { codeParams: unknown }).codeParams,
+          patternClockEpoch: 0,
+        } as unknown as ServerMessage);
         return;
       case "submit_map":
       case "submit_effect":
@@ -250,6 +270,10 @@ export class FakeWebSocket {
       if (this.readyState !== 0) return; // closed before it connected
       const p = this.lan.players.get(this.host);
       if (!p || p.mode === "silent") return; // no answer: only a client timeout ends it
+      if (p.mode === "absent") {
+        setTimeout(() => (this.onerror?.(), this.finishClose()), 3_000);
+        return;
+      }
       const refuse = p.mode === "refuse" || p.refuseNext > 0;
       if (p.mode !== "refuse" && p.refuseNext > 0) p.refuseNext--;
       if (refuse) {
@@ -307,6 +331,8 @@ export class FakeLan {
   readonly sockets: FakeWebSocket[] = [];
   private readonly live = new Set<FakeWebSocket>();
   private readonly peak = new Map<string, number>();
+  /** The most sockets ever simultaneously alive, to any host. */
+  peakLive = 0;
 
   add(host: string, identity: PlayerIdentity): FakePlayer {
     const p = new FakePlayer(identity);
@@ -320,6 +346,7 @@ export class FakeLan {
     this.live.add(s);
     const n = this.liveTo(s.host);
     this.peak.set(s.host, Math.max(this.peak.get(s.host) ?? 0, n));
+    this.peakLive = Math.max(this.peakLive, this.live.size);
   }
 
   /** @internal */

@@ -4,7 +4,7 @@ firing engine (ahead-of-time fires, boot / late-clock reconciliation, clock
 steps). no_std, never allocates; shared by the C6 firmware and player_rs."""
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
-load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
+load("//firmware:rust_size.bzl", "TINY_CRATE_RUSTC_FLAGS")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -13,14 +13,16 @@ rust_library(
     srcs = [
         "src/engine.rs",
         "src/lib.rs",
+        "src/loops.rs",
         "src/next.rs",
         "src/rule.rs",
+        "src/scenes.rs",
         "src/sun.rs",
     ],
     crate_name = "ledmapper_schedule",
     edition = "2021",
     # Loop task only, a few calls a second: built for size on the ESP32 images.
-    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
+    rustc_flags = TINY_CRATE_RUSTC_FLAGS,
     deps = ["//firmware/clock"],
 )
 
@@ -62,4 +64,21 @@ rust_test(
         ":schedule",
         "//firmware/clock",
     ],
+)
+
+rust_test(
+    name = "loops_test",
+    srcs = ["tests/loops.rs"],
+    edition = "2021",
+    deps = [
+        ":schedule",
+        "//firmware/clock",
+    ],
+)
+
+rust_test(
+    name = "scenes_test",
+    srcs = ["tests/scenes.rs"],
+    edition = "2021",
+    deps = [":schedule"],
 )

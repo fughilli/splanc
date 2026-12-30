@@ -16,6 +16,8 @@ import type { EffectScene } from "../effects/scene";
 export interface StoredEffect {
   id: string;
   name: string;
+  /** A renamed preset keeps its display name when the app refreshes its source. */
+  nameCustomized?: true;
   /** GLSL-ish effect source (the same string the fx_compiler compiles). */
   source: string;
   /** Optional canned preview scene, including its exact live uniform values. */
@@ -66,10 +68,12 @@ function normTags(tags: string[]): string[] {
 export const BLANK_EFFECT_SOURCE = `uniform float speed : 0.0 .. 2.0 = 0.25;
 uniform float low : 0.0 .. 1.0 = 0.08;
 uniform vec3 tint : color = 0.2, 0.6, 1.0;
-state float phase;
+
+// Shared and synced: every lamp in a mesh breathes together.
+shared state float phase;
 
 // A rate knob is integrated here, never time * speed (that jumps when it moves).
-void update() { phase = fract(phase + dt * speed); }
+void update() { phase_sync(phase, speed); }
 
 vec3 shade(Led led) {
   float b = 0.5 - 0.5 * cos(phase * 6.2832);
@@ -218,13 +222,12 @@ class EffectStore {
   }
 
   async save(id: string, source: string): Promise<void> {
-    if (isBuiltinEffect(id)) return; // built-ins are immutable — duplicate to edit
+    if (isBuiltinEffect(id)) return; // Duplicate a preset to edit its source.
     await this.patch(id, { source });
   }
 
   async rename(id: string, name: string): Promise<void> {
-    if (isBuiltinEffect(id)) return;
-    await this.patch(id, { name });
+    await this.patch(id, isBuiltinEffect(id) ? { name, nameCustomized: true } : { name });
   }
 
   async setTags(id: string, tags: string[]): Promise<void> {

@@ -42,7 +42,8 @@ export interface RuleInput {
     | { type: "power"; on: boolean; fade_s?: number | undefined }
     | { type: "brightness"; level: number; ramp_s?: number | undefined }
     | { type: "effect"; effect_id: string; crossfade_s?: number | undefined }
-    | { type: "trigger"; name: string };
+    | { type: "trigger"; name: string }
+    | { type: "scene"; scene_id: string };
 }
 
 const DAY_ALIASES: Record<string, number> = {};
@@ -94,6 +95,9 @@ export function ruleFromInput(r: RuleInput): ScheduleRule {
     case "trigger":
       action = { kind: "trigger", name: a.name };
       break;
+    case "scene":
+      action = { kind: "scene", sceneId: a.scene_id };
+      break;
   }
   if (r.when === "time" && r.time === undefined) throw new Error('a "time" rule needs time (HH:MM)');
   const rule: ScheduleRule = {
@@ -129,6 +133,7 @@ export function ruleView(r: ScheduleRule): Record<string, unknown> {
   else if (a?.kind === "effect") {
     out["action"] = { type: "effect", effect_id: a.effectId, crossfade_s: a.crossfadeMs / 1000 };
   } else if (a?.kind === "trigger") out["action"] = { type: "trigger", name: a.name };
+  else if (a?.kind === "scene") out["action"] = { type: "scene", scene_id: a.sceneId };
   else out["action"] = actionLabel(null);
   return out;
 }

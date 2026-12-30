@@ -140,6 +140,18 @@ capabilities are env flags, the name is `--hostname`:
 SBC_ANALYZER=1 bazel run //pi/hitl:hitl.deploy_live -- --hostname hitl-rig-2 <host-or-ip>
 ```
 
+The flags **stick** after that: the image records the flags it was built with in
+`/etc/sbc/build-profile` (`nix/build-profile.nix`), and every switch writes them
+into `/var/lib/sbc/profile`. So a plain `bazel run //pi/hitl:update -- <host>`
+rebuilds the rig with its own flags, e.g. rig-3 keeps `SBC_AP_DONGLE=1
+SBC_SERIALIZE_FLASH=1`. A `deploy_live` or `update` whose new build would change
+a flag the running rig was built with **refuses before copying anything**,
+unless you export that flag explicitly (`SBC_AP_DONGLE=0 bazel run
+//pi/hitl:update -- <host>` is a deliberate change). For a rig deployed before
+the record existed, `running_caps.bzl` infers the flags from its running config.
+A new `SBC_*` knob in a nix module must be added to its `hitl.buildProfile`
+(`//pi/hitl/tests:hitl_test` checks this).
+
 ### Logic analyzer (shared FX2)
 
 With `SBC_ANALYZER=1` the rig hosts an FX2/fx2lafw logic analyzer tapping the DUT's

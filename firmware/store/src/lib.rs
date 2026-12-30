@@ -149,6 +149,8 @@ pub struct UploadChunkView<'a> {
     /// 3 = GROUPS, 4 = MODULE (`UPLOAD_KIND_*`).
     pub kind: u32,
     pub payload: &'a [u8],
+    /// The whole frame's length (UploadChunk.total; 0 = not sent).
+    pub total: u32,
 }
 
 /// Read a base-128 varint out of `buf` at `*p`, advancing `*p`.
@@ -189,7 +191,7 @@ pub fn parse_upload_chunk(frame: &[u8]) -> Result<Option<UploadChunkView<'_>>, S
         return Err(StoreError::Decode);
     }
 
-    let mut v = UploadChunkView { upload_id: 0, seq: 0, last: false, kind: 0, payload: &[] };
+    let mut v = UploadChunkView { upload_id: 0, seq: 0, last: false, kind: 0, payload: &[], total: 0 };
     while p < inner_end {
         let tag = read_varint(frame, &mut p)?;
         let field = (tag >> 3) as u32;
@@ -199,6 +201,7 @@ pub fn parse_upload_chunk(frame: &[u8]) -> Result<Option<UploadChunkView<'_>>, S
             (2, 0) => v.seq = read_varint(frame, &mut p)? as u32,
             (3, 0) => v.last = read_varint(frame, &mut p)? != 0,
             (4, 0) => v.kind = read_varint(frame, &mut p)? as u32,
+            (6, 0) => v.total = read_varint(frame, &mut p)? as u32,
             (5, wt) if wt == WIRE_TYPE_LEN => {
                 let n = read_varint(frame, &mut p)? as usize;
                 let end = p.checked_add(n).ok_or(StoreError::Decode)?;
@@ -880,34 +883,7 @@ where
             Ok(())
         }
         4 => {
-            let assoc = len_record_value(dec, |len, dec| {
-                let mut v = StoredAssociation {
-                    led_id: 0,
-                    segment_id: 0,
-                    foot_arclength: 0.0,
-                    d_perp: 0.0,
-                };
-                walk(dec, len, |f, wt, dec| match f {
-                    1 => {
-                        v.led_id = dec.decode_int32()?.max(0) as u32;
-                        Ok(())
-                    }
-                    2 => {
-                        v.segment_id = dec.decode_int32()?.max(0) as u32;
-                        Ok(())
-                    }
-                    3 => {
-                        v.foot_arclength = dec.decode_double()? as f32;
-                        Ok(())
-                    }
-                    4 => {
-                        v.d_perp = dec.decode_double()? as f32;
-                        Ok(())
-                    }
-                    _ => skip(dec, wt),
-                })?;
-                Ok(v)
-            })?;
+            let assoc = decode_assoc(dec)?;
             sink(&assoc)?;
             Ok(())
         }
@@ -918,6 +894,96 @@ where
         branch_points: branch_points.into_slice(),
         segments: segments.into_slice(),
     })
+}
+
+/// One `LedAssociation` record (field 4 of a `Topology`).
+fn decode_assoc<R>(dec: &mut Dec<R>) -> Result<StoredAssociation, StoreError>
+where
+    R: PbRead<Error = Infallible>,
+{
+    len_record_value(dec, |len, dec| {
+        let mut v = StoredAssociation { led_id: 0, segment_id: 0, foot_arclength: 0.0, d_perp: 0.0 };
+        walk(dec, len, |f, wt, dec| match f {
+            1 => {
+                v.led_id = dec.decode_int32()?.max(0) as u32;
+                Ok(())
+            }
+            2 => {
+                v.segment_id = dec.decode_int32()?.max(0) as u32;
+                Ok(())
+            }
+            3 => {
+                v.foot_arclength = dec.decode_double()? as f32;
+                Ok(())
+            }
+            4 => {
+                v.d_perp = dec.decode_double()? as f32;
+                Ok(())
+            }
+            _ => skip(dec, wt),
+        })?;
+        Ok(v)
+    })
+}
+
+/// What tells two topologies apart without keeping either: the map id, the branch point
+/// and segment counts, and an FNV-1a 32 over every association as decoded (led_id,
+/// segment_id, foot_arclength and d_perp bits, in wire order). The player computes it while
+/// a topology decodes ([`TopoDigest::assoc`] in the association sink) and again off the
+/// stored file ([`submit_topology_digest`]), so get_stored_map serves the file only when it
+/// is the topology that is live.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TopoDigest {
+    pub map_id: Str64,
+    pub branch_points: u32,
+    pub segments: u32,
+    pub assoc_hash: u32,
+}
+
+impl TopoDigest {
+    pub const HASH_SEED: u32 = 0x811c_9dc5;
+    /// Fold one association into `h`.
+    pub fn assoc(h: u32, a: &StoredAssociation) -> u32 {
+        let mut h = h;
+        for w in [a.led_id, a.segment_id, a.foot_arclength.to_bits(), a.d_perp.to_bits()] {
+            for b in w.to_le_bytes() {
+                h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+            }
+        }
+        h
+    }
+}
+
+/// [`TopoDigest`] of a stored `submit_topology` frame, in one pass and without the arena.
+pub fn submit_topology_digest<R>(reader: R, frame_len: usize) -> Result<TopoDigest, StoreError>
+where
+    R: PbRead<Error = Infallible>,
+{
+    let mut d =
+        TopoDigest { map_id: Str64::new(), branch_points: 0, segments: 0, assoc_hash: TopoDigest::HASH_SEED };
+    with_topology(reader, frame_len, |dec, len| {
+        walk(dec, len, |field, wt, dec| match field {
+            1 => {
+                dec.decode_string(&mut d.map_id, micropb::Presence::Implicit)?;
+                Ok(())
+            }
+            2 => {
+                d.branch_points += 1;
+                skip(dec, wt)
+            }
+            3 => {
+                d.segments += 1;
+                skip(dec, wt)
+            }
+            4 => {
+                let a = decode_assoc(dec)?;
+                d.assoc_hash = TopoDigest::assoc(d.assoc_hash, &a);
+                Ok(())
+            }
+            _ => skip(dec, wt),
+        })
+    })?;
+    Ok(d)
 }
 
 // ---------------------------------------------------------------------------

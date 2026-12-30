@@ -37,7 +37,7 @@ npx -y https://splanc.io/agent/splanc-agent.tgz stage
 ```
 
 It finds the fixtures the same way the MCP server does, then opens the stage page
-(`http://localhost:7420/`). Drag that window to the TV and make it full screen (Chrome:
+(`http://127.0.0.1:7420/`). Drag that window to the TV and make it full screen (Chrome:
 Ctrl+Cmd+F). Each fixture with a stored map appears in the live-preview strip right away,
 dimmed, until an effect runs on it.
 
@@ -56,7 +56,7 @@ microphone works only on the laptop itself); `--no-open` doesn't open the browse
    (`https://<phone>:8081/`; for stock ScreenStream tap the `http://…:8080/` link). Tap
    **Show on the TV**. The phone's screen appears in the slot.
 4. There's no certificate warning to accept: the stage connects to the phone itself and shows its
-   page from `localhost`. It pins the certificate the phone presents when paired (**Phone** shows
+   page from `127.0.0.1`. It pins the certificate the phone presents when paired (**Phone** shows
    its SHA-256; ScreenStream shows the same one), and refuses a different one until you pair again.
 5. Press **F** to show the phone large across the stage (the header stays in view); **F** or
    **Esc** puts it back in its slot.

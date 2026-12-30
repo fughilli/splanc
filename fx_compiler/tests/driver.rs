@@ -4,7 +4,7 @@
 //! MPU-6050 driver (//firmware/sensor:drivers/mpu6050.fx) is exercised against a
 //! fake register file the same way the native driver's tests do.
 
-use ledmapper_fx_compiler::{compile, disassemble, exports_manifest_json};
+use ledmapper_fx_compiler::{compile, disassemble, exports_manifest_json, I2C_PREFETCH_DEV};
 use ledmapper_fx_vm::{Budget, Frame, I2cBus, Outcome, Program, Vm, FLAG_DRIVER};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -13,6 +13,7 @@ use std::sync::Mutex;
 static POLL: Mutex<()> = Mutex::new(());
 
 const MPU_DRIVER: &str = include_str!("../../firmware/sensor/drivers/mpu6050.fx");
+const MPU_FIFO_DRIVER: &str = include_str!("../../firmware/sensor/drivers/mpu6050_fifo.fx");
 
 #[derive(Default)]
 struct RegBus {
@@ -20,11 +21,28 @@ struct RegBus {
     regs: HashMap<(u8, u8), u8>,
     present: Vec<u8>,
     writes: Vec<(u8, u8, u8)>,
+    /// Bus transactions (a prefetch is one; reads it answers are none).
     ops: usize,
+    /// The i2c_prefetch window, as the firmware's driver host keeps it:
+    /// (addr, first reg, len).
+    window: Option<(u8, u8, u8)>,
+    prefetches: Vec<(u8, u8, u8)>,
 }
 
 impl I2cBus for RegBus {
     fn write(&mut self, addr: u8, bytes: &[u8]) -> bool {
+        // As the firmware's DrvBus: 0x80 + a real address (0x08 and up) is a prefetch;
+        // 0x80..0x87 are the pseudo devices (GPIO_DEV, UART_DEV, BLOB_DEV, PRESENT_DEV).
+        if addr >= I2C_PREFETCH_DEV + 0x08 {
+            let dev = addr - I2C_PREFETCH_DEV;
+            self.prefetches.push((dev, bytes[0], bytes[1]));
+            self.ops += 1;
+            self.window = self.present.contains(&dev).then_some((dev, bytes[0], bytes[1]));
+            return self.window.is_some();
+        }
+        if self.window.map(|w| w.0) == Some(addr) {
+            self.window = None;
+        }
         self.ops += 1;
         if !self.present.contains(&addr) {
             return false;
@@ -34,6 +52,14 @@ impl I2cBus for RegBus {
         true
     }
     fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
+        if let Some((d, r, n)) = self.window {
+            if d == addr && reg >= r && (reg - r) as usize + out.len() <= n as usize {
+                for (i, o) in out.iter_mut().enumerate() {
+                    *o = *self.regs.get(&(addr, reg + i as u8)).unwrap_or(&0);
+                }
+                return true;
+            }
+        }
         self.ops += 1;
         if !self.present.contains(&addr) {
             return false;
@@ -120,6 +146,53 @@ void poll() {
     assert_eq!(get(&vm, "missing"), -1.0, "NACK reads -1");
 }
 
+/// D-864: `i2c_prefetch(addr, reg, n)` is an I2cWrite of [reg, n] to the
+/// pseudo device 0x80 | addr; reads inside the window come from it, a write to
+/// the device drops it, and anything outside still goes to the bus.
+#[test]
+fn prefetch_is_one_transaction_for_a_register_window() {
+    let _g = POLL.lock().unwrap();
+    let src = r#"
+export float ok;
+export float w;
+export float b;
+export float outside;
+export float after_write;
+void poll() {
+  ok = float(i2c_prefetch(64, 2, 3));
+  w = float(i2c_read16s(64, 2));
+  b = float(i2c_read8(64, 4));
+  outside = float(i2c_read16(64, 4));
+  int ack = i2c_write(64, 9, 1);
+  after_write = float(i2c_read8(64, 2));
+}
+"#;
+    let c = compile(src).unwrap();
+    let dis = disassemble(&c.fxb);
+    assert!(dis.contains("(i32 128)") && dis.contains("addi") && dis.contains("I2C_WRITE"), "0x80 + addr: {dis}");
+    let mut bus = RegBus { present: vec![64], ..Default::default() };
+    for (r, v) in [(2u8, 0xffu8), (3, 0x38), (4, 0x7f), (5, 0x01)] {
+        bus.regs.insert((64, r), v);
+    }
+    let mut vm = Vm::new();
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    let get = |vm: &Vm, n: &str| {
+        let e = c.exports.iter().find(|e| e.name == n).unwrap();
+        let mut v = [0.0f32];
+        vm.export(e.slot as usize, &mut v);
+        v[0]
+    };
+    assert_eq!(bus.prefetches, [(64, 2, 3)]);
+    assert_eq!(get(&vm, "ok"), 1.0);
+    assert_eq!(get(&vm, "w"), -200.0);
+    assert_eq!(get(&vm, "b"), 127.0);
+    assert_eq!(get(&vm, "outside"), 0x7f01 as f32, "a read past the window goes to the bus");
+    assert_eq!(get(&vm, "after_write"), 255.0);
+    // prefetch + the out-of-window read + the write + the read after the write.
+    assert_eq!(bus.ops, 4);
+    assert!(compile("export float o; void poll() { o = float(i2c_prefetch(64.0, 2, 3)); }").is_err(), "int args");
+}
+
 #[test]
 fn no_bus_outside_poll() {
     // An effect can't reach the bus: the intrinsics are driver-only at compile
@@ -164,12 +237,79 @@ fn mpu6050_driver_configures_and_reads() {
     };
     assert_eq!(ex(&vm, "imu_raw_accel"), [4096.0, -2048.0, 100.0]);
     assert_eq!(ex(&vm, "imu_raw_gyro"), [-328.0, 0.0, 32767.0]);
-    // Steady state: no reconfiguration, 6 register reads per poll.
+    // Steady state: no reconfiguration, ONE transaction per poll (D-864): the
+    // 14-byte prefetch of 0x3B..0x48 answers all six register reads.
+    bus.writes.clear();
+    bus.ops = 0;
+    bus.prefetches.clear();
+    poll(&mut vm, &c.fxb, &mut bus);
+    assert!(bus.writes.is_empty());
+    assert_eq!(bus.prefetches, [(0x68, 0x3B, 14)]);
+    assert_eq!(bus.ops, 1, "accel + temp + gyro in one transaction");
+    // A failed prefetch keeps the last sample.
+    bus.present.clear();
+    put(&mut bus, 0x43, 1);
+    poll(&mut vm, &c.fxb, &mut bus);
+    assert_eq!(ex(&vm, "imu_raw_gyro"), [-328.0, 0.0, 32767.0]);
+    // A part that doesn't answer WHO_AM_I right is left alone.
+    let mut other = RegBus { present: vec![0x68], ..Default::default() };
+    other.regs.insert((0x68, 0x75), 0x12);
+    let mut vm2 = Vm::new();
+    poll(&mut vm2, &c.fxb, &mut other);
+    assert!(other.writes.is_empty());
+    assert_eq!(ex(&vm2, "imu_ok")[0], 0.0);
+}
+
+/// The fused-poll MPU-6050 variant against a register file: configures the
+/// part (as mpu6050.fx, plus its FIFO), then reads the FIFO count. The FIFO drain itself runs against the fake MPU's FIFO in
+/// //firmware/player_app:driver_ab_test.
+#[test]
+fn mpu6050_fifo_driver_configures_and_reads_the_count() {
+    let _g = POLL.lock().unwrap();
+    let c = compile(MPU_FIFO_DRIVER).unwrap();
+    let names: Vec<(&str, u8)> = c.exports.iter().map(|e| (e.name.as_str(), e.width())).collect();
+    assert_eq!(
+        names,
+        [
+            ("imu_raw_accel", 3),
+            ("imu_raw_gyro", 3),
+            ("imu_raw_accel_1", 3),
+            ("imu_raw_gyro_1", 3),
+            ("imu_raw_accel_2", 3),
+            ("imu_raw_gyro_2", 3),
+            ("imu_fifo", 2),
+            ("imu_ok", 1)
+        ]
+    );
+    assert!(c.fxb.len() <= 1536, "fits the firmware's driver buffer: {} B", c.fxb.len());
+    let mut bus = RegBus { present: vec![0x68], ..Default::default() };
+    bus.regs.insert((0x68, 0x75), 0x68); // WHO_AM_I
+    let mut vm = Vm::new();
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    let cfg: Vec<(u8, u8)> = bus.writes.iter().map(|w| (w.1, w.2)).collect();
+    assert_eq!(
+        cfg,
+        [(0x6B, 0x01), (0x19, 9), (0x1A, 3), (0x1B, 0x10), (0x1C, 0x10), (0x23, 0x78), (0x6A, 0x44)]
+    );
+    let ex = |vm: &Vm, n: &str| {
+        let e = c.exports.iter().find(|e| e.name == n).unwrap();
+        let mut v = [0.0f32; 3];
+        vm.export(e.slot as usize, &mut v[..e.width() as usize]);
+        v
+    };
+    // An empty FIFO (count 0): nothing this poll.
+    assert_eq!(ex(&vm, "imu_fifo")[..2], [0.0, 0.01]);
+    // Steady state: no reconfiguration, one count read.
     bus.writes.clear();
     bus.ops = 0;
     poll(&mut vm, &c.fxb, &mut bus);
     assert!(bus.writes.is_empty());
-    assert_eq!(bus.ops, 6, "one transaction per 16-bit register");
+    assert_eq!(bus.ops, 1);
+    // A misaligned count restarts the FIFO.
+    bus.regs.insert((0x68, 0x72), 0);
+    bus.regs.insert((0x68, 0x73), 13);
+    poll(&mut vm, &c.fxb, &mut bus);
+    assert_eq!(bus.writes.iter().map(|w| (w.1, w.2)).collect::<Vec<_>>(), [(0x6A, 0x44)]);
     // A part that doesn't answer WHO_AM_I right is left alone.
     let mut other = RegBus { present: vec![0x68], ..Default::default() };
     other.regs.insert((0x68, 0x75), 0x12);
@@ -376,4 +516,226 @@ fn trigger_rules() {
     assert!(compile(fire_uniform).is_err(), "fire() bumps an export trigger, not a uniform");
     let fire_ok = "export trigger t; void poll() { fire(t); }";
     assert!(compile(fire_ok).is_ok());
+}
+
+/// The ternary is lazy: a bus write in the arm that isn't chosen never reaches the bus
+/// (drivers rely on it, e.g. `ok == 1 ? i2c_write(a, r, v) : 0`).
+#[test]
+fn ternary_runs_only_the_chosen_arm() {
+    let _g = POLL.lock().unwrap_or_else(|e| e.into_inner()); // the VM's poll bus is process-global
+    let src = "export float r;\nvoid poll() {\n  int sel = i2c_read8(16, 0);\n  r = float(sel == 1 ? i2c_write(16, 1, 7) : i2c_write(16, 2, 9));\n}\n";
+    let c = compile(src).expect("compiles");
+    let mut bus = RegBus { present: vec![16], ..Default::default() };
+    let mut vm = Vm::new();
+    bus.regs.insert((16, 0), 1);
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    assert_eq!(bus.writes, vec![(16, 1, 7)], "only the then arm wrote");
+    bus.writes.clear();
+    bus.regs.insert((16, 0), 0);
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    assert_eq!(bus.writes, vec![(16, 2, 9)], "only the else arm wrote");
+}
+
+/// The UART / blob intrinsics lower to I2C ops on the pseudo devices 0x81 / 0x82, with
+/// the fixed register first (the driver host routes them; firmware/player_app/driver_ffi.rs).
+#[test]
+fn uart_and_blob_intrinsics_target_their_pseudo_devices() {
+    let _g = POLL.lock().unwrap_or_else(|e| e.into_inner()); // the VM's poll bus is process-global
+    let src = "export float r;\nvoid poll() {\n  int a = uart_cfg(4, 22);\n  int b = uart_tx(85);\n  int c = blob_seek(3);\n  r = float(uart_rx() + blob_next() + blob_len());\n}\n";
+    let c = compile(src).expect("compiles");
+    let mut bus = RegBus { present: vec![0x81, 0x82], ..Default::default() };
+    bus.regs.insert((0x81, 1), 5);
+    bus.regs.insert((0x82, 1), 6);
+    let mut vm = Vm::new();
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    assert_eq!(bus.writes, vec![(0x81, 4, 22), (0x81, 1, 85), (0x82, 1, 3)]);
+    assert!(compile("export float r; void poll() { r = float(uart_tx(1.0)); }").is_err(), "int args");
+    assert!(compile("export float r; void poll() { r = float(blob_len(1)); }").is_err(), "arity");
+}
+
+/// A simulated splanc.touch for its reference driver, with hot-plug: `present` answers
+/// i2c_present (pseudo device 0x83) and gates every register access.
+struct TouchBus {
+    present: bool,
+    taps: u8,
+    uptime: u8,
+    events: u8,
+}
+
+impl I2cBus for TouchBus {
+    fn write(&mut self, _addr: u8, _bytes: &[u8]) -> bool {
+        self.present
+    }
+    fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
+        if addr == 0x83 {
+            out[0] = (self.present && reg == 0x30) as u8;
+            return true;
+        }
+        if addr != 0x30 || !self.present {
+            return false;
+        }
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = match reg + i as u8 {
+                0x00 => 0x7C,
+                0x02 => 0x02,
+                0x03 => std::mem::take(&mut self.events),
+                0x04 => self.taps,
+                0x0D => self.uptime,
+                _ => 0,
+            };
+        }
+        true
+    }
+}
+
+/// peripherals/splanc.touch/driver.fx survives hot-plug: unplugged -> touch_ok 0 and its
+/// exports still publish (no bus error); replugged after a restart (counter back at 0) ->
+/// no phantom taps, and taps after that count normally.
+#[test]
+fn splanc_touch_driver_survives_hotplug() {
+    let _g = POLL.lock().unwrap_or_else(|e| e.into_inner());
+    let src = include_str!("../../peripherals/splanc.touch/driver.fx");
+    let c = compile(src).expect("the splanc.touch driver compiles");
+    let get = |vm: &Vm, n: &str| {
+        let e = c.exports.iter().find(|e| e.name == n).unwrap();
+        let mut v = [0.0f32];
+        vm.export(e.slot as usize, &mut v);
+        v[0]
+    };
+    let mut vm = Vm::new();
+    let prog = Program::parse(&c.fxb).unwrap();
+    let mut bus = TouchBus { present: true, taps: 40, uptime: 100, events: 0 };
+    let mut step = |vm: &mut Vm, bus: &mut TouchBus| vm.run_poll(&prog, &Frame::default(), bus, &Budget::default()).0;
+    assert_eq!(step(&mut vm, &mut bus), Outcome::Ok);
+    assert_eq!(get(&vm, "touch_ok"), 1.0);
+    let taps0 = get(&vm, "touch_tap");
+    bus.taps = 42; // two taps
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "touch_tap") - taps0, 2.0);
+    // Unplugged: touch_ok drops (published: i2c_present is no bus error).
+    bus.present = false;
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "touch_ok"), 0.0);
+    // Replugged: the module restarted, its counter is 0 again (one tap since power-up).
+    bus.present = true;
+    bus.taps = 1;
+    bus.uptime = 0;
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "touch_ok"), 1.0);
+    let after = get(&vm, "touch_tap");
+    assert_eq!(after - taps0, 2.0, "no phantom taps from the counter going 42 -> 1");
+    bus.taps = 2;
+    bus.uptime = 1;
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "touch_tap") - after, 1.0, "a real tap after the replug counts");
+    // A restart without an unplug (UPTIME_S went backwards): re-baselined too.
+    bus.taps = 0;
+    bus.uptime = 0;
+    let before = get(&vm, "touch_tap");
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "touch_tap"), before);
+}
+
+/// An APDS-9960 as docs/examples/hand_near.fx uses it: ID, ENABLE and PDATA. It measures
+/// only while ENABLE has power and proximity on, and loses ENABLE when unplugged.
+struct ApdsBus {
+    present: bool,
+    enable: u8,
+    distance: u8,
+}
+
+impl I2cBus for ApdsBus {
+    fn write(&mut self, addr: u8, bytes: &[u8]) -> bool {
+        if addr != 0x39 || !self.present {
+            return false;
+        }
+        assert_eq!(bytes.len(), 2, "one register byte at a time");
+        if bytes[0] == 0x80 {
+            self.enable = bytes[1];
+        }
+        true
+    }
+    fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
+        if addr == 0x83 {
+            out[0] = (self.present && reg == 0x39) as u8;
+            return true;
+        }
+        if addr != 0x39 || !self.present {
+            return false;
+        }
+        out[0] = match reg {
+            0x80 => self.enable,
+            0x92 => 0xAB,
+            0x9C if self.enable & 0b101 == 0b101 => self.distance,
+            _ => 0,
+        };
+        true
+    }
+}
+
+/// The docs' driver for a module outside the registry (docs/_sphinx/drivers/agent.md): it
+/// switches the sensor on, fires once per approach, and recovers from a replug.
+#[test]
+fn docs_hand_near_driver_runs() {
+    let _g = POLL.lock().unwrap_or_else(|e| e.into_inner());
+    let c = compile(include_str!("../../docs/examples/hand_near.fx")).expect("the docs' driver compiles");
+    let get = |vm: &Vm, n: &str| {
+        let e = c.exports.iter().find(|e| e.name == n).unwrap();
+        let mut v = [0.0f32];
+        vm.export(e.slot as usize, &mut v);
+        v[0]
+    };
+    let mut vm = Vm::new();
+    let prog = Program::parse(&c.fxb).unwrap();
+    let mut bus = ApdsBus { present: false, enable: 0, distance: 0 };
+    let mut step = |vm: &mut Vm, bus: &mut ApdsBus| {
+        assert_eq!(vm.run_poll(&prog, &Frame::default(), bus, &Budget::default()).0, Outcome::Ok);
+    };
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "hand_ok"), 0.0, "nothing plugged in");
+    bus.present = true;
+    step(&mut vm, &mut bus); // identifies it and switches it on
+    assert_eq!(bus.enable, 0x05);
+    step(&mut vm, &mut bus);
+    assert_eq!((get(&vm, "hand_ok"), get(&vm, "hand_near")), (1.0, 0.0));
+    let before = get(&vm, "hand_arrive");
+    for d in [255, 200, 60, 120, 255] {
+        bus.distance = d; // stays above half the threshold: one approach
+        step(&mut vm, &mut bus);
+    }
+    assert_eq!(get(&vm, "hand_near"), 1.0);
+    assert_eq!(get(&vm, "hand_arrive") - before, 1.0);
+    bus.distance = 10; // the hand leaves, then comes back
+    step(&mut vm, &mut bus);
+    bus.distance = 200;
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "hand_arrive") - before, 2.0);
+    bus.present = false;
+    bus.enable = 0;
+    step(&mut vm, &mut bus);
+    assert_eq!((get(&vm, "hand_ok"), get(&vm, "hand_near")), (0.0, 0.0));
+    bus.present = true;
+    bus.distance = 0;
+    step(&mut vm, &mut bus);
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "hand_ok"), 1.0, "back after a replug");
+}
+
+/// A driver export published as a topic (docs/design/mesh-messaging.md §2.2): the export
+/// table names it by its topic, so the driver host's pool entry (and the mesh) use the topic.
+#[test]
+fn export_topic_names_the_export_table() {
+    let src = r#"
+export vec3 spin : topic "rock/spin";
+export float raw "counts";
+state float t;
+void poll() { t = t + 1.0; spin = vec3(t, 0.0, 0.0); raw = t; }
+"#;
+    let c = compile(src).expect("driver compiles");
+    let prog = Program::parse(&c.fxb).unwrap();
+    let m = std::str::from_utf8(prog.manifest).unwrap();
+    assert!(m.contains(r#""name":"rock/spin","slot":0,"width":3"#), "{m}");
+    assert!(m.contains(r#""name":"raw""#), "{m}");
+    assert_eq!(c.exports[0].name, "spin", "the program still writes it by its identifier");
+    assert!(compile("export float x : 0..1;\nvoid poll() { x = 1.0; }\n").is_err(), "only `: topic` on an export");
 }

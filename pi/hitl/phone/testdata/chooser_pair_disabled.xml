@@ -1,0 +1,17 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<!-- Chrome's Web Bluetooth chooser with our DUT listed but NOT selected, so Pair is
+     greyed out (enabled="false") yet still clickable="true". Merge train 1222-266,
+     android_kiosk_journey attempt 1 on android-qr (#1450). Rebuilt from that attempt's
+     logged screen texts and screenshot (the raw dump wasn't kept), in uiautomator's own
+     attribute format, at the Moto's 720x1600 geometry. -->
+<hierarchy rotation="0">
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.chrome" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,80][720,823]">
+<node index="0" text="http://localhost:55405 wants to pair" resource-id="com.android.chrome:id/dialog_title" class="android.widget.TextView" package="com.android.chrome" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[28,112][692,170]" />
+<node index="1" text="" resource-id="com.android.chrome:id/item_chooser_list" class="android.widget.ListView" package="com.android.chrome" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,180][720,640]">
+<node index="0" text="&#8296;Led Widget CBB8D3&#8297;" resource-id="com.android.chrome:id/description" class="android.widget.TextView" package="com.android.chrome" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,190][720,250]" />
+</node>
+<node index="2" text="Get help or re-scan" resource-id="com.android.chrome:id/status" class="android.widget.TextView" package="com.android.chrome" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[28,660][692,710]" />
+<node index="3" text="Cancel" resource-id="com.android.chrome:id/negative" class="android.widget.Button" package="com.android.chrome" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[372,725][508,795]" />
+<node index="4" text="Pair" resource-id="com.android.chrome:id/positive" class="android.widget.Button" package="com.android.chrome" content-desc="" checkable="false" checked="false" clickable="true" enabled="false" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[545,725][698,795]" />
+</node>
+</hierarchy>

@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -527,6 +528,27 @@ describe("stage agent against a fake player", () => {
     const names = (seen[0]!["tools"] as { name: string }[]).map((t) => t.name);
     for (const n of ["explain_code", "show_code", "show_fixtures"]) assert.ok(names.includes(n), n);
     assert.deepEqual(names, [...names].sort());
+  });
+
+  test("the printed URL reaches the stage even with another server on [::1] at its port", async () => {
+    // The stage listens on IPv4 only. "localhost" resolves to ::1 first, so a URL
+    // naming it would reach whatever else holds that port number on [::1] (a CI
+    // flake: "fetch failed"). Occupy [::1]:<port> on purpose and check the URL
+    // still lands on the stage.
+    const stage = await runStage({ hub, client, skill: "", port: 0, lan: true, apiKey: "test", log: () => undefined });
+    const port = Number(new URL(stage.url).port);
+    const squatter = createHttpServer((_req, res) => res.socket?.destroy());
+    const squatting = await new Promise<boolean>((r) => {
+      squatter.once("error", () => r(false)); // no IPv6 loopback here: nothing to squat
+      squatter.listen(port, "::1", () => r(true));
+    });
+    try {
+      assert.equal(new URL(stage.url).hostname, "127.0.0.1");
+      assert.equal((await fetch(stage.url.replace(/\/\?k=.*/, "/"))).status, 403, `the stage answers (squatter on ::1: ${squatting})`);
+    } finally {
+      if (squatting) squatter.close();
+      stage.close();
+    }
   });
 
   test("the page and its API", async () => {

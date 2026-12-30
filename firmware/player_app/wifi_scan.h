@@ -97,6 +97,19 @@ inline uint32_t policy_delay_ms(const Policy &p, uint32_t n, uint32_t unseen_s,
   return d > 0xFFFFFFFEu ? 0xFFFFFFFEu : (uint32_t)d;
 }
 
+// The gap before the first background scan of a need, given the policy's gap
+// (policy_delay_ms(…, 0, …)). When the need is the boot scan missing a network it
+// should have seen (`boot_scan_missed`), sweep at once: the boot scan is ONE look, and
+// its 120 ms per-channel dwell can miss an AP that is right there. Its probe request is
+// a broadcast frame with no retry, and the AP's beacon is a group frame with no retry,
+// so a board with a marginal link misses both. rig-2 c6-003f08 missed hitl-rig-2 in
+// 10 of 65 boot scans (no other rig-1/2/5 unit did in 300+ boots), and each miss
+// waited the full 5 s before the sweep that found the AP 1.2 s later. An offline
+// policy (0xFFFFFFFF, never) stays never.
+inline uint32_t first_scan_gap_ms(uint32_t policy_gap_ms, bool boot_scan_missed) {
+  return boot_scan_missed && policy_gap_ms != 0xFFFFFFFFu ? 0 : policy_gap_ms;
+}
+
 // When to start the next background scan. due() is polled every loop pass with the
 // current need and the gap to wait before the first scan of it (policy_delay_ms(…, 0, …)):
 // a need that just appeared waits that long (the boot scan, or a fresh provision's latch,
@@ -129,6 +142,11 @@ class ScanSchedule {
     armed_ = true;
     attempt_ = 0;
     next_ = now;
+  }
+  // Something says the network may be back: don't wait out the gap. The backoff goes on from
+  // where it was, and a need that isn't there (or isn't ours to serve) stays unserved.
+  void hurry(uint32_t now) {
+    if (armed_ && !at_or_after(now, next_)) next_ = now;
   }
   bool armed() const { return armed_; }
   // Scans run since the need appeared (for logs).
@@ -261,7 +279,8 @@ inline size_t build_probe_req(uint8_t *f, size_t cap, const uint8_t mac[6], cons
   f[k++] = (uint8_t)sl;
   if (sl) memcpy(f + k, ssid, sl);
   k += sl;
-  // Supported rates: the set build_assoc offers (1, 2, 5.5, 11 basic + 9, 18, 36, 54).
+  // Supported rates: 1, 2, 5.5, 11 basic + 9, 18, 36, 54 (build_assoc offers the full
+  // 11g set; a probe only has to be answered).
   const uint8_t rates[] = {0x01, 0x08, 0x82, 0x84, 0x8b, 0x96, 0x12, 0x24, 0x48, 0x6c};
   memcpy(f + k, rates, sizeof rates);
   k += sizeof rates;

@@ -5,6 +5,14 @@ re-resets and re-reads the serial a bounded number of times before declaring a
 boot failure. No hardware: a fake reservation feeds `ensure_booted` a scripted
 sequence of serial logs and records the `hitl-monitor --reset` calls it makes."""
 
+import os
+import shlex
+import subprocess
+import sys
+import time
+import types
+
+import provision
 import pytest
 from provision import (
     BOOT_ATTEMPTS,
@@ -14,6 +22,7 @@ from provision import (
     in_download_mode,
     provision_backoff,
     provision_dut,
+    stop_on_match,
 )
 
 BOOTED = "…\nSPI_FAST_FLASH_BOOT\n[ble] advertising …\n"
@@ -58,6 +67,14 @@ def test_already_booted_makes_no_reset():
     res = FakeRes([])
     assert ensure_booted(res, BOOTED, monitor_seconds=12) is BOOTED
     assert res.reset_calls == []  # booted on the first look — no retry
+
+
+def test_the_apps_first_line_proves_the_boot_without_the_rom_banner():
+    # A port opened just after a flash can miss the ROM's banner.
+    log = "[boot] reset_reason=USB (11)\n[ble] advertising\n"
+    res = FakeRes([])
+    assert ensure_booted(res, log, monitor_seconds=12) is log
+    assert res.reset_calls == []
 
 
 def test_recovers_from_download_mode_on_retry():
@@ -125,15 +142,19 @@ def test_provision_backoff_grows_and_caps():
     assert seq == sorted(seq)  # monotonic non-decreasing
 
 
+MAC_LINE = '[ble] advertising "Led Widget CA2BFE" as 8C:FD:49:12:31:72 (Improv service)\n'
+
+
 class ProvisionRes:
-    """A fake reservation for provision_dut: records reset ssh calls, serves no
-    reserved-board MAC (so the name-scan path is taken), and never actually ships
-    files. Paired with a fake provisioner injected via monkeypatch."""
+    """A fake reservation for provision_dut: records reset ssh calls, serves the
+    reserved board's MAC on its serial (`serial`: one text per call, the last repeats),
+    and never actually ships files. Paired with a fake provisioner injected via monkeypatch."""
 
     tmp = "/tmp/hitl-res-fake"
 
-    def __init__(self):
+    def __init__(self, *serial):
         self.reset_calls = 0
+        self.serial = list(serial or [MAC_LINE])
 
     def scp_to(self, locals_, remote_dir=None):
         return []
@@ -141,7 +162,10 @@ class ProvisionRes:
     def ssh(self, cmd, capture=False, timeout=None):
         # reserved_board_ble_mac + the per-retry reset both go through here.
         self.reset_calls += 1
-        return FakeProc(stdout="(no MAC)\n")
+        text = self.serial.pop(0) if len(self.serial) > 1 else self.serial[0]
+        if isinstance(text, Exception):
+            raise text
+        return FakeProc(stdout=text)
 
     # Both USB-serial ops (the MAC read + the per-retry reset) run through
     # ssh_serialized on serialize-flash rigs; it's transparent, so delegate to ssh.
@@ -178,6 +202,34 @@ def test_provision_dut_raises_after_exhausting_attempts(monkeypatch):
     with pytest.raises(HarnessError) as e:
         provision_dut(ProvisionRes(), "ssid", "pw", timeout=5, attempts=2, sleep=lambda _s: None)
     assert "unable_to_connect" in str(e.value)
+
+
+def test_provisioning_is_pinned_to_the_reserved_board(monkeypatch):
+    # A first read without the address (the port was away for a moment) is read again.
+    seen = []
+    monkeypatch.setattr(
+        "provision._run_provisioner",
+        lambda *a, address=None: seen.append(address) or "http://10.0.0.9/",
+    )
+    for res in (
+        ProvisionRes(),
+        ProvisionRes("(no MAC)\n", MAC_LINE),
+        ProvisionRes(OSError("port gone"), MAC_LINE),
+    ):
+        provision_dut(res, "ssid", "pw", timeout=5)
+    assert seen == ["8c:fd:49:12:31:72"] * 3
+
+
+@pytest.mark.parametrize("serial", ["(no MAC)\n", OSError("could not open port")])
+def test_no_address_on_the_boards_serial_never_scans_by_name(monkeypatch, serial):
+    # 12-28: with its own board's port gone, loaded_tls took ap_drop's board on another rig.
+    monkeypatch.setattr(
+        "provision._run_provisioner", lambda *a, **k: pytest.fail("provisioned some board by name")
+    )
+    res = ProvisionRes(serial)
+    with pytest.raises(HarnessError, match="no BLE MAC after 2 resets"):
+        provision_dut(res, "ssid", "pw", timeout=5)
+    assert res.reset_calls == 2
 
 
 # --- wired (serial) provisioning: the lease is the authoritative success signal ----
@@ -239,8 +291,10 @@ def test_wire_provision_accepts_re_received_on_a_board_already_joined():
     res = WireRes(serial)
     url = wire_provision_dut(res, "amd-rig-ap", "pw", timeout=5)
     assert url == "http://169.254.100.23/"
-    cmd = res.calls[0]
-    assert cmd.index("cat /dev/ttyACM0") < cmd.index("PROV")
+    # One descriptor reads and writes: the read loop is running before the PROV write.
+    script = shlex.split(res.calls[0])[2]
+    assert script.count("os.open(") == 1  # one open (each open toggles DTR)
+    assert "now - start >= 0.5" in script  # the write waits until the reader is running
 
 
 def test_wire_provision_no_ack_no_lease_reports_prov_not_received():
@@ -271,3 +325,225 @@ def test_ble_advertising_accepts_either_boot_marker():
     assert not ble_advertising("[t=1] [ble] link state=5 connected=0 leased=0")
     assert not ble_advertising("[t=1] [ble] link state=12 connected=0 leased=0")
     assert not ble_advertising("")
+
+
+# --- stop_on_match: the generated reader, run for real under sh --------------------
+
+# A console that keeps printing until its own 20 s bound (the fake DUT's periodic lines).
+_TICKS = "i=0; while [ $i -lt 200 ]; do printf 'tick\\n'; sleep 0.1; i=$((i+1)); done"
+
+
+def _run_wrapped(cmd: str, timeout: float = 30.0):
+    t0 = time.monotonic()
+    p = subprocess.run(
+        ["sh", "-c", cmd.replace("python3 ", sys.executable + " ", 1)],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    return p, time.monotonic() - t0
+
+
+def test_stop_on_match_ends_the_capture_after_the_grace():
+    # Leases at ~0.3 s, then keeps printing until the 20 s bound.
+    capture = (
+        "printf 'boot\\n'; sleep 0.3; printf '*** TCP LISTEN on 10.42.0.5:443 ***\\n'; " + _TICKS
+    )
+    p, took = _run_wrapped(stop_on_match(capture, provision._JOINED_LINE, 1.0))
+    assert p.returncode == 0
+    assert "TCP LISTEN on 10.42.0.5:443" in p.stdout and "tick" in p.stdout
+    assert took < 6.0  # not the 20 s bound
+
+
+def test_stop_on_match_without_a_match_runs_to_the_capture_bound_and_keeps_its_rc():
+    capture = "printf 'assoc\\n'; sleep 1.0; printf 'no lease\\n'; exit 7"
+    p, took = _run_wrapped(stop_on_match(capture, provision._JOINED_LINE, 0.5))
+    assert p.returncode == 7
+    assert p.stdout == "assoc\nno lease\n"
+    assert took >= 1.0
+
+
+def test_stop_on_match_never_kills_a_capture_without_a_match():
+    # Its output ends before the process does: the exit code is still the capture's own.
+    p, _ = _run_wrapped(stop_on_match("exec >&-; sleep 0.5; exit 7", "LEASE", 0.5))
+    assert p.returncode == 7
+
+
+def test_stop_on_match_survives_a_capture_that_is_gone_before_the_kill():
+    # What macOS does for a process that has just ended: killpg says EPERM.
+    argv = shlex.split(stop_on_match("echo LEASE; sleep 0.3", "LEASE", 0.0))
+    eperm = "import os\ndef no(*a): raise PermissionError(1, 'Operation not permitted')\nos.killpg = no\n"
+    p = subprocess.run([sys.executable, "-c", eperm + argv[2], *argv[3:]], capture_output=True)
+    assert (p.returncode, p.stdout) == (0, b"LEASE\n"), p.stderr
+
+
+def test_stop_on_match_ignores_matches_before_the_arm_line():
+    # A lease line left over from the previous boot must not end this boot's capture.
+    capture = (
+        "printf 'DHCP LEASE ACQUIRED old\\n'; sleep 1.2; printf 'SPI_FAST_FLASH_BOOT\\n'; "
+        "sleep 0.3; printf '[t=7000] *** DHCP LEASE ACQUIRED — IP 10.0.0.2 ***\\n'; " + _TICKS
+    )
+    p, took = _run_wrapped(
+        stop_on_match(capture, "DHCP LEASE ACQUIRED", 0.3, arm="SPI_FAST_FLASH_BOOT")
+    )
+    assert p.returncode == 0 and "IP 10.0.0.2" in p.stdout
+    assert 1.4 <= took < 6.0
+
+
+def test_stop_on_match_keeps_the_command_visible_to_serial_capture():
+    import serial_capture
+
+    wrapped = stop_on_match("hitl-monitor --reset --seconds 40", "LEASE", 2.0, arm="BOOT")
+    assert serial_capture.needs_port(wrapped)
+    assert shlex.split(wrapped)[3] == "hitl-monitor --reset --seconds 40"
+
+
+def test_wire_provision_stops_on_the_joined_line():
+    res = WireRes(LEASE_NO_ACK)
+    wire_provision_dut(res, "amd-rig-ap", "pw", timeout=60)
+    argv = shlex.split(res.calls[0])
+    assert argv[:2] == ["python3", "-c"]
+    assert argv[3:7] == ["/dev/ttyACM0", "amd-rig-ap", "pw", "60"]
+    assert argv[-1] == provision._JOINED_LINE
+
+
+def test_wire_provision_can_keep_the_fixed_capture():
+    # live_latency keeps the whole window after the PROV (no early stop at the join).
+    res = WireRes(LEASE_NO_ACK)
+    url = wire_provision_dut(res, "amd-rig-ap", "pw", timeout=60, stop_when_joined=False)
+    assert url == "http://192.168.60.141/"
+    assert shlex.split(res.calls[0])[-1] == r"(?!)"
+
+
+def test_wire_provision_uses_the_port_so_serial_capture_pauses():
+    import serial_capture
+
+    res = WireRes(LEASE_NO_ACK)
+    wire_provision_dut(res, "amd-rig-ap", "pw", timeout=60)
+    assert serial_capture.needs_port(res.calls[0])
+
+
+def test_wire_script_compiles():
+    compile(provision._WIRE_PY, "wire_py", "exec")
+
+
+def test_wire_provision_no_ack_names_the_device_written_to():
+    # train 1226-452 (rig-1 c6-711f48): the lamp printed for the whole 60 s but never
+    # read the PROV. The rig side now stops after WIRE_ACK_S and says where it wrote.
+    serial = (
+        "[mt] st unsynced now=8256617\n"
+        "[wire] wrote the PROV line (31 bytes) to /dev/ttyACM0 -> /dev/ttyACM3 "
+        "(char dev 166:3, USB serial 02:00:00:71:1F:48, port 3-2.4)\n"
+        "[wire] kernel out-queue 0.5 s after the write: 0 bytes\n"
+        "[mt] st unsynced now=10263009\n"
+        "[wire] NO ACK within 8s of writing the PROV line to /dev/ttyACM0 -> /dev/ttyACM3 "
+        "(char dev 166:3, USB serial 02:00:00:71:1F:48, port 3-2.4); kernel out-queue 0 bytes "
+        "(they left the host: the lamp received or dropped them)\n"
+    )
+    with pytest.raises(HarnessError) as e:
+        wire_provision_dut(WireRes(serial), "hitl-rig-1", "pw", timeout=60)
+    msg = str(e.value)
+    assert "never acked" in msg and "/dev/ttyACM3" in msg and "out-queue 0 bytes" in msg
+
+
+# --- a DUT left in its update loader after the flash (rig-4 XIAOs, 1226-455/457) -----
+
+_XIAO_FLASH_TAIL = (
+    "[ota] layout=loader+app slot=app pending=1 net_required=0 crash_count=0 last=\n"
+    "[board] xiao-c6 applied (saved for the next boot)\n"
+    "[t=358] [loader] app boot died at step 18 (loop) reset=11 pc=0x4080bee4 exc=0 pc_from=rom\n"
+    "[t=358] [loader] app rolled back by a power cut during its verify window: retrying it once\n"
+    "[ota] layout=loader+app slot=app pending=1 net_required=0 crash_count=0 last=\n"
+    "[wifi] TXATTEN 20 dB (power byte 0x04)\n"
+    "[t=356] [loader] recovery: reason=rolled_back last=\n"
+    "[t=5001] [loader] status reason=rolled_back session=0 offset=0/0 leased=0 ws=0\n"
+    "hitl-flash: DUT board xiao-c6 applied\n"
+)
+
+
+def test_loader_reason_reads_the_latest_boot():
+    assert provision.loader_reason(_XIAO_FLASH_TAIL) == "rolled_back"
+    # the one-retry line alone is not the loader serving
+    assert provision.loader_reason(_XIAO_FLASH_TAIL.split("[wifi]")[0]) is None
+    assert (
+        provision.loader_reason(_XIAO_FLASH_TAIL + "[ota] healthy after 20000 ms: marked valid\n")
+        is None
+    )
+    assert provision.loader_reason("") is None
+
+
+def test_check_flash_names_the_unit_and_reason_as_rig_trouble():
+    import verdict_core
+
+    res = types.SimpleNamespace(_unit="c6-86ff9c", server="http://hitl-rig-4:8087")
+    proc = types.SimpleNamespace(returncode=0, stdout=_XIAO_FLASH_TAIL, stderr="")
+    with pytest.raises(provision.DutInLoaderError) as ei:
+        provision.check_flash(proc, res=res)
+    msg = str(ei.value)
+    assert "c6-86ff9c" in msg and "reason=rolled_back" in msg
+    assert verdict_core.classify_attempt(
+        "reserved: id=ab on http://hitl-rig-4:8087 unit=c6-70d350 class=pr-ci\n"
+        f"provision.DutInLoaderError: {msg}\n"
+    ) == ("rig", "dut_in_loader on hitl-rig-4")
+    # the rig side's own line (hitl-flash rc=4) reads the same
+    proc = types.SimpleNamespace(
+        returncode=4,
+        stdout="",
+        stderr="hitl-flash: RIG: DUT c6-86ff9c (/dev/ttyACM0) came up in its update loader "
+        "after the flash (reason=rolled_back), not the app\n",
+    )
+    with pytest.raises(provision.DutInLoaderError, match="c6-86ff9c.*reason=rolled_back"):
+        provision.check_flash(proc, res=res)
+    # a healthy flash passes through
+    ok = types.SimpleNamespace(returncode=0, stdout=_XIAO_FLASH_TAIL.split("[wifi]")[0], stderr="")
+    assert provision.check_flash(ok, res=res) is ok
+
+
+def test_check_flash_fails_firmware_that_falls_back_by_itself():
+    import verdict_core
+
+    res = types.SimpleNamespace(_unit="c6-107950", server="http://hitl-rig-1:8087")
+    panic = (
+        "[ota] layout=loader+app slot=app pending=1 net_required=0 crash_count=0 last=\n"
+        "[t=402] [loader] app boot died at step 7 (netstack) reset=4 pc=0x42001234 exc=7 pc_from=panic\n"
+        "[t=402] [loader] recovery: reason=rolled_back last=\n"
+    )
+    proc = types.SimpleNamespace(returncode=0, stdout=panic, stderr="")
+    with pytest.raises(provision.FlashError) as ei:
+        provision.check_flash(proc, res=res)
+    msg = str(ei.value)
+    assert msg.startswith("FAIL:") and "reset=4" in msg and "c6-107950" in msg
+    kind, _ = verdict_core.classify_attempt(
+        "reserved: id=ab on http://hitl-rig-1:8087 unit=c6-107950 class=pr-ci\n"
+        f"provision.FlashError: {msg}\n"
+    )
+    assert kind != "rig"
+    # hitl-flash's own FAIL line (rc=5) reads the same
+    proc = types.SimpleNamespace(
+        returncode=5,
+        stdout="",
+        stderr="hitl-flash: FAIL: the flashed firmware on DUT c6-107950 (/dev/ttyACM0) did not "
+        "stay up: it fell back to its update loader (reason=crash_loop)\n",
+    )
+    with pytest.raises(provision.FlashError, match="crash_loop"):
+        provision.check_flash(proc, res=res)
+    # an app-less bundle: the loader serving is expected
+    provision.check_not_in_loader("[loader] recovery: reason=no_app last=\n", res, expect_app=False)
+    with pytest.raises(provision.DutInLoaderError):
+        provision.check_not_in_loader("[loader] recovery: reason=no_app last=\n", res)
+
+
+def test_tty_probe_tells_a_dead_serial_node_from_a_live_one(tmp_path):
+    # The probe a silent board gets before its reset (rig-5 12-28: the board came back as
+    # ttyACM5 while the reservation still read ttyACM6): an unopenable node says so.
+    def probe(tty):
+        env = dict(os.environ, HITL_TTY=tty)
+        return subprocess.run(
+            ["bash", "-c", provision.TTY_PROBE], env=env, capture_output=True, text=True
+        ).stdout
+
+    assert "[tty-probe] /dev/null open ok" in probe("/dev/null")
+    gone = str(tmp_path / "ttyACM6")
+    assert f"[tty-probe] {gone} open failed errno 2" in probe(gone)
+    assert provision.SILENT_RESET.startswith(provision.TTY_PROBE)
+    assert provision.SILENT_RESET.endswith("hitl-monitor --reset --seconds 12")

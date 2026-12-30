@@ -1,0 +1,84 @@
+Survey data from wlan0
+	frequency:			2412 MHz
+	noise:				-83 dBm
+	channel active time:		80 ms
+	channel busy time:		26 ms
+	channel receive time:		3 ms
+	channel transmit time:		9 ms
+Survey data from wlan0
+	frequency:			2417 MHz
+	noise:				-84 dBm
+	channel active time:		80 ms
+	channel busy time:		16 ms
+	channel receive time:		6 ms
+	channel transmit time:		2 ms
+Survey data from wlan0
+	frequency:			2422 MHz
+	noise:				-84 dBm
+	channel active time:		80 ms
+	channel busy time:		16 ms
+	channel receive time:		5 ms
+	channel transmit time:		0 ms
+Survey data from wlan0
+	frequency:			2427 MHz
+	noise:				-84 dBm
+	channel active time:		80 ms
+	channel busy time:		19 ms
+	channel receive time:		4 ms
+	channel transmit time:		0 ms
+Survey data from wlan0
+	frequency:			2432 MHz
+	noise:				-84 dBm
+	channel active time:		80 ms
+	channel busy time:		19 ms
+	channel receive time:		3 ms
+	channel transmit time:		0 ms
+Survey data from wlan0
+	frequency:			2437 MHz
+	noise:				-84 dBm
+	channel active time:		80 ms
+	channel busy time:		20 ms
+	channel receive time:		6 ms
+	channel transmit time:		0 ms
+Survey data from wlan0
+	frequency:			2442 MHz
+	noise:				-84 dBm
+	channel active time:		80 ms
+	channel busy time:		15 ms
+	channel receive time:		5 ms
+	channel transmit time:		0 ms
+Survey data from wlan0
+	frequency:			2447 MHz
+	noise:				-84 dBm
+	channel active time:		80 ms
+	channel busy time:		16 ms
+	channel receive time:		6 ms
+	channel transmit time:		0 ms
+Survey data from wlan0
+	frequency:			2452 MHz
+	noise:				-84 dBm
+	channel active time:		80 ms
+	channel busy time:		27 ms
+	channel receive time:		3 ms
+	channel transmit time:		2 ms
+Survey data from wlan0
+	frequency:			2457 MHz
+	noise:				-84 dBm
+	channel active time:		80 ms
+	channel busy time:		20 ms
+	channel receive time:		3 ms
+	channel transmit time:		2 ms
+Survey data from wlan0
+	frequency:			2462 MHz
+	noise:				-84 dBm
+	channel active time:		80 ms
+	channel busy time:		18 ms
+	channel receive time:		5 ms
+	channel transmit time:		2 ms
+Survey data from wlan0
+	frequency:			5680 MHz
+	noise:				-83 dBm
+	channel active time:		80 ms
+	channel busy time:		80 ms
+	channel receive time:		75 ms
+	channel transmit time:		0 ms

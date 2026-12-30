@@ -1,0 +1,28 @@
+# What privacy_check.py accepts: `<kind> | <path regex> | <value regex>`, both matched in full.
+# Only made-up or published values belong here. Never list a real one to get a push through:
+# this file is public too.
+
+# Placeholder and documentation addresses.
+MAC address | .* | 00:00:00:00:00:00|(00:00:5e|00:11:22|02:00:00|aa:bb:cc|de:ad:be):.*
+email address | .* | .*@(.+\.)?(example\.(com|org|net)|example|test|invalid)
+email address | .* | (noreply@(anthropic|github)\.com|.*@users\.noreply\.github\.com|git@github\.com)
+home path | .* | /home/(claude|runner|user|pi|you)|/Users/(you|runner|me)
+
+# The rigs' own boards: the reservation daemon finds them by address.
+MAC address | pi/hitl/reserve/catalog\.json | .*
+MAC address | .* | (00:00|8c:fd):49:10:ff:cc
+
+# Made-up values in the tests.
+MAC address | pi/hitl/tests/test_hitl_flash_post\.py | cc:fd:49:10:ff:ce
+MAC address | pi/hitl/tests/test_safe_start_gate_core\.py | f4:12:fa:00:11:22
+MAC address | pi/hitl/tests/test_ap_drop_core\.py | 40:4c:ca:11:22:33
+MAC address | pi/hitl/tests/test_c3_boot_core\.py | ec:00:00:00:00:01
+
+# The recorded console lines the log decoder's tests use, with invented values.
+MAC address | (shared/deflog/testdata/.*|web/tests/logRecords\.fixture\.ts) | 02:aa:bb:01:cc:00|02:aa:bb:01:cc:dd|04:05:06:af:b0:09|06:07:08:09:0a:0b|aa:01:bb:cc:02:dd|c2:aa:bb:01:cc:02
+LAN address | shared/deflog/testdata/.* | 10\.100\.50\..*
+Wi-Fi name | (shared/deflog/testdata/.*|web/tests/logRecords\.fixture\.ts) | TestWiFi|Cabin-WiFi\.net|02:aa:bb:01:cc:00|02:aa:bb:01:cc:dd|04:05:06:af:b0:09|06:07:08:09:0a:0b|aa:01:bb:cc:02:dd|c2:aa:bb:01:cc:02
+certificate fingerprint | .* | (0123456789abcdef){4}
+
+# Published on splanc.io/privacy: the contact address of the privacy notice.
+email address | docs/privacy\.md | privacy@fug\.studio

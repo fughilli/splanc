@@ -119,7 +119,7 @@ export function openTwisterSetup(opts: { onDone?: () => void } = {}): void {
     body.append(
       para(
         "This browser has no Web MIDI, so Splanc can't configure the Twister from here. " +
-          "iOS/iPadOS Safari doesn't support Web MIDI at all — use Chrome or Edge on a computer or Android.",
+          "iOS/iPadOS Safari doesn't support Web MIDI at all — use the Splanc app there, or Chrome or Edge on a computer or Android.",
         "twister-warn",
       ),
       para(

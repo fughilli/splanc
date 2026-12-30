@@ -219,14 +219,21 @@ fn main() -> std::io::Result<()> {
     // inline strings in every by-value ServerMessage.
     if firmware {
         g.configure(".ledmapper.v1.Welcome.features", Config::new().skip(true));
+        // Spliced in too (Player::encode_reply), ready-made: a healthy lamp has none.
+        g.configure(".ledmapper.v1.Welcome.safe_start", Config::new().skip(true));
+        // Added by the Wi-Fi transport alone (player_app/welcome_address.h).
+        g.configure(".ledmapper.v1.Welcome.address", Config::new().skip(true));
+        g.configure(".ledmapper.v1.Hello.want_address", Config::new().skip(true));
     } else {
         // Host only (the firmware profile skips it): room for the ~35 features a full
         // netstack image advertises today, with headroom.
         g.configure(
             ".ledmapper.v1.Welcome.features",
-            Config::new().max_len(48).max_bytes(32),
+            Config::new().max_len(56).max_bytes(32),
         );
     }
+
+    g.configure(".ledmapper.v1.SafeStart.off", Config::new().max_len(8).max_bytes(16));
 
     // Fixture pose: a short room name + four small float vectors (the default
     // max_len 4 fits xyz / a quaternion). The firmware splices welcome.pose at
@@ -249,6 +256,53 @@ fn main() -> std::io::Result<()> {
         g.configure(".ledmapper.v1.ClockNtp.dhcp_servers", Config::new().max_len(2).max_bytes(16));
         g.configure(".ledmapper.v1.SetClockConfig.ntp_servers", Config::new().max_len(2));
     }
+
+    // Topics (docs/design/mesh-messaging.md §5): a set_topic carries up to 16 values. The
+    // firmware reads it IN PLACE (uniform_pool.rs lm_topic_set), so its profile drops them.
+    if firmware {
+        g.configure(".ledmapper.v1.SetTopic.values", Config::new().skip(true));
+    } else {
+        g.configure(".ledmapper.v1.SetTopic.values", Config::new().max_len(16));
+    }
+    g.configure(".ledmapper.v1.SetTopic.name", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.TopicPublish.prefix", Config::new().max_bytes(12));
+    g.configure(".ledmapper.v1.SubmitDriver.name", Config::new().max_bytes(32));
+
+    // Scenes (docs/design/mesh-messaging.md §4): the firmware reads store_scene / cue_scene /
+    // get_scenes IN PLACE and writes scene_state zero-copy (scene_ffi.rs), so its profile
+    // drops the scene bodies and lists; the host profile carries a full one (6 entries of 8
+    // nodes, 8 stored scenes).
+    for (field, host_len, bytes) in [
+        (".ledmapper.v1.StoreScene.scene", 0, false),
+        (".ledmapper.v1.StoreScene.delete_id", 24, true),
+        (".ledmapper.v1.CueScene.scene_id", 24, true),
+        (".ledmapper.v1.GetScenes.id", 24, true),
+        (".ledmapper.v1.SceneState.ids", 8, false),
+        (".ledmapper.v1.SceneState.current", 24, true),
+        (".ledmapper.v1.SceneState.effect_id", 24, true),
+        (".ledmapper.v1.SceneState.missing", 6, false),
+        (".ledmapper.v1.SceneState.scene", 0, false),
+        // The scalars too: the firmware never builds or parses these by value.
+        (".ledmapper.v1.CueScene.anchor_unix_ms", 0, false),
+        (".ledmapper.v1.CueScene.transition_ms", 0, false),
+        (".ledmapper.v1.SceneState.entry", 0, false),
+        (".ledmapper.v1.SceneState.cued_unix_ms", 0, false),
+        (".ledmapper.v1.SceneState.result", 0, false),
+    ] {
+        if firmware {
+            g.configure(field, Config::new().skip(true));
+        } else if bytes {
+            g.configure(field, Config::new().max_bytes(host_len));
+        } else if host_len > 0 {
+            g.configure(field, Config::new().max_len(host_len).max_bytes(24));
+        }
+    }
+    g.configure(".ledmapper.v1.Scene.id", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.Scene.name", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.Scene.entries", Config::new().max_len(6));
+    g.configure(".ledmapper.v1.SceneEntry.nodes", Config::new().max_len(8));
+    g.configure(".ledmapper.v1.SceneEntry.effect_id", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.ScheduleScene.scene_id", Config::new().max_bytes(24));
 
     // Uniform keypoints (docs/design/uniform-keypoints.md). The firmware reads the
     // requests IN PLACE (pbview) and encodes both replies zero-copy (ffi.rs), so its
@@ -273,14 +327,14 @@ fn main() -> std::io::Result<()> {
 
     // The effect store (docs/design/effect-store.md). The firmware encodes
     // stored_effect_list zero-copy (effect_store.rs), so its profile drops the repeated
-    // fields from the by-value envelope; the host profile holds a full store (8).
+    // fields from the by-value envelope; the host profile holds a full store (16).
     g.configure(".ledmapper.v1.StoredEffectInfo.name", Config::new().max_bytes(32));
     g.configure(".ledmapper.v1.SubmitEffect.name", Config::new().max_bytes(32));
     // set_uniforms{effect_id} ("fx_values_for"): an effect id (the firmware reads it in
     // place; 32 bytes as the deck's own id cap the app uses).
     g.configure(".ledmapper.v1.SetUniforms.effect_id", Config::new().max_bytes(32));
     for (field, host_len, host_bytes) in [
-        (".ledmapper.v1.StoredEffectList.effects", 8, 64),
+        (".ledmapper.v1.StoredEffectList.effects", 16, 64),
         (".ledmapper.v1.StoredEffectInfo.uniforms", 32, 24),
         (".ledmapper.v1.StoredEffectInfo.decks", 2, 64),
     ] {
@@ -300,6 +354,86 @@ fn main() -> std::io::Result<()> {
             g.configure(field, Config::new().skip(true));
         } else {
             g.configure(field, Config::new().max_len(4));
+        }
+    }
+
+    // Loop mode (docs/design/loop-mode.md) and the kiosk guest pass (kiosk-mode.md): the
+    // firmware reads set_loop / set_kiosk_config IN PLACE (pbview) and writes loop_state /
+    // kiosk_status zero-copy (loop_ffi.rs, kiosk_ffi.rs), so its profile drops the loops,
+    // entries and id lists from the by-value envelopes; the host profile holds a whole loop
+    // (16 entries) and a full listing (4 loops).
+    g.configure(".ledmapper.v1.Loop.name", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.LoopSummary.name", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.LoopEntry.keypoint", Config::new().max_bytes(32));
+    g.configure(".ledmapper.v1.KioskVisitorHello.pass", Config::new().max_bytes(16));
+    g.configure(".ledmapper.v1.SetKioskConfig.guest_pass", Config::new().max_bytes(16));
+    g.configure(".ledmapper.v1.KioskStatus.guest_pass", Config::new().max_bytes(16));
+    for (field, host_len) in [
+        (".ledmapper.v1.Loop.entries", 16),
+        (".ledmapper.v1.LoopEntry.uniforms", 6),
+        (".ledmapper.v1.LoopState.loops", 4),
+        (".ledmapper.v1.LoopState.missing", 8),
+        (".ledmapper.v1.KioskEffectSet.effect_ids", 8),
+    ] {
+        if firmware {
+            g.configure(field, Config::new().skip(true));
+        } else {
+            g.configure(field, Config::new().max_len(host_len));
+        }
+    }
+    // The device log (docs/design/device-log.md): the firmware parses get_device_log and
+    // writes device_log by hand in C++ (devlog_wire.h), so its profile has no encoder for
+    // the reply. The host profile decodes a whole wss page (1 KiB).
+    if firmware {
+        g.configure(".ledmapper.v1.ServerMessage.device_log", Config::new().skip(true));
+    } else {
+        g.configure(".ledmapper.v1.DeviceLog.data", Config::new().max_bytes(1024));
+        g.configure(".ledmapper.v1.DeviceLog.counters", Config::new().max_bytes(64));
+        g.configure(".ledmapper.v1.DeviceLog.error", Config::new().max_bytes(32));
+    }
+    if firmware {
+        // Never built by value on a player (loop_ffi.rs / kiosk_ffi.rs write them
+        // zero-copy): no generated encoder for them in the by-value ServerMessage.
+        g.configure(".ledmapper.v1.ServerMessage.loop_state", Config::new().skip(true));
+        g.configure(".ledmapper.v1.ServerMessage.kiosk_status", Config::new().skip(true));
+        // Likewise: the player writes these replies in place (or never sends them), and an arm
+        // left in the envelope links its whole encoder into the image. Building one by value
+        // again is a compile error: take its line out then.
+        for arm in [
+            ".ledmapper.v1.ServerMessage.status",
+            ".ledmapper.v1.ServerMessage.live_map",
+            ".ledmapper.v1.ServerMessage.solve_status",
+            ".ledmapper.v1.ServerMessage.stored_map_chunk",
+            ".ledmapper.v1.ServerMessage.effect_uniforms",
+            ".ledmapper.v1.ServerMessage.keypoint_list",
+            ".ledmapper.v1.ServerMessage.keypoint",
+            ".ledmapper.v1.ServerMessage.sensor_state",
+            ".ledmapper.v1.ServerMessage.i2c_scan_result",
+            ".ledmapper.v1.ServerMessage.driver_state",
+            ".ledmapper.v1.ServerMessage.capture_profile",
+            ".ledmapper.v1.ServerMessage.ota_status",
+            ".ledmapper.v1.ServerMessage.control_ack",
+            ".ledmapper.v1.ServerMessage.fx_debug",
+            ".ledmapper.v1.ServerMessage.wifi_policy_state",
+            ".ledmapper.v1.ServerMessage.ethernet_state",
+            ".ledmapper.v1.ServerMessage.controller_list",
+            ".ledmapper.v1.ServerMessage.mesh",
+            ".ledmapper.v1.ServerMessage.stored_effect_list",
+            ".ledmapper.v1.ServerMessage.power_state",
+            ".ledmapper.v1.ServerMessage.clock_state",
+            ".ledmapper.v1.ServerMessage.schedule_state",
+            ".ledmapper.v1.ServerMessage.scene_state",
+        ] {
+            g.configure(arm, Config::new().skip(true));
+        }
+        for field in [
+            ".ledmapper.v1.SetLoop.loop",
+            ".ledmapper.v1.LoopState.loop",
+            ".ledmapper.v1.LoopNow.effect_id",
+            ".ledmapper.v1.KioskStatus.loop",
+            ".ledmapper.v1.SetKioskConfig.kiosk_effects",
+        ] {
+            g.configure(field, Config::new().skip(true));
         }
     }
 
@@ -404,6 +538,7 @@ fn main() -> std::io::Result<()> {
             ".ledmapper.v1.DriverState.exports",
             ".ledmapper.v1.DriverState.last_poll",
             ".ledmapper.v1.SubmitDriver.fxb",
+            ".ledmapper.v1.DriverBlob.data",
             ".ledmapper.v1.SensorState.rest_up_imu",
             ".ledmapper.v1.SensorState.mount_quat",
             ".ledmapper.v1.CaptureProfile.map_id",
@@ -417,7 +552,8 @@ fn main() -> std::io::Result<()> {
         g.configure(".ledmapper.v1.DriverState.exports", Config::new().max_len(8));
         g.configure(".ledmapper.v1.DriverExport.name", Config::new().max_bytes(24));
         g.configure(".ledmapper.v1.DriverState.last_poll", Config::new().max_bytes(16));
-        g.configure(".ledmapper.v1.SubmitDriver.fxb", Config::new().max_bytes(1024));
+        g.configure(".ledmapper.v1.SubmitDriver.fxb", Config::new().max_bytes(4096));
+        g.configure(".ledmapper.v1.DriverBlob.data", Config::new().max_bytes(4096));
         g.configure(".ledmapper.v1.CaptureProfile.map_id", Config::new().max_bytes(64));
     }
     // FX debugger (docs/design/fx-debugger.md): the firmware writes all three
@@ -473,6 +609,7 @@ fn main() -> std::io::Result<()> {
         // The mesh topology (the app's mesh map): mesh_gw.rs encodes it.
         (".ledmapper.v1.MeshMember.neighbours", 8, false),
         (".ledmapper.v1.MeshState.neighbours", 8, false),
+        (".ledmapper.v1.MeshState.invites", 2, false),
     ] {
         if firmware {
             g.configure(field, Config::new().skip(true));

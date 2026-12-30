@@ -13,7 +13,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from flash_render_core import day_seconds, late_frames, stamped
+from flash_render_core import late_frames
+from log_time import run_time, stamped
 
 _FT = re.compile(r"\[ft\] ")
 
@@ -92,12 +93,12 @@ def frames(
     text: str, phases: dict[str, tuple[float, float]], tail_s: float = 1.0
 ) -> dict[str, dict]:
     """Late frames and `[ft]` lines per phase (UTC epoch spans)."""
-    lines = stamped(text)
+    lines = stamped(text, run_time(phases))
     late = late_frames(lines)
     ft = [t for t, line in lines if _FT.search(line)]
     out = {}
     for name, (a, b) in phases.items():
-        a, b = day_seconds(a), day_seconds(b) + tail_s
+        b += tail_s
         out[name] = {
             "late": [x for x in late if a <= x["t"] <= b],
             "ft": sum(1 for t in ft if a <= t <= b),

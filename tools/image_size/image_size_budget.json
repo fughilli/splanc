@@ -1,0 +1,90 @@
+{
+  "_doc": "The margin each release image keeps in the partition it is written into (//tools/image_size:release_image_size_test). Keys are the gate's check names; 'why' justifies the margin. Below 'margin' the gate fails; below 'warn' (default: the margin) it warns.",
+  "checks": {
+    "P4 USB bundle: esp32p4_bootloader.bin": {
+      "margin": 0,
+      "why": "Prebuilt second-stage bootloader (@embedded); it changes only with an SDK bump, and any image that fits boots."
+    },
+    "P4 USB bundle: partitions_p4_ota.bin": {
+      "margin": 0,
+      "why": "Fixed size by format (the partition table area / an otadata image): it always fills its space exactly."
+    },
+    "P4 USB bundle: boot_app0.bin": {
+      "margin": 0,
+      "why": "Fixed size by format (the partition table area / an otadata image): it always fills its space exactly."
+    },
+    "P4 USB bundle: esp32p4_player_c6.bin": {
+      "margin": 90112,
+      "warn": 94208,
+      "why": "Two levels, raised with the P4 Rust size flags (player_ffi -Copt-level=s, cold crates -Ccodegen-units=1: -77,776 B). Headroom then: 99,984 B on main, about 94,320 B once the PRs queued with the gate are in (#1791, #1831, #1829: -5,664 B). Fail under 88 KiB: that, less about 4 KB for urgent fixes. Warn under 92 KiB. Savings that land raise these again; a feature that needs the room lowers them in its own PR, with the reason. A lamp refuses an update over its slot (firmware-v1.19.2 was 1,744 B over), a USB-flashed one boot-loops, and the P4's partitions can't change on lamps people already have."
+    },
+    "P4 update: image into the smallest OTA slot": {
+      "margin": 90112,
+      "warn": 94208,
+      "why": "Two levels, raised with the P4 Rust size flags (player_ffi -Copt-level=s, cold crates -Ccodegen-units=1: -77,776 B). Headroom then: 99,984 B on main, about 94,320 B once the PRs queued with the gate are in (#1791, #1831, #1829: -5,664 B). Fail under 88 KiB: that, less about 4 KB for urgent fixes. Warn under 92 KiB. Savings that land raise these again; a feature that needs the room lowers them in its own PR, with the reason. A lamp refuses an update over its slot (firmware-v1.19.2 was 1,744 B over), a USB-flashed one boot-loops, and the P4's partitions can't change on lamps people already have."
+    },
+    "C6 plain bundle: esp32c6_bootloader.bin": {
+      "margin": 0,
+      "why": "Prebuilt second-stage bootloader (@embedded); it changes only with an SDK bump, and any image that fits boots."
+    },
+    "C6 plain bundle: partitions_huge_app.bin": {
+      "margin": 0,
+      "why": "Fixed size by format (the partition table area / an otadata image): it always fills its space exactly."
+    },
+    "C6 plain bundle: boot_app0.bin": {
+      "margin": 0,
+      "why": "Fixed size by format (the partition table area / an otadata image): it always fills its space exactly."
+    },
+    "C6 loader + app bundle: esp32c6_bootloader.bin": {
+      "margin": 0,
+      "why": "Prebuilt second-stage bootloader (@embedded); it changes only with an SDK bump, and any image that fits boots."
+    },
+    "C6 loader + app bundle: partitions_ota.bin": {
+      "margin": 0,
+      "why": "Fixed size by format (the partition table area / an otadata image): it always fills its space exactly."
+    },
+    "C6 loader + app bundle: otadata_erased.bin": {
+      "margin": 0,
+      "why": "Fixed size by format (the partition table area / an otadata image): it always fills its space exactly."
+    },
+    "C6 plain bundle: esp32c6_netstack.bin": {
+      "margin": 65536,
+      "why": "The loader layout's ota_0 (0x240000) binds the C6 player: 64 KiB, as //firmware/loader:layout_test keeps, so one release's growth never silently stops an update fitting. The same image in huge_app's 3 MiB slot has far more."
+    },
+    "C6 loader + app bundle: esp32c6_netstack.bin": {
+      "margin": 65536,
+      "why": "The loader layout's ota_0 (0x240000) binds the C6 player: 64 KiB, as //firmware/loader:layout_test keeps, so one release's growth never silently stops an update fitting."
+    },
+    "C6 update: image into the smallest OTA slot": {
+      "margin": 65536,
+      "why": "The loader layout's ota_0 (0x240000) binds the C6 player: 64 KiB, as //firmware/loader:layout_test keeps, so one release's growth never silently stops an update fitting."
+    },
+    "C6 loader + app bundle: esp32c6_loader.bin": {
+      "margin": 16384,
+      "why": "As //firmware/loader:layout_test: the loader rarely changes, 16 KiB covers a fix."
+    },
+    "C6 front end carried by the P4: into the C6's app0": {
+      "margin": 65536,
+      "why": "As //firmware/p4/c6flash:layout_test. The P4's own slot, which carries it compressed, binds first."
+    },
+    "C6 flasher carried by the P4: into the C6's flasher": {
+      "margin": 16384,
+      "why": "As //firmware/p4/c6flash:layout_test."
+    },
+    "P4 USB bundle: c6_bundle.bin": {
+      "margin": 262144,
+      "warn": 524288,
+      "why": "The C6 front end the P4 carries, in its slot's area after the partition table (firmware/p4/frontend_area: 2 MB each). Fail under 256 KiB, warn under 512 KiB: the front end is ~1.0 MB compressed and grows with the C6 app; the areas can only grow by moving the second one, which an update can do (nothing else lives there)."
+    },
+    "P4 update: front end into the slot's area": {
+      "margin": 262144,
+      "warn": 524288,
+      "why": "The C6 front end the P4 carries, in its slot's area after the partition table (firmware/p4/frontend_area: 2 MB each). Fail under 256 KiB, warn under 512 KiB: the front end is ~1.0 MB compressed and grows with the C6 app; the areas can only grow by moving the second one, which an update can do (nothing else lives there)."
+    },
+    "P4 update: whole payload into a 1.19.x slot": {
+      "margin": 32768,
+      "warn": 65536,
+      "why": "A 1.19.x lamp writes the whole update payload (image, padding to 4 KB, C6 front end) into its 3 MB slot and refuses a bigger one: while updates from 1.19.x are supported, this is the P4's real limit, not the app slot (whose levels stay at 88/92 KiB so the room the front end left can be used). Fail under 32 KiB, warn under 64 KiB. Remove this entry and its check when updating from 1.19.x is dropped (clients would then route 1.19.x lamps through a bridge release)."
+    }
+  }
+}

@@ -385,6 +385,8 @@ def main():
     n_frames = int(a.seconds * a.fps)
     t_start = now_ms() + 50.0
     app_q = bytearray()
+    # Largest message enqueued so far: pump_tx writes at most this much per TLS record.
+    rec_max = 0
     seq = 0
     skipped = 0
     reason = "done"
@@ -442,9 +444,15 @@ def main():
                     emit("E %.3f device-error %r" % (t3, m[9][:80]))
 
     def pump_tx():
+        # One SSL write is one TLS record, so cap each write at one frame message: a
+        # backlog (the device's window full) must not leave as a 16 KB record. The netstack
+        # accepts records up to MBEDTLS_SSL_IN_CONTENT_LEN (6144 B) and closes the
+        # connection on a bigger one (mbedtls_ssl_read -> BAD_INPUT_DATA), which was the
+        # rig-5 closed_by_device flake. The web sender writes one frame per record too.
+        # The prefix stays the same across SSLWantWriteError retries (app_q only grows).
         while app_q:
             try:
-                n = s.send(app_q[:16384])
+                n = s.send(app_q[:rec_max])
             except (ssl.SSLWantWriteError, ssl.SSLWantReadError, BlockingIOError):
                 return
             if n <= 0:
@@ -461,7 +469,7 @@ def main():
     held = None  # latest mode: (seq, t_sched) of the newest frame waiting for a slot
 
     def send_frame(fseq, t_sched):
-        nonlocal pending_pongs, skipped
+        nonlocal pending_pongs, skipped, rec_max
         t = now_ms()
         px = frame_pixels(fseq, a.width, a.height)
         present_at = 0
@@ -478,6 +486,7 @@ def main():
             )
         )
         msg += ws_frame(client_ping(t))
+        rec_max = max(rec_max, len(msg))
         app_q.extend(msg)
         pending_pongs += 1
         inflight[t] = True

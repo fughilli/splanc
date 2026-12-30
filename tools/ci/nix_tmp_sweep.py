@@ -14,7 +14,9 @@ with
       [/nix/store/<hash>-source/X] [/nix/store/<hash>-source.tmp/X]
 
 because fs::copy(overwrite_existing) cannot open the stale read-only copy of X
-for writing. Nix never removes ``<out>.tmp`` itself.
+for writing. Nix never removes ``<out>.tmp`` itself. A ``fetchurl`` output is a
+single file, so its stale copy is a FILE ``<out>.tmp`` and the error names the
+two files (the riscv32-esp-elf toolchain tarball failed a ``test`` job so).
 
 Bazel 7 kills nix-build exactly like that: a rules_nixpkgs fetch runs in a
 repo-fetch worker thread, and under JVM memory pressure Bazel cancels the
@@ -24,7 +26,7 @@ then hits the stale ``.tmp``. On a warm /nix cache nothing is built, so only
 cold-cache CI runs can hit this.
 
 What: before exec'ing the real nix-build, remove every ``<store>/*.tmp``
-directory whose output nobody is building. Nix holds an flock on
+directory or file whose output nobody is building. Nix holds an flock on
 ``<out>.lock`` for the whole build of <out>; we take the same lock
 non-blockingly, so a live build's ``.tmp`` is never touched.
 
@@ -54,7 +56,7 @@ def _make_writable(path):
 
 
 def sweep_stale_tmp(store_dir, log=sys.stderr):
-    """Remove the ``*.tmp`` dirs in ``store_dir`` that no live build owns.
+    """Remove the ``*.tmp`` dirs and files in ``store_dir`` that no live build owns.
 
     Returns the list of removed paths.
     """
@@ -66,8 +68,9 @@ def sweep_stale_tmp(store_dir, log=sys.stderr):
     for entry in entries:
         if not entry.name.endswith(".tmp"):
             continue
-        if not entry.is_dir(follow_symlinks=False):
-            continue
+        is_dir = entry.is_dir(follow_symlinks=False)
+        if not is_dir and not entry.is_file(follow_symlinks=False):
+            continue  # a symlink: never a copy of Nix's
         out = entry.path[: -len(".tmp")]
         try:
             fd = os.open(out + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
@@ -84,10 +87,15 @@ def sweep_stale_tmp(store_dir, log=sys.stderr):
                 # Nix marks a lock file it is deleting by writing to it; its owner
                 # just finished, so there is nothing stale to clean here.
                 continue
-            if not os.path.isdir(entry.path):
-                continue
-            _make_writable(entry.path)
-            shutil.rmtree(entry.path)
+            if is_dir:
+                if not os.path.isdir(entry.path):
+                    continue
+                _make_writable(entry.path)
+                shutil.rmtree(entry.path)
+            else:
+                if not os.path.isfile(entry.path):
+                    continue
+                os.unlink(entry.path)  # the store dir is writable: a 0444 file unlinks
             removed.append(entry.path)
             print(
                 f"nix-build shim: removed {entry.path}, left by an interrupted nix-build",

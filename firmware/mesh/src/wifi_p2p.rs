@@ -24,7 +24,7 @@
 
 use ledmapper_netstack::p2p;
 
-use crate::backhaul::{Backhaul, BackhaulId, Busy, NodeId, RxMeta, TxClass, TxStamp};
+use crate::backhaul::{Backhaul, BackhaulId, Busy, NodeId, Readable, RxMeta, TxClass, TxStamp};
 use crate::ranging::{LinkRange, Ranging};
 use crate::envelope::Header;
 
@@ -47,6 +47,14 @@ pub const COMPLETION_SLACK_US: i64 = 12_000;
 /// [`SLOW_US`], then the configured unicast rate again (a probe).
 pub const SLOW_AFTER: u8 = 3;
 pub const SLOW_US: i64 = 10_000_000;
+/// A neighbour whose unicasts were given up this many times in a row (at the unicast rate,
+/// then at 1 Mb/s: [`SLOW_AFTER`] each) is off the air (a power cut, out of range): no
+/// fan-out target until it is heard again, so a dead peer does not cost every frame its
+/// retries and backoff (ctrldrop C11).
+pub const AWAY_AFTER: u8 = 2 * SLOW_AFTER;
+/// What a neighbour that said it is leaving still had on its way does not bring it back for
+/// this long ([`crate::gateway::LEAVING_GUARD_US`]).
+pub const AWAY_GUARD_US: i64 = 2_000_000;
 /// SIFS before an ACK.
 pub const SIFS_US: u32 = 10;
 /// Window over which the RX-timestamp offset is the minimum lag seen (follows drift).
@@ -117,6 +125,9 @@ pub trait Radio {
     /// Arm `frame` at TX rate code `rate`, expecting an ACK or not; `retry`: the same MPDU
     /// again (keep its sequence number; the Retry bit is already set). False if refused.
     fn arm(&mut self, frame: &mut [u8], rate: u8, ack: bool, retry: bool) -> bool;
+    /// The TX power code for the next [`Radio::arm`] (adaptive per-link power,
+    /// [`crate::txpower`]). A MAC without power control ignores it.
+    fn set_power(&mut self, _code: u8) {}
     /// The armed frame's outcome, once the MAC reports it.
     fn tx_done(&mut self) -> Option<TxResult>;
     /// Tell the other TX paths the radio is ours for `us` from `now_us` (their pacing).
@@ -150,6 +161,8 @@ pub struct P2pConfig {
     pub policy: GroupPolicy,
     /// Learn neighbours only from frames of this mesh (None: any).
     pub mesh_id: Option<u32>,
+    /// TX power: adaptive per link, inside these bounds (D-906).
+    pub power: crate::txpower::PowerCfg,
 }
 
 impl P2pConfig {
@@ -157,7 +170,7 @@ impl P2pConfig {
         // Unicasts at 6 Mb/s OFDM: ~6x less airtime than 1 Mb/s, and M3a delivered every
         // ACKed unicast at every rate; a neighbour that keeps failing drops to 1 Mb/s
         // (SLOW_AFTER). Broadcasts (discovery) stay at 1 Mb/s: robust, longest range.
-        P2pConfig { mac, rate_bcast: p2p::RATE_1M, rate_ucast: p2p::RATE_6M, tries: 4, policy: GroupPolicy::default(), mesh_id: None }
+        P2pConfig { mac, rate_bcast: p2p::RATE_1M, rate_ucast: p2p::RATE_6M, tries: 4, policy: GroupPolicy::default(), mesh_id: None, power: crate::txpower::PowerCfg::default() }
     }
 }
 
@@ -180,7 +193,18 @@ pub struct P2pNeighbour {
     /// Unicasts given up in a row, and until when it gets 1 Mb/s (see [`SLOW_AFTER`]).
     pub fail_run: u8,
     pub slow_until_us: i64,
+    /// Its adaptive TX power loop (D-906).
+    pub power: crate::txpower::LinkPower,
+    /// Unicasts given up in a row (not reset by the slow-down), and whether it is counted off
+    /// the air ([`AWAY_AFTER`], or it said it is leaving: [`Backhaul::peer_away`]); a frame
+    /// from it after `away_guard_us` clears that.
+    pub lost_run: u8,
+    pub away: bool,
+    pub away_guard_us: i64,
     last_seq: u16,
+    /// The guard opened a frame of it ([`Backhaul::opened`]): a member of this mesh, listed
+    /// in [`Backhaul::links`]. Learning needs only the clear header's mesh id.
+    pub proven: bool,
 }
 
 impl P2pNeighbour {
@@ -197,6 +221,8 @@ pub struct P2pStats {
     /// Frames too big for the MTU.
     pub tx_oversize: u32,
     pub tx_bcast: u32,
+    /// Adaptive TX power level changes, all links.
+    pub power_moves: u32,
     pub tx_ucast_ok: u32,
     pub tx_ucast_fail: u32,
     /// Attempts on air, retries among them, ACK timeouts, other failure codes, attempts
@@ -221,12 +247,18 @@ pub struct P2pStats {
     pub rx_dup_retry: u32,
     pub rx_not_envelope: u32,
     pub rx_overflow: u32,
+    /// Sealed frames of a mesh this node holds no key for (another mesh's traffic; every
+    /// sealed frame while it is in no mesh), left out of the receive queue.
+    pub rx_unreadable: u32,
     /// Frames on another kind (the link probe, diagnostics): left to the caller.
     pub rx_other_kind: u32,
     /// Reaped frames longer than their RX vector's MPDU (word padding), trimmed.
     pub rx_trimmed: u32,
     /// Neighbours dropped to 1 Mb/s after repeated unicast failures.
     pub slowed: u32,
+    /// Neighbours counted off the air: unicasts given up [`AWAY_AFTER`] times in a row, or it
+    /// said it is leaving (ctrldrop C11).
+    pub peers_away: u32,
     pub channel_changes: u32,
     /// Time beacons (M4): completions stamped, and lost (no completion reported).
     pub time_stamped: u32,
@@ -235,7 +267,28 @@ pub struct P2pStats {
     /// widest completion bracket (µs).
     pub hold_max_us: u32,
     pub bracket_max_us: u32,
+    /// Frames from a new MAC claiming a node id a live neighbour already has (train
+    /// 1226-444: 00:00:49:10:ff:cc for 8c:fd:49:10:ff:cc), dropped; the last one is in
+    /// [`WifiP2p::last_refused`] for the log.
+    pub rx_mac_conflict: u32,
 }
+
+/// A frame [`WifiP2p::on_frame`] refused for its addresses: what the caller logs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Refused {
+    /// The id it claimed and the MAC it came from.
+    pub id: NodeId,
+    pub mac: [u8; 6],
+    /// The RX vector's `rx_state` / `rxend_state` as read (for #1793: they did not flag a
+    /// bad FCS in a positive control, so they are logged, not acted on).
+    pub rx_state: u8,
+    pub rxend_state: u8,
+    pub rssi: i8,
+}
+
+/// A neighbour heard within this long keeps its node id against a frame from another MAC
+/// claiming it; one silent longer gives it up (a replaced board).
+pub const ID_KEEP_US: i64 = 30_000_000;
 
 #[derive(Clone, Copy)]
 enum Dest {
@@ -491,10 +544,14 @@ pub struct WifiP2p {
     rxq: [RxSlot; RXQ],
     rx_head: usize,
     rx_len: usize,
+    /// The sealed frames worth a receive slot (the stack's guard, every tick).
+    readable: Readable,
     /// A copy of the last data frame queued (the replay check, [`WifiP2p::replay_last`]):
     /// beacons and adverts never displace it.
     last_len: u16,
     last_data: [u8; FRAME_MAX],
+    /// Keep `last_data` as it is: the replay check re-sends ONE frame throughout.
+    pub hold_last: bool,
     /// The newest clock reading seen (pump, on_frame): `send` has no clock argument.
     now_us: i64,
     /// The last frame's (armed, done) times, any class (diagnostics, M4), and the last time
@@ -503,6 +560,8 @@ pub struct WifiP2p {
     stamp: Option<TxStamp>,
     /// Link ranging ([`crate::ranging`]): off by default (`ranging.cfg.enabled`).
     pub ranging: Ranging,
+    /// The last frame refused for its addresses (bad RX state or a MAC conflict).
+    pub last_refused: Option<Refused>,
 }
 
 impl WifiP2p {
@@ -521,15 +580,18 @@ impl WifiP2p {
             tx_head: 0,
             tx_len: 0,
             cur: None,
-            rxq: [RxSlot { meta: RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, src_mac: [0; 6], backhaul: BackhaulId(0) }, buf: [0; MTU] }; RXQ],
+            rxq: [RxSlot { meta: RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, air_us: 0, src_mac: [0; 6], backhaul: BackhaulId(0) }, buf: [0; MTU] }; RXQ],
             rx_head: 0,
             rx_len: 0,
+            readable: Readable::Any,
             last_len: 0,
             last_data: [0; FRAME_MAX],
+            hold_last: false,
             now_us: 0,
             last_tx: TxStamp::default(),
             stamp: None,
             ranging: Ranging::new(seed.rotate_left(16)),
+            last_refused: None,
         }
     }
 
@@ -565,7 +627,7 @@ impl WifiP2p {
     pub fn live_mask(&self, now_us: i64) -> u8 {
         let mut m = 0u8;
         for (i, n) in self.neighbours.iter().enumerate() {
-            if n.is_some_and(|n| now_us - n.last_us < LIVE_US) {
+            if n.is_some_and(|n| now_us - n.last_us < LIVE_US && !n.away) {
                 m |= 1 << i;
             }
         }
@@ -574,6 +636,12 @@ impl WifiP2p {
 
     pub fn neighbour(&self, id: NodeId) -> Option<&P2pNeighbour> {
         self.neighbours.iter().flatten().find(|n| n.id == id)
+    }
+
+    /// `id` was heard on the air within [`LIVE_US`] (a neighbour slot outlives that: a
+    /// lamp that left the channel keeps its slot until another takes it).
+    pub fn hears(&self, id: NodeId, now_us: i64) -> bool {
+        self.neighbour(id).is_some_and(|n| now_us - n.last_us < LIVE_US)
     }
 
     /// Frames waiting to go out (the one in flight included).
@@ -642,13 +710,18 @@ impl WifiP2p {
             None => Dest::Broadcast,
         };
         self.enqueue(frame, dest, class == TxClass::Time)?;
-        if class == TxClass::Data {
+        if class == TxClass::Data && !self.hold_last {
             let i = (self.tx_head + self.tx_len - 1) % TXQ;
             let n = self.txq[i].len as usize;
             self.last_data[..n].copy_from_slice(&self.txq[i].buf[..n]);
             self.last_len = n as u16;
         }
         Ok(())
+    }
+
+    /// The envelope [`WifiP2p::replay_last`] re-sends (empty: none yet).
+    pub fn last_envelope(&self) -> &[u8] {
+        p2p::parse(&self.last_data[..self.last_len as usize]).map_or(&[], |p| p.payload)
     }
 
     /// Re-send the last data frame verbatim (same envelope, same counter): what an attacker
@@ -712,6 +785,13 @@ impl WifiP2p {
         }
     }
 
+    /// `mac` is a neighbour proven in our mesh: it sealed frames under our mesh's key (`opened`),
+    /// so never a foreign lamp, never a device that is no lamp. The dev console's test frames
+    /// (WIFI SPOOF) go only to these.
+    pub fn knows(&self, mac: &[u8; 6]) -> bool {
+        self.neighbours.iter().flatten().any(|n| &n.mac == mac && n.proven)
+    }
+
     fn nb_index(&self, mac: &[u8; 6]) -> Option<usize> {
         self.neighbours.iter().position(|n| n.is_some_and(|n| &n.mac == mac))
     }
@@ -738,17 +818,22 @@ impl WifiP2p {
             }
             let h = self.tx_head;
             let len = self.txq[h].len as usize;
-            let (ack, rate) = match c.target {
+            let pc = self.cfg.power;
+            let (ack, rate, power) = match c.target {
                 Target::Broadcast => {
                     self.txq[h].buf[4..10].copy_from_slice(&p2p::BROADCAST);
-                    (false, self.cfg.rate_bcast)
+                    let live = self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < LIVE_US);
+                    (false, self.cfg.rate_bcast, crate::txpower::broadcast_level(&pc, live.map(|n| &n.power)))
                 }
                 Target::Mac { mac, nb } => {
                     self.txq[h].buf[4..10].copy_from_slice(&mac);
-                    let slow = nb.or_else(|| self.nb_index(&mac)).and_then(|i| self.neighbours[i]).is_some_and(|n| now_us < n.slow_until_us);
-                    (true, if slow { p2p::RATE_1M } else { self.cfg.rate_ucast })
+                    let n = nb.or_else(|| self.nb_index(&mac)).and_then(|i| self.neighbours[i]);
+                    let slow = n.is_some_and(|n| now_us < n.slow_until_us);
+                    let power = n.map_or(crate::txpower::broadcast_level(&pc, core::iter::empty()), |n| n.power.level(&pc));
+                    (true, if slow { p2p::RATE_1M } else { self.cfg.rate_ucast }, power)
                 }
             };
+            radio.set_power(power);
             let retry = c.attempt > 1;
             if retry {
                 self.txq[h].buf[1] |= p2p::FC1_RETRY;
@@ -797,7 +882,8 @@ impl WifiP2p {
         };
         if outcome.is_some() {
             let done = c.poll_us + (t - c.poll_us).max(0) / 2;
-            let st = TxStamp { armed_us: c.armed_us, done_us: done, err_us: (t - c.poll_us).max(0) / 2 };
+            let air_us = self.txq.get(self.tx_head).map_or(0, |s| airtime_us(c.rate, s.len as usize).min(u16::MAX as u32) as u16);
+            let st = TxStamp { armed_us: c.armed_us, done_us: done, err_us: ((t - c.poll_us) / 2).clamp(0, i32::MAX as i64) as i32, air_us };
             self.last_tx = st;
             self.stats.hold_max_us = self.stats.hold_max_us.max((t - c.armed_us).clamp(0, u32::MAX as i64) as u32);
             self.stats.bracket_max_us = self.stats.bracket_max_us.max((t - c.poll_us).clamp(0, u32::MAX as i64) as u32);
@@ -844,12 +930,30 @@ impl WifiP2p {
             }
             Target::Mac { mac, nb } => {
                 let nb = nb.or_else(|| self.nb_index(&mac));
+                // Every attempt with an outcome is a sample for the link's power loop (no
+                // completion at all says nothing about the link).
+                if let (Some(o), Some(n)) = (outcome, nb.and_then(|i| self.neighbours[i].as_mut())) {
+                    if !matches!(o, TxResult::Other(_)) {
+                        let rssi = n.rssi_avg();
+                        // The last try unanswered: the frame is given up, and the window this
+                        // attempt closes (or the next) fails the level at once (txpower.rs).
+                        if o == TxResult::AckTimeout && c.attempt >= self.cfg.tries.max(1) {
+                            n.power.on_given_up(&self.cfg.power);
+                        }
+                        if let Some(m) = n.power.on_attempt(&self.cfg.power, o == TxResult::Ok, rssi) {
+                            if m != crate::txpower::Move::Hold {
+                                self.stats.power_moves += 1;
+                            }
+                        }
+                    }
+                }
                 if outcome == Some(TxResult::Ok) {
                     self.stats.tx_ucast_ok += 1;
                     if let Some(n) = nb.and_then(|i| self.neighbours[i].as_mut()) {
                         n.tx_ok += 1;
                         n.retries += (c.attempt - 1) as u32;
                         n.fail_run = 0;
+                        n.lost_run = 0;
                     }
                     self.target_done();
                 } else if c.attempt < self.cfg.tries.max(1) {
@@ -866,6 +970,11 @@ impl WifiP2p {
                     if let Some(n) = nb.and_then(|i| self.neighbours[i].as_mut()) {
                         n.tx_fail += 1;
                         n.fail_run = n.fail_run.saturating_add(1);
+                        n.lost_run = n.lost_run.saturating_add(1);
+                        if n.lost_run >= AWAY_AFTER && !n.away {
+                            n.away = true;
+                            self.stats.peers_away += 1;
+                        }
                         if n.fail_run >= SLOW_AFTER {
                             n.fail_run = 0;
                             n.slow_until_us = now_us + SLOW_US;
@@ -906,16 +1015,33 @@ impl WifiP2p {
             return RxVerdict::Taken;
         }
         let rssi = v.map_or(0, |v| v.rssi);
-        let rx_us = match v {
-            Some(v) => self.clock.map(reap_us, v.timestamp_us),
-            None => reap_us,
-        };
+        // No drop on the RX vector's rx_state / rxend_state: frames sent with a bad FCS on
+        // purpose were handed up with both at 0 (the C6 in all-frames mode, #1793), so they
+        // flag nothing we can see. The one-id-one-MAC check below is what guards learn().
+        let (mut rx_us, mut air_us) = (reap_us, 0);
+        if let Some(v) = v {
+            let hw = self.clock.stats.mapped_hw;
+            rx_us = self.clock.map(reap_us, v.timestamp_us);
+            // Without the anchor `rx_us` is an estimate, not the frame's start.
+            if self.clock.stats.mapped_hw != hw {
+                air_us = p2p::airtime_us(frame.len(), v.rate_kbps()).min(u16::MAX as u32) as u16;
+            }
+        }
         let Ok(h) = Header::decode(p.payload) else {
             self.stats.rx_not_envelope += 1;
             return RxVerdict::Taken;
         };
         // Learn the neighbour from every frame of our mesh (overheard unicasts included).
         let ours = self.cfg.mesh_id.is_none_or(|m| m == h.mesh_id);
+        // One node id, one MAC: a frame from a new MAC claiming the id of a neighbour heard
+        // lately is refused (a damaged address would otherwise become a second neighbour that
+        // the id's adverts keep fresh and unicasts go to: train 1226-444's mesh_smoke).
+        if ours && self.id_taken(reap_us, h.src, &p.sa) {
+            self.stats.rx_mac_conflict += 1;
+            let (rx_state, rxend_state) = v.map_or((0, 0), |v| (v.rx_state, v.rxend_state));
+            self.last_refused = Some(Refused { id: h.src, mac: p.sa, rx_state, rxend_state, rssi });
+            return RxVerdict::Taken;
+        }
         let dup = if ours { self.learn(reap_us, &p, h.src, rssi) } else { false };
         // Ranging: a first copy of a unicast to us, which our MAC ACKed (its RX vector holds
         // t2 and our ACK's t3), received clean as legacy OFDM.
@@ -940,6 +1066,14 @@ impl WifiP2p {
             self.stats.rx_not_envelope += 1;
             return RxVerdict::Taken;
         }
+        // A frame this node cannot open never takes a slot: a listener drains its queue only
+        // a few times a second, and other meshes' traffic on the channel filled it between
+        // passes, so the invite copies addressed to it were dropped as overflow (mesh_invite
+        // on rig-5: c heard none of six, while the members heard each other's).
+        if !self.readable.takes(&h) {
+            self.stats.rx_unreadable += 1;
+            return RxVerdict::Taken;
+        }
         if self.rx_len == RXQ {
             self.stats.rx_overflow += 1;
             return RxVerdict::Taken;
@@ -947,7 +1081,7 @@ impl WifiP2p {
         let i = (self.rx_head + self.rx_len) % RXQ;
         let s = &mut self.rxq[i];
         s.buf[..p.payload.len()].copy_from_slice(p.payload);
-        s.meta = RxMeta { len: p.payload.len(), rssi_dbm: rssi, rx_us, src_mac: p.sa, backhaul: self.backhaul };
+        s.meta = RxMeta { len: p.payload.len(), rssi_dbm: rssi, rx_us, air_us, src_mac: p.sa, backhaul: self.backhaul };
         self.rx_len += 1;
         RxVerdict::Taken
     }
@@ -967,6 +1101,11 @@ impl WifiP2p {
         true
     }
 
+    /// Whether `id` belongs to a neighbour with another MAC, heard within [`ID_KEEP_US`].
+    fn id_taken(&self, now_us: i64, id: NodeId, mac: &[u8; 6]) -> bool {
+        self.neighbours.iter().flatten().any(|n| n.id == id && &n.mac != mac && now_us - n.last_us < ID_KEEP_US)
+    }
+
     /// Update (or add) the neighbour a frame came from; true if it is a MAC retry of the
     /// last frame we took from it (a lost ACK's copy).
     fn learn(&mut self, now_us: i64, p: &p2p::Parsed<'_>, id: NodeId, rssi: i8) -> bool {
@@ -981,12 +1120,19 @@ impl WifiP2p {
         let ch = self.channel;
         let n = self.neighbours[i].as_mut().unwrap();
         let dup = p.retry && p.seq == n.last_seq && (p.da == self.cfg.mac || p.da == p2p::BROADCAST);
+        if n.id != id {
+            n.proven = false; // another node behind the same address: prove it again
+        }
         n.id = id;
         n.rssi = rssi;
         n.rssi_avg_x16 += (rssi as i16 * 16 - n.rssi_avg_x16) / 8;
         n.last_us = now_us;
         n.rx += 1;
         n.channel = ch;
+        if n.away && now_us >= n.away_guard_us {
+            n.away = false;
+            n.lost_run = 0;
+        }
         if p.da == self.cfg.mac || p.da == p2p::BROADCAST {
             n.last_seq = p.seq;
         }
@@ -1011,6 +1157,32 @@ impl Backhaul for WifiP2p {
         self.stamp.take()
     }
 
+    fn peer_away(&mut self, now_us: i64, node: NodeId) {
+        if let Some(n) = self.neighbours.iter_mut().flatten().find(|n| n.id == node) {
+            if !n.away {
+                self.stats.peers_away += 1;
+            }
+            n.away = true;
+            n.away_guard_us = now_us + AWAY_GUARD_US;
+        }
+    }
+
+    fn set_readable(&mut self, r: Readable) {
+        if self.readable != r {
+            // Another mesh's key (or none): what proved a neighbour before does not now.
+            for n in self.neighbours.iter_mut().flatten() {
+                n.proven = false;
+            }
+        }
+        self.readable = r;
+    }
+
+    fn opened(&mut self, _now_us: i64, meta: &RxMeta, src: NodeId) {
+        if let Some(n) = self.neighbours.iter_mut().flatten().find(|n| n.mac == meta.src_mac && n.id == src) {
+            n.proven = true;
+        }
+    }
+
     fn recv(&mut self, buf: &mut [u8]) -> Option<RxMeta> {
         if self.rx_len == 0 {
             return None;
@@ -1030,7 +1202,7 @@ impl Backhaul for WifiP2p {
 
     fn links(&self, now_us: i64, out: &mut [crate::topo::Link]) -> usize {
         let mut n = 0usize;
-        for nb in self.neighbours.iter().flatten().filter(|nb| now_us - nb.last_us < LIVE_US) {
+        for nb in self.neighbours.iter().flatten().filter(|nb| nb.proven && now_us - nb.last_us < LIVE_US) {
             let range = self.ranging.link(now_us, nb.id).map(|r| crate::topo::RangeC::from_link(&r));
             let l = crate::topo::Link { node: nb.id, rssi: nb.rssi_avg(), tx_pct: crate::topo::Link::tx_pct_of(nb.tx_ok, nb.tx_fail), range };
             // Insert, strongest first (at most NEIGHBOURS: no sort needed).
@@ -1094,6 +1266,11 @@ mod tests {
         refuse: bool,
         /// Hold completions back (the frame is still on air).
         defer: bool,
+        /// The power of each arm, and a radio that loses every 5th frame above this power
+        /// (the c6-71226c shape, D-906).
+        powers: Vec<u8>,
+        power: u8,
+        lossy_above: Option<u8>,
     }
 
     impl Radio for Fake {
@@ -1105,8 +1282,14 @@ mod tests {
                 return false;
             }
             self.armed.push((frame.to_vec(), rate, ack, retry));
-            self.pending = Some(self.outcomes.pop_front().unwrap_or(Some(TxResult::Ok)));
+            self.powers.push(self.power);
+            let lossy = self.lossy_above.is_some_and(|p| self.power > p) && self.armed.len() % 5 == 0;
+            let default = if lossy { Some(TxResult::AckTimeout) } else { Some(TxResult::Ok) };
+            self.pending = Some(self.outcomes.pop_front().unwrap_or(default));
             true
+        }
+        fn set_power(&mut self, code: u8) {
+            self.power = code;
         }
         fn tx_done(&mut self) -> Option<TxResult> {
             if self.defer {
@@ -1170,6 +1353,15 @@ mod tests {
     }
 
     #[test]
+    fn a_neighbour_is_heard_only_while_live() {
+        let mut w = WifiP2p::new(P2pConfig::new(A), 1);
+        let b = node_id_from_mac(&B);
+        hear(&mut w, 1_000, B, b);
+        assert!(w.hears(b, 1_000 + LIVE_US - 1));
+        assert!(w.neighbour(b).is_some() && !w.hears(b, 1_000 + LIVE_US), "the slot stays; the hearing is stale");
+    }
+
+    #[test]
     fn node_ids_from_macs() {
         assert_eq!(node_id_from_mac(&A), 0x3170);
         assert_eq!(node_id_from_mac(&[0, 0, 0, 0, 0xff, 0xff]), 0xFFFE);
@@ -1223,6 +1415,37 @@ mod tests {
 
     /// A unicast that misses its ACK is retried (Retry bit, same sequence number) after a
     /// growing backoff, up to `tries` attempts, then given up and counted.
+    #[test]
+    fn tx_power_adapts_per_link_and_leaves_a_lossy_top_level() {
+        use crate::txpower::{PowerCfg, TARGET_PCT};
+        let mut cfg = P2pConfig::new(A);
+        cfg.power = PowerCfg { start: 0x14, ..PowerCfg::default() };
+        let mut w = WifiP2p::new(cfg, 1);
+        let mut r = Fake { lossy_above: Some(0x12), ..Fake::default() };
+        let mut t = 0;
+        for _ in 0..400 {
+            hear(&mut w, t, B, 0x1130); // keep it live, RSSI -40 (room to step down)
+            w.queue(t, &[7; 40], Some(0x1130), TxClass::Data).unwrap();
+            t = run(&mut w, &mut r, t, 20);
+        }
+        assert_eq!(r.powers[0], 0x14, "starts where told");
+        let n = w.neighbour(0x1130).unwrap();
+        let lvl = n.power.level(&w.cfg.power);
+        assert!(lvl <= 0x12 && lvl >= w.cfg.power.min, "off the lossy top: {lvl:#x}");
+        assert!(n.power.estimate(&w.cfg.power, 0x14).is_some_and(|e| e < TARGET_PCT));
+        assert!(w.stats.power_moves >= 2);
+        // The last 100 frames: all at clean levels, all delivered first time.
+        assert!(r.powers[r.powers.len() - 100..].iter().all(|&p| p <= 0x12), "{:x?}", &r.powers[r.powers.len() - 100..]);
+        // A broadcast goes at the highest level a live link uses; fixed power when off.
+        w.queue(t, &[7; 40], None, TxClass::Data).unwrap();
+        t = run(&mut w, &mut r, t, 20);
+        assert_eq!(*r.powers.last().unwrap(), lvl);
+        w.cfg.power.adaptive = false;
+        w.queue(t, &[7; 40], Some(0x1130), TxClass::Data).unwrap();
+        run(&mut w, &mut r, t, 20);
+        assert_eq!(*r.powers.last().unwrap(), 0x14);
+    }
+
     #[test]
     fn unicast_retries_with_backoff_then_gives_up() {
         let mut w = WifiP2p::new(P2pConfig::new(A), 1);
@@ -1373,6 +1596,64 @@ mod tests {
         assert_eq!(w.stats.rx_overflow, 2);
     }
 
+    /// Train 1226-444 (mesh_smoke, rig-2 c6-003f08): one frame from 00:00:49:10:ff:cc claimed
+    /// lamp a's id (its MAC 8c:fd:49:10:ff:cc, heard 2 ms before) and became a second
+    /// neighbour. Now refused and counted while the real one is heard.
+    #[test]
+    fn rx_refuses_a_second_mac_for_a_live_id() {
+        let mut w = WifiP2p::new(P2pConfig::new(A), 6);
+        let mut b = [0u8; MTU];
+        hear(&mut w, 1_000_000, B, 0x1130);
+        let damaged = [0, 0, B[2], B[3], B[4], B[5]];
+        let f = frame_from(damaged, p2p::BROADCAST, 2, false, &envelope(5, 0x1130));
+        assert_eq!(w.on_frame(1_100_000, &f, Some(&rxv(-42, 100_000))), RxVerdict::Taken);
+        assert!(w.recv(&mut b).is_none(), "not queued");
+        assert_eq!(w.stats.rx_mac_conflict, 1);
+        assert_eq!(w.neighbours.iter().flatten().count(), 1, "no second entry");
+        assert_eq!(w.neighbour(0x1130).unwrap().mac, B);
+        assert_eq!(w.last_refused.map(|r| (r.id, r.mac)), Some((0x1130, damaged)));
+        // Silent past ID_KEEP_US: the id moves to the new MAC (a replaced board).
+        hear(&mut w, 1_000_000 + ID_KEEP_US + 1, damaged, 0x1130);
+        assert_eq!(w.stats.rx_mac_conflict, 1);
+    }
+
+    /// A node in no mesh (a listener) queues plain frames only: another mesh's sealed traffic,
+    /// however much of it, never takes the slots an invite needs; a member queues its own
+    /// mesh's sealed frames and plain ones, not other meshes'.
+    #[test]
+    fn rx_queues_only_frames_the_guard_can_open() {
+        use crate::envelope::seal_plain;
+        let mut w = WifiP2p::new(P2pConfig::new(A), 6);
+        let mut b = [0u8; MTU];
+        let mut plain = vec![0u8; 64];
+        // The invite comes from C under C's own id (one id, one MAC: `id_taken`).
+        let n = seal_plain(5, 0x1f48, 0, &[0x06, 1, 2, 3], &mut plain).unwrap();
+        plain.truncate(n);
+        w.set_readable(Readable::Plain);
+        // A busy mesh 5 next door: twice the queue in sealed frames, then the invite (plain).
+        for s in 0..(2 * RXQ as u16) {
+            w.on_frame(1_000_000, &frame_from(B, p2p::BROADCAST, 100 + s, false, &envelope(5, 0x1130)), None);
+        }
+        w.on_frame(1_000_000, &frame_from(C, p2p::BROADCAST, 7, false, &plain), None);
+        assert_eq!((w.stats.rx_unreadable, w.stats.rx_overflow), (2 * RXQ as u32, 0));
+        let m = w.recv(&mut b).expect("the plain frame is queued");
+        assert_eq!(&b[..m.len], &plain[..]);
+        assert!(w.recv(&mut b).is_none());
+        // Neighbours are still learnt from the frames left out (Nearby, reachability).
+        assert!(w.neighbour(0x1130).is_some());
+        // A member of mesh 5: its sealed frames are queued, mesh 6's are not.
+        w.set_readable(Readable::Mesh(5));
+        w.on_frame(1_100_000, &frame_from(B, p2p::BROADCAST, 200, false, &envelope(5, 0x1130)), None);
+        w.on_frame(1_100_000, &frame_from(C, p2p::BROADCAST, 201, false, &envelope(6, 0x3170)), None);
+        assert!(w.recv(&mut b).is_some());
+        assert!(w.recv(&mut b).is_none());
+        assert_eq!(w.stats.rx_unreadable, 2 * RXQ as u32 + 1);
+        // No guard state given (the default): every frame, as before.
+        w.set_readable(Readable::Any);
+        w.on_frame(1_200_000, &frame_from(C, p2p::BROADCAST, 202, false, &envelope(6, 0x3170)), None);
+        assert!(w.recv(&mut b).is_some());
+    }
+
     /// The topology's neighbour list: live neighbours, strongest first, with their unicast
     /// delivery rate; a full list keeps the strongest.
     #[test]
@@ -1387,9 +1668,18 @@ mod tests {
         };
         heard(&mut w, 1_000_000, B, 0x1130, -60);
         heard(&mut w, 1_000_010, C, 0x2240, -35);
+        let mut out = [Link::EMPTY; 8];
+        assert_eq!(w.links(1_500_000, &mut out), 0, "heard, but nothing of theirs opened yet");
+        let meta = |mac| RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, air_us: 0, src_mac: mac, backhaul: BackhaulId(0) };
+        // A frame another node sealed, from B's address, proves nothing; their own do.
+        w.opened(1_000_020, &meta(B), 0x2240);
+        assert_eq!(w.links(1_500_000, &mut out), 0);
+        assert!(!w.knows(&B), "heard, not proven: no test frames to it");
+        w.opened(1_000_020, &meta(B), 0x1130);
+        assert!(w.knows(&B) && !w.knows(&C) && !w.knows(&A));
+        w.opened(1_000_020, &meta(C), 0x2240);
         w.neighbours.iter_mut().flatten().find(|n| n.id == 0x1130).unwrap().tx_ok = 3;
         w.neighbours.iter_mut().flatten().find(|n| n.id == 0x1130).unwrap().tx_fail = 1;
-        let mut out = [Link::EMPTY; 8];
         let n = w.links(1_500_000, &mut out);
         assert_eq!(&out[..n], &[Link { node: 0x2240, rssi: -35, tx_pct: TX_UNKNOWN, range: None }, Link { node: 0x1130, rssi: -60, tx_pct: 75, range: None }]);
         // Only room for one: the strongest.
@@ -1483,6 +1773,61 @@ mod tests {
         assert_eq!(r.armed[0].1, p2p::RATE_6M);
     }
 
+    /// ctrldrop C11: a neighbour off the air (a power cut: its unicasts given up AWAY_AFTER
+    /// times in a row) is no fan-out target until it is heard again, so it stops costing
+    /// every frame four attempts and their backoff; one that says it is leaving drops out at
+    /// once, and a frame it still had on its way does not bring it back before the guard.
+    #[test]
+    fn a_dead_or_leaving_neighbour_is_no_fanout_target_until_heard() {
+        let mut w = WifiP2p::new(P2pConfig::new(A), 1);
+        let mut r = Fake::default();
+        hear(&mut w, 0, B, 0x1130);
+        hear(&mut w, 0, C, 0x1f48);
+        let das = |r: &Fake| r.armed.iter().map(|a| p2p::parse(&a.0).unwrap().da).collect::<Vec<_>>();
+        let mut t = 0;
+        // B went dark: every attempt to it times out; C answers and keeps talking.
+        for i in 0..AWAY_AFTER {
+            assert_eq!(w.stats.peers_away, 0, "frame {i}");
+            r.outcomes.extend([Some(TxResult::AckTimeout); 4]);
+            r.outcomes.push_back(Some(TxResult::Ok));
+            w.queue(t, &[i; 20], None, TxClass::Data).unwrap();
+            t = run(&mut w, &mut r, t, 60);
+            hear(&mut w, t, C, 0x1f48);
+        }
+        assert_eq!(w.stats.peers_away, 1);
+        assert_eq!(r.armed.len(), AWAY_AFTER as usize * 5, "4 attempts to B + 1 to C per frame");
+        r.armed.clear();
+        w.queue(t, &[9; 20], None, TxClass::Data).unwrap();
+        t = run(&mut w, &mut r, t, 20);
+        assert_eq!(das(&r), vec![C], "B is skipped");
+        // B is heard again: a target again.
+        hear(&mut w, t, B, 0x1130);
+        r.armed.clear();
+        w.queue(t, &[10; 20], None, TxClass::Data).unwrap();
+        t = run(&mut w, &mut r, t, 20);
+        assert_eq!(das(&r), vec![B, C]);
+        // C says it is leaving: dropped at once.
+        w.peer_away(t, 0x1f48);
+        r.armed.clear();
+        w.queue(t, &[11; 20], None, TxClass::Data).unwrap();
+        let t2 = run(&mut w, &mut r, t, 20);
+        assert_eq!(das(&r), vec![B]);
+        // A frame it had on its way does not bring it back; one after the guard does.
+        hear(&mut w, t2, C, 0x1f48);
+        r.armed.clear();
+        w.queue(t2, &[12; 20], None, TxClass::Data).unwrap();
+        let t3 = run(&mut w, &mut r, t2, 20);
+        assert_eq!(das(&r), vec![B]);
+        hear(&mut w, t + AWAY_GUARD_US, B, 0x1130);
+        hear(&mut w, t + AWAY_GUARD_US, C, 0x1f48);
+        r.armed.clear();
+        let t4 = (t + AWAY_GUARD_US).max(t3);
+        w.queue(t4, &[13; 20], None, TxClass::Data).unwrap();
+        run(&mut w, &mut r, t4, 20);
+        assert_eq!(das(&r), vec![B, C]);
+        assert_eq!(w.stats.peers_away, 2);
+    }
+
     /// The replay check's frame is the last DATA frame byte for byte (same envelope, so the
     /// same counter), broadcast; beacons and adverts sent after it do not displace it.
     #[test]
@@ -1502,6 +1847,14 @@ mod tests {
         assert_eq!(r.armed.len(), before + 1);
         let p = p2p::parse(&r.armed[before].0).unwrap();
         assert_eq!((p.da, p.payload), (p2p::BROADCAST, &env[..]));
+        // Held, a later data frame does not displace it either.
+        assert_eq!(w.last_envelope(), &env[..]);
+        w.hold_last = true;
+        w.queue(0, &envelope(6, 0x3170), None, TxClass::Data).unwrap();
+        assert_eq!(w.last_envelope(), &env[..]);
+        w.hold_last = false;
+        w.queue(0, &envelope(7, 0x3170), None, TxClass::Data).unwrap();
+        assert_eq!(w.last_envelope(), &envelope(7, 0x3170)[..]);
     }
 
     /// A full queue is back-pressure; may_send says so first.
@@ -1518,71 +1871,150 @@ mod tests {
         assert_eq!((w.stats.tx_full, w.stats.tx_oversize), (1, 1));
     }
 
+    // The end-to-end tests' fakes: no flash, a fixed device key, a counter RNG, the air.
+    struct NoFlash;
+    impl swarm_net::update::Flash for NoFlash {
+        fn capacity(&self) -> u32 {
+            0
+        }
+        fn erase(&mut self, _: u32, _: u32) -> bool {
+            false
+        }
+        fn write(&mut self, _: u32, _: &[u8]) -> bool {
+            false
+        }
+        fn read(&mut self, _: u32, _: &mut [u8]) -> bool {
+            false
+        }
+    }
+    struct Key(u8);
+    impl crate::crypto::DeviceKey for Key {
+        fn public_key(&self) -> crate::crypto::PublicKey {
+            [self.0; 65]
+        }
+        fn ecdh(&self, _: &crate::crypto::PublicKey) -> Option<[u8; 32]> {
+            None
+        }
+    }
+    struct Rng(u32);
+    impl crate::crypto::Entropy for Rng {
+        fn fill(&mut self, out: &mut [u8]) {
+            for b in out {
+                self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                *b = (self.0 >> 16) as u8;
+            }
+        }
+    }
+    /// The shared air: what each node armed lands on every other node next pump.
+    #[derive(Default)]
+    struct AirRadio {
+        out: Vec<Vec<u8>>,
+        pending: bool,
+    }
+    impl Radio for AirRadio {
+        fn tx_idle(&mut self, _: i64) -> bool {
+            true
+        }
+        fn arm(&mut self, f: &mut [u8], _: u8, _: bool, _: bool) -> bool {
+            self.out.push(f.to_vec());
+            self.pending = true;
+            true
+        }
+        fn tx_done(&mut self) -> Option<TxResult> {
+            core::mem::take(&mut self.pending).then_some(TxResult::Ok)
+        }
+        fn hold(&mut self, _: i64, _: u32) {}
+    }
+
+    /// mesh_invite on rig-5 (3 of 42 runs): the lamp being invited heard none of the six
+    /// invite copies two members sent, while it went on hearing the AP. A listener (no mesh)
+    /// drains its 8-slot receive queue only every [listen pass]; a busy mesh on the channel
+    /// filled it between passes with frames it cannot open, and every plain frame behind
+    /// them was dropped as overflow. Here: A and B form a mesh and flood app broadcasts
+    /// (~40 frames between C's passes); D, another lamp in no mesh, says hello every ~5 s;
+    /// C, ticking every 250 ms like a listener, must still hear D's hellos.
+    #[test]
+    fn a_listener_hears_plain_frames_beside_a_busy_mesh() {
+        use crate::membership::{Credentials, Mode, ProvisionSource};
+        use crate::ports::Port;
+        use crate::stack::{Event, MeshStack, StackConfig};
+        use swarm_net::mesh::BROADCAST as ALL;
+
+        const P: usize = 200;
+        const D: [u8; 6] = [0x02, 0, 0, 0, 0x2d, 0x5e];
+        const LISTEN_PASS_US: i64 = 250_000; // mesh_glue.h kListenPassUs
+        let macs = [A, B, C, D];
+        let creds = Credentials { mesh_id: 0x5350_4C33, channel: 1, mode: Mode::Closed, site_secret: Some([0x42; 32]), ..Default::default() };
+        let mut nodes: Vec<MeshStack<WifiP2p, P, Key, Rng, 16>> = macs
+            .iter()
+            .enumerate()
+            .map(|(i, mac)| {
+                let w = WifiP2p::new(P2pConfig::new(*mac), 1);
+                let mut s = MeshStack::new(node_id_from_mac(mac), *mac, w, Key(i as u8 + 1), Rng(i as u32 + 9), StackConfig::default()).unwrap();
+                if i < 2 {
+                    s.provision(0, &creds, ProvisionSource::App);
+                } else {
+                    s.disco.hello = true;
+                    s.disco.channel = 1;
+                }
+                s
+            })
+            .collect();
+        let mut radios: Vec<AirRadio> = (0..4).map(|_| AirRadio::default()).collect();
+        let mut scratch = vec![0u8; nodes[0].scratch_len()];
+        let mut t = 0i64;
+        let mut next_pass = 0i64;
+        while t < 30_000_000 {
+            t += 1_000;
+            if t > 2_000_000 && t % 10_000 == 0 {
+                let _ = nodes[0].send(ALL, Port::Status, b"busy mesh next door", false);
+            }
+            for i in 0..4 {
+                for f in core::mem::take(&mut radios[i].out) {
+                    for (j, n) in nodes.iter_mut().enumerate() {
+                        if j != i {
+                            n.node.backhaul.on_frame(t, &f, Some(&rxv(-40, t as u32)));
+                        }
+                    }
+                }
+                let n = &mut nodes[i];
+                n.node.backhaul.pump(t, &mut radios[i]);
+                if i == 2 {
+                    if t < next_pass {
+                        continue;
+                    }
+                    next_pass = t + LISTEN_PASS_US;
+                }
+                let mut mark = None;
+                n.tick(t, &mut NoFlash, &mut scratch, &mut |e| {
+                    if let Event::PersistCounter(m) = e {
+                        mark = Some(m)
+                    }
+                });
+                if let Some(m) = mark {
+                    n.node.guard.counter_reserved(m);
+                }
+                n.node.backhaul.pump(t, &mut radios[i]);
+            }
+        }
+        let (c, d) = (&nodes[2], &nodes[3]);
+        assert!(nodes[1].membership.is_member());
+        let (sent, heard) = (d.disco.stats.hellos_sent, c.disco.stats.hellos_heard);
+        assert!(sent >= 5, "D said hello: {sent}");
+        assert_eq!(heard, sent, "C heard every hello D sent; rx: {:?}", c.node.backhaul.stats);
+        assert!(c.node.backhaul.stats.rx_unreadable > 1_000, "the busy mesh was on the air: {:?}", c.node.backhaul.stats);
+        assert_eq!(c.node.backhaul.stats.rx_overflow, 0);
+    }
+
     /// End to end: three nodes' MeshStacks over WifiP2p and a shared fake air form a mesh
     /// under one site secret, beacon, and deliver broadcast and unicast app packets through
     /// the envelope (no plain frame carries an app payload).
     #[test]
     fn three_stacks_form_a_mesh_over_wifi_p2p() {
-        use crate::crypto::{DeviceKey, Entropy, PublicKey};
         use crate::membership::{Credentials, Mode, ProvisionSource};
         use crate::ports::Port;
         use crate::stack::{Event, MeshStack, StackConfig};
         use swarm_net::mesh::BROADCAST as ALL;
-        use swarm_net::update::Flash;
-
-        struct NoFlash;
-        impl Flash for NoFlash {
-            fn capacity(&self) -> u32 {
-                0
-            }
-            fn erase(&mut self, _: u32, _: u32) -> bool {
-                false
-            }
-            fn write(&mut self, _: u32, _: &[u8]) -> bool {
-                false
-            }
-            fn read(&mut self, _: u32, _: &mut [u8]) -> bool {
-                false
-            }
-        }
-        struct Key(u8);
-        impl DeviceKey for Key {
-            fn public_key(&self) -> PublicKey {
-                [self.0; 65]
-            }
-            fn ecdh(&self, _: &PublicKey) -> Option<[u8; 32]> {
-                None
-            }
-        }
-        struct Rng(u32);
-        impl Entropy for Rng {
-            fn fill(&mut self, out: &mut [u8]) {
-                for b in out {
-                    self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-                    *b = (self.0 >> 16) as u8;
-                }
-            }
-        }
-        /// The shared air: what each node armed lands on every other node next pump.
-        #[derive(Default)]
-        struct AirRadio {
-            out: Vec<Vec<u8>>,
-            pending: bool,
-        }
-        impl Radio for AirRadio {
-            fn tx_idle(&mut self, _: i64) -> bool {
-                true
-            }
-            fn arm(&mut self, f: &mut [u8], _: u8, _: bool, _: bool) -> bool {
-                self.out.push(f.to_vec());
-                self.pending = true;
-                true
-            }
-            fn tx_done(&mut self) -> Option<TxResult> {
-                core::mem::take(&mut self.pending).then_some(TxResult::Ok)
-            }
-            fn hold(&mut self, _: i64, _: u32) {}
-        }
 
         const P: usize = 200;
         let macs = [A, B, C];
@@ -1638,6 +2070,9 @@ mod tests {
             assert!(n.membership.is_member(), "node {i}");
             assert_eq!(n.neighbours.iter().flatten().count(), 2, "node {i} sees both others");
             assert_eq!(n.node.backhaul.neighbours.iter().flatten().count(), 2, "node {i} link table");
+            // Both are neighbours in the topology (mesh/peers): their frames opened.
+            let mut l = [crate::topo::Link::EMPTY; 8];
+            assert_eq!(n.links(t, &mut l), 2, "node {i} counts both others");
         }
         // Broadcast from A on STATUS, unicast with an end-to-end ack from B to C on REPLY.
         nodes[0].send(ALL, Port::Status, b"APP!bcast", false).unwrap();
@@ -1654,6 +2089,27 @@ mod tests {
         }
         assert!(got[2].contains(&(node_id_from_mac(&B), Port::Reply, b"APP!ucast".to_vec())));
         assert!(!got[0].iter().any(|g| g.2 == b"APP!ucast"));
+        // A topic packet (crate::topic) from C, local scope (one hop), reaches both neighbours.
+        let mut tb = [0u8; 64];
+        let mut w = crate::topic::Writer::new(&mut tb, crate::topic::Header::new(1, None, crate::topic::Scope::Local, true)).unwrap();
+        assert!(w.push(b"imu/gyro", &[1.0, 2.0, 3.0]));
+        let tn = w.len();
+        let relayed0: Vec<u32> = nodes.iter().map(|n| n.node.net.mesh.stats.relayed).collect();
+        nodes[2].send_local(Port::Topic, &tb[..tn]).unwrap();
+        let end = t + 1_000_000;
+        while t < end {
+            t += 1_000;
+            step(&mut nodes, t, &mut got);
+        }
+        for i in [0, 1] {
+            let g = got[i].iter().find(|g| g.1 == Port::Topic).expect("topic delivered");
+            let mut seen = Vec::new();
+            crate::topic::decode(&g.2, |n, v| seen.push((n.to_vec(), v.to_vec()))).unwrap();
+            assert_eq!(seen, vec![(b"imu/gyro".to_vec(), vec![1.0, 2.0, 3.0])], "node {i}");
+        }
+        for (i, n) in nodes.iter().enumerate() {
+            assert_eq!(n.node.net.mesh.stats.relayed, relayed0[i], "node {i}: a local-scope packet is never relayed");
+        }
         // Topology (crate::topo): A and B report a pose, C none (unposed); within one period
         // every member holds both peers' poses and their neighbour lists (not only a gateway).
         use crate::topo::{PoseC, PoseKnown, TOPO_EVERY_US};
@@ -1695,5 +2151,20 @@ mod tests {
         assert!(nodes.iter().all(|n| n.node.guard.stats.bad_mic == 0 && n.node.guard.stats.opened > 0));
         // Fan-out unicasts carried the data (default policy).
         assert!(nodes[0].node.backhaul.stats.fanout_ucasts > 0 && nodes[0].node.backhaul.stats.tx_ucast_ok > 0);
+        // A lamp that only names this mesh's id in its clear header (not sealed with its key):
+        // learned in the link table, never counted.
+        const SPOOF: [u8; 6] = [0x02, 0, 0, 0, 0x77, 0x07];
+        let f = frame_from(SPOOF, p2p::BROADCAST, 9, false, &envelope(creds.mesh_id, node_id_from_mac(&SPOOF)));
+        for k in 0..5 {
+            nodes[0].node.backhaul.on_frame(t + k, &f, Some(&rxv(-30, (t + k) as u32)));
+        }
+        t += 1_000;
+        let mut sc = vec![0u8; nodes[0].scratch_len()];
+        nodes[0].tick(t, &mut NoFlash, &mut sc, &mut |_| {});
+        assert!(nodes[0].node.guard.stats.bad_mic > 0, "its frames did not open");
+        assert_eq!(nodes[0].node.backhaul.neighbours.iter().flatten().count(), 3, "learned from its clear header");
+        let mut l = [crate::topo::Link::EMPTY; 8];
+        let n0 = nodes[0].links(t, &mut l);
+        assert_eq!(n0, 2, "the spoofer is not counted: {:?}", &l[..n0]);
     }
 }

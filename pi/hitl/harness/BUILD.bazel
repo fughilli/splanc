@@ -16,8 +16,11 @@ other.
 """
 
 load("@pypi//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
 load(":hitl_test.bzl", "hitl_test")
+
+# py_test: rules_python's, plus a `<name>_imports` check (no rig) for each hitl test.
+load(":import_check.bzl", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -44,6 +47,7 @@ hitl_test(
     ],
     data = [
         "//firmware/player_app:board_caps.textproto",
+        "//firmware/player_app:board_caps_xiao.textproto",
         "@hitl_reserve//cmd/hitl",
     ],
     exclude_skus = ["esp32c6"],
@@ -78,6 +82,7 @@ py_test(
     ],
     data = [
         "//firmware/player_app:board_caps.textproto",
+        "//firmware/player_app:board_caps_xiao.textproto",
         "//firmware/player_app:esp32c6_netstack_flashbundle",
         "@hitl_reserve//cmd/hitl",
     ],
@@ -116,6 +121,7 @@ py_test(
     ],
     data = [
         "//firmware/player_app:board_caps.textproto",
+        "//firmware/player_app:board_caps_xiao.textproto",
         "//firmware/player_app:esp32c6_netstack_flashbundle",
         "@hitl_reserve//cmd/hitl",
     ],
@@ -146,9 +152,19 @@ py_test(
 py_library(
     name = "harness",
     srcs = [
+        "ap_drop_core.py",
+        "big_record_core.py",
         "ble_link_core.py",
+        "ble_lock_core.py",
         "ble_rename_core.py",
+        "board_apply_core.py",
         "board_caps.py",
+        "bridge_app_e2e_core.py",
+        "bridge_mesh_join_core.py",
+        "bridge_recovery.py",
+        "bridge_recovery_freshness.py",
+        "bridge_update_core.py",
+        "c3_boot_core.py",
         "clock_app_core.py",
         "clock_rtc_absent_core.py",
         "clock_sntp_core.py",
@@ -157,10 +173,14 @@ py_library(
         "ctrl_budget_probe.py",
         "deploy_sync_core.py",
         "device_cert_core.py",
+        "dut_console.py",
+        "dut_park.py",
         "e2e_phases.py",
         "effect_store_core.py",
         "esptool_reset.py",
+        "fast_rejoin_core.py",
         "flash_render_core.py",
+        "fpga_ws281x_core.py",
         "frontend_relay_core.py",
         "fx_bench_core.py",
         "fx_debug_core.py",
@@ -169,6 +189,7 @@ py_library(
         "heavy_effect_reachability_core.py",
         "hitl_ble_player.py",
         "hitl_client.py",
+        "hitl_flash.py",
         "hitl_improv.py",
         "hitl_metrics.py",
         "hitl_ws.py",
@@ -178,46 +199,87 @@ py_library(
         "improv_wrong_password_core.py",
         "jit_soak_core.py",
         "kiosk_core.py",
+        "kiosk_visitor_core.py",
+        "la_timing.py",
         "lan_relay.py",
+        "led_capture_core.py",
         "led_groups_core.py",
         "led_pattern.py",
         "live_latency_core.py",
         "loaded_tls_core.py",
+        "log_time.py",
+        "loop_core.py",
+        "map_stream_core.py",
         "map_upload_core.py",
         "mapping_trigger_core.py",
+        "mdns_rename_core.py",
         "mesh_app_e2e_core.py",
         "mesh_apply_at_skew_core.py",
+        "mesh_ble_proof_core.py",
+        "mesh_ble_relay_core.py",
         "mesh_clock_schedule_core.py",
         "mesh_effect_core.py",
         "mesh_gang.py",
         "mesh_gateway_core.py",
         "mesh_host_member_core.py",
+        "mesh_invite_core.py",
         "mesh_join_admin_core.py",
         "mesh_lone_gateway_core.py",
+        "mesh_loop_sync_core.py",
+        "mesh_meet_core.py",
         "mesh_range_core.py",
+        "mesh_reform_core.py",
+        "mesh_scene_core.py",
         "mesh_smoke_core.py",
         "mesh_spike_core.py",
+        "mesh_topics_core.py",
+        "mesh_txpower_core.py",
+        "netstack_c5_rx_sniff_core.py",
+        "netstack_c5_sta_core.py",
+        "netstack_c5_txrx_core.py",
         "no_reboot_no_park_core.py",
         "osc_deck_follow_core.py",
         "ota_core.py",
+        "p4_big_lamp_core.py",
+        "p4_eth_ddp_core.py",
+        "p4_eth_runtime_core.py",
+        "p4_frame_ab_core.py",
+        "p4_frontend_area_core.py",
+        "p4_reserve_faults_core.py",
+        "p4_tracker_bench_core.py",
+        "phase_timer.py",
+        "poe_switch.py",
         "power_core.py",
+        "private_target.py",
         "provision.py",
+        "pyrite_backend.py",
+        "raw_wss.py",
         "rejoin_loop_core.py",
+        "rejoin_probe.py",
         "rig_isolation_core.py",
+        "safe_start_gate_core.py",
         "schedule_core.py",
         "serial_capture.py",
         "serial_discovery.py",
+        "spi_continuity_core.py",
         "stable_identity_core.py",
         "sync.py",
         "time_base_skew_core.py",
         "tls_badmac_core.py",
         "tls_churn_core.py",
+        "toolbox.py",
         "uniform_bench_core.py",
         "upgrade_keeps_wifi_core.py",
         "video_bench_core.py",
         "video_latency_core.py",
+        "wide_osc_core.py",
         "wifi_cadence_core.py",
+        "wifi_slot_probe.py",
     ],
+    # HITL_BACKEND=pyrite (pi/hitl/sim/README.md): pyrite_backend.py renders the
+    # scenario from these templates and runs the rig-side scripts over the shims. Off
+    # unless that variable is set; the optional sim lane (hitl-sim.yaml) sets it.
+    data = ["//pi/hitl/sim:backend_files"],
     imports = ["."],
     # board_caps parses the BoardCapabilities textproto via the generated py proto.
     deps = ["//shared/protocol/proto:ledmapper_py_proto"],
@@ -249,6 +311,7 @@ py_test(
     srcs = ["hitl_e2e.py"],
     data = [
         "//firmware/player_app:board_caps.textproto",
+        "//firmware/player_app:board_caps_xiao.textproto",
         "//firmware/player_app:esp32c6_netstack_flashbundle",
         "@hitl_reserve//cmd/hitl",
     ],
@@ -297,6 +360,7 @@ py_test(
     env = {
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_JOIN": "wire",  # the join is not its subject: tests/test_ble_join_floor.py
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
@@ -337,6 +401,27 @@ hitl_test(
     ],
 )
 
+# Pi -> spi_ws281x SPI continuity (the 20-port FIFO start-of-frame risk, #370):
+# drives counting frames of N LEDs over the player WSS and times CLK/CS gaps with
+# the rig FX2 (shared analyzer "timing" op). Manual; reserves pi-ledmapper-1.
+py_binary(
+    name = "spi_continuity",
+    srcs = [
+        "hitl_fpga_ws281x.py",
+        "hitl_spi_continuity.py",
+    ],
+    data = ["@hitl_reserve//cmd/hitl"],
+    main = "hitl_spi_continuity.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/led_driver",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # JIT-correctness over the heapless esp32c6_netstack drop-in on the analyzer rig (rig-2):
 # the netstack sibling of :led_capture_jit, exactly as :led_capture_netstack is to
 # :led_capture. Streams jit_bench.fx JIT-OFF then JIT-ON over the heapless WiFi/TLS
@@ -359,6 +444,7 @@ py_test(
     env = {
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_JOIN": "wire",  # the join is not its subject: tests/test_ble_join_floor.py
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
@@ -512,6 +598,7 @@ py_test(
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         "HITL_CHUNK_BYTES": "1024",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_JOIN": "wire",  # the join is not its subject: tests/test_ble_join_floor.py
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
@@ -593,6 +680,7 @@ py_test(
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         "HITL_CHUNK_BYTES": "1024",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_JOIN": "wire",  # the join is not its subject: tests/test_ble_join_floor.py
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
@@ -632,6 +720,40 @@ py_test(
     },
     imports = ["."],
     main = "hitl_map_upload.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# get_stored_map hands back the whole stored map on a start with less capacity than the map
+# has LEDs (an unconfigured lamp's 512): a 1,024-LED map + topology round-trips bit for bit,
+# saved back and after raising the capacity; a map replaced mid-pull ends it (map_changed);
+# loop gap within the 200 ms rule during every pull.
+py_test(
+    name = "stored_map_whole_netstack",
+    timeout = "eternal",
+    srcs = [
+        "hitl_map_upload.py",
+        "hitl_stored_map_whole.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_stored_map_whole.py",
     tags = [
         "hitl",
         "manual",
@@ -711,7 +833,7 @@ py_test(
 # A client TLS record that fails its MAC must not crash the C6: mbedTLS sends its
 # BAD_RECORD_MAC alert from inside mbedtls_ssl_read, past the dynamic-buffer --wrap
 # shims, and that alert used to overrun the 37-byte idle TX buffer (CORRUPT HEAP at
-# the next close_notify; patches/embedded-mbedtls-dynamic-idle-alert.patch). Each
+# the next close_notify; fixed in @embedded nix/mbedtls_src.nix, embedded#15). Each
 # attempt sends one tampered record, then requires a clean handshake; the DUT serial
 # log must show no crash. Verdict in tls_badmac_core (//pi/hitl/tests:test_tls_badmac).
 py_test(
@@ -725,6 +847,7 @@ py_test(
     env = {
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_JOIN": "wire",  # the join is not its subject: tests/test_ble_join_floor.py
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
@@ -745,7 +868,14 @@ py_test(
 # re-run locals must match the host's, and a paused engine must auto-resume on a
 # lapsed hold and on a disconnect. Pure verdict: fx_debug_core.
 # fx_compiler's init_test pins the state slots hitl_fx_debug.py checks.
-exports_files(["ab_demo/dbgInit.fx"])
+exports_files([
+    "ab_demo/dbgInit.fx",
+    # //pi/hitl:flake_srcs: nix/container.nix builds the rig image's hitl-flash from it.
+    "hitl_flash.py",
+    # test_pool_timeouts: every pool test has the eternal timeout.
+    "BUILD.bazel",
+    "hitl_test.bzl",
+])
 
 genrule(
     name = "fxdebug_fxbs",
@@ -832,6 +962,40 @@ py_test(
     ],
 )
 
+# Fast rejoin: a provisioned DUT is reset (a firmware restart, which says goodbye to the
+# AP first, and the rig's chip reset, the stand-in for a crash or power cut) and must be
+# back on wss within a per-mode bound. rejoin_probe.py runs on the rig and does the
+# timing; pure logic: fast_rejoin_core.
+py_test(
+    name = "fast_rejoin",
+    timeout = "eternal",
+    srcs = ["hitl_fast_rejoin.py"],
+    args = [
+        "--rounds=3",
+        "--gap=35",
+    ],
+    data = [
+        "rejoin_probe.py",
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+        "REJOIN_PROBE_RUNFILE": "_main/pi/hitl/harness/rejoin_probe.py",
+    },
+    imports = ["."],
+    main = "hitl_fast_rejoin.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "@rules_python//python/runfiles",
+    ],
+)
+
 # The netstack keeps a stable network identity: the factory station MAC and the same
 # DHCP lease across a reboot, an mDNS announce + unicast answer (A=lease, TXT id) for
 # it, and a prompt clean refusal for an extra TLS client. Pure logic:
@@ -857,6 +1021,36 @@ py_test(
     deps = [
         ":harness",
         "@rules_python//python/runfiles",
+    ],
+)
+
+# A rename withdraws the old mDNS name and announces the new one (PR #510): goodbye +
+# announcement on the group (when the rig container sees it) and unicast answers naming
+# only the new name, within mdns_rename_core.DEADLINE_S of the session closing.
+py_test(
+    name = "mdns_rename",
+    timeout = "eternal",
+    srcs = ["hitl_mdns_rename.py"],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_mdns_rename.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        "@rules_requirements//python",
+        requirement("websockets"),
     ],
 )
 
@@ -1222,6 +1416,118 @@ py_test(
     ],
 )
 
+# A lamp whose saved settings stop it from starting comes back by itself, reachable, with its
+# settings kept (docs/design/safe-start.md): one fault per kind of failed start (dev image,
+# console SAFE FAULT), corrected over Bluetooth; a fault that safe settings don't cure ends in
+# the update loader; and a healthy lamp never gets a safe start. About 25 minutes on the DUT.
+# Pure logic: safe_start_gate_core (tests/test_safe_start_gate_core.py).
+py_test(
+    name = "safe_start_gate",
+    timeout = "eternal",
+    srcs = [
+        "hitl_ota.py",
+        "hitl_safe_start.py",
+    ],
+    data = [
+        "hitl_ble_player.py",
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_serial_bridge.py",
+        "//firmware/player_app:esp32c6_ota_testkey_meshdev_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_testkey_meshdev_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_safe_start.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# A crash loop that safe settings don't cure leaves the lamp reachable (#1974): (a) no stored
+# Wi-Fi: never the loader, rescued over Bluetooth; (b) stored Wi-Fi out of reach, Bluetooth
+# usable: one loader visit, then the app, rescued over Bluetooth; (c) a crash before Bluetooth:
+# loader visits without end, answering over Wi-Fi once the network is there. Two holds of
+# under 30 minutes: --phases a b, then --phases c.
+py_test(
+    name = "crash_guard_check",
+    timeout = "eternal",
+    srcs = [
+        "hitl_crash_guard.py",
+        "hitl_ota.py",
+        "hitl_safe_start.py",
+    ],
+    data = [
+        "hitl_ble_player.py",
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_serial_bridge.py",
+        "//firmware/player_app:esp32c6_ota_testkey_meshdev_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_testkey_meshdev_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_crash_guard.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# A console BOARD change on a fresh install must not cost it its verify window (rig-4's XIAO
+# C6s, 2026-12-24: firmware that restarted to apply BOARD, followed by the port reset of
+# hitl-flash's next console step, left them in the loader's recovery after every full-erase
+# flash of a loader-layout bundle). Full-erase flash of the loader-layout bundle, BOARD on
+# probation, one USB port reset, then the install must prove healthy with the board kept.
+# Any C6 serves; the DUT script restores the unit's own board setting. Pure verdict:
+# board_apply_core (tests/test_board_apply_core.py).
+py_test(
+    name = "board_apply_gate",
+    # "eternal", like every pool test: CI gives only that size its 5 h ceiling, and
+    # the wait for a board counts against it ("long" = 900 s killed this test while
+    # queued in train 1224-359). hitl_client's HITL_DEADLINE bounds the wait itself.
+    timeout = "eternal",
+    srcs = ["hitl_board_apply.py"],
+    data = [
+        "board_apply_dut.py",
+        "//firmware/player_app:esp32c6_ota_testkey_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_testkey_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_board_apply.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "@rules_python//python/runfiles",
+    ],
+)
+
 # Web OTA journey: the over-the-air update driven through the REAL web app (headless
 # Chromium + the built //web:dist), not the Python client — the handoff into the
 # loader, the transfer, the boot into the new firmware and the health check, with
@@ -1234,10 +1540,16 @@ py_test(
 py_test(
     name = "web_ota_journey",
     timeout = "eternal",
-    srcs = ["hitl_web_ota.py"],
+    srcs = [
+        "hitl_ota.py",
+        "hitl_web_ota.py",
+    ],
     args = [
         "--restart-blackout=75",
-        "--stall=12",
+        # Longer than any restart: the update must wait for as long as the lamp is away.
+        "--stall=200",
+        "--start-app",
+        "--unsteady",
     ],
     data = [
         "//firmware/player_app:esp32c6_netstack_ota_b_testsigned",
@@ -1320,6 +1632,40 @@ py_test(
     ],
 )
 
+# A C6 whose storage can't be mounted (#2041): stays reachable, says so, refuses saves,
+# leaves the area untouched (app and update loader), has its map back once it reads again,
+# and works after reset_storage. Manual (bazel run), not in the tag-discovered hitl lane.
+py_test(
+    name = "storage_lost",
+    timeout = "eternal",
+    srcs = [
+        "hitl_c3_boot.py",
+        "hitl_device_cert.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_storage_lost.py",
+    ],
+    data = [
+        "ble_name_watch.py",
+        "hitl_improv.py",
+        "improv.py",
+        "//firmware/player_app:esp32c6_ota_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_storage_lost.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # The P4 board's C6 front end (the pure relay, relay_main.cpp) alone on a HITL C6 (no rig
 # has a P4): flash, Improv-provision, then over wss: get_tls_info / get_wifi_policy are
 # answered by the front end, hello / set_device_name answer error{player_unavailable};
@@ -1339,6 +1685,412 @@ py_test(
     },
     imports = ["."],
     main = "hitl_frontend_relay.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Ethernet enabled at runtime on a P4 + C6 board with the link to the C6 held (#1213): on a
+# seeded esp32p4-c6 unit with the `ethernet` cap (only rig-4's p4-c / p4-d), one wss session sets Ethernet off, then a
+# DHCP client, and polls its state; every request must be answered (never
+# player_unavailable), Ethernet must get an address that answers from the rig, and the P4
+# must never reopen its link to the C6. Pure logic: p4_eth_runtime_core.
+py_test(
+    name = "p4_eth_runtime",
+    timeout = "eternal",
+    srcs = ["hitl_p4_eth_runtime.py"],
+    data = [
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_released",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32p4_player_c6_flashbundle.tar",
+        "HITL_SKU": "esp32p4-c6",
+    },
+    imports = ["."],
+    main = "hitl_p4_eth_runtime.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+genrule(
+    name = "c3_effect_fxbs",
+    srcs = [
+        "ab_demo/kpSolid.fx",
+        "//agent:skill/examples/noise_field.fx",
+        "//agent:skill/examples/rainbow_spin.fx",
+    ],
+    outs = [
+        "c3/kpSolid.fxb",
+        "c3/noise_field.fxb",
+        "c3/rainbow_spin.fxb",
+    ],
+    cmd = " && ".join([
+        "$(execpath //fx_compiler:fx_compile) $(location %s) $(location c3/%s.fxb)" % (src, n)
+        for src, n in [
+            ("ab_demo/kpSolid.fx", "kpSolid"),
+            ("//agent:skill/examples/noise_field.fx", "noise_field"),
+            ("//agent:skill/examples/rainbow_spin.fx", "rainbow_spin"),
+        ]
+    ]),
+    tools = ["//fx_compiler:fx_compile"],
+)
+
+# The ESP32-C3 image boots, advertises over Bluetooth and plays three effects on a real board
+# (hitl_c3_boot.py): it was build-only and crash-looped unnoticed. Needs a free esp32c3 unit (rig-1 has two). Pure
+# verdict in c3_boot_core.py.
+py_test(
+    name = "c3_boot",
+    timeout = "eternal",
+    srcs = [
+        "hitl_c3_boot.py",
+        "hitl_fx_keypoints.py",
+        "hitl_led_capture.py",
+        "hitl_p4_eth_runtime.py",
+    ],
+    data = [
+        "ble_name_watch.py",
+        "hitl_ble_player.py",
+        "hitl_improv.py",
+        "improv.py",
+        ":c3_effect_fxbs",
+        "//firmware/player_app:esp32c3_netstack_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "C3_EFFECTS": " ".join([
+            "_main/pi/hitl/harness/c3/%s.fxb" % n
+            for n in [
+                "kpSolid",
+                "rainbow_spin",
+                "noise_field",
+            ]
+        ]),
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c3_netstack_flashbundle.tar",
+        "HITL_SKU": "esp32c3",
+    },
+    imports = ["."],
+    main = "hitl_c3_boot.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The P4 stays reachable at its largest configuration (hitl_p4_big_lamp.py): 1024+1024 LEDs,
+# then Ethernet saved too and a restart. Its link to the C6 used to get what the LED buffers
+# and Ethernet left. Seeded esp32p4-c6 unit with the `ethernet` cap. Pure verdict in
+# p4_big_lamp_core.py (//pi/hitl/tests:hitl_test).
+py_test(
+    name = "p4_big_lamp",
+    timeout = "eternal",
+    srcs = [
+        "hitl_map_upload.py",
+        "hitl_p4_big_lamp.py",
+        "hitl_p4_eth_runtime.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32p4_player_c6_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32p4_player_c6_flashbundle.tar",
+        "HITL_SKU": "esp32p4-c6",
+    },
+    imports = ["."],
+    main = "hitl_p4_big_lamp.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Frame times of two P4 images on one board at 1024+1024 LEDs with Ethernet on
+# (hitl_p4_frame_ab.py): each effect alone and in crossfades, rounds alternating A, B. For
+# changes that must not cost frame time (build flags). Pure verdict in p4_frame_ab_core.py.
+#   bazel run //pi/hitl/harness:p4_frame_ab -- --a A.tar --b B.tar --server http://hitl-rig-4:8087
+py_binary(
+    name = "p4_frame_ab",
+    srcs = [
+        "fx_bench.py",
+        "hitl_map_upload.py",
+        "hitl_p4_big_lamp.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_p4_frame_ab.py",
+    ],
+    data = [
+        "//firmware/fx_perf_bench:effect_sources",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    imports = ["."],
+    main = "hitl_p4_frame_ab.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The P4's C6 front end in per-slot areas above the table (hitl_p4_frontend_area.py): 1.19.x
+# -> this tree -> itself (resets while the area is written) -> 1.19.x on one board, then a
+# board whose table reaches into the areas. Pure checks in p4_frontend_area_core.py.
+#   bazel run //pi/hitl/harness:p4_frontend_area -- --old-bundle ... --old-ota ... \
+#       --new-bundle ... --new-ota ... --server http://hitl-rig-4:8087
+py_binary(
+    name = "p4_frontend_area",
+    srcs = [
+        "fx_bench.py",
+        "hitl_map_upload.py",
+        "hitl_p4_big_lamp.py",
+        "hitl_p4_eth_ddp.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_p4_frontend_area.py",
+    ],
+    data = [
+        "plasmaHueFixed.fxb",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    imports = ["."],
+    main = "hitl_p4_frontend_area.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# #1925 visit: P4 flash auto-suspend against the image without it on one rig-4 board (SFDP
+# read first; the app's writers, 20 updates, resets inside erases, slot checksums).
+#   bazel run //pi/hitl/harness:p4_flash_stall -- --before-bundle ... --before-ota ... \
+#       --after-bundle ... --after-ota ... --server http://hitl-rig-4:8087
+py_binary(
+    name = "p4_flash_stall",
+    srcs = [
+        "fx_bench.py",
+        "hitl_effect_store.py",
+        "hitl_led_capture.py",
+        "hitl_map_upload.py",
+        "hitl_p4_big_lamp.py",
+        "hitl_p4_eth_ddp.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_p4_flash_stall.py",
+        "hitl_p4_frontend_area.py",
+    ],
+    data = [
+        "plasmaHueFixed.fxb",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    imports = ["."],
+    main = "hitl_p4_flash_stall.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Ethernet stays on, and its DDP frames keep going out, at the LED counts lamps use
+# (hitl_p4_eth_ddp.py): 343 + 1277 over DDP, 810+810 and 1024+1024 on the strips. Seeded
+# esp32p4-c6 unit with the `ethernet` cap. Pure verdict in p4_eth_ddp_core.py.
+py_test(
+    name = "p4_eth_ddp",
+    timeout = "eternal",
+    srcs = [
+        "hitl_map_upload.py",
+        "hitl_p4_eth_ddp.py",
+        "hitl_p4_eth_runtime.py",
+    ],
+    data = [
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_released",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32p4_player_c6_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+        "HITL_SKU": "esp32p4-c6",
+    },
+    imports = ["."],
+    main = "hitl_p4_eth_ddp.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The P4's reserves (net_arena.h) through faults, at 1024+1024 LEDs with Ethernet on
+# (hitl_p4_reserve_faults.py): Ethernet cable pulls (the PHY powered down and up from the
+# console) and a C6 link reset, with no reserve falling back to the shared heap. Seeded
+# esp32p4-c6 unit with the `ethernet` cap. Pure verdict in p4_reserve_faults_core.py.
+py_test(
+    name = "p4_reserve_faults",
+    timeout = "eternal",
+    srcs = [
+        "hitl_map_upload.py",
+        "hitl_p4_eth_ddp.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_p4_reserve_faults.py",
+    ],
+    data = [
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_released",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32p4_player_c6_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+        "HITL_SKU": "esp32p4-c6",
+    },
+    imports = ["."],
+    main = "hitl_p4_reserve_faults.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The P4's tracker task on a synthetic tracker (hitl_p4_tracker_bench.py; no rig has a real one):
+# the released image with the bench in (--//firmware/p4:tracker_bench). Pure verdicts in
+# p4_tracker_bench_core.py. This one: a single boot at 1024+1024 with Ethernet, where the task
+# must start in internal RAM, lock and run (~6 min). Seeded esp32p4-c6 unit with `ethernet`.
+py_test(
+    name = "p4_tracker_start",
+    timeout = "eternal",
+    srcs = [
+        "hitl_map_upload.py",
+        "hitl_p4_eth_ddp.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_p4_tracker_bench.py",
+    ],
+    args = ["--start-only"],
+    data = [
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_bench",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32p4_player_c6_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+        "HITL_SKU": "esp32p4-c6",
+    },
+    imports = ["."],
+    main = "hitl_p4_tracker_bench.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The lights' frame rate with the 12 KB stack against the 32 KB it had: 12 pairs of boots in one
+# reservation (~40 min, any esp32p4-c6). A measurement, run by hand and not in the lane: boots
+# vary by ~8% a pair, so 12 pairs can't rule out a 3% cost every time even when there is none.
+py_test(
+    name = "p4_tracker_bench",
+    timeout = "eternal",
+    srcs = [
+        "hitl_map_upload.py",
+        "hitl_p4_eth_ddp.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_p4_tracker_bench.py",
+    ],
+    data = [
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32p4_player_c6_flashbundle_bench",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32p4_player_c6_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+        "HITL_SKU": "esp32p4-c6",
+    },
+    imports = ["."],
+    main = "hitl_p4_tracker_bench.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Session churn against the C6 front end (hitl_relay_churn.py): oversized TLS records,
+# coalesced OTA chunk bursts, abandoned handshakes, held sessions; after each, a fresh
+# client must get in. Manual: a field-bug repro, not in the tag-discovered lane.
+py_test(
+    name = "relay_churn",
+    timeout = "eternal",
+    srcs = [
+        "hitl_frontend_relay.py",
+        "hitl_relay_churn.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "rig_ping.py",
+        "//firmware/player_app:esp32c6_frontend_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_frontend_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_relay_churn.py",
     tags = ["manual"],
     deps = [
         ":harness",
@@ -1428,7 +2180,26 @@ py_test(
     ],
 )
 
-# #400 wide uniforms on a real netstack C6: plane_slice_pose.fx (mat4 pose +
+# OTA transfer bench: streams a .ota into a reachable in-app updater (P4 / C6 app),
+# times each chunk, aborts before installing (unless --install). Chunk size and the
+# number in flight are flags: the measuring stick for the OTA speed-up.
+py_binary(
+    name = "ota_bench",
+    srcs = ["hitl_ota_bench.py"],
+    imports = ["."],
+    main = "hitl_ota_bench.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        requirement("websockets"),
+    ],
+)
+
+# A slider drag in the fx workspace moves the fixture DURING the drag (live channel:
+# seq'd commit:false set_uniforms paced on ControlAck), on any reachable player, C6 or
+# P4 (--device-ws, repeatable). Drags a slider of the running effect, echoes the
+# device's live value, gates on it following within --max-lag-ms; restores the value.# #400 wide uniforms on a real netstack C6: plane_slice_pose.fx (mat4 pose +
 # signed vec4 plane); its identity default, set_uniforms (chunked + one 16-float
 # value) and OSC (/plane, /pose, /pose/12, /pose/0/1) all land; still rendering.
 py_test(
@@ -1719,6 +2490,42 @@ py_test(
     ],
 )
 
+# Loop mode (docs/design/loop-mode.md): a loop's entries change on time, on a frame
+# boundary, with their crossfade; a soft reset lands the run back on the entry the time says;
+# no late frame. Pure logic: loop_core.
+#   bazel run -c opt //pi/hitl/harness:loop_fire_netstack -- --server http://hitl-rig-2:8087
+py_test(
+    name = "loop_fire_netstack",
+    timeout = "eternal",
+    srcs = [
+        "hitl_clock_app.py",
+        "hitl_effect_store.py",
+        "hitl_led_capture.py",
+        "hitl_loop.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_loop.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # PR-40 / desk D-459: the app's flash writers (effect store, map upload, settings) never
 # stall the render task (flash auto-suspend): no late frame while they write.
 #   bazel run //pi/hitl/harness:flash_render_netstack -- --server http://hitl-rig-1:8087
@@ -1745,6 +2552,108 @@ py_test(
         "hitl",
         "manual",
     ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# A large map upload keeps the network served and the map survives resets (map fix 2):
+# 580/1024-LED maps as app windows with a control probe every 100 ms; loop gap <= 200 ms,
+# every probe answered within 400 ms, the map kept over a restart and old-or-new after a
+# reset mid-upload (map_stream_core).
+#   bazel run //pi/hitl/harness:map_stream_netstack -- --server http://hitl-rig-1:8087
+py_test(
+    name = "map_stream_netstack",
+    timeout = "eternal",
+    srcs = [
+        "hitl_effect_store.py",
+        "hitl_flash_render.py",
+        "hitl_led_capture.py",
+        "hitl_map_stream.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_map_stream.py",
+    # NOT "hitl" yet: the HITL lane runs every test tagged hitl (manual or not), and the read
+    # fix alone doesn't meet the 200 ms rule (241 / 301 ms measured). The write-path PR (map
+    # commit on the writer task) adds the tag back once it passes. Run it on demand.
+    tags = [
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The flash-cache lock never keeps a disturbed relock (cache_lock.h; flash_render only meets
+# it by luck): 100 forced relocks, half with the netstack flooded, no bad kept lock.
+#   bazel run //pi/hitl/harness:relock_force_netstack -- --server http://hitl-rig-4:8087
+py_test(
+    name = "relock_force_netstack",
+    timeout = "eternal",
+    srcs = [
+        "hitl_effect_store.py",
+        "hitl_led_capture.py",
+        "hitl_relock_force.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_relock_force.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# ctrldrop C13: how long a littlefs write holds loopTask (the netstack/wss/mesh task) while
+# an app-style 60 Hz drag runs: an A/B measurement tool, not a gate (no `hitl` tag).
+py_binary(
+    name = "flash_loopgap_netstack",
+    srcs = [
+        "hitl_effect_store.py",
+        "hitl_flash_loopgap.py",
+        "hitl_led_capture.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_flash_loopgap.py",
+    tags = ["manual"],
     deps = [
         ":harness",
         "//pi/server",
@@ -1780,6 +2689,45 @@ py_test(
     },
     imports = ["."],
     main = "hitl_connect_render.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Kiosk v2 visitors (docs/design/kiosk-mode.md "Visitors"): the guest pass (required, bad,
+# rate limited, rotated), the kiosk effects, the visitor's own effect faded in and, after
+# they leave, the crossfade back to the show (sampled mid-fade: never a cut) and the wipe,
+# "Back to the show", the BLE scan response's kiosk marker and the D-719 idle takeover.
+# Gate: FAIL on any assertion on a reached DUT or a phase cut short (kiosk_visitor_core).
+#   bazel run //pi/hitl/harness:kiosk_visitor_netstack -- --server http://hitl-rig-2:8087
+py_test(
+    name = "kiosk_visitor_netstack",
+    timeout = "eternal",
+    srcs = [
+        "hitl_ble_player.py",
+        "hitl_kiosk.py",
+        "hitl_kiosk_visitor.py",
+        "hitl_led_capture.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_kiosk_visitor.py",
     tags = [
         "hitl",
         "manual",
@@ -1961,13 +2909,6 @@ py_test(
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         "HITL_CHUNK_BYTES": "1024",
         "HITL_SKU": "esp32c6",
-        # Fenced off hitl-rig-4 only (owner decisions D-752, D-753). Its C6 sits so close
-        # to the AP's USB radio that each overloads the other's receiver (lamp heard at
-        # -13 dBm), so the link falls to 1-5.5 Mbit/s and can't carry 30 fps. The
-        # RTL8851BU ignores txpower settings, so the fix is physical: move the radio
-        # 0.5-1 m from the lamp on a USB extension. Remove this line once rig-4 passes.
-        # (rig-5 passed 22/22 after its AP moved to channel 1, #835.)
-        "HITL_TEST_EXCLUDE_HOSTS": "hitl-rig-4",
     },
     imports = ["."],
     main = "hitl_video_latency.py",
@@ -2039,17 +2980,18 @@ py_test(
     ],
 )
 
-# On-hardware rig-isolation sanity probe (level hitl, untraced): reserve a free rig,
-# read the daemon's live /status, and check its USB DUTs are advertised under
-# serial-derived names with no two colliding. Reserve + one /status GET, then
-# release: no flash, no provisioning. NOT PR-30 evidence (it never reads the board
-# the reservation actually got), so its JUnit case carries no requirement. The
-# verdict is pure in rig_isolation_core.py (unit-tested in //pi/hitl/tests:hitl_test).
-# hitl-tagged, so it joins the CI lane by tag.
+# On-hardware rig-isolation probe (level hitl): reserve a free rig, check its live
+# /status advertises distinct serial-derived DUT names (untraced sanity case), then
+# read the reserved DUT's chip MAC over its own port and assert it is the catalog's
+# unit and that its container reaches no other board (two PR-30 cases, D-938 T6).
+# No flash, no provisioning: one read_mac resets the reserved DUT, nothing else is
+# touched. The verdict is pure in rig_isolation_core.py (unit-tested in
+# //pi/hitl/tests:hitl_test). hitl-tagged, so it joins the CI lane by tag.
 py_test(
     name = "rig_isolation",
     timeout = "eternal",  # may queue on the shared bench
     srcs = ["hitl_rig_isolation.py"],
+    data = ["//pi/hitl/reserve:catalog.json"],  # port_names: the unit each port is
     imports = ["."],
     main = "hitl_rig_isolation.py",
     tags = [
@@ -2057,7 +2999,8 @@ py_test(
         "manual",
     ],
     deps = [
-        ":harness",  # Reservation + rig_isolation_core
+        ":harness",  # Reservation + rig_isolation_core + esptool_reset
+        "@rules_python//python/runfiles",
         "@rules_requirements//python",  # JUnitWriter (per-case hitl JUnit)
     ],
 )
@@ -2107,6 +3050,54 @@ py_binary(
     imports = ["."],
     main = "hitl_led_timing.py",
     tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The WS2812 latch low between frames (gate): every frame must be followed by >= 280 us
+# of low (WS2812B-V5 / WS2813 / WS2815 latch; wifi_cadence_core.LATCH_US) while a client
+# floods pings (busy) and while the device saves to flash (save): on short strips (1, 30,
+# 100 LEDs), at 452 LEDs, where the 75 fps rung is capped by the wire and a frame
+# rendered right behind a late one follows it by only its staging time, and on both
+# channels at once (60x2). Firmware ends every frame with a 300 us low (ws2812_*).
+# Needs an analyzer-tapped C6 (hitl-rig-2).
+py_test(
+    name = "led_latch_gate",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+    ],
+    args = [
+        "--gate",
+        "--leds",
+        "1,30,100,452,60x2",
+        "--modes",
+        "busy,save",
+        "--duration-ms",
+        "15000",
+    ],
+    data = [
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "LED_TIMING_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+    },
+    imports = ["."],
+    main = "hitl_led_timing.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
     deps = [
         ":harness",
         "//pi/server",
@@ -2202,6 +3193,40 @@ py_test(
     ],
 )
 
+# Device-clock soak: 1-3 DUTs on the rig AP, rendering with the mesh on and mesh traffic
+# flowing, for --soak-seconds; fails if any DUT's millis() stepped back ([mono] counters on
+# the console). Long by design, so a manual tool, not a CI gate.
+py_binary(
+    name = "clock_soak",
+    srcs = [
+        "hitl_clock_soak.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "mesh_serial_bridge.py",
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+    },
+    imports = ["."],
+    main = "hitl_clock_soak.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # Mesh link ranging (docs/design/mesh-ftm.md): two DUTs of one rig on the meshdev image with
 # `MESH RANGE on`. --mode gate (default): both sides' estimate of the link (n, sigma, A->B vs
 # B->A, phase states flagged, never "calibrated") with render cadence unchanged (no blipping);
@@ -2232,6 +3257,50 @@ py_test(
     },
     imports = ["."],
     main = "hitl_mesh_range.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Adaptive per-link mesh TX power (D-906; docs/design/mesh-discovery-invite.md HITL T7) on
+# rig-2's c6-71226c, the board that loses frames at the old fixed 0x14. Pure logic:
+# mesh_txpower_core.
+py_test(
+    name = "mesh_txpower",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_range.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+        "hitl_mesh_txpower.py",
+    ],
+    data = [
+        "mesh_serial_bridge.py",
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+        "//pi/hitl/meshbench:rfctl.py",
+        "//pi/hitl/meshbench:scenarios.py",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+        # The rigs' DUT TX cap (20 dB) sits under the loop's whole range: lift it for the
+        # test so the levels the loop picks really differ on air (restored on exit).
+        "MESH_TXATTEN_DB": "0",
+    },
+    imports = ["."],
+    main = "hitl_mesh_txpower.py",
     tags = [
         "hitl",
         "manual",
@@ -2329,22 +3398,532 @@ py_test(
     ],
 )
 
+# Lamps that ran apart meet again (mesh time, effects, schedules): four C6s, by hand.
+# Pure logic: mesh_meet_core.
+#   bazel run -c opt //pi/hitl/harness:mesh_meet -- --server http://<rig>:8087 --units A B C D
+py_binary(
+    name = "mesh_meet",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_clock_schedule.py",
+        "hitl_mesh_meet.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_meet.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# mesh_imu_share's subscriber (topic "imu/gyro", ...; fixed slot order).
+genrule(
+    name = "mesh_imu_probe_fxb",
+    srcs = ["mesh_imu_probe.fx"],
+    outs = ["meshImuProbe.fxb"],
+    cmd = "$(execpath //fx_compiler:fx_compile) $< $@",
+    tools = ["//fx_compiler:fx_compile"],
+)
+
+# mesh_topic_pub's subscriber (topic "test/count").
+genrule(
+    name = "mesh_topic_probe_fxb",
+    srcs = ["mesh_topic_probe.fx"],
+    outs = ["meshTopicProbe.fxb"],
+    cmd = "$(execpath //fx_compiler:fx_compile) $< $@",
+    tools = ["//fx_compiler:fx_compile"],
+)
+
+# mesh_topic_pub's publisher: a driver exporting test/count.
+genrule(
+    name = "mesh_topic_driver_fxb",
+    srcs = ["mesh_topic_driver.fx"],
+    outs = ["meshTopicDriver.fxb"],
+    cmd = "$(execpath //fx_compiler:fx_compile) $< $@",
+    tools = ["//fx_compiler:fx_compile"],
+)
+
+# mesh_neighbour's subscriber (mesh/peers, mesh/nearest, imu/shake).
+genrule(
+    name = "mesh_neighbour_probe_fxb",
+    srcs = ["mesh_neighbour_probe.fx"],
+    outs = ["meshNeighbourProbe.fxb"],
+    cmd = "$(execpath //fx_compiler:fx_compile) $< $@",
+    tools = ["//fx_compiler:fx_compile"],
+)
+
+# The "magic rock" on topics (docs/design/mesh-messaging.md §7): DUT a publishes synthetic IMU
+# topics (MESH TOPIC fake on; no rig DUT has an IMU), DUT b's effect subscribes with
+# `topic "imu/gyro"` etc. (read back via get_fx_snapshot): fresh, in order, >= 5 Hz, median
+# mesh-time latency <= 100 ms, stale once a stops; reports loss and airtime. 2 DUTs, one rig.
+#   bazel run -c opt //pi/hitl/harness:mesh_imu_share -- --server http://hitl-rig-1:8087
+py_test(
+    name = "mesh_imu_share",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_clock_schedule.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+        "hitl_mesh_topics.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":mesh_imu_probe_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshImuProbe.fxb",
+        "MESH_TOPICS_TEST": "imu",
+    },
+    imports = ["."],
+    main = "hitl_mesh_topics.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# A lamp keeps its Wi-Fi link through a deauth / disassoc damaged on the air and still drops
+# it on a genuine one, as fast as before (#1793): two DUTs, the helper spoofs (dev image).
+#   bazel run -c opt //pi/hitl/harness:ap_drop -- --server http://hitl-rig-2:8087
+py_test(
+    name = "ap_drop",
+    timeout = "eternal",
+    srcs = [
+        "hitl_ap_drop.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_clock_schedule.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+    },
+    imports = ["."],
+    main = "hitl_ap_drop.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# An fx program publishing (mesh-messaging.md §7): a driver on DUT a exports
+# `count : topic "test/count"`, DUT b's effect subscribes. Same gates as mesh_imu_share.
+#   bazel run -c opt //pi/hitl/harness:mesh_topic_pub -- --server http://hitl-rig-1:8087
+py_test(
+    name = "mesh_topic_pub",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_clock_schedule.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+        "hitl_mesh_topics.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":mesh_topic_driver_fxb",
+        ":mesh_topic_probe_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_DRIVER_RUNFILE": "_main/pi/hitl/harness/meshTopicDriver.fxb",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTopicProbe.fxb",
+        "MESH_TOPICS_TEST": "pub",
+    },
+    imports = ["."],
+    main = "hitl_mesh_topics.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# mesh_scene's rock entry (the followers run meshTopicProbe.fxb).
+genrule(
+    name = "mesh_scene_pub_fxb",
+    srcs = ["mesh_scene_pub.fx"],
+    outs = ["meshScenePub.fxb"],
+    cmd = "$(execpath //fx_compiler:fx_compile) $< $@",
+    tools = ["//fx_compiler:fx_compile"],
+)
+
+# Scenes (mesh-messaging.md §4), 3 DUTs on one rig, through one gateway session: a publisher
+# driver on the rock, two programs stored everywhere, a scene (the rock by node, everyone
+# else the follower) stored and cued; same show-grid frame on the gateway and the rock; the
+# third member, reset after the cue, takes its own entry from the gateway's catch-up.
+#   bazel run -c opt //pi/hitl/harness:mesh_scene -- --server http://hitl-rig-2:8087
+py_test(
+    name = "mesh_scene",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_agent_tools.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_clock_schedule.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_scene.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":mesh_scene_pub_fxb",
+        ":mesh_topic_driver_fxb",
+        ":mesh_topic_probe_fxb",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_DRIVER_RUNFILE": "_main/pi/hitl/harness/meshTopicDriver.fxb",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTopicProbe.fxb",
+        "MESH_PUB_FXB_RUNFILE": "_main/pi/hitl/harness/meshScenePub.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_scene.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The agent's mesh tools (mesh-messaging.md §5), 3 DUTs on one rig, through one gateway
+# session: set_topic values to one member, a driver to another by node (a blob share),
+# its publish settings, then every member's DEVICE_LOG_MEMBER records. Closed mesh.
+#   bazel run -c opt //pi/hitl/harness:mesh_agent_tools -- --server http://hitl-rig-2:8087
+py_test(
+    name = "mesh_agent_tools",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_agent_tools.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_clock_schedule.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":mesh_topic_driver_fxb",
+        ":mesh_topic_probe_fxb",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_DRIVER_RUNFILE": "_main/pi/hitl/harness/meshTopicDriver.fxb",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTopicProbe.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_agent_tools.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Neighbour primitives (mesh-messaging.md §3, §7), 3 DUTs on one rig: one-hop topics reach
+# every neighbour and are never relayed, flooded ones are; b's effect reads mesh/peers = 2
+# and mesh/nearest. Reports relays per phase and airtime.
+#   bazel run -c opt //pi/hitl/harness:mesh_neighbour -- --server http://hitl-rig-4:8087
+py_test(
+    name = "mesh_neighbour",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_clock_schedule.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+        "hitl_mesh_topics.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":mesh_neighbour_probe_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshNeighbourProbe.fxb",
+        "MESH_TOPICS_TEST": "neighbour",
+    },
+    imports = ["."],
+    main = "hitl_mesh_topics.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The BLE leg's peer proof on real C6s (#1200), forced with no firmware hook: a and b form
+# mesh A on Wi-Fi; c is Bluetooth-only. foreign: c keys into another mesh with A's 16-bit
+# beacon tag and takes an A member as its BLE parent; no one counts it and the link closes
+# at PROVE_US. genuine: c in A links over BLE, both ends prove it and count each other,
+# repeated for prove_ms's spread. stale: c's mesh goes off and its parent stops counting it.
+# 3 DUTs on one rig, dev mesh image, about 3 min (one foreign close, three genuine links).
+# Pure logic: mesh_ble_proof_core.
+#   bazel run -c opt //pi/hitl/harness:mesh_ble_proof -- --server http://hitl-rig-2:8087
+py_test(
+    name = "mesh_ble_proof",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_ble_proof.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    args = [
+        "--genuine-n",
+        "3",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_serial_bridge.py",
+        ":mesh_neighbour_probe_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshNeighbourProbe.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_ble_proof.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# A Bluetooth-only lamp gets every change, although its parent hears each one repeated by
+# another member first (it used to drop the link's copy then). 3 DUTs on one rig, dev mesh
+# image, about 2 min. Pure logic: mesh_ble_relay_core.
+#   bazel run -c opt //pi/hitl/harness:mesh_ble_relay -- --server http://hitl-rig-1:8087
+py_test(
+    name = "mesh_ble_relay",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_ble_proof.py",
+        "hitl_mesh_ble_relay.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_serial_bridge.py",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+    },
+    imports = ["."],
+    main = "hitl_mesh_ble_relay.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Loop mode on a mesh (docs/design/loop-mode.md "On a mesh"): a group's loop written once
+# through the gateway (its effects shared into every store, "mesh_store") steps on the same
+# grid frame on both DUTs; a member reset mid-run resumes from its record and is back on the
+# shared frame (2 DUTs on one rig, dev mesh image). Pure logic: mesh_loop_sync_core.
+#   bazel run -c opt //pi/hitl/harness:mesh_loop_sync -- --server http://hitl-rig-2:8087
+py_binary(
+    name = "mesh_loop_sync",
+    srcs = [
+        "hitl_clock_app.py",
+        "hitl_effect_store.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_loop.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_clock_schedule.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_loop_sync.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":plasma_hue_fixed_fxb",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+        "//fx_compiler:fx_compile",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_loop_sync.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 genrule(
     name = "mesh_gateway_fxbs",
     srcs = [
         "ab_demo/meshEmber.fx",
         "ab_demo/meshHue.fx",
+        "ab_demo/meshMix.fx",
         "ab_demo/meshStorm.fx",
         "ab_demo/meshTint.fx",
     ],
     outs = [
         "meshEmber.fxb",
         "meshHue.fxb",
+        "meshMix.fxb",
         "meshStorm.fxb",
         "meshTint.fxb",
     ],
     cmd = "$(execpath //fx_compiler:fx_compile) $(location ab_demo/meshEmber.fx) $(location meshEmber.fxb) && " +
           "$(execpath //fx_compiler:fx_compile) $(location ab_demo/meshHue.fx) $(location meshHue.fxb) && " +
+          "$(execpath //fx_compiler:fx_compile) $(location ab_demo/meshMix.fx) $(location meshMix.fxb) && " +
           "$(execpath //fx_compiler:fx_compile) $(location ab_demo/meshStorm.fx) $(location meshStorm.fxb) && " +
           "$(execpath //fx_compiler:fx_compile) $(location ab_demo/meshTint.fx) $(location meshTint.fxb)",
     tools = ["//fx_compiler:fx_compile"],
@@ -2368,6 +3947,7 @@ py_test(
         "hitl_mesh_spike.py",
     ],
     data = [
+        "ble_lock_core.py",
         "hitl_ble_player.py",
         "hitl_improv.py",
         "improv.py",
@@ -2383,6 +3963,63 @@ py_test(
         "HITL_SKU": "esp32c6",
         "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
         "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_B_RUNFILE": "_main/pi/hitl/harness/meshHue.fxb",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_gateway.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# ctrldrop C11: the app's 60 Hz drag (and a committed value every second) through the
+# gateway while member b updates over the air and member c loses power (ROM download mode,
+# a DUT-side action). No BUSY, no socket close, the commits tell the truth about the away
+# member and stop waiting for it. The OTA-layout meshdev image (test-key loader).
+py_test(
+    name = "mesh_gateway_absent",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+        "hitl_ota.py",
+    ],
+    args = [
+        "--absent-member",
+        "--duts=3",
+    ],
+    data = [
+        "ble_lock_core.py",
+        "hitl_ble_player.py",
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_gateway.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":mesh_gateway_fxbs",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_testsigned",
+        "//firmware/player_app:esp32c6_ota_testkey_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_testkey_meshdev_flashbundle.tar",
+        "MESH_OTA_PKG_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_testsigned.ota",
         "MESH_FXB_B_RUNFILE": "_main/pi/hitl/harness/meshHue.fxb",
         "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
     },
@@ -2435,6 +4072,180 @@ py_test(
         "hitl",
         "manual",
     ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Mesh invitations on hardware (docs/design/mesh-discovery-invite.md §13: T1b, T2, T3): 3 C6s
+# on one rig; the admin side is //firmware/mesh:mesh_admin_tool. Pure logic: mesh_invite_core.
+#   bazel run //pi/hitl/harness:mesh_invite -- --server http://hitl-rig-1:8087
+py_test(
+    name = "mesh_invite",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_invite.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+        "rig_relay.py",
+    ],
+    data = [
+        "mesh_serial_bridge.py",
+        "rig_record_relay.py",
+        ":mesh_gateway_fxbs",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+        "//firmware/sensor:drivers/ttp223_touch.fx",
+        "//fx_compiler:fx_compile",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
+        "MESH_STORM_RUNFILE": "_main/pi/hitl/harness/meshStorm.fxb",
+        "FX_COMPILE_RUNFILE": "_main/fx_compiler/fx_compile",
+        "TOUCH_DRIVER_RUNFILE": "_main/firmware/sensor/drivers/ttp223_touch.fx",
+    },
+    imports = ["."],
+    main = "hitl_mesh_invite.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The Splanc bridge DUT (pi-bridge-1, seeded on rig-1) joins a C6's mesh over the radio and
+# is admitted (D-629; docs/design/hitl-bridge-unit.md §5.1): form, the bridge on the rig AP,
+# join by approval, admit, relayed control, radio neighbour, leave. Pure logic in
+# bridge_mesh_join_core.
+#   bazel run //pi/hitl/harness:bridge_mesh_join -- --server http://hitl-rig-1:8087
+py_test(
+    name = "bridge_mesh_join",
+    timeout = "eternal",
+    srcs = [
+        "hitl_bridge_mesh_join.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "mesh_serial_bridge.py",
+        ":mesh_gateway_fxbs",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
+    },
+    imports = ["."],
+    main = "hitl_bridge_mesh_join.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The app adds the Splanc bridge to a lamp mesh (D-629, D-840): the real app
+# (//web:ios_payload, headless Chromium) pairs with pi-bridge-1 through a relay this test
+# hosts, makes a mesh of two rig-1 C6s and runs "Add bridge to mesh" end to end; then the
+# bridge's tools (MCP through the relay) send to the whole mesh with the app's delegation.
+# Pure logic: bridge_app_e2e_core.
+#   bazel run //pi/hitl/harness:bridge_app_e2e -- --server http://hitl-rig-1:8087
+py_test(
+    name = "bridge_app_e2e",
+    timeout = "eternal",
+    srcs = [
+        "hitl_bridge_app_e2e.py",
+        "hitl_bridge_mesh_join.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_app_e2e.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "mesh_serial_bridge.py",
+        ":mesh_gateway_fxbs",
+        "//agent:mcp",
+        "//agent:wasm",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+        "//web:ios_payload",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
+        "MESH_WEB_RUNFILE": "_main/web/ios_payload",
+    },
+    imports = ["."],
+    main = "hitl_bridge_app_e2e.py",
+    # Not in the hitl lane yet: the golden bridge (1.4.0) predates the flow. A release
+    # gate run by hand (proposal D-840); it joins the lane once 1.5.0 is the golden.
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "//tools/ui_layout:layout_guard",
+        "@rules_python//python/runfiles",
+        requirement("playwright"),
+        requirement("websockets"),
+    ],
+)
+
+# A bridge system update through the real updater (D-840): splanc-hitl-ota installs the
+# given toplevel (TEST-signed, tryboot trial, health check); --expect commit | rollback
+# (the toplevel-pi3-hitl-bad-* twins). Pure logic: bridge_update_core.
+#   bazel run //pi/hitl/harness:bridge_update -- --server http://hitl-rig-1:8087 \
+#       --install /nix/store/...-nixos-system-... --expect rollback
+py_binary(
+    name = "bridge_update",
+    srcs = [
+        "hitl_bridge_mesh_join.py",
+        "hitl_bridge_update.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    imports = ["."],
+    main = "hitl_bridge_update.py",
+    tags = ["manual"],
     deps = [
         ":harness",
         "//pi/server",
@@ -2510,6 +4321,7 @@ py_test(
         "hitl_mesh_spike.py",
     ],
     data = [
+        "ble_lock_core.py",
         "hitl_ble_player.py",
         "hitl_improv.py",
         "improv.py",
@@ -2684,6 +4496,59 @@ py_test(
     deps = [
         ":harness",
         "@rules_python//python/runfiles",
+    ],
+)
+
+# A lamp in no mesh listens again after a phone's BLE link, the app on wss (#1650): one C6,
+# a large effect over wss. Field cycles: a bare BLE link (what Improv leaves) pauses
+# discovery, the app's wss session opens and the lamp ends the link at its handshake (#192),
+# then the lamp must listen again by itself with the session open. Kiosk cycles: a live
+# player session the lamp keeps; discovery stays paused until it goes. Deterministic (no
+# BLE reconnect timing), ~10-15 min. In trains only for the paths overrides.toml [gated]
+# lists; the periodic main runs always. Run main and a change on the same board (--units).
+#   bazel run //pi/hitl/harness:mesh_reform_heap -- --server http://hitl-rig-5:8087 --units c6-70c6bc
+py_test(
+    name = "mesh_reform_heap",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_reform_heap.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_serial_bridge.py",
+        ":heavy_session_fxb",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/heavySession.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_reform_heap.py",
+    # In the CI pool again (deterministic cycles): trains run it only for overrides.toml
+    # [gated] paths; push and the periodic workflow_dispatch runs always do.
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
     ],
 )
 
@@ -2911,4 +4776,206 @@ filegroup(
         "*.py",
         "probes/*.py",
     ]),
+)
+
+# Bring the bridge DUT (pi-bridge-1) back without hands: wait out its tryboot rollback, then a
+# recovery netboot from rig-1, then one PoE cycle of its switch port (poe_switch, port 1 only)
+# (docs/design/hitl-bridge-unit.md §4.4). --poe-now: one cycle and the wait, the hardware check.
+#   bazel run //pi/hitl/harness:bridge_recover -- --server http://hitl-rig-1:8087 --poe-now
+py_binary(
+    name = "bridge_recover",
+    srcs = ["bridge_recovery.py"],
+    imports = ["."],
+    main = "bridge_recovery.py",
+    tags = ["manual"],
+    deps = [":harness"],
+)
+
+# Is the bridge DUT's recovery netboot on rig-1 seeded, up and current (its golden image's
+# commit vs the bridge's deployed commit)? One line, exit 1 on a problem; the desk watchdog
+# (orch_check) runs it.
+#   bazel run //pi/hitl/harness:bridge_recovery_freshness -- --repo "$PWD" [--max-days 7]
+py_binary(
+    name = "bridge_recovery_freshness",
+    srcs = ["bridge_recovery_freshness.py"],
+    imports = ["."],
+    main = "bridge_recovery_freshness.py",
+    tags = ["manual"],
+    deps = [":harness"],
+)
+
+# Sensor-core HP-cost bench (docs/design/lp-core.md §2): a plasma renders while the
+# native IMU path, then the driver-VM path, run against the simulated IMU of a
+# `--per_file_copt=firmware/player_app/sensor_bus.cpp@-DLM_SENSOR_SIM` image.
+# Measurement tool (bazel run), not a gate.
+py_binary(
+    name = "sensor_cost_bench",
+    srcs = [
+        "hitl_led_capture.py",
+        "sensor_cost_bench.py",
+    ],
+    data = [
+        "//firmware/fx_perf_bench:effects/plasma.fx",
+        "//firmware/sensor:drivers/mpu6050.fx",
+        "//firmware/sensor:drivers/mpu6050_fifo.fx",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {"HITL_SKU": "esp32c6"},
+    imports = ["."],
+    main = "sensor_cost_bench.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# netstack ESP32-C5 port, M1 (docs/design/netstack-c5-port.md): flash the C5 RX-ring test
+# app on an esp32c5 unit and assert its on-device verdict (802.11 frames land in our
+# heapless MAC ring, FCS valid, BSSIDs match a vendor reference). Verdict re-check is pure
+# in netstack_c5_rx_sniff_core.py (unit-tested in //pi/hitl/tests:hitl_test).
+py_test(
+    name = "netstack_c5_rx_sniff",
+    timeout = "eternal",  # may queue on the shared bench
+    srcs = ["hitl_netstack_c5_rx_sniff.py"],
+    data = ["//firmware/netstack:c5_rx_sniff_flashbundle"],
+    env = {"HITL_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_rx_sniff_flashbundle.tar"},
+    imports = ["."],
+    main = "hitl_netstack_c5_rx_sniff.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# netstack ESP32-C5 port, M2: transmit from our TX ring through the C5's per-queue TX block
+# (probe responses to our MAC, ACK timeouts to a ghost station, AP ACK rate measured) + the
+# RX hand-over study and its fix. Verdict re-check is pure in netstack_c5_txrx_core.py
+# (unit-tested in //pi/hitl/tests:hitl_test).
+py_test(
+    name = "netstack_c5_txrx",
+    timeout = "eternal",  # may queue on the shared bench
+    srcs = [
+        "hitl_netstack_c5_rx_sniff.py",
+        "hitl_netstack_c5_txrx.py",
+    ],
+    data = ["//firmware/netstack:c5_txrx_probe_flashbundle"],
+    env = {"HITL_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_txrx_probe_flashbundle.tar"},
+    imports = ["."],
+    main = "hitl_netstack_c5_txrx.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# netstack ESP32-C5 port, M3: a WPA2-PSK station on our rings (auth, assoc, 4-way, DHCP,
+# ARP, ping with software CCMP; hardware AES), with the ACK rate against signal read from
+# both ends (the AP's station counters at each SYNC point). Verdict re-check and report
+# are pure in netstack_c5_sta_core.py (unit-tested in //pi/hitl/tests:hitl_test).
+py_test(
+    name = "netstack_c5_sta",
+    timeout = "eternal",  # may queue on the shared bench
+    srcs = [
+        "hitl_netstack_c5_rx_sniff.py",
+        "hitl_netstack_c5_sta.py",
+    ],
+    data = ["//firmware/netstack:c5_sta_probe_flashbundle"],
+    env = {"HITL_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_sta_probe_flashbundle.tar"},
+    imports = ["."],
+    main = "hitl_netstack_c5_sta.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# netstack ESP32-C5 port, M5: the station on our rings on 5 GHz, against a second C5
+# running a vendor test AP (c5_softap, channel 36, 60 s group rekey): join, DHCP, ARP,
+# ping, the ACK study at 6-54 Mb/s with the AP's own receive counts, and a serviced group
+# rekey. Pure logic in netstack_c5_sta_core.py (unit-tested in //pi/hitl/tests:hitl_test).
+py_test(
+    name = "netstack_c5_5ghz",
+    timeout = "eternal",  # may queue on the shared bench
+    srcs = [
+        "hitl_netstack_c5_5ghz.py",
+        "hitl_netstack_c5_rx_sniff.py",
+        "hitl_netstack_c5_sta.py",
+    ],
+    data = [
+        "//firmware/netstack:c5_softap_flashbundle",
+        "//firmware/netstack:c5_sta_probe_flashbundle",
+    ],
+    env = {
+        "HITL_AP_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_softap_flashbundle.tar",
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/netstack/c5_sta_probe_flashbundle.tar",
+    },
+    imports = ["."],
+    main = "hitl_netstack_c5_5ghz.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# P4 + C6 release gate (hitl_p4_release_gate.py): 1620-LED field shape, OTA from the last
+# release, rollback, downgrade, DDP, control soak, on a seeded esp32p4-c6 unit. Packages
+# are passed in (test-trust builds of the old release, the candidate and a known-bad one).
+py_library(
+    name = "p4_release_gate_lib",
+    srcs = ["hitl_p4_release_gate.py"],
+    imports = ["."],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+py_binary(
+    name = "p4_release_gate",
+    srcs = ["hitl_p4_release_gate.py"],
+    data = ["@hitl_reserve//cmd/hitl"],
+    imports = ["."],
+    main = "hitl_p4_release_gate.py",
+    tags = ["manual"],
+    deps = [":p4_release_gate_lib"],
+)
+
+# A P4 + C6 mesh member keeps an effect loaded on it directly through gateway catch-ups
+# (#1416): two esp32p4-c6 units of one rig, each bound to its own reservation.
+py_library(
+    name = "p4_mesh_member_lib",
+    srcs = ["hitl_p4_mesh_member.py"],
+    imports = ["."],
+    deps = [":p4_release_gate_lib"],
+)
+
+py_binary(
+    name = "p4_mesh_member",
+    srcs = ["hitl_p4_mesh_member.py"],
+    data = ["@hitl_reserve//cmd/hitl"],
+    imports = ["."],
+    main = "hitl_p4_mesh_member.py",
+    tags = ["manual"],
+    deps = [":p4_mesh_member_lib"],
 )

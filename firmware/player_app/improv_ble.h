@@ -28,6 +28,9 @@ void improv_ble_poll();
 // scan-response name shown in the Bluetooth chooser + restart advertising. The
 // GAP name fully re-applies on the next boot via improv_ble_begin.
 void improv_ble_set_name(const char *device_name);
+// The kiosk marker in the scan response (kiosk_ffi.rs lm_kiosk_adv_flags; 0 = none), so a
+// phone near a kiosk finds it ("nearest kiosk"). Refreshed while advertising, like a rename.
+void improv_ble_set_kiosk(uint8_t flags);
 
 // True exactly once per received (valid) wifi-settings RPC; copies the
 // latched credentials out.
@@ -46,6 +49,9 @@ void player_identify_start();
 // app defer BLE-disrupting work (soft-AP teardown, cert re-sign) until the peer
 // has taken the provisioning result and disconnected.
 bool improv_ble_central_connected();
+// The controller came up at boot, so a phone can find this lamp (whether or not it advertises
+// right now: it stops while a central is connected).
+bool improv_ble_up();
 
 // Gracefully disconnect the current BLE link (peripheral-initiated). No-op if not
 // connected; the host re-advertises afterward so the device stays connectable.
@@ -76,7 +82,23 @@ extern "C" uint32_t ns_ble_supervision_10ms();
 // Together they let the arbiter predict connection-event anchors and yield the radio to BLE
 // only around them, instead of on a blind duty-cycle timer.
 uint32_t improv_ble_last_acl_ms();
+//  - improv_ble_last_acl_us(): the same anchor in esp_timer microseconds (phase math).
+int64_t improv_ble_last_acl_us();
 uint32_t improv_ble_conn_interval();
+// The controller has handed the host HCI packets that improv_ble_poll hasn't drained yet:
+// the loop must run now (mid render frame too), or a stream of BLE writes overflows the ring.
+bool improv_ble_rx_pending();
+
+// Player-service replies/pushes sent but not yet LL-acked by the central, for at most
+// cap_ms since the first went out: the coex arbiter gives BLE the radio meanwhile.
+bool player_ble_notify_hold(uint32_t now_ms, uint32_t cap_ms);
+// The connected central has used the player service since it connected (a live session —
+// a kiosk visitor, the app's offline link — not the vestigial provisioning link).
+bool improv_ble_player_used();
+// This connection's central is setting the lamp up: it wrote an Improv RPC or used the
+// player service (a phone, the app's offline link), not a link that only connected. What
+// pauses mesh discovery (mesh_disc_pause.h).
+bool improv_ble_phone_used();
 
 // Update + notify the Improv state / error characteristics.
 void improv_ble_set_state(uint8_t state);

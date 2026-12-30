@@ -12,6 +12,7 @@ The bundle JSON shape MUST match parseDeviceBundle in deviceProfile.ts.
 from __future__ import annotations
 
 import base64
+import re
 from typing import Any
 
 # The calibration `.fx` sources carry their intended strip length in a header
@@ -321,3 +322,40 @@ def run_health_failure(run_health: dict[str, Any] | None, fail_on_reboot: bool) 
         hit = ", ".join(run_health.get("rebootPrograms") or []) or "unknown program(s)"
         return f"{run_health['drops']} mid-sweep DUT socket drop(s) during {hit}"
     return None
+
+
+# The DUT's cache-lock verdicts (main.cpp `[cachelock] gen=.. <verdict> u= l=`), one per
+# relock try. A frame-cycle gate that passes can still hide locks going bad: since the
+# Prober cuts a lock whose locked frames run past 3/2 of unlocked (cache_lock.h kCutFrames),
+# such an effect is measured unlocked, a few % over a kept lock, inside the margin. The
+# summary keeps that rate visible run to run.
+_LOCK_LINE = re.compile(
+    r"\[cachelock\] gen=(\d+) (keep-last|keep|retry|reject|cut) u=(\d+) l=(\d+)"
+)
+
+
+def lock_summary(text: str) -> dict[str, int]:
+    """Counts over a serial log: generations by their final verdict, and relock tries whose
+    locked frame ran past 3/2 of the unlocked one (`bad`)."""
+    final: dict[int, str] = {}
+    tries = bad = 0
+    for m in _LOCK_LINE.finditer(text):
+        gen, verdict, u, locked = int(m[1]), m[2], int(m[3]), int(m[4])
+        tries += 1
+        if locked > u + u // 2:
+            bad += 1
+        final[gen] = verdict
+    out = {"gens": len(final), "tries": tries, "bad": bad}
+    for k in ("keep", "keep-last", "reject", "cut"):
+        out[k] = sum(1 for v in final.values() if v == k)
+    return out
+
+
+def lock_summary_line(s: dict[str, int]) -> str:
+    if not s["gens"]:
+        return "[cachelock] no verdicts in the serial log"
+    return (
+        f"[cachelock] {s['gens']} generations: kept {s['keep']} (+{s['keep-last']} unconfirmed), "
+        f"rejected {s['reject']}, cut {s['cut']}; {s['bad']} of {s['tries']} relock tries ran "
+        f"locked past 3/2 of unlocked ({100 * s['bad'] // max(s['tries'], 1)} %)"
+    )

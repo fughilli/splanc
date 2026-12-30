@@ -123,6 +123,16 @@ impl Sta {
         }
     }
 
+    /// The AP repeats message 3 on a link we think is up ([`Supplicant::on_m3_again`]): the
+    /// length of the message 4 to send again (in `last_tx`), or 0. The packet number runs on.
+    pub fn on_m3_again(&mut self, frame: &[u8]) -> usize {
+        let mut reply: Buf<128> = Buf::new();
+        match self.sup.on_m3_again(frame, &mut reply) {
+            Some(n) => self.stash(&reply.as_slice()[..n]),
+            None => 0,
+        }
+    }
+
     /// Diagnostic passthrough: how would the supplicant parse/verify `frame`?
     pub fn diag_eapol(&self, frame: &[u8]) -> u32 {
         self.sup.diag(frame)
@@ -137,6 +147,10 @@ impl Sta {
     #[cfg(test)]
     pub fn tk_for_test(&self) -> [u8; 16] {
         self.sup.ptk().tk
+    }
+    /// Length of the installed group key (16 for CCMP; 0 before message 3).
+    pub fn gtk_len(&self) -> usize {
+        self.sup.gtk().len()
     }
     #[cfg(test)]
     pub fn gtk_for_test(&self) -> &[u8] {
@@ -169,6 +183,22 @@ impl Sta {
         ccmp_encap(hdr, &tk, pn, 0, payload, out)
     }
 
+    /// [`Sta::encrypt_data`] in place (`ccmp::ccmp_encap_in_place`): the payload is
+    /// already at `frame[ccmp_body_offset(hdr)..][..plen]`; the protected MPDU is built
+    /// around it in `frame`. Returns its length (0 without keys or if it doesn't fit).
+    pub fn encrypt_data_in_place(&mut self, hdr: &[u8], frame: &mut [u8], plen: usize) -> usize {
+        if !self.have_keys {
+            return 0;
+        }
+        let pn = self.tx_pn;
+        let tk = self.sup.ptk().tk;
+        let n = crate::ccmp::ccmp_encap_in_place(hdr, &tk, pn, 0, frame, plen);
+        if n > 0 {
+            self.tx_pn += 1;
+        }
+        n
+    }
+
     /// CCMP-verify + decrypt an inbound protected data frame into `out`.
     ///
     /// Group-addressed frames (multicast/broadcast — addr1's I/G bit set, e.g. a
@@ -183,12 +213,9 @@ impl Sta {
         // 802.11 addr1 (the receiver address) starts at byte 4; its LSB is the I/G bit.
         let group = frame.len() > 4 && frame[4] & 0x01 != 0;
         if group {
-            let gtk = self.sup.gtk();
-            if gtk.len() < 16 {
-                return None; // no CCMP group key yet (not installed / TKIP-length)
-            }
-            let mut gk = [0u8; 16];
-            gk.copy_from_slice(&gtk[..16]);
+            // The key the AP sent it under: during a group key change both the old and the
+            // new id are in use. An id we hold no key for is dropped (the link stays up).
+            let gk = *self.sup.group_key(crate::ccmp::ccmp_key_id(frame)?)?;
             return ccmp_decap(frame, &gk, out).map(|(n, _pn)| n);
         }
         let tk = self.sup.ptk().tk;
@@ -256,5 +283,98 @@ mod tests {
         let mut dec = [0u8; 128];
         let plen = sta.decrypt_data(&enc[..n], &mut dec).unwrap();
         assert_eq!(&dec[..plen], &payload[..]);
+    }
+
+    /// An AP that changes its group key installs the new one under the other key id and may
+    /// keep sending under the old one for a while (or switch before we have the new one):
+    /// group frames under both ids decrypt until the next change replaces the older one.
+    #[test]
+    fn group_frames_decrypt_under_old_and_new_key_during_a_group_key_change() {
+        let mut sta = Sta::new(b"testnet", b"password12", AP, STA, [0xc0; 32]);
+        sta.have_keys = true;
+        let group = |key: &[u8; 16], id: u8| {
+            let mut hdr = [0u8; 24];
+            hdr[0] = 0x08;
+            hdr[1] = 0x02; // FromDS
+            hdr[4..10].copy_from_slice(&[0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb]); // multicast
+            hdr[10..16].copy_from_slice(&AP);
+            let mut f = [0u8; 128];
+            let n = crate::ccmp::ccmp_encap(&hdr, key, 1, id, b"mdns query", &mut f);
+            (f, n)
+        };
+        let ok = |sta: &Sta, key: &[u8; 16], id: u8| {
+            let (f, n) = group(key, id);
+            let mut out = [0u8; 128];
+            sta.decrypt_data(&f[..n], &mut out).map(|l| &out[..l] == b"mdns query") == Some(true)
+        };
+        let (k1, k2, k3) = ([0x11u8; 16], [0x22u8; 16], [0x33u8; 16]);
+        sta.sup.set_gtk(1, &k1); // message 3
+        assert!(ok(&sta, &k1, 1));
+        // The AP changes its key: the new one under id 2, the old one still in use.
+        sta.sup.set_gtk(2, &k2);
+        assert!(ok(&sta, &k1, 1), "the old key, during the change");
+        assert!(ok(&sta, &k2, 2), "the new key");
+        // The next change, under id 1 again: it replaces the oldest.
+        sta.sup.set_gtk(1, &k3);
+        assert!(!ok(&sta, &k1, 1));
+        assert!(ok(&sta, &k3, 1));
+        assert!(ok(&sta, &k2, 2));
+        // The same key again (a repeated handshake) moves nothing.
+        sta.sup.set_gtk(1, &k3);
+        assert!(ok(&sta, &k2, 2) && ok(&sta, &k3, 1));
+        // An AP that reuses the same id for a new key: the new key replaces it.
+        sta.sup.set_gtk(1, &k1);
+        assert!(ok(&sta, &k1, 1) && !ok(&sta, &k3, 1));
+        assert!(ok(&sta, &k2, 2));
+        // A key id we hold no key for: dropped, nothing else changes.
+        assert!(!ok(&sta, &k2, 3));
+        // A key shorter than 16 bytes is refused.
+        sta.sup.set_gtk(3, &[0x44u8; 8]);
+        assert!(ok(&sta, &k1, 1) && ok(&sta, &k2, 2));
+        assert_eq!(sta.sup.group_key(3), None);
+    }
+
+    /// KRACK (CVE-2017-13077): a replayed message 3 must not install the key again, which
+    /// would start the packet number over and reuse CCMP nonces.
+    #[test]
+    fn a_replayed_m3_neither_resets_the_nonce_nor_reinstalls_the_key() {
+        let mut sta = Sta::new(b"testnet", b"password12", AP, STA, [0xc0; 32]);
+        let m1 = eapol(0x008a, &[0xe0u8; 32], None);
+        assert!(matches!(sta.on_eapol(&m1), Out::Send(_)));
+        let kck = sta.sup.ptk().kck;
+        let m3 = |replay: u8| {
+            let mut f = eapol(0x03ca /*pairwise|INSTALL|ACK|MIC|SECURE*/, &[0xe0u8; 32], None);
+            f[4 + 12] = replay;
+            let mut mic = [0u8; 20];
+            hmac_sha1(&kck, &[&f[..]], &mut mic);
+            f[4 + 77..4 + 93].copy_from_slice(&mic[..16]);
+            f
+        };
+        assert_eq!(sta.on_eapol(&m3(2)), Out::Connected);
+        let tk = sta.tk();
+        let mut hdr = [0u8; 24];
+        hdr[0] = 0x08;
+        hdr[10..16].copy_from_slice(&STA);
+        // The CCMP header after the 24-byte MAC header: PN0 PN1 rsvd key-id PN2..PN5.
+        let pn = |sta: &mut Sta| {
+            let mut f = [0u8; 128];
+            assert!(sta.encrypt_data(&hdr, b"data", &mut f) > 0);
+            u64::from_le_bytes([f[24], f[25], f[28], f[29], f[30], f[31], 0, 0])
+        };
+        let mut last = pn(&mut sta);
+        // The AP's own repeat, the same frame replayed, an older one, a newer one, and an
+        // attacker's flood of each: the packet number only ever goes up, under one key.
+        for replay in [3u8, 3, 2, 4, 4, 1, 5] {
+            sta.on_m3_again(&m3(replay));
+            assert_eq!(sta.tk(), tk);
+            for _ in 0..3 {
+                let next = pn(&mut sta);
+                assert_eq!(next, last + 1, "packet number after message 3 #{replay}");
+                last = next;
+            }
+        }
+        // A replay of a counter already answered gets no reply either.
+        assert_eq!(sta.on_m3_again(&m3(5)), 0);
+        assert!(sta.on_m3_again(&m3(6)) > 0);
     }
 }

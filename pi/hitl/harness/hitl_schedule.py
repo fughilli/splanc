@@ -29,11 +29,11 @@ import argparse
 import asyncio
 import json
 import os
-import shlex
 import sys
 import time
 
 import clock_app_core as clk
+import dut_console
 import hitl_ws
 import schedule_core as core
 from hitl_clock_app import sync
@@ -263,11 +263,7 @@ def run(args) -> int:
         host, port = dut_target(redirect, "wss")
 
         def restart() -> str:
-            cmd = (
-                "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-                "timeout 8 cat /dev/ttyACM0 & sleep 2; "
-                f"printf '%s\\n' {shlex.quote('CLOCK RESTART')} > /dev/ttyACM0; wait"
-            )
+            cmd = dut_console.window_cmd(8, "CLOCK RESTART", lead=2)
             p = r.ssh_serialized(cmd, capture=True, timeout=60)
             return (p.stdout or "") + (p.stderr or "")
 

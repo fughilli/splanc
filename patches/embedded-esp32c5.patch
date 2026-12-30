@@ -1,0 +1,658 @@
+diff --git a/MODULE.bazel b/MODULE.bazel
+index 7a94c19..77648eb 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -219,6 +219,17 @@ nix_pkg.file(
+     build_file = "//nix:arduino_esp32.BUILD",
+ )
+ 
++# ESP32-C5 prebuilt ESP-IDF SDK (lib/*.a, ld/, flags/, headers, bootloaders) from the
++# same esp32-arduino-libs zip, extracted on its own so the C6/C3/P4 trees above are
++# untouched. IDF-only: no Arduino core for this chip yet. See nix/esp32c5_sdk.BUILD.
++nix_pkg.file(
++    name = "esp32c5_sdk",
++    file = "//nix:esp32c5_sdk.nix",
++    attr = "esp32c5-sdk",
++    repo = "@nixpkgs",
++    build_file = "//nix:esp32c5_sdk.BUILD",
++)
++
+ # AVR GCC + binutils + avr-libc (tinyAVR, e.g. the ATtiny1616), with a gcc wrapper that
+ # finds avr-libc's per-core multilib directory. See nix/avr_gcc.nix.
+ nix_pkg.file(
+@@ -243,6 +254,7 @@ use_repo(
+     "riscv_gcc",
+     "xtensa_gcc",
+     "arduino_esp32",
++    "esp32c5_sdk",
+     "mbedtls_src",
+     "idf_src",
+     "libusb",
+@@ -361,6 +373,7 @@ register_toolchains(
+     "//toolchains/cc/rp2350_arm:cc_toolchain",
+     "//toolchains/cc/esp32c6:cc_toolchain",
+     "//toolchains/cc/esp32c3:cc_toolchain",
++    "//toolchains/cc/esp32c5:cc_toolchain",
+     "//toolchains/cc/esp32p4:cc_toolchain",
+     "//toolchains/cc/esp32:cc_toolchain",
+     # STM32G0 family (Cortex-M0+) — bare-metal, reuses @arm_gcc.
+diff --git a/libs/board/BUILD.bazel b/libs/board/BUILD.bazel
+index 400c727..c20a9d3 100644
+--- a/libs/board/BUILD.bazel
++++ b/libs/board/BUILD.bazel
+@@ -84,6 +84,27 @@ genrule(
+     tools = ["@esptool//:bin", "@esptool//:all"],
+ )
+ 
++# The ESP32-C5 prebuilt IDF SDK as one link unit (@esp32c5_sdk is private to this
++# module's nix_pkg extension). IDF-only: the app defines app_main. Build it under
++# //platforms:esp32c5 (firmware_binary board = "esp32c5").
++alias(
++    name = "esp32c5_sdk",
++    actual = "@esp32c5_sdk//:sdk",
++)
++
++# ESP32-C5 second-stage bootloader as a flashable .bin. The C5 ROM loads it from
++# 0x2000 (CONFIG_BOOTLOADER_OFFSET_IN_FLASH), like the P4. Same QIO-built/DIO-header
++# arrangement as the C6.
++genrule(
++    name = "esp32c5_bootloader_bin",
++    srcs = ["@esp32c5_sdk//:bootloader_elf"],
++    outs = ["esp32c5_bootloader.bin"],
++    cmd = ("$(execpath @esptool//:bin) --chip esp32c5 elf2image " +
++           "--flash_mode dio --flash_freq 80m --flash_size 4MB " +
++           "-o $@ $(location @esp32c5_sdk//:bootloader_elf)"),
++    tools = ["@esptool//:bin", "@esptool//:all"],
++)
++
+ # ESP32-P4 second-stage bootloader as a flashable .bin. The P4 ROM loads it from
+ # 0x2000 (esptool_flash: bootloader_offset = "0x2000"). 16MB is the libs'
+ # sdkconfig flash size; boards with more flash still boot from this header.
+diff --git a/nix/BUILD.bazel b/nix/BUILD.bazel
+index dda97b4..a0360f8 100644
+--- a/nix/BUILD.bazel
++++ b/nix/BUILD.bazel
+@@ -16,6 +16,9 @@ exports_files([
+     "arduino_esp32_drv.nix",
+     "esp_riscv_gcc.nix",
+     "esp32_arduino_libs.nix",
++    # ESP32-C5 (IDF-only prebuilt SDK)
++    "esp32c5_sdk.nix",
++    "esp32c5_sdk.BUILD",
+     # ESP-IDF components rebuilt from source (sdkconfig overrides)
+     "idf_src.nix",
+     "idf_src.BUILD",
+diff --git a/nix/esp32c5_sdk.BUILD b/nix/esp32c5_sdk.BUILD
+new file mode 100644
+index 0000000..4e854f2
+--- /dev/null
++++ b/nix/esp32c5_sdk.BUILD
+@@ -0,0 +1,406 @@
++# @esp32c5_sdk: the ESP32-C5 prebuilt ESP-IDF v5.5.4 SDK (esp32-arduino-libs, see
++# esp32c5_sdk.nix). IDF-ONLY: there is no Arduino core for the C5 here, so an app
++# supplies `app_main` itself (plain ESP-IDF/FreeRTOS), links `:sdk`, and gets the
++# SDK's default console (UART0 + USB-Serial/JTAG secondary, CONFIG_ESP_CONSOLE_*).
++# Flash layout: bootloader @0x2000 (CONFIG_BOOTLOADER_OFFSET_IN_FLASH), partition
++# table @0x8000, app @0x10000. The SDK's own prebuilt mbedtls is linked as is.
++#
++# The include list is generated from flags/includes (-iwithprefixbefore <dir>,
++# prefix = include/) and the defines from flags/defines; regenerate both when the
++# libs zip is bumped.
++package(default_visibility = ["//visibility:public"])
++
++# -L dirs for lib/, ld/ and the memory-type dir, from real staged paths.
++genrule(
++    name = "sdk_link_dirs",
++    srcs = ["lib/libriscv.a", "ld/memory.ld", "qio_qspi/libspi_flash.a"],
++    outs = ["sdk_link_dirs.rsp"],
++    cmd = ("echo \"-L$$(dirname $(location lib/libriscv.a))\" > $@ && " +
++           "echo \"-L$$(dirname $(location ld/memory.ld))\" >> $@ && " +
++           "echo \"-L$$(dirname $(location qio_qspi/libspi_flash.a))\" >> $@"),
++)
++
++filegroup(name = "sdk_libs", srcs = glob(["lib/*.a", "qio_qspi/*.a", "ld/*.a"]))
++filegroup(name = "sdk_ld", srcs = glob(["ld/*.ld"]))
++filegroup(name = "ld_flags", srcs = ["flags/ld_flags"])
++filegroup(name = "ld_scripts", srcs = ["flags/ld_scripts"])
++filegroup(name = "ld_libs", srcs = ["flags/ld_libs"])
++filegroup(name = "bootloader_elf", srcs = ["bin/bootloader_qio_80m.elf"])
++exports_files(["sdkconfig", "versions.txt"])
++
++# Compile flags an app should use (flags/c_flags minus -march, which the
++# toolchain sets): load-free, so copy them into the app's copts.
++# -ffunction-sections -fdata-sections -fstrict-volatile-bitfields -fno-jump-tables
++# -fno-tree-switch-conversion -std=gnu17
++
++cc_library(
++    name = "sdk_hdrs",
++    hdrs = glob(["include/**/*.h", "include/**/*.hpp", "qio_qspi/include/**/*.h"], allow_empty = True),
++    includes = [
++        "qio_qspi/include",  # sdkconfig.h
++        "include/newlib/platform_include",
++        "include/freertos/config/include",
++        "include/freertos/config/include/freertos",
++        "include/freertos/config/riscv/include",
++        "include/freertos/FreeRTOS-Kernel/include",
++        "include/freertos/FreeRTOS-Kernel/portable/riscv/include",
++        "include/freertos/FreeRTOS-Kernel/portable/riscv/include/freertos",
++        "include/freertos/esp_additions/include",
++        "include/esp_hw_support/include",
++        "include/esp_hw_support/include/soc",
++        "include/esp_hw_support/include/soc/esp32c5",
++        "include/esp_hw_support/dma/include",
++        "include/esp_hw_support/ldo/include",
++        "include/esp_hw_support/debug_probe/include",
++        "include/esp_hw_support/mspi_timing_tuning/include",
++        "include/esp_hw_support/mspi_timing_tuning/tuning_scheme_impl/include",
++        "include/esp_hw_support/power_supply/include",
++        "include/esp_hw_support/port/esp32c5",
++        "include/esp_hw_support/port/esp32c5/include",
++        "include/esp_hw_support/port/esp32c5/private_include",
++        "include/esp_hw_support/mspi_timing_tuning/port/esp32c5",
++        "include/heap/include",
++        "include/heap/tlsf",
++        "include/log/include",
++        "include/soc/include",
++        "include/soc/esp32c5",
++        "include/soc/esp32c5/include",
++        "include/soc/esp32c5/register",
++        "include/hal/platform_port/include",
++        "include/hal/esp32c5/include",
++        "include/hal/include",
++        "include/esp_rom/include",
++        "include/esp_rom/esp32c5/include",
++        "include/esp_rom/esp32c5/include/esp32c5",
++        "include/esp_rom/esp32c5",
++        "include/esp_common/include",
++        "include/esp_system/include",
++        "include/esp_system/port/include/riscv",
++        "include/esp_system/port/include/private",
++        "include/riscv/include",
++        "include/esp_timer/include",
++        "include/lwip/include",
++        "include/lwip/include/apps",
++        "include/lwip/include/apps/sntp",
++        "include/lwip/lwip/src/include",
++        "include/lwip/port/include",
++        "include/lwip/port/freertos/include",
++        "include/lwip/port/esp32xx/include",
++        "include/lwip/port/esp32xx/include/arch",
++        "include/lwip/port/esp32xx/include/sys",
++        "include/espressif__esp-tflite-micro",
++        "include/espressif__esp-tflite-micro/third_party/gemmlowp",
++        "include/espressif__esp-tflite-micro/third_party/flatbuffers/include",
++        "include/espressif__esp-tflite-micro/third_party/ruy",
++        "include/espressif__esp-tflite-micro/third_party/kissfft",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/src",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/src/app/ember_coupling",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/src/include",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/src/lib",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/src/lib/dnssd",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/src/platform/OpenThread",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/third_party/jsoncpp/repo/include",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/third_party/nlfaultinjection/include",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/third_party/nlassert/repo/include",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/third_party/nlio/repo/include",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/zzz_generated/app-common",
++        "include/esp-idf/espressif__esp_matter",
++        "include/esp_matter/zap_common",
++        "include/esp_matter",
++        "include/esp_matter/utils",
++        "include/esp_matter_bridge",
++        "include/esp_matter_console",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/src/platform/ESP32",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/src/platform/ESP32/nimble",
++        "include/espressif__esp_matter/connectedhomeip/connectedhomeip/src/platform/ESP32/route_hook",
++        "include/esp_eth/include",
++        "include/esp_event/include",
++        "include/esp_driver_spi/include",
++        "include/esp_pm/include",
++        "include/bt/include/esp32c5/include",
++        "include/bt/common/osi/include",
++        "include/bt/common/api/include/api",
++        "include/bt/common/btc/profile/esp/blufi/include",
++        "include/bt/common/btc/profile/esp/include",
++        "include/bt/common/hci_log/include",
++        "include/bt/common/ble_log/include",
++        "include/bt/esp_ble_mesh/common/include",
++        "include/bt/esp_ble_mesh/core",
++        "include/bt/esp_ble_mesh/core/include",
++        "include/bt/esp_ble_mesh/core/storage",
++        "include/bt/esp_ble_mesh/btc/include",
++        "include/bt/esp_ble_mesh/models/common/include",
++        "include/bt/esp_ble_mesh/models/client/include",
++        "include/bt/esp_ble_mesh/models/server/include",
++        "include/bt/esp_ble_mesh/api/core/include",
++        "include/bt/esp_ble_mesh/api/models/include",
++        "include/bt/esp_ble_mesh/api",
++        "include/bt/esp_ble_mesh/lib/include",
++        "include/bt/esp_ble_mesh/v1.1/api/core/include",
++        "include/bt/esp_ble_mesh/v1.1/api/models/include",
++        "include/bt/esp_ble_mesh/v1.1/btc/include",
++        "include/bt/esp_ble_mesh/v1.1/include",
++        "include/bt/esp_ble_mesh/v1.1/dfu",
++        "include/bt/esp_ble_mesh/v1.1/mbt",
++        "include/bt/host/nimble/port/include",
++        "include/bt/porting/include",
++        "include/bt/porting/npl/freertos/include",
++        "include/bt/porting/transport/include",
++        "include/bt/common/tinycrypt/include",
++        "include/bt/common/tinycrypt/port",
++        "include/bt/host/nimble/nimble/nimble/host/include",
++        "include/bt/host/nimble/nimble/nimble/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/ans/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/bas/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/dis/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/gap/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/gatt/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/hr/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/htp/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/ias/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/ipss/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/lls/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/prox/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/cts/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/tps/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/hid/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/sps/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/cte/include",
++        "include/bt/host/nimble/nimble/nimble/host/util/include",
++        "include/bt/host/nimble/nimble/nimble/host/store/ram/include",
++        "include/bt/host/nimble/nimble/nimble/host/store/config/include",
++        "include/bt/host/nimble/nimble/nimble/host/services/ras/include",
++        "include/bt/host/nimble/nimble/porting/nimble/include",
++        "include/bt/host/nimble/nimble/nimble/transport/include",
++        "include/esp_wifi/include",
++        "include/esp_wifi/include/local",
++        "include/esp_wifi/wifi_apps/include",
++        "include/esp_wifi/wifi_apps/nan_app/include",
++        "include/esp_phy/include",
++        "include/esp_phy/esp32c5/include",
++        "include/esp_netif/include",
++        "include/mbedtls/port/include",
++        "include/mbedtls/mbedtls/include",
++        "include/mbedtls/mbedtls/library",
++        "include/mbedtls/esp_crt_bundle/include",
++        "include/mbedtls/mbedtls/3rdparty/everest/include",
++        "include/mbedtls/mbedtls/3rdparty/p256-m",
++        "include/mbedtls/mbedtls/3rdparty/p256-m/p256-m",
++        "include/fatfs/diskio",
++        "include/fatfs/src",
++        "include/fatfs/vfs",
++        "include/wear_levelling/include",
++        "include/esp_partition/include",
++        "include/sdmmc/include",
++        "include/esp_driver_sdmmc/include",
++        "include/esp_driver_gpio/include",
++        "include/esp_driver_sdspi/include",
++        "include/app_update/include",
++        "include/bootloader_support/include",
++        "include/bootloader_support/bootloader_flash/include",
++        "include/esp_app_format/include",
++        "include/esp_bootloader_format/include",
++        "include/console",
++        "include/vfs/include",
++        "include/esp_vfs_console/include",
++        "include/openthread/include",
++        "include/openthread/openthread/include",
++        "include/esp_driver_uart/include",
++        "include/driver/deprecated",
++        "include/driver/i2c/include",
++        "include/driver/touch_sensor/include",
++        "include/driver/twai/include",
++        "include/esp_ringbuf/include",
++        "include/esp_driver_pcnt/include",
++        "include/esp_driver_gptimer/include",
++        "include/esp_driver_mcpwm/include",
++        "include/esp_driver_ana_cmpr/include",
++        "include/esp_driver_i2s/include",
++        "include/esp_driver_sdio/include",
++        "include/esp_driver_dac/include",
++        "include/esp_driver_rmt/include",
++        "include/esp_driver_tsens/include",
++        "include/esp_driver_sdm/include",
++        "include/esp_driver_i2c/include",
++        "include/esp_driver_ledc/include",
++        "include/esp_driver_parlio/include",
++        "include/esp_driver_usb_serial_jtag/include",
++        "include/esp_driver_twai/include",
++        "include/nvs_flash/include",
++        "include/spi_flash/include",
++        "include/espressif__esp_secure_cert_mgr/include",
++        "include/espressif__json_parser/include",
++        "include/espressif__jsmn/include",
++        "include/spiffs/include",
++        "include/esp_http_client/include",
++        "include/espressif__json_generator/include",
++        "include/json/cJSON",
++        "include/espressif__mdns/include",
++        "include/espressif__esp_delta_ota/include",
++        "include/espressif__esp_encrypted_img/include",
++        "include/espressif__esp_insights/include",
++        "include/espressif__esp_diagnostics/include",
++        "include/efuse/include",
++        "include/efuse/esp32c5/include",
++        "include/esp_mm/include",
++        "include/esp_security/include",
++        "include/pthread/include",
++        "include/esp_psram/include",
++        "include/esp_psram/xip_impl/include",
++        "include/app_trace/include",
++        "include/wpa_supplicant/include",
++        "include/wpa_supplicant/port/include",
++        "include/wpa_supplicant/esp_supplicant/include",
++        "include/esp_coex/include",
++        "include/esp_gdbstub/include",
++        "include/unity/include",
++        "include/unity/unity/src",
++        "include/cmock/CMock/src",
++        "include/esp_driver_bitscrambler/include",
++        "include/http_parser",
++        "include/esp-tls",
++        "include/esp-tls/esp-tls-crypto",
++        "include/esp_adc/include",
++        "include/esp_adc/interface",
++        "include/esp_adc/esp32c5/include",
++        "include/esp_adc/deprecated/include",
++        "include/esp_driver_isp/include",
++        "include/esp_driver_cam/include",
++        "include/esp_driver_cam/interface",
++        "include/esp_driver_jpeg/include",
++        "include/esp_driver_ppa/include",
++        "include/esp_hal_ieee802154/include",
++        "include/esp_hal_ieee802154/esp32c5/include",
++        "include/esp_hid/include",
++        "include/tcp_transport/include",
++        "include/esp_http_server/include",
++        "include/esp_https_ota/include",
++        "include/esp_https_server/include",
++        "include/esp_lcd/include",
++        "include/esp_lcd/interface",
++        "include/protobuf-c/protobuf-c",
++        "include/protocomm/include/common",
++        "include/protocomm/include/security",
++        "include/protocomm/include/transports",
++        "include/protocomm/include/crypto/srp6a",
++        "include/protocomm/proto-c",
++        "include/esp_local_ctrl/include",
++        "include/esp_tee/include",
++        "include/espcoredump/include",
++        "include/espcoredump/include/port/riscv",
++        "include/idf_test/include",
++        "include/idf_test/include/esp32c5",
++        "include/ieee802154/include",
++        "include/mqtt/esp-mqtt/include",
++        "include/nvs_sec_provider/include",
++        "include/rt/include",
++        "include/wifi_provisioning/include",
++        "include/espressif__esp-nn/include",
++        "include/espressif__esp-nn/src/common",
++        "include/espressif__rmaker_common/include",
++        "include/espressif__cbor/tinycbor/src",
++        "include/espressif__esp_diag_data_store/src/rtc_store",
++        "include/espressif__esp_diag_data_store/include",
++        "include/espressif__esp-serial-flasher/include",
++        "include/espressif__esp-serial-flasher/port",
++        "include/espressif__esp_rcp_update/include",
++        "include/chmorgan__esp-libhelix-mp3/libhelix-mp3/pub",
++        "include/espressif__esp-modbus/modbus/mb_transports",
++        "include/espressif__esp-modbus/modbus/mb_controller/common/include",
++        "include/espressif__esp-modbus/modbus/mb_objects/common",
++        "include/espressif__esp-modbus/modbus/mb_ports/common",
++        "include/espressif__esp-modbus/modbus/mb_ports/serial",
++        "include/espressif__esp-modbus/modbus/mb_ports/tcp",
++        "include/espressif__esp-zboss-lib/include",
++        "include/espressif__esp-zigbee-lib/include",
++        "include/espressif__libsodium/port_include",
++        "include/espressif__libsodium/libsodium/src/libsodium/include",
++        "include/espressif__esp-dsp/modules/dotprod/include",
++        "include/espressif__esp-dsp/modules/support/include",
++        "include/espressif__esp-dsp/modules/support/mem/include",
++        "include/espressif__esp-dsp/modules/windows/include",
++        "include/espressif__esp-dsp/modules/windows/hann/include",
++        "include/espressif__esp-dsp/modules/windows/blackman/include",
++        "include/espressif__esp-dsp/modules/windows/blackman_harris/include",
++        "include/espressif__esp-dsp/modules/windows/blackman_nuttall/include",
++        "include/espressif__esp-dsp/modules/windows/nuttall/include",
++        "include/espressif__esp-dsp/modules/windows/flat_top/include",
++        "include/espressif__esp-dsp/modules/iir/include",
++        "include/espressif__esp-dsp/modules/fir/include",
++        "include/espressif__esp-dsp/modules/math/include",
++        "include/espressif__esp-dsp/modules/math/add/include",
++        "include/espressif__esp-dsp/modules/math/sub/include",
++        "include/espressif__esp-dsp/modules/math/mul/include",
++        "include/espressif__esp-dsp/modules/math/addc/include",
++        "include/espressif__esp-dsp/modules/math/mulc/include",
++        "include/espressif__esp-dsp/modules/math/sqrt/include",
++        "include/espressif__esp-dsp/modules/matrix/mul/include",
++        "include/espressif__esp-dsp/modules/matrix/add/include",
++        "include/espressif__esp-dsp/modules/matrix/addc/include",
++        "include/espressif__esp-dsp/modules/matrix/mulc/include",
++        "include/espressif__esp-dsp/modules/matrix/sub/include",
++        "include/espressif__esp-dsp/modules/matrix/include",
++        "include/espressif__esp-dsp/modules/fft/include",
++        "include/espressif__esp-dsp/modules/dct/include",
++        "include/espressif__esp-dsp/modules/conv/include",
++        "include/espressif__esp-dsp/modules/common/include",
++        "include/espressif__esp-dsp/modules/matrix/mul/test/include",
++        "include/espressif__esp-dsp/modules/kalman/ekf/include",
++        "include/espressif__esp-dsp/modules/kalman/ekf_imu13states/include",
++        "include/espressif__esp_modem/include",
++        "include/espressif__esp_modem/command/include",
++        "include/espressif__esp_schedule/include",
++        "include/espressif__network_provisioning/include",
++        "include/espressif__esp_rainmaker/include",
++        "include/espressif__qrcode/include",
++        "include/joltwallet__littlefs/include",
++        "include/fb_gfx/include",
++    ],
++    defines = [
++        "ESP32_ARDUINO_LIB_BUILDER",
++        'ESP_MDNS_VERSION_NUMBER=\\"1.11.1\\"',
++        "ESP_PLATFORM",
++        'IDF_VER=\\"v5.5.4\\"',
++        'MBEDTLS_CONFIG_FILE=\\"mbedtls/esp_config.h\\"',
++        "MB_MDNS_IS_INCLUDED",
++        "MD5_ENABLED=1",
++        'OPENTHREAD_CONFIG_FILE=\\"openthread-core-esp32x-ftd-config.h\\"',
++        "OPENTHREAD_FTD=1",
++        'OPENTHREAD_PROJECT_LIB_CONFIG_FILE=\\"openthread-core-esp32x-ftd-config.h\\"',
++        "SERIAL_FLASHER_BOOT_HOLD_TIME_MS=50",
++        "SERIAL_FLASHER_RESET_HOLD_TIME_MS=100",
++        "SOC_MMU_PAGE_SIZE=CONFIG_MMU_PAGE_SIZE",
++        "SOC_XTAL_FREQ_MHZ=CONFIG_XTAL_FREQ",
++        "UNITY_INCLUDE_CONFIG_H",
++        "_GLIBCXX_HAVE_POSIX_SEMAPHORE",
++        "_GLIBCXX_USE_POSIX_SEMAPHORE",
++        "_GNU_SOURCE",
++        "_POSIX_READER_WRITER_LOCKS",
++        "TF_LITE_STATIC_MEMORY",
++        "CHIP_CONFIG_SOFTWARE_VERSION_NUMBER=0",
++        "CHIP_DNSSD_DEFAULT_PLATFORM=true",
++        "CHIP_DNSSD_DEFAULT_NONE=false",
++        "CHIP_DNSSD_DEFAULT_MINIMAL=false",
++    ],
++)
++
++# The SDK as one link unit: headers + the shipped ld_flags / ld_scripts / ld_libs
++# response files in a --start-group with every archive. Depend on this from a
++# cc_binary that defines app_main.
++cc_library(
++    name = "sdk",
++    additional_linker_inputs = [
++        ":sdk_link_dirs", ":sdk_libs", ":sdk_ld",
++        ":ld_flags", ":ld_scripts", ":ld_libs",
++    ],
++    linkopts = [
++        "@$(location :sdk_link_dirs)",
++        "@$(location :ld_flags)",
++        "@$(location :ld_scripts)",
++        "-Wl,--start-group",
++        "@$(location :ld_libs)",
++        "-Wl,--end-group",
++        "-Wl,-EL",
++    ],
++    deps = [":sdk_hdrs"],
++)
+diff --git a/nix/esp32c5_sdk.nix b/nix/esp32c5_sdk.nix
+new file mode 100644
+index 0000000..7081dae
+--- /dev/null
++++ b/nix/esp32c5_sdk.nix
+@@ -0,0 +1,21 @@
++# The ESP32-C5 prebuilt ESP-IDF SDK (IDF v5.5.4: lib/*.a, ld/, flags/, include/,
++# bin/bootloader_*.elf, sdkconfig), unzipped on its own from the SAME
++# esp32-arduino-libs zip as esp32_arduino_libs.nix (same url + hash, so the zip is
++# fetched once). Kept out of the arduino-esp32 merged tree so adding the C5 does
++# not rebuild the C6/C3/P4 inputs. $out IS the esp32c5/ dir.
++let
++  pkgs = import <nixpkgs> { };
++  zip = pkgs.fetchurl {
++    url = "https://github.com/espressif/esp32-arduino-lib-builder/releases/download/idf-release_v5.5/esp32-arduino-libs-idf-release_v5.5-73550728-v6.zip";
++    hash = "sha256-bZI7vxfxbQlK3GtQNpe/kMzjBoVjUO6BXgh9VYL303o=";
++  };
++in
++{
++  esp32c5-sdk = pkgs.runCommand "esp32c5-sdk-idf-v5.5.4" { nativeBuildInputs = [ pkgs.unzip ]; } ''
++    mkdir -p tmp
++    unzip -q ${zip} 'esp32-arduino-libs/esp32c5/*' -d tmp
++    mv tmp/esp32-arduino-libs/esp32c5 $out
++    find $out \( -name BUILD -o -name BUILD.bazel -o -name WORKSPACE \
++        -o -name WORKSPACE.bazel -o -name MODULE.bazel -o -name REPO.bazel \) -delete
++  '';
++}
+diff --git a/platforms/BUILD.bazel b/platforms/BUILD.bazel
+index e021f9c..923bfdb 100644
+--- a/platforms/BUILD.bazel
++++ b/platforms/BUILD.bazel
+@@ -39,6 +39,13 @@ constraint_value(
+     constraint_setting = ":board",
+ )
+ 
++# ESP32-C5 (RISC-V rv32imac, dual-band 2.4/5 GHz Wi-Fi 6). IDF-only SDK target
++# (@esp32c5_sdk//:sdk, no Arduino core): see nix/esp32c5_sdk.BUILD.
++constraint_value(
++    name = "esp32c5_board",
++    constraint_setting = ":board",
++)
++
+ constraint_value(
+     name = "esp32p4_board",
+     constraint_setting = ":board",
+@@ -108,6 +115,17 @@ platform(
+ # no other registered toolchain matches os:none + esp32_board. (No Rust triple
+ # either: upstream rustc has no Xtensa backend — Rust-linking apps stay off
+ # this board.)
++# ESP32-C5 (RISC-V rv32imac like the C6; 2.4 + 5 GHz on one radio). The
++# riscv32imac Rust toolchain matches it as it does the C6.
++platform(
++    name = "esp32c5",
++    constraint_values = [
++        "@platforms//cpu:riscv32",
++        "@platforms//os:none",
++        ":esp32c5_board",
++    ],
++)
++
+ # ESP32-P4: RISC-V rv32imafc (+ Xesppie), hard-float ABI ilp32f. Die v3.1+.
+ platform(
+     name = "esp32p4",
+@@ -217,6 +235,11 @@ config_setting(
+     constraint_values = [":esp32c3_board"],
+ )
+ 
++config_setting(
++    name = "is_esp32c5",
++    constraint_values = [":esp32c5_board"],
++)
++
+ config_setting(
+     name = "is_esp32p4",
+     constraint_values = [":esp32p4_board"],
+diff --git a/rules/firmware.bzl b/rules/firmware.bzl
+index 033154c..c7b8cbb 100644
+--- a/rules/firmware.bzl
++++ b/rules/firmware.bzl
+@@ -80,6 +80,7 @@ _BOARD_PLATFORM = {
+     "rp2350": Label("//platforms:rp2350"),
+     "esp32c6": Label("//platforms:esp32c6"),
+     "esp32c3": Label("//platforms:esp32c3"),
++    "esp32c5": Label("//platforms:esp32c5"),
+     "esp32p4": Label("//platforms:esp32p4"),
+     "esp32": Label("//platforms:esp32"),
+     "stm32g0": Label("//platforms:stm32g0"),
+@@ -184,7 +185,7 @@ firmware_binary = rule(
+         ),
+         "board": attr.string(
+             mandatory = True,
+-            values = ["rp2350", "esp32c6", "esp32c3", "esp32p4", "esp32", "stm32g0", "stm32h7", "gd32e230", "attiny1616"],
++            values = ["rp2350", "esp32c6", "esp32c3", "esp32c5", "esp32p4", "esp32", "stm32g0", "stm32h7", "gd32e230", "attiny1616"],
+             doc = "Which board to build for (drives the transition + packager).",
+         ),
+         "opt_mode": attr.string(
+diff --git a/toolchains/cc/esp32c5/BUILD.bazel b/toolchains/cc/esp32c5/BUILD.bazel
+new file mode 100644
+index 0000000..4f2fd13
+--- /dev/null
++++ b/toolchains/cc/esp32c5/BUILD.bazel
+@@ -0,0 +1,60 @@
++# ESP32-C5 (RISC-V rv32imac, dual-band 2.4/5 GHz Wi-Fi 6) cc_toolchain: reusable
++# config rule + the Nix Espressif riscv32-esp-elf GCC (@riscv_gcc), gated to
++# //platforms:esp32c5. Same core ISA as the C6. Compile/link detail (defines,
++# includes, ld scripts, libs) comes from the esp32-arduino-libs `flags/*` files in
++# nix/esp32c5_sdk.BUILD; here we set only the arch flags (multilib selection).
++load("//toolchains/cc:cc_toolchain_config.bzl", "cc_toolchain_config")
++
++package(default_visibility = ["//visibility:public"])
++
++_ARCH_FLAGS = [
++    "-march=rv32imac_zicsr_zifencei",
++    "-mabi=ilp32",
++]
++
++cc_toolchain_config(
++    name = "config",
++    toolchain_identifier = "esp32c5-riscv32-esp-elf",
++    target_cpu = "riscv32",
++    target_system_name = "riscv32-esp-elf",
++    gcc = "@riscv_gcc//:gcc",
++    gpp = "@riscv_gcc//:g++",
++    ar = "@riscv_gcc//:ar",
++    strip = "@riscv_gcc//:strip",
++    compile_flags = _ARCH_FLAGS + [
++        # Optimize for size, as ESP-IDF does by default (CONFIG_COMPILER_OPTIMIZATION_SIZE)
++        # and Arduino's platform.txt does: without an -O here every C/C++ target built
++        # with this toolchain compiled -O0 (no compilation mode adds one). A target's
++        # own copts come later on the command line, so one can still ask for -O2.
++        "-Os",
++        "-ffunction-sections",
++        "-fdata-sections",
++        "-no-canonical-prefixes",
++    ],
++    link_flags = _ARCH_FLAGS + [
++        "-no-canonical-prefixes",
++    ],
++)
++
++cc_toolchain(
++    name = "esp32c5_cc",
++    all_files = "@riscv_gcc//:all",
++    ar_files = "@riscv_gcc//:all",
++    compiler_files = "@riscv_gcc//:all",
++    dwp_files = "@riscv_gcc//:all",
++    linker_files = "@riscv_gcc//:all",
++    objcopy_files = "@riscv_gcc//:all",
++    strip_files = "@riscv_gcc//:all",
++    toolchain_config = ":config",
++)
++
++toolchain(
++    name = "cc_toolchain",
++    target_compatible_with = [
++        "@platforms//cpu:riscv32",
++        "@platforms//os:none",
++        "//platforms:esp32c5_board",
++    ],
++    toolchain = ":esp32c5_cc",
++    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
++)

@@ -16,7 +16,7 @@ Firmware-target build check (also in CI):
 """
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
-load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
+load("//firmware:rust_size.bzl", "TINY_CRATE_RUSTC_FLAGS")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -52,9 +52,28 @@ rust_test(
     name = "mesh_test",
     size = "small",
     crate = ":mesh",
-    data = ["//firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt"],
+    data = [
+        "//firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt",
+        "//web:src/net/mesh.ts",
+    ],
     edition = "2021",
-    env = {"SWARM_WIRE_GOLDEN": "$(rootpath //firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt)"},
+    env = {
+        "SWARM_WIRE_GOLDEN": "$(rootpath //firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt)",
+        "MESH_RELAY_TS": "$(rootpath //web:src/net/mesh.ts)",
+    },
+)
+
+# A mesh clock record through a lamp's own clock into its schedules.
+rust_test(
+    name = "clock_chain_test",
+    size = "small",
+    srcs = ["tests/clock_chain.rs"],
+    edition = "2021",
+    deps = [
+        ":mesh",
+        "//firmware/clock",
+        "//firmware/schedule",
+    ],
 )
 
 # Open mode (guests, the follow stream) is compiled out until M7b (feature `open_mode`); this
@@ -69,9 +88,15 @@ rust_test(
         "open_mode",
     ],
     crate_root = "src/lib.rs",
-    data = ["//firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt"],
+    data = [
+        "//firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt",
+        "//web:src/net/mesh.ts",
+    ],
     edition = "2021",
-    env = {"SWARM_WIRE_GOLDEN": "$(rootpath //firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt)"},
+    env = {
+        "SWARM_WIRE_GOLDEN": "$(rootpath //firmware/mesh/swarm:proto/testdata/swarm_wire_golden.txt)",
+        "MESH_RELAY_TS": "$(rootpath //web:src/net/mesh.ts)",
+    },
     deps = [
         "//firmware/mesh/swarm:swarm_net",
         "//firmware/netstack",
@@ -86,7 +111,7 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     # Not on the render path: built for size on the ESP32 images (//firmware:rust_size.bzl).
-    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
+    rustc_flags = TINY_CRATE_RUSTC_FLAGS,
     deps = [
         "//firmware/mesh/swarm:swarm_net_fw",
         "//firmware/netstack",

@@ -322,6 +322,8 @@ def emit_typescript(schemas: dict[str, dict]) -> str:
     lines.append('  type: "hello";')
     lines.append("  client: string;")
     lines.append("  appVersion: string;")
+    lines.append("  /** Ask the lamp for its address (WelcomeMessage.address). */")
+    lines.append("  wantAddress?: boolean;")
     lines.append("}\n")
     lines.append("export interface TimeSyncPingMessage {")
     lines.append('  type: "time_sync_ping";')
@@ -590,6 +592,19 @@ def emit_typescript(schemas: dict[str, dict]) -> str:
         "  /** .fxb bytecode format version the device's VM accepts; 0 on older firmware. */"
     )
     lines.append("  fxbFormat: number;")
+    lines.append(
+        "  /** Seconds since the device last booted, at this reply; 0 on older firmware. */"
+    )
+    lines.append("  uptimeS?: number;")
+    lines.append(
+        '  /** Why the device last restarted ("LAST_RESET_CRASH", …); UNKNOWN on older firmware. */'
+    )
+    lines.append("  lastReset?: string;")
+    lines.append(
+        "  /** The lamp's own IPv4 address, packed (192.168.50.1 = 0xC0A83201). Only when asked"
+    )
+    lines.append("   * for on its own Wi-Fi connection; 0 on other paths and older firmware. */")
+    lines.append("  address?: number;")
     lines.append("}\n")
     lines.append("/** Reply to stop_mapping with solveOnHost=false: capture stopped + log")
     lines.append(" * persisted, no host solve. The counts echo what the server logged. */")
@@ -972,6 +987,7 @@ def emit_python(schemas: dict[str, dict]) -> str:
     out.append('    type: Literal["hello"]')
     out.append("    client: str")
     out.append("    appVersion: str")
+    out.append("    wantAddress: bool = False")
     out.append("")
     out.append("")
     out.append("class TimeSyncPingMessage(_StrictModel):")
@@ -1235,6 +1251,9 @@ def emit_python(schemas: dict[str, dict]) -> str:
     out.append('    fwVersion: str = ""')
     out.append("    features: List[str] = Field(default_factory=list)")
     out.append("    fxbFormat: int = 0")
+    out.append("    uptimeS: int = Field(default=0, ge=0)")
+    out.append('    lastReset: str = "LAST_RESET_UNKNOWN"')
+    out.append("    address: int = Field(default=0, ge=0, le=0xFFFFFFFF)")
     out.append("")
     out.append("")
     out.append("class MappingStoppedMessage(_StrictModel):")

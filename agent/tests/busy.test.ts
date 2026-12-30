@@ -15,7 +15,7 @@
  */
 
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -215,6 +215,28 @@ describe("sweeps don't evict (fix 5)", () => {
     lamp.busy();
     assert.equal(await probePort(h, port, 1000), "refused");
     await lamp.free();
+  });
+
+  test("a busy player keeps 127.0.0.1:port bound, so no one else is given the port", { skip: !existsSync("/proc/net/tcp") }, async () => {
+    // Bound only on another address (#960), a parallel test's listen(0) on 127.0.0.1 can
+    // be given the port and free() fails with EADDRINUSE. The kernel's TCP table must
+    // show a non-listening socket at 127.0.0.1:port while busy.
+    const lamp = await fake("Coil", COIL);
+    const port = Number(lamp.host.split(":")[1]);
+    const local = `0100007F:${port.toString(16).toUpperCase().padStart(4, "0")}`;
+    const states = (): string[] =>
+      readFileSync("/proc/net/tcp", "utf8").split("\n").slice(1)
+        .map((l) => l.trim().split(/\s+/))
+        .filter((f) => f[1] === local)
+        .map((f) => f[3]!);
+    const LISTEN = "0A";
+    assert.ok(states().includes(LISTEN), "listening before busy");
+    lamp.busy();
+    await until(() => states().some((st) => st !== LISTEN), "127.0.0.1:port held while busy");
+    assert.ok(!states().includes(LISTEN), "nothing listens while busy");
+    assert.equal(await probePort("127.0.0.1", port, 1000), "refused");
+    await lamp.free();
+    assert.ok(states().includes(LISTEN), "listening again after free");
   });
 
   test("the sweep never probes a known player's address, answering or not", async () => {

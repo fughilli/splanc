@@ -21,10 +21,13 @@ import { Button, Sheet } from "../kit";
 import { assetUrl } from "../../assetBase";
 import { bleAvailable } from "../../net/improv";
 import { isNativePlatform } from "../../net/native";
+import { bridgeHub } from "../../net/bridgeHub";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { summarizeEnv } from "../../flash/env";
 import { appState } from "../app/state";
+import { openScreen } from "../app/openScreen";
 import { connectOverBle, openAddDevice } from "./addDevice";
+import { openPairBridge } from "./bridgeSheet";
 import { installConnectStyles } from "./connectPicker.css";
 
 let openHandle: { close: () => void } | null = null;
@@ -79,6 +82,7 @@ export function openConnectPicker(onDone?: () => void): void {
   const stop = discovery.start();
   let unsub: () => void = () => {};
   const sheet = Sheet("Connect a fixture", {
+    desktop: "details",
     onClose: () => {
       unsub();
       stop();
@@ -129,13 +133,14 @@ export function openConnectPicker(onDone?: () => void): void {
   // A bridge isn't a fixture: its own flow (#698), named here so nobody has to guess
   // that "Set up a new fixture" would do.
   const bridge = Button({
-    label: "Set up a Splanc bridge",
+    label: bridgeHub.paired ? "Set up a Splanc bridge" : "Add a Splanc bridge",
     icon: "bridge",
     variant: "quiet",
     block: true,
     onClick: () => {
       sheet.close();
-      location.hash = "#/bridge/setup";
+      if (bridgeHub.paired) location.hash = "#/bridge/setup";
+      else openPairBridge();
     },
   });
   bridge.classList.add("connect-footer");
@@ -208,6 +213,7 @@ export function FoundList(fresh: readonly FoundFixture[], onConnect?: () => void
       },
     });
     go.classList.add("device-act");
+    go.dataset["libraryKey"] = `found-device:${f.id}`;
     go.title = `Connect to ${f.name}`;
     row.append(dot, info, go);
     list.append(row);
@@ -219,7 +225,11 @@ export function FoundList(fresh: readonly FoundFixture[], onConnect?: () => void
 
 /** "Connect a fixture" (primary unless `quietConnect`) and "Flash a new device"
  * (secondary), each a full-width button on its own row. */
-export function ConnectActions(opts: { quietConnect?: boolean; onDone?: () => void } = {}): HTMLElement {
+export function ConnectActions(opts: {
+  quietConnect?: boolean;
+  onDone?: () => void;
+  beforeOpen?: () => void;
+} = {}): HTMLElement {
   installConnectStyles();
   const wrap = document.createElement("div");
   wrap.className = "connect-actions";
@@ -228,7 +238,10 @@ export function ConnectActions(opts: { quietConnect?: boolean; onDone?: () => vo
     icon: "plus",
     block: true,
     ...(opts.quietConnect ? { variant: "quiet" as const } : {}),
-    onClick: () => openConnectPicker(opts.onDone),
+    onClick: () => {
+      opts.beforeOpen?.();
+      openConnectPicker(opts.onDone);
+    },
   });
   connect.classList.add("connect-primary");
   connect.title = "Connect a fixture";
@@ -237,7 +250,10 @@ export function ConnectActions(opts: { quietConnect?: boolean; onDone?: () => vo
     icon: "chip",
     variant: "quiet",
     block: true,
-    onClick: () => openFlashEntry(),
+    onClick: () => {
+      opts.beforeOpen?.();
+      openFlashEntry();
+    },
   });
   flash.classList.add("connect-flash");
   flash.title = "Flash a new device";
@@ -267,7 +283,7 @@ function isAppleMobile(): boolean {
 /** "Flash a new device": the flasher where USB works, else how to do it elsewhere. */
 export function openFlashEntry(): void {
   if (usbFlashAvailable()) {
-    void import("./flashSheet").then((m) => m.openFlashSheet());
+    void openScreen(() => import("./flashSheet"), (m) => m.openFlashSheet());
     return;
   }
   openFlashElsewhere();

@@ -50,10 +50,28 @@ js_library(
 
 # Exported so other packages (and the codegen genrule) can depend on the source
 # files without leaking implementation details about the root package.
+# Every GitHub Actions workflow, read by //tools/ci_policy:workflow_secrets_test
+# (which secrets reach which jobs).
+filegroup(
+    name = "github_workflows",
+    srcs = glob([
+        ".github/workflows/*.yaml",
+        ".github/workflows/*.yml",
+    ]),
+)
+
 exports_files([
+    # The pull request template, checked by //tools/ci_policy:pr_need_test.
+    ".github/pull_request_template.md",
     # The HITL CI workflow, read by //pi/hitl/tests:hitl_test to pin its
     # contention/storage/retry orchestration settings (PR-36).
     ".github/workflows/hitl.yaml",
+    # macOS /nix volume setup with a bounded Spotlight retry, run by
+    # //tools/ci:macos_nix_volume_test.
+    ".github/actions/install-nix/macos_nix_volume.sh",
+    # The optional simulated-C6 HITL lane, pinned by the same test (never gates,
+    # skips without its secret).
+    ".github/workflows/hitl-sim.yaml",
     "requirements.in",
     "requirements.lock",
     "package.json",

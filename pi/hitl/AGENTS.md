@@ -217,6 +217,13 @@ download`, the BOOT button is held/stuck — this needs a human to release it an
   (`hitl release <id>`).
 - The lease is heartbeated while a `hitl` command runs; if your process dies the
   lease expires and the next agent is promoted.
+- `hitl_client.Reservation.release()` parks the unit's native-USB C6/C3 DUTs in the
+  ROM download loop (`harness/dut_park.py`), so a released board drops off the rig's
+  AP instead of holding a station slot (hitl-rig-mac-2's bench AP admits only 5). The
+  next flash or reset boots the app again. A dev loop that reuses a running board
+  across reservations (`--no-flash`, `--device-ws`) sets `HITL_PARK_ON_RELEASE=0`;
+  a fixture is never parked (a unit named or typed `coil`/`fixture`, or with
+  `HITL_FIXTURE_IMAGE`; per DUT, `HITL_PARK_ON_RELEASE=0` in the component env).
 
 ## Queue etiquette: priorities, ETA and back-off
 
@@ -226,6 +233,10 @@ post-merge run on main) > `pr-ci` > `dev`. You are `dev` unless you set
 active reservation is ever preempted. Lower classes age: a `dev` reservation can be
 overtaken only by CI arriving within 60 min of it (`pr-ci`: 20 min), so you always
 get a turn — but during a CI burst that turn can be an hour away.
+
+A booking keeps the class it was made with. When a merge train becomes the head, its
+tests that are still waiting book again as `merge-queue` on the same rig and give up the
+old place, unless the new one would start later (`[hitl] class merge-queue …` in the log).
 
 **Before reserving, check the queue (cheap, no reservation):**
 

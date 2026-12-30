@@ -121,6 +121,23 @@ a scrubbed report with diagnostics, a duplicate check, and a pre-filled GitHub l
 user's go-ahead it files directly through the relay's `POST /bugs`, which needs the
 `GITHUB_ISSUES_TOKEN` Worker secret ([docs/design/agent-bug-reports.md](../docs/design/agent-bug-reports.md)).
 
+### Compile-error reports
+
+When an agent's effect edit doesn't compile, the hub (stdio, the CLI, the bridge) can send the
+Splanc team a short private report. It is **off by default** (nothing is sent; failure counts stay
+on this machine) until you opt in. A report holds the error kind and a normalized signature
+(`unsupported:ternary`, `unknown_fn:fract2`), whether the agent's next attempt fixed it,
+versions, the MCP client's name, and a three-line snippet around the error with comments and
+strings removed. Failures are batched by signature (one report per 30 minutes at most). `full`
+adds the failing program; `off` sends nothing:
+
+```sh
+splanc-agent telemetry                 # show the current choice
+splanc-agent telemetry minimal         # opt in (or full; off stops it); SPLANC_COMPILE_TELEMETRY overrides
+```
+
+Details: "Compile failures after agent edits" in [docs/design/agent-feedback.md](../docs/design/agent-feedback.md).
+
 ## Cloud agents: bridge + relay
 
 Hosted agents can't see the LAN. `splanc-agent bridge --relay <url>` runs the hub on an
@@ -311,7 +328,7 @@ shebang are what make `npx -y <tgz url>` work. `site_test` checks all of this.
 `release.yaml` (firmware-v\* tags) builds
 `bazel build -c opt --//agent:bundle_version=<ver> //agent:bundle` →
 `splanc-agent-<ver>.tgz` + `.tgz.sha256` (reproducible: sorted tar, mtime 0,
-`gzip -n`), attaches both to the release, and — because it runs BEFORE the
+`gzip -n`), attaches both to the draft release, and — because it runs BEFORE the
 firmware build — exports `AGENT_BUNDLE_URL` / `AGENT_BUNDLE_SHA256` to the job.
 The device side's manifest takes them as build settings:
 
@@ -327,7 +344,7 @@ step when it lands). No npm publish: the bundle is the distribution.
 ship between firmware releases: `release.yaml` job `agent` builds the same bundle
 and publishes it as release `agent-vX.Y.Z`. The bundle's compiler + VM are built
 from that commit, so `--//agent:bundle_firmware` records which released firmware
-they match: the newest `firmware-v*` in history when the compiler's and VM's repo
+they match: the newest published `firmware-v*` in history when the compiler's and VM's repo
 sources (their bazel deps, plus `MODULE.bazel`, its lock and `.bazelrc`) are
 unchanged since that tag, or its bundle's `compiler/` and `simulator/` are
 byte-identical, else `none` (`bundle.json` `"firmware": null`),

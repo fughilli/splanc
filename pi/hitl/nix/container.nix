@@ -55,6 +55,14 @@ let
     ln -s ${p.esptool}/bin/espsecure.py $out/bin/espsecure
   '';
 
+  # esptool 5 for the ESP32-P4 (the seeded esp32p4-c6 units): nixpkgs' 4.8.1 never syncs
+  # with a P4 rev 3.x ROM over its CH343 ("Serial data stream stopped" at Connecting,
+  # measured on rig-4's p4-c/p4-d; 5.6 connects and flashes). Shipped as `esptool5`
+  # only, beside the default esptool, so the C6 fleet keeps the flasher it is proven
+  # on; hitl-flash picks it for chip esp32p4.
+  # Defined in esptool5.nix (shared with the Mac benches, hitl-darwin.nix).
+  esptool5 = import ./esptool5.nix { inherit p; };
+
   # Python with pyserial + bleak + websockets actually importable (listing them
   # separately does NOT put them on sys.path). bleak = BLE central via the host
   # bluetoothd/D-Bus; websockets = the phone-HITL harness driver_server (shipped into
@@ -182,84 +190,12 @@ let
     name = "hitl-flash";
     executable = true;
     destination = "/bin/hitl-flash";
-    text = ''
-      #!${pyEnv}/bin/python3
-      import argparse, json, os, re, subprocess, sys, tarfile, tempfile
-      def syntax():
-          v = subprocess.run(["esptool", "version"], capture_output=True, text=True)
-          m = re.search(r"v?(\d+)\.", (v.stdout or "") + (v.stderr or ""))
-          major = int(m.group(1)) if m else 4
-          return ("write-flash", "--flash-mode", "--flash-freq", "--flash-size") if major >= 5 \
-              else ("write_flash", "--flash_mode", "--flash_freq", "--flash_size")
-      # --before from the DUT's catalog identity, never esptool's auto-detection:
-      # esptool looks the port up in sysfs BY NAME, and this container's renamed
-      # /dev/ttyACM0 is the host's ttyACM0 there (rig-5: a CH343 bridge), so it
-      # would pick the classic DTR/RTS reset and miss download mode on a native
-      # USB-JTAG C6. Mirrors pi/hitl/harness/esptool_reset.py (kept in step by
-      # pi/hitl/tests/test_esptool_reset.py).
-      def esptool_before(dut):
-          suf = "" if str(dut) == "0" else "_" + str(dut)
-          explicit = os.environ.get("HITL_ESPTOOL_BEFORE" + suf, "").strip()
-          if explicit:
-              return explicit.lower().replace("-", "_")
-          if os.environ.get("HITL_UNIT_TYPE", "").strip() in ("esp32c6", "esp32c3"):
-              return "usb_reset"
-          if re.match(r"^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$",
-                      os.environ.get("HITL_ADAPTER_SERIAL" + suf, "").strip()):
-              return "usb_reset"
-          return "default_reset"
-      def dut_port(dut, explicit):
-          # Resolve the serial port for a reserved DUT: --port wins; else the
-          # daemon-set HITL_TTY[_N] for DUT N; else the ttyACMN positional default.
-          if explicit:
-              return explicit
-          suf = "" if str(dut) == "0" else "_" + str(dut)
-          return os.environ.get("HITL_TTY" + suf,
-                                "/dev/ttyACM" + ("0" if suf == "" else str(dut)))
-      ap = argparse.ArgumentParser()
-      ap.add_argument("bundle")
-      ap.add_argument("--dut", default="0", help="reserved DUT index (0,1,...); resolves --port from HITL_TTY[_N]")
-      ap.add_argument("--port", default=None, help="serial port (overrides --dut)")
-      ap.add_argument("--baud", default="460800")
-      ap.add_argument("--before", default=None,
-                      help="esptool --before (default: usb_reset for a native USB-JTAG DUT, else default_reset)")
-      ap.add_argument("--monitor", action="store_true", help="read serial after flashing")
-      ap.add_argument("--monitor-seconds", type=float, default=10.0)
-      # HITL clean-slate: full chip erase before writing, so the DUT comes up with
-      # an empty NVS (no stored WiFi creds -> it does NOT auto-join, it waits in
-      # soft-AP for provisioning) and an empty littlefs (no stale maps). This is a
-      # RIG-ONLY knob: live-device firmware updates use a different path and keep
-      # their stored maps + WiFi config. write_flash still repopulates the 4 images.
-      ap.add_argument("--erase-fs", action="store_true",
-                      help="full chip erase first (wipe NVS creds + littlefs) — HITL clean slate")
-      a = ap.parse_args()
-      a.port = dut_port(a.dut, a.port)
-      d = tempfile.mkdtemp(prefix="hitl-flash-")
-      with tarfile.open(a.bundle) as t: t.extractall(d)
-      m = json.load(open(os.path.join(d, "flash.json")))
-      wf, fm, ff, fs = syntax()
-      before = (a.before or esptool_before(a.dut)).replace("-", "_")
-      if wf == "write-flash":  # esptool v5 spells the reset modes with dashes
-          before = before.replace("_", "-")
-      # Flash and hard-reset into the app; the monitor then reads the boot logs
-      # that follow (reopen-on-disconnect survives the native-USB re-enumeration).
-      cmd = ["esptool", "--chip", m["chip"], "--port", a.port, "--baud", a.baud,
-             "--before", before,
-             "--after", "hard_reset", wf, fm, m.get("flash_mode", "keep"),
-             ff, m.get("flash_freq", "keep"), fs, m.get("flash_size", "keep")]
-      if a.erase_fs:
-          cmd.append("--erase-all")  # erase whole chip before programming
-      for img in m["images"]:
-          cmd += [img["offset"], os.path.join(d, img["file"])]
-      sys.stderr.write("+ " + " ".join(cmd) + "\n")
-      rc = subprocess.call(cmd)
-      if rc or not a.monitor:
-          sys.exit(rc)
-      # No monitor-side reset: the flash already reset into the app.
-      os.execv("${hitlMonitor}/bin/hitl-monitor",
-               ["hitl-monitor", "--port", a.port,
-                "--seconds", str(a.monitor_seconds)])
-    '';
+    # One source with the harness's copy (which hitl_client ships into every
+    # reservation, first on PATH): ../harness/hitl_flash.py.
+    text = "#!${pyEnv}/bin/python3\n" + builtins.replaceStrings
+      [ "@hitlMonitor@" "@esptool5@" ]
+      [ "${hitlMonitor}/bin/hitl-monitor" "${esptool5}/bin/esptool5" ]
+      (builtins.readFile ../harness/hitl_flash.py);
   };
 
   # hitl-monitor: robust serial reader for the ESP32-C6's native USB-Serial-JTAG.
@@ -301,27 +237,49 @@ let
           suf = "" if str(a.dut) == "0" else "_" + str(a.dut)
           a.port = os.environ.get("HITL_TTY" + suf,
                                   "/dev/ttyACM" + ("0" if suf == "" else str(a.dut)))
+      # Failures go to stderr, never swallowed (#2135): a port that can't be opened
+      # used to look exactly like a silent board. Each distinct open error is said
+      # once, and so is the moment the port opens again.
+      def say(msg):
+          sys.stderr.write("hitl-monitor: " + msg + "\n"); sys.stderr.flush()
+      def why(e):
+          return "%s: %s" % (type(e).__name__, e)
       if a.reset:
           # esptool knows the native USB-Serial-JTAG reset sequence; a bare RTS
           # pulse does NOT reset a native-USB C6. Say which reset (see above).
-          subprocess.run(["esptool", "--port", a.port, "--before", esptool_before(a.dut),
-                          "--after", "hard_reset", "run"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-      deadline = time.time() + a.seconds if a.seconds > 0 else None
-      ser = None
+          r = subprocess.run(["esptool", "--port", a.port, "--before", esptool_before(a.dut),
+                              "--after", "hard_reset", "run"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+          if r.returncode != 0:
+              tail = r.stdout.decode("utf-8", "replace").strip().splitlines()[-3:]
+              say("reset of %s failed (esptool exit %d): %s" % (a.port, r.returncode, " | ".join(tail)))
+      t0 = time.time()
+      deadline = t0 + a.seconds if a.seconds > 0 else None
+      ser, last_err, opened = None, None, False
       try:
           while deadline is None or time.time() < deadline:
               if ser is None:
                   try:
                       ser = serial.Serial(a.port, a.baud, timeout=0.2)
+                  except Exception as e:
+                      if why(e) != last_err:
+                          last_err = why(e)
+                          say("cannot open %s (%s), retrying" % (a.port, last_err))
+                      time.sleep(0.1); continue
+                  try:
                       ser.dtr = False; ser.rts = False
                   except Exception:
-                      time.sleep(0.1); continue
+                      pass  # no modem lines (a pty): nothing to set
+                  if last_err is not None:
+                      say("%s open again after %.1f s" % (a.port, time.time() - t0))
+                  last_err, opened = None, True
               try:
                   chunk = ser.read(4096)
                   if chunk:
                       sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()
-              except Exception:
+              except Exception as e:
+                  last_err = why(e)
+                  say("lost %s (%s), reopening" % (a.port, last_err))
                   try: ser.close()
                   except Exception: pass
                   ser = None; time.sleep(0.1)
@@ -330,6 +288,8 @@ let
       finally:
           if ser is not None:
               ser.close()
+          if not opened:
+              say("never opened %s in %.0f s (%s)" % (a.port, time.time() - t0, last_err))
     '';
   };
 
@@ -530,6 +490,7 @@ let
     # ESP flashing + serial (MVP):
     esptool
     espAliases
+    esptool5 # ESP32-P4 flashing (hitl-flash picks it for chip esp32p4)
     picocom
     pyEnv
     hitlFlash

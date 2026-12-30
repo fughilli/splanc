@@ -30,6 +30,7 @@ usb_host_client_handle_t g_client = nullptr;
 usb_device_handle_t g_dev = nullptr;
 volatile uint8_t g_new_addr = 0;
 volatile bool g_gone = false;
+volatile bool g_host_failed = false;
 volatile uint32_t g_dropped = 0;  // reports lost to a full queue
 QueueHandle_t g_reports = nullptr;
 SemaphoreHandle_t g_ctrl_done = nullptr;
@@ -58,9 +59,14 @@ void host_lib_task(void*) {
   usb_host_config_t cfg = {};
   cfg.intr_flags = ESP_INTR_FLAG_LEVEL1;
   cfg.peripheral_map = 0;  // the default: the high-speed peripheral on the P4
-  const esp_err_t err = usb_host_install(&cfg);
-  printf("usb: host install: %s\n", esp_err_to_name(err));
-  if (err != ESP_OK) vTaskDelete(nullptr);
+  esp_err_t err;
+  while ((err = usb_host_install(&cfg)) != ESP_OK) {  // no memory for it: again, never without it
+    if (!g_host_failed) printf("usb: host install: %s; trying again every 5 s\n", esp_err_to_name(err));
+    g_host_failed = true;
+    vTaskDelay(pdMS_TO_TICKS(5000));
+  }
+  g_host_failed = false;
+  printf("usb: host install: ESP_OK\n");
   while (true) {
     uint32_t flags = 0;
     usb_host_lib_handle_events(portMAX_DELAY, &flags);
@@ -74,7 +80,7 @@ void client_task(void*) {
   cfg.max_num_event_msg = 8;
   cfg.async.client_event_callback = client_event;
   cfg.async.callback_arg = nullptr;
-  while (usb_host_client_register(&cfg, &g_client) != ESP_OK) vTaskDelay(pdMS_TO_TICKS(10));
+  while (usb_host_client_register(&cfg, &g_client) != ESP_OK) vTaskDelay(pdMS_TO_TICKS(100));
   while (true) usb_host_client_handle_events(g_client, portMAX_DELAY);
 }
 
@@ -166,12 +172,23 @@ void tracker_dump_report(const TrackerReport& r) {
   dump_hex(r.data, r.len);
 }
 
-void tracker_usb_start(QueueHandle_t reports, int prio) {
+bool tracker_usb_start(QueueHandle_t reports, int prio, void* host_stack, void* client_stack) {
+  static StaticTask_t host_tcb, client_tcb;
+  static StaticSemaphore_t ctrl_done;
+  constexpr uint32_t kCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  if (!host_stack) host_stack = heap_caps_malloc(kUsbTaskStack, kCaps);
+  if (!client_stack) client_stack = heap_caps_malloc(kUsbTaskStack, kCaps);
+  if (!host_stack || !client_stack) return false;  // before anything runs
   g_reports = reports;
-  g_ctrl_done = xSemaphoreCreateBinary();
-  xTaskCreatePinnedToCore(host_lib_task, "usb_host", 4096, nullptr, prio, nullptr, 0);
-  xTaskCreatePinnedToCore(client_task, "usb_client", 4096, nullptr, prio, nullptr, 0);
+  g_ctrl_done = xSemaphoreCreateBinaryStatic(&ctrl_done);
+  xTaskCreateStaticPinnedToCore(host_lib_task, "usb_host", kUsbTaskStack, nullptr, prio,
+                                static_cast<StackType_t*>(host_stack), &host_tcb, 0);
+  xTaskCreateStaticPinnedToCore(client_task, "usb_client", kUsbTaskStack, nullptr, prio,
+                                static_cast<StackType_t*>(client_stack), &client_tcb, 0);
+  return true;
 }
+
+bool tracker_usb_host_failed() { return g_host_failed; }
 
 // The feature exchanges since the device was opened (usb_tracker.h). The tracker's
 // handshake reads its config in ~60 B pieces: a few hundred at most. 33 KB of a debug

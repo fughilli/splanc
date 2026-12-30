@@ -161,7 +161,7 @@ async function loadFlashRequestFromTar(entry: FirmwareEntry): Promise<FlashReque
   return tarBytesToFlashRequest(entry, bytes);
 }
 
-/** On an online launch, warm the LATEST release's firmware (both variants) into the
+/** On an online launch, warm the LATEST release's firmware (every board) into the
  * offline cache so it can be flashed with no network. Idempotent + best-effort: skips
  * anything already cached, refreshes the cached release index, and silently no-ops
  * when offline or on any error. Safe to call fire-and-forget from app start. */
@@ -178,7 +178,7 @@ export async function prefetchLatestFirmware(): Promise<void> {
       try {
         await downloadFirmwareToCache(entry, false);
       } catch {
-        /* one variant failing shouldn't stop the others */
+        /* one board's bundle failing shouldn't stop the others */
       }
     }
   } catch {

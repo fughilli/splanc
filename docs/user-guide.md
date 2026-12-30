@@ -53,6 +53,8 @@ static site at `/user-guide/` on the deployed app.
     calibrate a device's cost model.
 - **Settings & help**
   - [MIDI controllers](#midi-controllers) — Name physical knobs and bind them to effect parameters.
+  - [OSC & TouchOSC](#osc--touchosc) — Drive an effect's sliders from TouchOSC, or any OSC app, over
+    Wi-Fi.
   - [Appearance & behavior](#appearance--behavior) — Theme the app, pick fonts, and tune the 3D view
     and capture defaults.
   - [Debug mode & capture bundles](#debug-mode--capture-bundles) — Turn on debug mode to save and
@@ -79,11 +81,11 @@ home screen and launch it like a native app.
 
 #### The three tabs
 
-The bottom bar is the whole app in miniature:
+Use the bottom dock on phones and the sidebar on wider screens.
 
 - **Maps** — your library of captured fixtures and the 3D mapping workspace.
 - **Effects** — the effect library and the in-app shader editor.
-- **Device** — connect to, name, flash, and tune the physical controllers.
+- **Devices** — connect to, name, flash, and tune the physical controllers.
 
 ## Maps
 
@@ -99,25 +101,27 @@ installations.
 
 #### Managing the library
 
-- Tap a map to open its **mapping workspace** (the 3D solve + topology tools).
-- The **+ New** button starts a fresh camera capture.
-- A row's ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.
-- The tab's ⋯ menu **imports and exports** the whole library as a bundle, so you can move maps
-  between phones or back them up.
+- Tap a map for its summary, then choose **Open map details** for the 3D solve and topology tools.
+- **New map** starts a fresh camera capture. Use the bottom **+** button on phones or **New map** in
+  the details column.
+- Rename, duplicate, and delete from the header. Tap **Folder** or **Tags** to organize the map.
+- The app menu on phones and the details column on wider screens **import and export** the whole
+  library as a bundle, so you can move maps between phones or back them up.
 
 #### The map on your connected device
 
-While a device is connected, a card at the top of the tab shows the map stored **on the device**:
-its LED count, how many LEDs were mapped versus interpolated, and when it was mapped (when the
-device knows). A fresh install, or a second phone, starts with an empty library, but the fixture
-still has its map. Use this card to copy it here.
+While a device is connected, a card in Maps shows the map stored **on the device**: its LED count,
+how many LEDs were mapped versus interpolated, and when it was mapped (when the device knows). A
+fresh install, or a second phone, starts with an empty library, but the fixture still has its map.
+Use this card to copy it here.
 
-- **Saved on this phone**: the library already has this map (it was captured or saved here).
-  **Open** goes to it.
-- **Not on this phone**: **Save to this phone** copies the map into the library and opens it.
-  **Preview** loads it without saving, so you can look at it in 3D or export it first.
+- **Saved in library**: the library already has this map (it was captured or saved here). **Open**
+  goes to it.
+- **Not in library**: **Save to library** copies the map into the library and opens it. **Preview**
+  loads it without saving, so you can look at it in 3D or export it first.
 - **Calibrate IMU** appears when the device's motion sensor is running. It copies the map first if
-  needed, then opens the calibration. It's also in the device's detail sheet (Device tab ▸ ⋯).
+  needed, then opens the calibration. It's also in the device's detail sheet. Tap the fixture in
+  **Devices**, then choose **Open device details**.
 - **No map on this device yet**: map the fixture with **+**, or open a map and **Push** it.
 - Large maps show a short summary first. The whole map is only downloaded when you save or preview
   it.
@@ -131,7 +135,7 @@ _Tell a fixture with an IMU which way its LED map is up, so tilt effects follow 
 ![Calibrating a fixture's motion sensor — Splanc app screen](user-guide/img/calibrate-imu.png)
 
 A fixture with a motion sensor (an MPU-6050 on its I2C pins) learns its tilt automatically when you
-map it. To also fix its heading, open the map and tap Calibrate IMU: the LEDs play the mapping code
+map it. To also fix its heading, open the map and tap **Calibrate**. The LEDs play the mapping code
 and the camera locks onto the known map. There are no buttons to press. Each time the map registers
 and the fixture and phone hold still, a pose is taken, and the screen asks for the next one: first
 the normal position, then tilted about 45° to one side, then about 45° toward or away from you. A
@@ -190,15 +194,15 @@ refine and use the map.
 - **Edit topology** — the skeleton graph that says which LEDs are neighbors. A single Cleanup knob
   handles most fixtures; a Fine-tune disclosure exposes the full extraction options.
 - **Push to a device** so the fixture gets this map and its topology. To copy a device's map into
-  your library, use **Save to this phone** on the device card at the top of the Maps tab.
+  your library, use **Save to library** on its card in Maps.
 - **Digital twin** imports an OBJ or STL mesh of the fixture so you can align it with the LEDs as a
   gray overlay. It never moves the LEDs.
-- **Supplement** re-scans part of the fixture and merges the new scan into the map, to fill gaps or
+- **Add scan** re-scans part of the fixture and merges the new scan into the map, to fill gaps or
   improve weak LEDs. If the map kept its raw capture data, weak LEDs are re-solved from both
   captures. A map without that data (copied from a device, imported, or captured before it was kept)
   still works: the new scan is aligned to the stored positions and averaged with them.
-- **Calibrate IMU** (when the connected device's motion sensor is running) aligns the sensor to this
-  map. A map copied from the device works too.
+- When the connected device's motion sensor is running, **Calibrate** aligns it to this map. Use
+  **Recalibrate** to repeat the process. A map copied from the device works too.
 - **Jump to Effects** to start animating this fixture.
 - **Export** the LED map for other show software — a CSV for TouchDesigner or a Chromatik (LX
   Studio) fixture file. See below.
@@ -289,17 +293,22 @@ _Browse, create, tag, and test the shader effects that drive your LEDs._
 
 The Effects tab is the app's home: a card on top says which fixture is connected and what it's
 playing, then the library: Starters, Examples and your own effects. Tap one to play it on your
-fixture and adjust its sliders and colours; Open in editor changes its code. The + button creates a
-new effect.
+fixture and adjust its sliders and colours. In the effect details, tap **Open** for a built-in
+effect or **Edit** for your own effect. The + button creates a new effect.
 
 #### In the library
 
 - **Search and tag** effects, and group them into folders.
+- **List or tiles**: the button beside the sort menu switches between rows with names and a grid of
+  previews only. Pinch the grid to fit more or fewer across. Maps has the same button, and each
+  remembers its own view.
+- **More room**: on wider screens, the button at the top of the panel on the right (or a swipe to
+  the right on it) shrinks the panel to its icons. It widens again while an effect or a map tool is
+  open.
 - **Animated previews** can be enabled in Settings ▸ Appearance ▸ Experimental (off by default —
   they're heavy on mobile).
 - **AI key** — a discoverable affordance to bring your own API key for the editor's AI assistant
   (optional; see the effect editor).
-- The tab's ⋯ menu can **send the whole library to a debug server**.
 
 ### The effect editor
 
@@ -342,9 +351,43 @@ _Cue effects onto two decks, crossfade live, and browse with a MIDI encoder._
 
 ![Show Mode & the mixing deck — Splanc app screen](user-guide/img/show-mode.png)
 
-Show Mode (**Effects ▸ ⋯ ▸ Show mode**) is the live mixing deck: cue an effect onto Deck A or Deck B
-and crossfade between them on the device, which runs both at once and blends their output per LED.
-Each deck carries its effect's keypoint pads and morph fader.
+Open **Show mode** from the sidebar or from the Effects menu on phones. Cue an effect onto Deck A or
+Deck B and crossfade between them on the device, which runs both at once and blends their output per
+LED. Each deck carries its effect's keypoint pads and morph fader.
+
+**Adjust** on a deck opens the sliders and colors of the effect on it, and its keypoints, in a panel
+that scrolls, so the effect list stays in view. It opens for both decks together. Both decks can be
+adjusted at any time: the one you are about to fade to changes in its preview, and on the lights
+only as far as the crossfader shows it.
+
+The row at the top lists the lamps in the connected fixture's mesh. Tap one to add it to the show or
+take it out; the connected fixture is always in, because it passes changes on. A lamp you add gets
+both decks right away, and one you take out keeps its last look. You can pick up to 8 others, or all
+of them. Leaving Show mode goes back to the Mesh section's **Control the whole mesh** setting.
+
+Each deck previews its effect on every fixture in the show, on that fixture's own map (a sample
+shape when it has none saved). The tiles in the top row show the result of the crossfade. The
+previews run in step with each other and with the connected lamp.
+
+With nothing connected, you can still cue, adjust and crossfade: it all plays in the previews, on
+your saved fixtures or on examples. When you connect, the decks switch to what the lamp is playing.
+
+Drag anywhere on the crossfader strip: it moves with your finger and never jumps. An empty deck is
+black, so with nothing on the other deck you can fade an effect in from the dark, and out again. If
+you leave Show mode with the lights faded down, a bar under the header says so and brings them back.
+
+Each effect in the list shows its preview. To build a set, highlight an effect and tap the folder
+button. The folder tabs above the list then show one folder at a time. These are the same folders as
+in the Effects library, and an effect is in one folder at a time.
+
+The tiles button switches effects and scenes to a grid of previews. Drag a tile onto the deck you
+want: on a touch screen, hold it for a moment or pull it sideways first, so that the grid can still
+scroll. Tapping a tile highlights it and shows its cue buttons. A scene is for every lamp, so it
+goes to both decks wherever you drop it. Pinch the grid to change the size of the tiles.
+
+Cueing to a deck that is on the lights asks first, because the lights change right away: that is any
+deck unless the crossfader is all the way over to the other one. On a MIDI controller, press the
+same button again to go ahead. **Settings ▸ Ask before cueing live** turns the question off.
 
 The effects list is its own scroll area: it scrolls inside the panel (touch, wheel or keys) without
 moving the rest of the page. Tap it, then use ↑/↓, Page Up/Down and Home/End to move the highlight;
@@ -353,8 +396,9 @@ that deck.
 
 #### MIDI: browse with a knob
 
-- **MIDI map** binds every Show Mode control: crossfader, play/pause, blend mode, keypoints, and per
-  deck a **browse** encoder and a **load** button (an encoder's push switch).
+- **MIDI map** (the button at the top right) binds every Show Mode control: crossfader, deck
+  play/pause, blend mode, keypoints, and per deck a **browse** encoder and a **load** button (an
+  encoder's push switch). **Previous folder** and **Next folder** switch folders.
 - Turning a deck's browse encoder moves the highlight (tinted in that deck's colour); a faster turn
   jumps further. Pushing its load button loads the highlighted effect onto that deck.
 - **Encoder push** picks what load does: **Cue** loads the effect onto the deck; **Take** loads it
@@ -384,10 +428,11 @@ CC/channel when an existing mapping needs them). Everything else on the Twister 
 reads the encoders back and maps them in Show Mode.
 
 This needs Web MIDI with SysEx: Chrome or Edge on a computer or Android, which ask you to let the
-site control MIDI devices. iOS/iPadOS Safari has no Web MIDI; use DJ TechTools' Midi Fighter Utility
-there (set the encoder's MIDI type to ENC 3FH/41H), then learn it in Show Mode. If an older Twister
-firmware doesn't answer the settings read, Splanc can still write the chosen encoders after an
-explicit overwrite confirmation; replug the Twister afterwards.
+site control MIDI devices, or the Splanc app on iPhone and iPad. iOS/iPadOS Safari has no Web MIDI;
+without the app, use DJ TechTools' Midi Fighter Utility (set the encoder's MIDI type to ENC
+3FH/41H), then learn it in Show Mode. If an older Twister firmware doesn't answer the settings read,
+Splanc can still write the chosen encoders after an explicit overwrite confirmation; replug the
+Twister afterwards.
 
 ## Devices
 
@@ -408,11 +453,11 @@ address.
 - **Manual address** — type a device's LAN address directly if you already know it.
 - **Flash a blank board** — commission a brand-new board over USB (see Flashing firmware), then
   provision it.
-- **Skip / go offline** — explore maps and effects with no hardware; connect later from the Device
+- **Skip / go offline** — explore maps and effects with no hardware; connect later from the Devices
   tab.
 
-Once linked, the connection status shows in the app-bar pill at the top of every screen. Tap it (or
-the Device tab) any time to reopen the device sheet.
+Select the header dot or sidebar status to see the connection state, connect a fixture, or flash a
+new device.
 
 #### The device's security certificate
 
@@ -424,23 +469,29 @@ the Device tab) any time to reopen the device sheet.
 - Devices updated from older firmware get their own certificate on the first start after the update;
   the app switches to it without a warning.
 
+#### If the browser asks about your local network
+
+Chrome, and browsers based on it, ask before a website may reach devices on your local network.
+Choose **Allow**: without it the app can't connect to your fixtures over Wi-Fi. If you blocked it
+earlier, the device sheet says so: open the browser's settings for this site (the icon next to the
+address) and allow local network access. Bluetooth works without it.
+
 ### Managing devices
 
 _Connect, rename, re-discover, and forget the controllers you know._
 
 ![Managing devices — Splanc app screen](user-guide/img/device-management.png)
 
-The device sheet — reachable from the app-bar pill and the Device tab on every screen — lists the
-controllers you've added, each with a live reachability indicator probed over the same WebSocket the
-app uses.
+Open Devices to see which controllers are reachable. Tap a saved device for connection controls.
 
 #### Per-device actions
 
 - **Connect** to a reachable device to make it the active target for maps and effects.
 - **Re-discover over Bluetooth** when a device has moved networks or gone unreachable.
-- **Rename** — the display name is reflected to the device itself.
-- A row's ⋮ menu shows the recorded LAN address, MAC, and Bluetooth name, and can **forget** the
-  device.
+- Use the header icons to **rename**, **share**, or **forget** a device. Renaming also updates its
+  Bluetooth name.
+- Choose **Open device details** for fixture settings and **Device information**, which shows the
+  recorded LAN address, MAC address, and firmware.
 - **Wi-Fi rejoin** (device settings) picks how a board finds its network again: **Auto** (the
   default) retries quickly, then once a minute for as long as it takes; **Fixed**, **Manual**, or
   **Offline** for a unit that will never see its network again. To save airtime when an Auto board's
@@ -457,7 +508,7 @@ same frame.
 
 #### Create a mesh
 
-- Open a fixture's ⋮ device settings and tap **Create a mesh**.
+- On **Devices**, tap a fixture, then **Open device details**, then **Create a mesh**.
 - Pick the fixtures to link (any you have added to the app), then name the mesh.
 - The app makes the mesh's admin key and keeps it on this phone or browser, sets each fixture up in
   turn over its Wi-Fi or Bluetooth connection, and shows them joining and syncing their clocks.
@@ -469,6 +520,12 @@ same frame.
 - **Control the whole mesh** sends effects, sliders, brightness and crossfades through that fixture
   to all of them. Each change lands on every fixture on the same frame; a slider being dragged
   follows within a few milliseconds and settles on the same frame when you let go.
+- A lamp that is off while you save a schedule rule, a loop or a scene for the whole mesh says so in
+  its **Events**. A missed schedule rule reaches it once it is back on, while the app is open and
+  connected to another lamp of the mesh. If the rule was changed on that lamp in the meantime, its
+  Events ask first.
+- The other way round, a lamp that was off while you chose an effect or a scene for the whole mesh
+  catches up by itself, within a few minutes when it is the lamp the app is connected to.
 - **Add a fixture to this mesh** runs the same set-up for more fixtures.
 - A fixture asking to join shows up with **Admit**. Admit only your own.
 - Tap a member to **Remove** it (it leaves and can be added again) or, for a lost or given-away
@@ -485,8 +542,9 @@ _Commission a blank board over USB, right from the browser._
 ![Flashing firmware — Splanc app screen](user-guide/img/flashing.png)
 
 Splanc can flash the player firmware onto a USB-connected board directly from the browser — no
-toolchain, no command line. The flash sheet (from the Device tab) writes the firmware image this
-build bundles over Web Serial, with live progress, a log, and a diagnostics panel.
+toolchain, no command line. **Flash a new device** on the Devices screen (on a phone, in its menu)
+writes the firmware image this build bundles over Web Serial, with live progress, a log, and a
+diagnostics panel.
 
 #### Good to know
 
@@ -517,7 +575,7 @@ _Watch the live frame budget and calibrate a device's cost model._
 
 ![Performance & calibration — Splanc app screen](user-guide/img/performance.png)
 
-Effects have to fit inside the device's per-frame time budget. The Performance panel (from the ⋯
+Effects have to fit inside the device's per-frame time budget. The Performance panel (from the app
 menu) shows the running effect's frame budget live when a device is connected: a
 frame-time-vs-budget graph, a per-phase breakdown (update / shade / show), and a headroom gauge.
 
@@ -557,8 +615,8 @@ _Name physical knobs and bind them to effect parameters._
 ![MIDI controllers — Splanc app screen](user-guide/img/midi.png)
 
 Splanc can drive effect parameters from a hardware MIDI controller. Under Settings ▸ MIDI you enable
-Web MIDI, see connected devices, and give physical controls semantic names: wiggle a knob, type
-"speed", assign.
+MIDI, see connected devices, and give physical controls semantic names: wiggle a knob, type "speed",
+assign.
 
 Those names are global, so any effect with a matching uniform can bind to them. The per-effect
 binding itself lives in the effect editor's Uniforms pane.
@@ -568,6 +626,81 @@ binding itself lives in the effect editor's Uniforms pane.
 Show Mode's MIDI map binds encoders to browse the effects list, in absolute or relative mode (see
 Show Mode & the mixing deck). **Set up Midi Fighter Twister** switches a Twister's encoders to
 relative mode from here.
+
+### OSC & TouchOSC
+
+_Drive an effect's sliders from TouchOSC, or any OSC app, over Wi-Fi._
+
+Every Splanc lamp listens for OSC on UDP port 9000. Each OSC message sets one of the running
+effect's uniforms (the values you see as sliders) by its name. Nothing to set up on the lamp, and no
+bridge or computer in between.
+
+#### 1. Find the lamp's IP address
+
+- In the app: Devices ▸ tap the lamp ▸ **Open device details** ▸ **Device information** shows its
+  LAN address (for example `192.168.1.42`).
+- Or look it up in your router's list of connected devices.
+- Give the lamp a fixed address (a DHCP reservation in your router), so TouchOSC still finds it
+  after the lamp or the router restarts.
+
+#### 2. Point TouchOSC at the lamp
+
+- In TouchOSC, open **Connections** ▸ **OSC** and set a connection to **UDP**.
+- **Host**: the lamp's IP address. **Send port**: `9000`. The receive port does not matter.
+- The phone, tablet or computer running TouchOSC must be on the same network as the lamp.
+
+#### 3. Give each control an address
+
+A control's OSC address is `/` followed by the uniform's name. The lamp writes the numbers exactly
+as they arrive and does not rescale them. TouchOSC sends 0 to 1 by default, so set each control's
+value range to the uniform's range.
+
+- `/speed` with one number sets a float uniform called `speed`.
+- `/center` with two numbers sets a `vec2` (or the first two parts of a `vec3` or `vec4`).
+- `/center/x`, `/center/y`, `/tint/z`, `/tint/w` set one part and leave the others alone.
+- `/pose/12` with three numbers sets parts 12 to 14 (counted from 0), for matrices.
+- Whole numbers and true/false work too: true is 1, false is 0.
+
+#### Worked examples
+
+- **A fader to a float.** The effect declares `uniform float speed : 0.0 .. 4.0 = 1.0;`. Add a
+  fader, set its address to `/speed` and its range to 0 to 4. Moving it sends `/speed` with one
+  number, such as 2.5.
+- **An XY pad to a vec2.** The effect declares `uniform vec2 center : -1.0 .. 1.0 = 0.0, 0.0;`. Add
+  an XY pad with the address `/center` and both axes ranged -1 to 1. It sends both numbers in one
+  message, like `/center -0.3 0.6`. If your pad sends each axis on its own, use `/center/x` and
+  `/center/y`.
+- **A button.** The effect declares `uniform bool strobe = false;`. Add a button with the address
+  `/strobe`. A momentary button sends 1 when pressed and 0 when released, so the strobe runs while
+  you hold it; a toggle button flips it on and off.
+
+#### Finding an effect's uniform names
+
+- In the app, open the effect in the effect editor. Each `uniform` line in the source names one:
+  `uniform float speed ...` is `/speed`. The Uniforms pane shows a slider for each.
+- With an AI agent connected to your lamps, ask it to list the effect's uniforms (its
+  `list_uniforms` tool gives each name, size and range).
+- Names are case-sensitive. A message for a name the effect doesn't have is ignored.
+- OSC drives the effect that is showing. During a crossfade it follows the effect you are fading to.
+
+#### Gotchas
+
+- **Same network.** TouchOSC and the lamp must be on the same Wi-Fi or LAN. Guest networks and
+  "client isolation" settings block it. The lamp listens only while it is on Wi-Fi, not when it is
+  connected over Bluetooth alone.
+- **Send to the lamp's own address.** Broadcast addresses (ending in `.255`) and multicast addresses
+  are not a supported way to reach a lamp: Wi-Fi delivers them slowly and unreliably, and some
+  routers drop them. To control several lamps, add one connection per lamp.
+- **Rate.** The lamp applies OSC once per frame, and the newest value wins, so a fast fader never
+  queues up. It was measured with 4 controls each sending 100 messages a second. On a light effect a
+  change was on the LEDs in about 20 ms (under 30 ms for 99 % of changes); on a heavy effect running
+  at 15 frames a second, it took about two frames. Sending faster than the effect's frame rate (at
+  most 60 a second) gains nothing.
+- **About 12 at once.** Between two frames a lamp keeps the newest value of about 12 controls (32 on
+  an ESP32-P4 lamp; a big matrix counts as several). Moving more controls than that in the same
+  instant can drop some changes.
+- **Live only.** OSC changes are not saved on the lamp. After a restart, or when the effect changes,
+  the uniforms go back to their saved values.
 
 ### Appearance & behavior
 
@@ -635,5 +768,5 @@ The interactive tutorial you can launch in the app is dismissible — once you s
 won't nag you again. You can restart it any time from **Settings ▸ Help & tutorial**, which also
 links back to this documentation.
 
-The **About** page (⋯ menu) describes the project, states the license and copyright, links to the
-source, and lists the open-source components the app ships.
+The **About** page (from the app menu) describes the project, states the license and copyright,
+links to the source, and lists the open-source components the app ships.

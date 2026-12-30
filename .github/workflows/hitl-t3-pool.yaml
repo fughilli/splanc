@@ -1,0 +1,55 @@
+# mesh_invite T3, the daily pooled check (pi/hitl/observability/t3pool).
+#
+# Once a day: pool the previous day's main and merge-train mesh_invite attempts per rig and test
+# whether busy discovery makes more control pings late than quiet (one-sided Fisher, p < 0.001).
+# One run's gate cannot see a worsening this small. Results go to the `t3pool-data` release,
+# which the hitl-t3pool dashboard reads; a failing rig turns this run red with an annotation.
+# It blocks no merge.
+name: HITL T3 pooled check
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'UTC day to pool (YYYY-MM-DD); default yesterday'
+        required: false
+  pull_request:
+    paths:
+      - 'pi/hitl/observability/t3pool/**'
+      - 'pi/hitl/harness/mesh_invite_core.py'
+      - '.github/workflows/hitl-t3-pool.yaml'
+
+permissions:
+  contents: write # the t3pool-data release
+  actions: read # the HITL runs' artifacts
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python3 pi/hitl/observability/t3pool/test_pool_t3.py
+
+  pool:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Pool the day's attempts per rig
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DAY: ${{ github.event.inputs.day }}
+        run: python3 pi/hitl/observability/t3pool/pool_t3.py --upload ${DAY:+--day "$DAY"}

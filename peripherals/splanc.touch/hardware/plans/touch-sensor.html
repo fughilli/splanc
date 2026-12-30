@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>splanc touch sensor</title>
+<meta name="ato:doc" content="1">
+<meta name="ato:kind" content="plan">
+<meta name="ato:status" content="in-progress">
+
+<p class="lead">A Qwiic-connected capacitive touch button that detects a user's touch through up to 6 mm of plywood, with sensitivity set digitally over the same Qwiic bus.</p>
+<p class="waiting">Firmware for the ATtiny814, and a touch test through 6 mm plywood.</p>
+
+<section>
+  <h2>Objectives</h2>
+  <ul>
+    <li>Detect a single-button touch through up to 6 mm of plywood, and through thinner covers.</li>
+    <li>Set sensitivity digitally over the Qwiic I2C bus, with no trimmers or part changes.</li>
+    <li>Connect and power through a Qwiic connector, in a separate dry enclosure.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Approach</h2>
+  <p>One capacitive sensing IC with an I2C register interface measures a single copper electrode on the face of the board that sits against the cover; components and the Qwiic connector go on the other face. Sensitivity (gain and touch threshold) is written over I2C, and touch state is read back over I2C, since Qwiic has no interrupt wire. The sensor is a Microchip ATtiny814 using its built-in touch controller on one pin and acting as the I2C slave. Its firmware latches a touch until the host reads it, holds the sensitivity registers and reads the address jumpers.</p>
+</section>
+
+<section>
+  <h2>Requirements</h2>
+  <table>
+    <thead><tr><th>Item</th><th>Value</th><th>Source</th></tr></thead>
+    <tr><td>Touch points</td><td>One button</td><td>Confirmed</td></tr>
+    <tr><td>Thickest cover</td><td>6 mm plywood</td><td>Confirmed</td></tr>
+    <tr><td>Location</td><td>Separate dry enclosure</td><td>Confirmed</td></tr>
+    <tr><td>Interface and power</td><td>Qwiic: 3.3 V, I2C, 4-pin JST-SH</td><td>Confirmed</td></tr>
+    <tr><td>Sensitivity control</td><td>Digital, over the Qwiic I2C bus</td><td>Confirmed</td></tr>
+    <tr><td>Board size</td><td>About 25 x 25 mm</td><td>Confirmed</td></tr>
+    <tr><td>Qwiic connectors</td><td>Two, for daisy-chaining</td><td>Confirmed</td></tr>
+    <tr><td>Ambient</td><td>0 to 40 °C, indoors</td><td>Confirmed</td></tr>
+    <tr><td>Touch reporting</td><td>Polled over I2C</td><td>Assumption</td></tr>
+    <tr><td>Electrode</td><td>On the board, cover-side face</td><td>Assumption</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Decisions</h2>
+  <ul>
+    <li>ATtiny814 instead of a fixed-function touch IC, to get a latched touch status, address jumpers and I2C sensitivity control together.</li>
+    <li>Two normally-open address jumpers (A0, A1) on the component side, with the encoding on the silkscreen. The base address 0x30 is a proposal for the firmware.</li>
+    <li>2.2 kohm I2C pull-ups fitted and connected by default through a cuttable bridge (PU).</li>
+    <li>Three programming pads on the component side: UPDI, 3.3 V, ground.</li>
+    <li>Two-layer board, parts on the front; the back carries only the electrode and one via.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Risks</h2>
+  <ul>
+    <li>Plywood's permittivity changes with moisture, so the sensor needs baseline drift tracking, and the 6 mm case has to be proven on a real sample.</li>
+    <li>Signal through 6 mm of wood depends on electrode area; the electrode is limited to what fits on about 25 x 25 mm.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Assumptions for the presentation</h2>
+  <p>These apply to the product stills in docs/product_shots/ (scripts in docs/product_shots/scripts/). splanc.touch has no enclosure, so every shot shows the bare board from build <code>default</code>.</p>
+  <ul>
+    <li>"Top" is the component side: the ATtiny1616 (BOM part), both Qwiic connectors, the address and pull-up solder jumpers, the UPDI pads and the "splanc.touch" silkscreen. "Bottom" is the electrode side: one copper pour under black mask, with the finger pictogram on the back silkscreen. In use, the bottom faces the panel the finger touches.</li>
+    <li>touch_1_hero is a three-quarter view of the top. The electrode cannot be seen from there, so its callout reads "Touch electrode (back side)" and points at the board's south edge. touch_2_ports / touch_2b_ports show the east (CN2) and west (CN1) connector edges straight on. touch_3_top is top-down, and touch_4_bottom is the bottom side.</li>
+    <li>Callout anchors: the board edge, the solder jumpers and the UPDI pads have no 3D model to point at. Their callouts target a hidden 0.3 mm marker (docs/product_shots/props/callout_marker.glb, opacity 0) placed at the real pad coordinates from the layout. It is not part of the product.</li>
+    <li>Family shot (family4.png): everything is to scale (1 scene unit = 1 mm), smallest to largest, left to right: splanc.touch, splanc.mini, splanc.gnss, splanc.max. Mini, gnss and max keep their positions from splanc-max's family.json. The bare touch board lies flat, component side up, with its underside on the same ground plane (z = 0) as the enclosures. It sits at (-47.6, -56.5) mm on the line through the other products, chosen for roughly even on-screen gaps. Fit-only stand-ins in the other products are hidden. The touch caption targets the whole board.</li>
+  </ul>
+</section>
+</html>

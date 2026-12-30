@@ -119,5 +119,126 @@ class JoinWifiTests(unittest.TestCase):
         self.assertIn("amd-rig-ap", str(cm.exception))
 
 
+MAC = aj.Session(root="/tmp/hitl-res-abc/android", darwin=True)
+
+
+class MacSessionTests(unittest.TestCase):
+    """A hitl-rig-mac-2 session: shared /tmp, no hitl-flash/ttyACM0, mac_dut.py instead."""
+
+    def test_session_for_picks_the_reservations_own_dir_on_a_mac(self) -> None:
+        class Res:
+            tmp = "/tmp/hitl-res-abc"
+
+        self.assertEqual(aj.session_for(Res(), {"os": "Linux"}), aj.LINUX)
+        sess = aj.session_for(Res(), {"os": "Darwin"})
+        self.assertEqual(sess, MAC)
+        self.assertEqual(sess.dut_log, "/tmp/hitl-res-abc/android/android-dut.log")
+        self.assertEqual(aj.LINUX.dut_log, aj.REMOTE_DUT_LOG)  # the container path is unchanged
+
+    def test_journey_capture_uses_mac_dut_not_the_linux_tty(self) -> None:
+        mac, linux = aj.capture_start(MAC), aj.capture_start(aj.LINUX)
+        self.assertIn("mac_dut.py capture --out /tmp/hitl-res-abc/android/android-dut.log", mac)
+        self.assertNotIn("/dev/ttyACM0", mac)
+        self.assertNotIn("timeout ", mac)  # no GNU timeout on macOS
+        self.assertIn("serial_pid=$!", mac)
+        self.assertIn("/dev/ttyACM0", linux)
+
+    def test_mac_journeys_run_in_the_reservation_dir_and_pin_the_improv_pick(self) -> None:
+        ok = subprocess.CompletedProcess("", 0, "[phone] PASS connect\n", "")
+        res = _FakeRes(lambda c, t: ok, "")
+        res.dut_log_path = MAC.dut_log
+
+        def ssh(cmd, capture=False, timeout=None):
+            res.cmds.append(cmd)
+            return ok
+
+        res.ssh = ssh
+        with mock.patch.object(aj, "_log"), mock.patch.object(aj, "_report_dut_log"):
+            passed = aj._run_journeys(
+                res, "wss://192.168.2.20/ws", "connect", "real", "", "ap", "pw", MAC, "LW 4F56"
+            )
+        self.assertEqual(passed, ["connect"])
+        self.assertIn("cd /tmp/hitl-res-abc/android/phone", res.cmds[0])
+        self.assertIn("--improv-name 'LW 4F56'", res.cmds[0])
+        self.assertEqual(res.cmds[1], f"cat {MAC.dut_log}")
+
+    def test_mac_provision_ships_the_psk_as_a_file_and_parses_the_lease(self) -> None:
+        log = "[mac-dut] sending wired PROV\n[netstack] DHCP LEASE ACQUIRED — IP 192.168.2.23\n"
+        res = _FakeRes(lambda c, t: subprocess.CompletedProcess(c, 0, log, ""), "")
+        shipped = {}
+
+        def put(local, name):
+            with open(local) as f:
+                shipped[name] = f.read()
+            return f"/tmp/hitl-res-abc/{name}"
+
+        res.put = put
+        with mock.patch("sys.stdout"):
+            url = aj._provision(res, "hitl-rig-mac-2", "s3 cret", 240, MAC)
+        self.assertEqual(url, "http://192.168.2.23/")
+        self.assertEqual(shipped, {"wifi.psk": "s3 cret"})
+        self.assertNotIn("s3 cret", res.cmds[0])  # never on a logged command line
+        self.assertIn("mac_dut.py prov --ssid hitl-rig-mac-2", res.cmds[0])
+        self.assertIn("--pass-file /tmp/hitl-res-abc/wifi.psk", res.cmds[0])
+        self.assertIn("rm -f /tmp/hitl-res-abc/wifi.psk", res.cmds[0])
+
+    def test_mac_flash_failure_is_fatal(self) -> None:
+        res = _FakeRes(lambda c, t: subprocess.CompletedProcess(c, 3, "no boot\n", ""), "")
+        with mock.patch.object(aj, "_log"), self.assertRaises(SystemExit):
+            aj._flash(res, 8.0, sess=MAC)
+        self.assertIn("mac_dut.py flash /tmp/hitl-res-abc/android/fw/bundle.tar", res.cmds[0])
+
+    def test_improv_name_from_the_boot_banner(self) -> None:
+        log = '[ble] advertising "Led Widget 0B88" as x\nreboot\n[ble] advertising "HITL 7" as x\n'
+        self.assertEqual(aj.improv_name(log), "HITL 7")
+        self.assertEqual(aj.improv_name("no banner"), "")
+
+
+class PhoneLogcatTests(unittest.TestCase):
+    """The phone's logcat for the run is saved next to the DUT serial log."""
+
+    def _res(self, replies: dict[str, tuple[int, str]]):
+        def journey(cmd, _timeout):
+            for key, (rc, out) in replies.items():
+                if key in cmd:
+                    return subprocess.CompletedProcess(cmd, rc, out, "")
+            raise AssertionError(f"unexpected ssh: {cmd}")
+
+        return _FakeRes(journey, "")
+
+    def test_clock_is_read_from_the_phone_and_validated(self) -> None:
+        res = self._res({"shell": (0, "12-20 06:38:07.000\n")})
+        self.assertEqual(aj.phone_clock(res), "12-20 06:38:07.000")
+        self.assertIn('adb -s "$HITL_ANDROID_SERIAL"', res.cmds[0])
+        bad = self._res({"shell": (1, "error: device not found\n")})
+        self.assertEqual(aj.phone_clock(bad), "")
+
+    def test_dump_covers_the_run_or_falls_back_to_a_line_count(self) -> None:
+        self.assertIn("-T '12-20 06:38:07.000'", aj.logcat_command("12-20 06:38:07.000"))
+        self.assertIn("-b all", aj.logcat_command(""))
+        self.assertIn("-t 20000", aj.logcat_command(""))
+
+    def test_saved_to_the_test_outputs(self) -> None:
+        res = self._res({"logcat": (0, "line1\nline2\n")})
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(
+            os.environ, {"TEST_UNDECLARED_OUTPUTS_DIR": d}
+        ):
+            path = aj.save_phone_logcat(res, "12-20 06:38:07.000")
+            self.assertEqual(path, os.path.join(d, aj.PHONE_LOGCAT))
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "line1\nline2\n")
+
+    def test_a_dead_ssh_never_raises(self) -> None:
+        def journey(cmd, _timeout):
+            raise OSError("ssh: connection refused")
+
+        res = _FakeRes(journey, "")
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(
+            os.environ, {"TEST_UNDECLARED_OUTPUTS_DIR": d}
+        ):
+            self.assertEqual(aj.save_phone_logcat(res, ""), "")
+        self.assertEqual(aj.phone_clock(res), "")
+
+
 if __name__ == "__main__":
     unittest.main()

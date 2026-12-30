@@ -15,6 +15,16 @@
 //! records of a report: no extra traffic. `K` is the zero-range constant (hardware delays),
 //! [`RangeConfig::k_raw_x16`].
 //!
+//! **Two-way.** One direction's RTT carries a per-device term that does not cancel: the
+//! initiator's ACK-RX stamp latency plus the responder's data-RX stamp latency. When two
+//! devices' (data-RX - ACK-RX) latencies differ, A->B and B->A read apart by that
+//! difference, the same sign every boot (hitl-rig-1, a pair at ~4 ppm: A->B 0.47-0.88 m
+//! over B->A in 6 of 6 runs, following the device when the roles were swapped; drift
+//! correction moves it by 0.1 m at most). Each report therefore carries the sender's own
+//! one-way estimate of the link, and [`LinkRange::range_mm`] is the mean of both
+//! directions when the neighbour's is fresh: the per-device terms then add up to a
+//! constant of the pair (calibration's job), and both ends agree.
+//!
 //! When a neighbour has seen no unicast from us lately, a burst of [`BURST`] small
 //! [`RangeMsg::Probe`]s goes out (one per tick, only while the backhaul queue is empty, never
 //! back to back: [`PROBE_GAP_US`]), the last asking for the report. About 1-2 ms of airtime
@@ -53,6 +63,12 @@ pub const REPORT_GAP_US: i64 = 200_000;
 pub const BURST: u8 = 8;
 /// Between two probes.
 pub const PROBE_GAP_US: i64 = 3_000;
+/// RX stamps (one burst) left out of this device's phase vote after a phase force. The
+/// baseband reset glitches the stamps that follow it: on hitl-rig-4 (c6-70d350, 2026-12-20)
+/// the first 8 stamps after the force held 5 strays (votes 0/3/5) and the next 10 none
+/// (0/13/5), which the stray rule ([`PhaseVote::state`]) read as Mixed: a device that forced
+/// cleanly reported state 0.
+pub const FORCE_SETTLE_RECS: u8 = BURST;
 /// A link is re-measured this often (a burst, unless data unicasts already did it).
 pub const PERIOD_US: i64 = 10_000_000;
 /// RTTs older than this leave the estimate (a fixture that moved re-converges).
@@ -75,9 +91,10 @@ pub const FIT_SPAN_US: i64 = 10_000;
 pub const DEFAULT_K_RAW_X16: i32 = 22_784;
 /// The same with both devices left in their boot state 39 (no force): 1407.5 raw, x16.
 pub const K39_RAW_X16: i32 = 22_520;
-/// Message bytes: header + REPORT_MAX records.
-pub const MSG_MAX: usize = 4 + REPORT_MAX * REC_LEN;
+/// Message bytes: header + REPORT_MAX records + the sender's estimate.
+pub const MSG_MAX: usize = 4 + REPORT_MAX * REC_LEN + EST_LEN;
 const REC_LEN: usize = 12;
+const EST_LEN: usize = 7;
 
 const VERSION: u8 = 1;
 const KIND_PROBE: u8 = 1;
@@ -125,6 +142,10 @@ impl Phase {
     }
 }
 
+/// Votes a device needs before it says its phase state: fewer is [`Phase::Unknown`]. A state
+/// read from 3 stamps flipped to Mixed on the next stray.
+pub const MIN_VOTES: u32 = 6;
+
 /// Counts of the phase values this device's own RX stamps showed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PhaseVote {
@@ -134,7 +155,10 @@ pub struct PhaseVote {
 }
 
 impl PhaseVote {
-    fn add(&mut self, ticks: u8) {
+    /// One stamp's phase value: a vote for its state, or a stray. (A stray from a copy taken
+    /// before the MAC wrote its ACK's t3 back no longer reaches here: the transport settles
+    /// the copy first, `ftm::settle_stamps`.)
+    pub fn add(&mut self, ticks: u8) {
         let c = match ticks {
             ftm::PHASE_LOW => &mut self.low,
             ftm::PHASE_HIGH => &mut self.high,
@@ -143,14 +167,21 @@ impl PhaseVote {
         *c = c.saturating_add(1);
     }
 
-    /// The boot's state: at least 3 votes, and the runner-up under a tenth of the winner.
+    /// The boot's state: at least [`MIN_VOTES`] votes, the other state under a tenth of the winner, and
+    /// stray stamps (a phase value that is neither state) under a quarter of it.
+    ///
+    /// A stray is a glitched stamp, not a vote for another state: it says nothing about
+    /// which state this boot is in. Counted against the winner like the other state (a tenth),
+    /// 2 strays among 14 or so stamps after a forced change flagged a cleanly forced device
+    /// Mixed (mesh_range: 5 of 15 runs on rig-5, both main and #808 firmware, e.g. votes
+    /// 0/18/2 and 0/17/3). Only a stamp stream that is mostly glitches is unreliable.
     pub fn state(&self) -> Phase {
-        let n = self.low as u32 + self.high as u32 + self.other as u32;
-        if n < 3 {
+        let (low, high, other) = (self.low as u32, self.high as u32, self.other as u32);
+        if low + high + other < MIN_VOTES {
             return Phase::Unknown;
         }
-        let (win, w) = if self.low >= self.high { (Phase::Low, self.low as u32) } else { (Phase::High, self.high as u32) };
-        if (n - w) * 10 > w {
+        let (win, w, lose) = if low >= high { (Phase::Low, low, high) } else { (Phase::High, high, low) };
+        if lose * 10 > w || other * 4 > w {
             Phase::Mixed
         } else {
             win
@@ -161,12 +192,18 @@ impl PhaseVote {
 /// One link's range as this node measured it (it was the initiator).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LinkRange {
-    /// One-way distance, mm, `(RTT - K) x 0.234 m`: negative is possible before calibration.
+    /// Distance, mm, `(RTT - K) x 0.234 m`: negative is possible before calibration. The
+    /// mean of both directions' RTTs when `two_way`, else this end's alone.
     pub range_mm: i32,
-    /// The estimate's standard error (σ of one exchange / √n), mm.
+    /// The estimate's standard error (σ of one exchange / √n; of the two-way mean when
+    /// `two_way`), mm.
     pub sigma_mm: u32,
-    /// Exchanges in the estimate.
+    /// Exchanges in the estimate (both directions' when `two_way`).
     pub n: u8,
+    /// This end's direction alone (we initiated), mm: what `range_mm` was before two-way.
+    pub oneway_mm: i32,
+    /// `range_mm` includes the neighbour's direction (its estimate is fresh).
+    pub two_way: bool,
     /// Since the newest exchange in it, ms.
     pub age_ms: u32,
     /// This device's phase state and the neighbour's (from its last report).
@@ -238,6 +275,8 @@ struct RxSlot {
     /// When it was recorded ([`ms`]).
     at_ms: u32,
     reported: bool,
+    /// Its phase value, `(t3 tick - t2 tick) mod 80` (the console's `range stamps`).
+    phase: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -247,6 +286,15 @@ struct TxRec {
     /// t4 - t1, raw.
     span: i32,
     at_ms: u32,
+}
+
+/// One direction's estimate of a link, as a report carries it: mean RTT and its standard
+/// error (raw x 4), and the exchanges behind it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OneWay {
+    pub x4: i32,
+    pub se_x4: u16,
+    pub n: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -291,9 +339,25 @@ pub struct Peer {
     pub last_us: i64,
     est: Option<LinkRange>,
     est_us: i64,
+    /// Our own direction's estimate (sent in our reports to it), and the neighbour's (from
+    /// its reports) with when it came.
+    own: Option<OneWay>,
+    theirs: Option<OneWay>,
+    theirs_us: i64,
 }
 
 impl Peer {
+    /// Its stamps we hold, oldest first: (seq, phase value, turnaround raw), for the console's
+    /// `range stamps` line (the phase vote's evidence in a serial log).
+    pub fn stamps(&self) -> impl Iterator<Item = (u16, u8, i32)> + '_ {
+        let n = self.rx_n as usize;
+        let start = (self.rx_head as usize + REPORT_MAX - n) % REPORT_MAX;
+        (0..n).map(move |k| {
+            let s = &self.rx[(start + k) % REPORT_MAX];
+            (s.rec.seq, s.phase, s.rec.turn)
+        })
+    }
+
     fn new(id: NodeId, now_us: i64, first_burst_us: i64) -> Peer {
         Peer {
             id,
@@ -317,6 +381,9 @@ impl Peer {
             last_us: now_us,
             est: None,
             est_us: 0,
+            own: None,
+            theirs: None,
+            theirs_us: 0,
         }
     }
 
@@ -345,22 +412,25 @@ impl Peer {
 /// 2  flags: bits 0-1 the sender's own phase state (Phase::code), bit 2 want a report
 /// 3  n records (report; 0 for a probe)
 /// n x 12: seq u16, t2 µs u32, t2 sub-µs i16 (raw), t3 - t2 i32 (raw)    (big-endian)
+/// report, optional: the sender's own estimate of this link ([`OneWay`]): x4 i32,
+///   se_x4 u16, n u8 (7 bytes; absent from older senders and when it has none)
 /// ```
 ///
 /// Decoders accept trailing bytes (later additions append).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RangeMsg {
     Probe { phase: Phase, want_report: bool },
-    Report { phase: Phase, n: u8, recs: [RxRec; REPORT_MAX] },
+    Report { phase: Phase, n: u8, recs: [RxRec; REPORT_MAX], est: Option<OneWay> },
 }
 
 impl RangeMsg {
     pub fn encode(&self, out: &mut [u8]) -> Option<usize> {
-        let (kind, phase, want, recs): (u8, Phase, bool, &[RxRec]) = match self {
-            RangeMsg::Probe { phase, want_report } => (KIND_PROBE, *phase, *want_report, &[]),
-            RangeMsg::Report { phase, n, recs } => (KIND_REPORT, *phase, false, &recs[..(*n as usize).min(REPORT_MAX)]),
+        let (kind, phase, want, recs, est): (u8, Phase, bool, &[RxRec], Option<OneWay>) = match self {
+            RangeMsg::Probe { phase, want_report } => (KIND_PROBE, *phase, *want_report, &[], None),
+            RangeMsg::Report { phase, n, recs, est } => (KIND_REPORT, *phase, false, &recs[..(*n as usize).min(REPORT_MAX)], *est),
         };
-        let len = 4 + recs.len() * REC_LEN;
+        let body = 4 + recs.len() * REC_LEN;
+        let len = body + if est.is_some() { EST_LEN } else { 0 };
         let o = out.get_mut(..len)?;
         o[0] = VERSION;
         o[1] = kind;
@@ -372,6 +442,12 @@ impl RangeMsg {
             b[2..6].copy_from_slice(&r.t2.us.to_be_bytes());
             b[6..8].copy_from_slice(&(r.t2.sub.clamp(i16::MIN as i32, i16::MAX as i32) as i16).to_be_bytes());
             b[8..12].copy_from_slice(&r.turn.to_be_bytes());
+        }
+        if let Some(e) = est {
+            let b = &mut o[body..body + EST_LEN];
+            b[0..4].copy_from_slice(&e.x4.to_be_bytes());
+            b[4..6].copy_from_slice(&e.se_x4.to_be_bytes());
+            b[6] = e.n;
         }
         Some(len)
     }
@@ -397,7 +473,9 @@ impl RangeMsg {
                         turn: i32::from_be_bytes([e[8], e[9], e[10], e[11]]),
                     };
                 }
-                Some(RangeMsg::Report { phase, n: n as u8, recs })
+                let t = &b[4 + n * REC_LEN..];
+                let est = (t.len() >= EST_LEN && t[6] > 0).then(|| OneWay { x4: i32::from_be_bytes([t[0], t[1], t[2], t[3]]), se_x4: u16::from_be_bytes([t[4], t[5]]), n: t[6] });
+                Some(RangeMsg::Report { phase, n: n as u8, recs, est })
             }
             _ => None,
         }
@@ -513,11 +591,13 @@ pub struct Ranging {
     rng: u32,
     /// A phase force is wanted (the backhaul does it once its TX is idle).
     pub force_pending: bool,
+    /// RX stamps still to leave out of the vote after a force ([`FORCE_SETTLE_RECS`]).
+    settle: u8,
 }
 
 impl Ranging {
     pub fn new(seed: u32) -> Ranging {
-        Ranging { cfg: RangeConfig::default(), stats: RangeStats::default(), vote: PhaseVote::default(), table: None, rng: seed | 1, force_pending: false }
+        Ranging { cfg: RangeConfig::default(), stats: RangeStats::default(), vote: PhaseVote::default(), table: None, rng: seed | 1, force_pending: false, settle: 0 }
     }
 
     /// Ranging is on: enabled, with a table.
@@ -575,6 +655,7 @@ impl Ranging {
         self.force_pending = false;
         self.stats.forced += 1;
         self.vote = PhaseVote::default();
+        self.settle = FORCE_SETTLE_RECS;
         for p in self.peers_mut().iter_mut().flatten() {
             p.hist_n = 0;
             p.hist_head = 0;
@@ -583,6 +664,8 @@ impl Ranging {
             p.tx_n = 0;
             p.tx_head = 0;
             p.est = None;
+            p.own = None;
+            p.theirs = None;
         }
     }
 
@@ -642,11 +725,16 @@ impl Ranging {
             self.stats.rx_bad += 1;
             return;
         }
-        self.vote.add(r.phase);
+        if self.settle > 0 {
+            // Just after a force: the stamp still counts for the RTT, not for the vote.
+            self.settle -= 1;
+        } else {
+            self.vote.add(r.phase);
+        }
         self.stats.rx_recs += 1;
         let p = self.peer_mut(now_us, from);
         let i = p.rx_head as usize;
-        p.rx[i] = RxSlot { rec: RxRec { seq, t2: r.t2, turn: turn as i32 }, at_ms: ms(now_us), reported: false };
+        p.rx[i] = RxSlot { rec: RxRec { seq, t2: r.t2, turn: turn as i32 }, at_ms: ms(now_us), reported: false, phase: r.phase };
         p.rx_head = ((i + 1) % REPORT_MAX) as u8;
         p.rx_n = (p.rx_n + 1).min(REPORT_MAX as u8);
     }
@@ -688,9 +776,15 @@ impl Ranging {
                 p.phase_peer = phase;
                 p.want_report |= want_report;
             }
-            RangeMsg::Report { phase, n, recs } => {
+            RangeMsg::Report { phase, n, recs, est } => {
                 self.stats.reports_in += 1;
+                if let Some(e) = est {
+                    let p = self.peer_mut(now_us, from);
+                    p.theirs = Some(e);
+                    p.theirs_us = now_us;
+                }
                 self.on_report(now_us, from, phase, &recs[..n as usize]);
+                self.refresh(now_us, from);
             }
         }
     }
@@ -767,16 +861,21 @@ impl Ranging {
             p.hist_n = (p.hist_n + 1).min(HIST as u8);
         }
         self.stats = st;
-        let est = self.estimate(now_us, from);
-        if let Some(p) = self.peers_mut().iter_mut().flatten().find(|p| p.id == from) {
-            p.est = est;
+    }
+
+    /// Re-estimate the link to `id` (after its report: new RTTs or a new one-way estimate).
+    fn refresh(&mut self, now_us: i64, id: NodeId) {
+        let Some((est, own)) = self.estimate(now_us, id) else { return };
+        if let Some(p) = self.peers_mut().iter_mut().flatten().find(|p| p.id == id) {
+            p.est = Some(est);
             p.est_us = now_us;
+            p.own = Some(own);
         }
     }
 
     /// The robust estimate over the fresh RTTs: median, a 5-MAD cut (MAD at least 1 raw),
     /// then mean and standard error.
-    fn estimate(&mut self, now_us: i64, id: NodeId) -> Option<LinkRange> {
+    fn estimate(&mut self, now_us: i64, id: NodeId) -> Option<(LinkRange, OneWay)> {
         let phase_self = self.phase();
         let (k_x16, cal) = (self.cfg.k_raw_x16 as i64, self.cfg.calibrated);
         let p = self.peers().iter().flatten().find(|p| p.id == id)?;
@@ -819,18 +918,32 @@ impl Ranging {
         }
         let sd_x4 = if k > 1 { isqrt(var / (k as u64 - 1)) } else { mad as u64 };
         let se_x4 = sd_x4 * 1000 / isqrt(k as u64 * 1_000_000).max(1);
+        let own = OneWay { x4: mean_x4 as i32, se_x4: se_x4.min(u16::MAX as u64) as u16, n: k as u8 };
+        // The neighbour's direction, if fresh: the mean of both cancels the per-device term.
+        let theirs = p.theirs.filter(|_| now_us - p.theirs_us <= HIST_MAX_AGE_US);
+        let (both_x4, both_se_x4, both_n) = match theirs {
+            Some(t) => {
+                let (a, b) = (se_x4, t.se_x4 as u64);
+                ((mean_x4 + t.x4 as i64) / 2, isqrt(a * a + b * b) / 2, (k + t.n as i64).min(u8::MAX as i64))
+            }
+            None => (mean_x4, se_x4, k),
+        };
         // mm = raw x 234.21286; x4 units: / 4.
-        let range_mm = ((mean_x4 * 4 - k_x16) * 234_213 / 16_000) as i32;
-        let sigma_mm = (se_x4 * 234_213 / 4_000) as u32;
-        Some(LinkRange {
-            range_mm,
-            sigma_mm,
-            n: k as u8,
-            age_ms: (newest_age / 1000).clamp(0, u32::MAX as i64) as u32,
-            phase_self,
-            phase_peer: p.phase_peer,
-            calibrated: cal,
-        })
+        let mm = |x4: i64| ((x4 * 4 - k_x16) * 234_213 / 16_000) as i32;
+        Some((
+            LinkRange {
+                range_mm: mm(both_x4),
+                sigma_mm: (both_se_x4 * 234_213 / 4_000) as u32,
+                n: both_n as u8,
+                oneway_mm: mm(mean_x4),
+                two_way: theirs.is_some(),
+                age_ms: (newest_age / 1000).clamp(0, u32::MAX as i64) as u32,
+                phase_self,
+                phase_peer: p.phase_peer,
+                calibrated: cal,
+            },
+            own,
+        ))
     }
 
     /// The link to `id` as last estimated (its age brought up to `now_us`).
@@ -877,7 +990,8 @@ impl Ranging {
             p.want_report = false;
             p.last_report_us = now_us;
             let id = p.id;
-            let len = RangeMsg::Report { phase, n: k as u8, recs }.encode(out)?;
+            let est = p.own.filter(|_| now_us - p.est_us <= HIST_MAX_AGE_US);
+            let len = RangeMsg::Report { phase, n: k as u8, recs, est }.encode(out)?;
             self.stats.reports += 1;
             return Some((id, len));
         }
@@ -1026,11 +1140,20 @@ mod tests {
         let mut recs = [RxRec::default(); REPORT_MAX];
         recs[0] = RxRec { seq: 0x0abc, t2: FtmStamp { us: 0xdead_beef, sub: -12_526 }, turn: 132_502 };
         recs[1] = RxRec { seq: 1, t2: FtmStamp { us: 7, sub: 3 }, turn: -1 };
-        let m = RangeMsg::Report { phase: Phase::High, n: 2, recs };
+        let m = RangeMsg::Report { phase: Phase::High, n: 2, recs, est: None };
         let mut b = [0u8; MSG_MAX];
         let n = m.encode(&mut b).unwrap();
         assert_eq!(n, 4 + 2 * 12);
         assert_eq!(RangeMsg::decode(&b[..n]), Some(m));
+        // With the sender's estimate appended; a decoder that predates it reads the records.
+        let e = OneWay { x4: 5_699, se_x4: 3, n: 16 };
+        let m = RangeMsg::Report { phase: Phase::High, n: 2, recs, est: Some(e) };
+        let n = m.encode(&mut b).unwrap();
+        assert_eq!(n, 4 + 2 * 12 + EST_LEN);
+        assert_eq!(RangeMsg::decode(&b[..n]), Some(m));
+        assert_eq!(RangeMsg::decode(&b[..n - EST_LEN]), Some(RangeMsg::Report { phase: Phase::High, n: 2, recs, est: None }));
+        let full = RangeMsg::Report { phase: Phase::High, n: REPORT_MAX as u8, recs, est: Some(e) };
+        assert_eq!(full.encode(&mut b), Some(MSG_MAX));
         let p = RangeMsg::Probe { phase: Phase::Low, want_report: true };
         let n = p.encode(&mut b).unwrap();
         assert_eq!(RangeMsg::decode(&b[..n]), Some(p));
@@ -1044,19 +1167,61 @@ mod tests {
     fn phase_vote() {
         let mut v = PhaseVote::default();
         assert_eq!(v.state(), Phase::Unknown);
-        for _ in 0..3 {
+        for _ in 0..MIN_VOTES - 1 {
             v.add(41);
         }
+        assert_eq!(v.state(), Phase::Unknown, "too few votes to say");
+        v.add(41);
         assert_eq!(v.state(), Phase::High);
         for _ in 0..20 {
             v.add(39);
         }
-        // 20 low vs 3 high: more than a tenth disagrees.
+        // 20 low vs 6 high: more than a tenth disagrees.
         assert_eq!(v.state(), Phase::Mixed);
-        for _ in 0..20 {
+        for _ in 0..50 {
             v.add(39);
         }
+        // 70 low vs 6 high: under a tenth.
         assert_eq!(v.state(), Phase::Low);
+    }
+
+    /// The vote counts (low/high/stray) mesh_range's rig-5 runs logged after the forced change
+    /// (state 41), each a device that forced cleanly: the state is High, not Mixed. Stray
+    /// stamps are fed in the order the logs' periodic snapshots allow (the first one with
+    /// the first few votes, the rest spread out).
+    #[test]
+    fn stray_stamps_do_not_make_a_forced_device_mixed() {
+        const STRAY: u8 = 7; // neither PHASE_LOW nor PHASE_HIGH
+        // Snapshot series [(low, high, stray)] from the failing runs (serial "range self").
+        let runs: &[&[(u16, u16, u16)]] = &[
+            &[(0, 8, 1), (0, 9, 1), (0, 10, 2), (0, 13, 2), (0, 15, 2), (0, 16, 2), (0, 18, 2)], // base-4 A
+            &[(0, 9, 1), (0, 11, 1), (0, 13, 1), (0, 17, 1), (0, 18, 2)],                       // pr808-2 B
+            &[(0, 17, 3)],                                                                      // pr808-5 B
+            &[(1, 18, 1)],                                                                      // base-14 B
+            &[(0, 14, 2)],                                                                      // base-12 B
+            &[(0, 43, 4)],                                                                      // base-13 B
+            &[(0, 33, 3)],                                                                      // pr808-1 B
+        ];
+        for (k, run) in runs.iter().enumerate() {
+            let mut v = PhaseVote::default();
+            for &(low, high, stray) in run.iter() {
+                while v.low < low {
+                    v.add(ftm::PHASE_LOW);
+                }
+                while v.other < stray {
+                    v.add(STRAY);
+                }
+                while v.high < high {
+                    v.add(ftm::PHASE_HIGH);
+                }
+                assert_eq!(v.state(), Phase::High, "run {k} at {low}/{high}/{stray}");
+            }
+        }
+        // A stream that is mostly glitches is still not trusted, and both states seen is Mixed.
+        let mut v = PhaseVote { low: 0, high: 8, other: 3 };
+        assert_eq!(v.state(), Phase::Mixed);
+        v = PhaseVote { low: 2, high: 18, other: 0 };
+        assert_eq!(v.state(), Phase::Mixed);
     }
 
     /// The whole loop on a simulated pair: 49 ppm apart, a true RTT of K + 20 raw (4.7 m).
@@ -1083,6 +1248,46 @@ mod tests {
         assert!(!l.calibrated);
         // B's own vote: every record was state 41.
         assert_eq!(p.b.phase(), Phase::High);
+    }
+
+    /// A pair whose directions read apart (a per-device stamp term: hitl-rig-1, ~0.8 m): once
+    /// B's report carries B's own estimate, A reports the mean of both, flagged two-way,
+    /// and keeps its own direction in `oneway_mm`. A stale estimate from B is not used.
+    #[test]
+    fn two_way_mean_cancels_a_one_sided_term() {
+        let k = DEFAULT_K_RAW_X16 as i64 / 16;
+        let mut p = Pair::new(4, k + 12);
+        for _ in 0..REPORT_MIN {
+            p.exchange(180);
+        }
+        assert!(p.deliver_b_to_a());
+        let mm = |raw_x4: i64| ((raw_x4 * 4 - DEFAULT_K_RAW_X16 as i64) * 234_213 / 16_000) as i32;
+        let one = p.a.link(p.t_us, B).unwrap();
+        assert!(!one.two_way);
+        assert_eq!(one.range_mm, one.oneway_mm);
+        assert!((one.oneway_mm - mm(4 * (k + 12))).abs() < 250, "{one:?}");
+        // B's direction reads 4 raw (0.94 m) shorter: the mean is 2 raw (0.47 m) under ours.
+        let own = p.a.peer(B).unwrap().own.unwrap();
+        assert_eq!((own.n, mm(own.x4 as i64)), (one.n, one.oneway_mm));
+        let theirs = OneWay { x4: own.x4 - 16, se_x4: 2, n: 16 };
+        let recs = [RxRec::default(); REPORT_MAX];
+        let mut out = [0u8; MSG_MAX];
+        let n = RangeMsg::Report { phase: Phase::High, n: 0, recs, est: Some(theirs) }.encode(&mut out).unwrap();
+        p.a.on_msg(p.t_us, B, &out[..n]);
+        let both = p.a.link(p.t_us, B).unwrap();
+        assert!(both.two_way);
+        assert_eq!(both.oneway_mm, one.oneway_mm);
+        assert_eq!(both.range_mm, mm(own.x4 as i64 - 8));
+        assert!((both.range_mm - (one.oneway_mm - 468)).abs() <= 1, "{both:?}");
+        assert_eq!(both.n, one.n + 16);
+        // Past HIST_MAX_AGE_US B's estimate is dropped at the next refresh.
+        p.t_us += HIST_MAX_AGE_US + 1;
+        for _ in 0..REPORT_MIN {
+            p.exchange(180);
+        }
+        assert!(p.deliver_b_to_a());
+        let later = p.a.link(p.t_us, B).unwrap();
+        assert!(!later.two_way, "{later:?}");
     }
 
     #[test]
@@ -1190,6 +1395,39 @@ mod tests {
         p.a.on_forced();
         p.b.on_forced();
         assert_eq!((p.a.link(p.t_us, B), p.b.phase(), p.a.stats.forced), (None, Phase::Unknown, 1));
+    }
+
+    /// hitl-rig-4, c6-70d350 (mesh_range, merge train 1220-105): after a clean force to 41
+    /// the first burst's stamps held 5 strays among 8 (votes 0/3/5), the 10 after it none. Left
+    /// in the vote that is 0/13/5, Mixed ("phase 0 after the force"); the first burst after a
+    /// force does not vote, so it is High.
+    #[test]
+    fn the_burst_after_a_force_does_not_vote() {
+        const STRAY: u8 = 7; // neither PHASE_LOW nor PHASE_HIGH
+        let mut p = Pair::new(4, DEFAULT_K_RAW_X16 as i64 / 16 + 4);
+        p.b.on_forced();
+        // The settling burst, in the order the first snapshot allows: strays, then 41s.
+        for k in 0..FORCE_SETTLE_RECS {
+            p.phase_b = if k < 5 { STRAY } else { ftm::PHASE_HIGH };
+            p.exchange(200);
+        }
+        assert_eq!(p.b.vote, PhaseVote::default(), "the settling burst is not counted");
+        assert_eq!(p.b.stats.rx_recs, FORCE_SETTLE_RECS as u32, "but its stamps are kept");
+        p.phase_b = ftm::PHASE_HIGH;
+        for _ in 0..10 {
+            p.exchange(200);
+        }
+        assert_eq!(p.b.phase(), Phase::High);
+        // The old rule on the same stamps: 5 strays against 13 is Mixed.
+        assert_eq!(PhaseVote { low: 0, high: 13, other: 5 }.state(), Phase::Mixed);
+        // A later force settles again; a stray once settled still votes.
+        p.b.on_forced();
+        for _ in 0..FORCE_SETTLE_RECS {
+            p.exchange(200);
+        }
+        p.phase_b = STRAY;
+        p.exchange(200);
+        assert_eq!(p.b.vote, PhaseVote { low: 0, high: 0, other: 1 });
     }
 
     /// The table lives in the mesh's heap block (allocated on MESH ON only): keep it small.

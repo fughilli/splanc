@@ -10,6 +10,7 @@ from mesh_lone_gateway_core import (
     reply_error,
     uniform_strip,
     verdict,
+    whole_frame,
 )
 
 # GRB wire order: red lights byte 1, green byte 0, blue byte 2.
@@ -84,3 +85,53 @@ def test_admin_refusal_ok_is_not_a_refusal():
     assert admin_refusal(None) == "no reply"
     assert admin_refusal({"type": "error", "code": "BAD"}) == "error BAD"
     assert admin_refusal({"type": "mesh", "state": {}}).startswith("not an admin reply")
+
+
+def test_whole_frame_skips_a_capture_armed_mid_frame():
+    # The CI capture (main, mesh_lone_gateway brightness_up): armed mid-frame, the tail of
+    # one frame decoded 5 bits late (8 LEDs of 0,248,7), then whole frames of 0,0,255.
+    shifted = [(0, 248, 7)] * 8
+    frames = BLUE * 5 + BLUE[:3]  # whole frames, and the window cuts the last one short
+    capture = shifted + frames
+    assert level(capture[:16], 2) == 129.5  # the old [:16] read: half the true level
+    got = whole_frame(capture, 16)
+    assert got == BLUE
+    assert level(got, 2) == 252.0
+
+
+def test_whole_frame_aligned_capture_and_no_repeat():
+    assert whole_frame(RED * 3, 16) == RED
+    # Too short for two frames, or a strip that changes every frame: no whole frame.
+    assert whole_frame(RED + RED[:8], 16) is None
+    assert whole_frame(RED + GREEN + BLUE, 16) is None
+    assert whole_frame([], 16) is None
+
+
+def _decode_from(frame: list, start_bit: int, frames: int, tail_px: int) -> list:
+    """What the analyzer decodes when it arms `start_bit` bits into a frame: the rest of
+    that frame in 24-bit groups (left-over bits dropped at the reset gap), then whole
+    frames, then the first `tail_px` LEDs of a frame the window cuts short."""
+    # The analyzer reports (r, g, b) decoded from GRB on the wire.
+    bits = "".join(f"{g:08b}{r:08b}{b:08b}" for r, g, b in frame)[start_bit:]
+    head = []
+    for i in range(0, len(bits) - 23, 24):
+        g, r, b = (int(bits[i + 8 * k : i + 8 * k + 8], 2) for k in range(3))
+        head.append((r, g, b))
+    return head + frame * frames + frame[:tail_px]
+
+
+def test_the_ci_capture_is_a_capture_armed_mid_frame():
+    # Armed at bit 187 (LED 7, bit 19) of a solid (0,0,255) frame, the decoder reads
+    # exactly the CI capture: 8 LEDs of (0,248,7), then the true frames.
+    full = [(0, 0, 255)] * 16
+    assert _decode_from(full, 187, frames=15, tail_px=0)[:16] == [(0, 248, 7)] * 8 + full[:8]
+
+
+def test_whole_frame_for_every_arming_phase():
+    # Every bit a capture can arm on, for each probe colour and a dimmed one: the graded
+    # frame always reads the true lit positions and level.
+    for frame in (RED, GREEN, BLUE, [(0, 0, 88)] * 16, [(0, 0, 9)] * 16):
+        for start in range(16 * 24):
+            got = whole_frame(_decode_from(frame, start, frames=15, tail_px=start % 16), 16)
+            assert got is not None, (frame[0], start)
+            assert lit(got) == lit(frame) and level(got, 2) == level(frame, 2), (frame[0], start)

@@ -10,7 +10,7 @@
 6. big: a generated effect near the 4 KiB fxb cap is stored and loaded (the device stages
    the whole record on the heap for the load);
 7. delete: B goes from the list; deleting it again is `not_found`;
-8. capacity: fill to 8 records; a 9th is `store_full` (or `store_no_space` when the
+8. capacity: fill to 16 records; a 17th is `store_full` (or `store_no_space` when the
    filesystem keeps its map-upload room first); replacing a stored id still works.
 
 Verdict (effect_store_core): PASS / FAIL: a failed assertion on a reached DUT, a reboot
@@ -289,7 +289,7 @@ async def phase_main(
                 break
             s = core.stored(await listing(c))
             i += 1
-        run.check(P, "eight", len(s) == core.MAX_STORED, str(sorted(s)))
+        run.check(P, "full", len(s) == core.MAX_STORED, str(sorted(s)))
         r = await store(c, "__fxsOver", "Over", fx["b"])
         run.check(P, "refused", r.get("code") in ("store_full", "store_no_space"), str(r))
         r = await store(c, "__fxsA", "Store A again", fx["a"])

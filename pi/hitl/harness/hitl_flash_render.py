@@ -8,12 +8,17 @@ over 1.5 frame periods) in each phase from the DUT serial log:
 
 1. setup (not gated): erase-fs flash, wire-provision, a 60-LED map, an effect running;
 2. effect_store: store four effects (submit_effect{store}, ~0.1-4 KiB records), delete one;
-3. map: submit_map twice (a 150-LED map, then the 60-LED one: /lfs/map.pb);
+3. map: submit_map twice (a 150-LED map, then the 60-LED one: /lfs/map.pb; --map-repeat N
+   pairs for a bench);
 4. keypoints: save three (one littlefs file each);
 5. settings: committed uniforms (/lfs/fx.pb), color correction (the LUT record), a device
    rename (NVS);
 6. app_reads: the app's device-sheet and effect-editor reads, 5 times (no writes: gated on
    late frames only).
+
+The control link too (ctrldrop loopstall, UN-7/UN-9): every `[net]` status window inside
+phases 2-6 must hold loopTask's worst gap (`loop_gap_max=`) under LOOP_GAP_BUDGET_US; the
+reason names the `[loop] slow` step that held it.
 
 Verdict (flash_render_core): PASS = auto-suspend on and no late frame in any writer phase,
 with a flash write seen in each; FAIL otherwise, including a failed flash or provisioning
@@ -79,7 +84,9 @@ async def rpc(c, flat: dict, timeout: float = hitl_ws.RPC_TIMEOUT) -> dict:
     return c.pw.decode_server(await asyncio.wait_for(c.sock.recv(), timeout))
 
 
-async def drive(url: str, fx: dict[str, bytes], leds: int, phases: dict) -> None:
+async def drive(
+    url: str, fx: dict[str, bytes], leds: int, phases: dict, map_repeat: int = 1
+) -> None:
     c = await connect(url, hitl_ws.CONNECT_SETTLE)
 
     def mark(name: str, t0: float) -> None:
@@ -114,10 +121,11 @@ async def drive(url: str, fx: dict[str, bytes], leds: int, phases: dict) -> None
         mark("effect_store", t0)
 
         t0 = time.time()
-        await c.call(line_map(150), "result_ready")
-        await asyncio.sleep(2.5)
-        await c.call(line_map(leds), "result_ready")
-        await asyncio.sleep(2.5)
+        for _ in range(map_repeat):
+            await c.call(line_map(150), "result_ready")
+            await asyncio.sleep(2.5)
+            await c.call(line_map(leds), "result_ready")
+            await asyncio.sleep(2.5)
         mark("map", t0)
 
         t0 = time.time()
@@ -207,7 +215,7 @@ def run(args) -> int:
         host, port = dut_target(redirect, "wss")
         with r.forward(host, port) as lp:
             reached = True
-            asyncio.run(drive(f"wss://localhost:{lp}/ws", fx, args.leds, phases))
+            asyncio.run(drive(f"wss://localhost:{lp}/ws", fx, args.leds, phases, args.map_repeat))
     except Exception as e:  # noqa: BLE001
         bench = f"{type(e).__name__}: {e}"
         _log(f"[flr] driver: {bench}")
@@ -232,6 +240,8 @@ def run(args) -> int:
         for name, p in rep.per_phase.items()
     }
     _log(f"[flr] suspend={rep.suspend} jedec={rep.jedec} {json.dumps(summary)}")
+    for w in rep.gap_windows:
+        _log(f"[flr] loop gap {w['gap_us'] / 1000:.0f} ms {'/'.join(w['phases'])} {w['slow']}")
     if args.out:
         os.makedirs(args.out, exist_ok=True)
         with open(os.path.join(args.out, "results.json"), "w") as f:
@@ -241,6 +251,8 @@ def run(args) -> int:
                     "jedec": rep.jedec,
                     "spans": phases,
                     "phases": summary,
+                    "loop_gaps": rep.gap_windows,
+                    "loop_gap_budget_us": core.LOOP_GAP_BUDGET_US,
                     "verdict": verdict,
                     "why": why,
                 },
@@ -273,6 +285,12 @@ def main() -> int:
         "--fx-compile", default=_rlocation("_main/fx_compiler/fx_compile") or "fx_compile"
     )
     ap.add_argument("--leds", type=int, default=60)
+    ap.add_argument(
+        "--map-repeat",
+        type=int,
+        default=1,
+        help="map phase: this many 150-then-60-LED pairs (2 map writes each; #2071 bench)",
+    )
     ap.add_argument("--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"))
     ap.add_argument(
         "--allow-no-suspend",

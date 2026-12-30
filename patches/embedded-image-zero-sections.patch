@@ -1,0 +1,76 @@
+--- a/rules/firmware.bzl
++++ b/rules/firmware.bzl
+@@ -114,6 +114,7 @@
+         target_file = ctx.attr.binary[0][DefaultInfo].files_to_run.executable,
+     )
+     board = ctx.attr.board
++    elf_in = elf  # what the packaging tool reads (esp32: maybe a copy without some sections)
+ 
+     args = ctx.actions.args()
+     if board == "rp2350":
+@@ -151,18 +152,47 @@
+         out = ctx.actions.declare_file(ctx.label.name + ".bin")
+         tool = ctx.file._esptool
+         tool_files = ctx.attr._esptool_files[DefaultInfo].files
++        image_elf = elf
++        if ctx.attr.image_zero_sections:
++            # Sections the ELF keeps (for decoding a crash) whose contents the flashed image
++            # replaces with one zero word, e.g. .eh_frame when nothing unwinds at run time:
++            # the startup code still reads its first word (__register_frame_info stops at 0).
++            # Code and data keep their addresses; only a section that ends a loaded segment
++            # shortens the image (elsewhere the gap would be padded back).
++            zero = ctx.actions.declare_file(ctx.label.name + ".zero_word")
++            ctx.actions.run_shell(
++                outputs = [zero],
++                command = "printf '\\000\\000\\000\\000' > " + zero.path,
++                mnemonic = "FirmwareZeroWord",
++            )
++            image_elf = ctx.actions.declare_file(ctx.label.name + ".image.elf")
++            strip = ctx.actions.args()
++            for section in ctx.attr.image_zero_sections:
++                strip.add("--update-section", section + "=" + zero.path)
++            strip.add(elf)
++            strip.add(image_elf)
++            ctx.actions.run(
++                executable = ctx.file._riscv_objcopy,
++                arguments = [strip],
++                inputs = depset([elf, zero]),
++                tools = [ctx.attr._riscv_gcc_files[DefaultInfo].files],
++                outputs = [image_elf],
++                mnemonic = "FirmwareImageElf",
++                progress_message = "Zeroing %s in %%{label}'s image" % ", ".join(ctx.attr.image_zero_sections),
++            )
+         args.add("--chip", board)
+         args.add("elf2image")
+         args.add("--flash_mode", ctx.attr.flash_mode)
+         args.add("--flash_freq", ctx.attr.flash_freq)
+         args.add("--flash_size", ctx.attr.flash_size)
+         args.add("-o", out)
+-        args.add(elf)
++        args.add(image_elf)
++        elf_in = image_elf
+ 
+     ctx.actions.run(
+         executable = tool,
+         arguments = [args],
+-        inputs = depset([elf]),
++        inputs = depset([elf_in]),
+         tools = [tool_files],
+         outputs = [out],
+         mnemonic = "FirmwareImage",
+@@ -210,6 +240,15 @@
+             cfg = "exec",
+         ),
+         "_esptool_files": attr.label(default = "@esptool//:all", cfg = "exec"),
++        "image_zero_sections": attr.string_list(
++            doc = "esp32 boards: ELF sections the flashed image cuts to one zero word (the ELF keeps them).",
++        ),
++        "_riscv_objcopy": attr.label(
++            default = "@riscv_gcc//:objcopy",
++            allow_single_file = True,
++            cfg = "exec",
++        ),
++        "_riscv_gcc_files": attr.label(default = "@riscv_gcc//:all", cfg = "exec"),
+         "_objcopy": attr.label(
+             default = "@arm_gcc//:objcopy",
+             allow_single_file = True,

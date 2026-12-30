@@ -152,6 +152,45 @@ def test_screensaver_flies_one_glider_per_online_fixture():
     assert img.histogram()[255] == connected * 5 * gliders.CELL**2
 
 
+def test_screensaver_with_no_online_fixture_is_never_a_blank_panel():
+    """No glider to fly (unpaired, or every fixture offline): the screensaver shows a
+    small "press any key" card instead of a black panel that looks dead, and the card
+    wanders (burn-in) without ever leaving the panel."""
+    none_yet = fake_bridge.sample("unpaired", NOW, players=[])
+    all_down = fake_bridge.sample("paired", NOW)
+    all_down["players"] = [dict(p, ok=False) for p in all_down["players"]]
+    for doc in (none_yet, all_down):
+        s = parse(doc)
+        assert s.players_ok == 0
+        img = render_oled.render(
+            s, View(page="home", saver=True, dimmed=True, saver_t=0.0), now=NOW
+        )
+        assert img.size == (128, 64) and img.getbbox() is not None  # something is lit
+        assert img.tobytes() == render_oled.saver_card(0.0).tobytes()
+
+    lit = render_oled.saver_card(0.0).getbbox()
+    w, h = lit[2] - lit[0], lit[3] - lit[1]
+    assert w < 128 and h < 64  # small: most of the panel stays dark
+    seen = set()
+    for t in range(0, 3600, 7):  # an hour, sampled
+        box = render_oled.saver_card(float(t)).getbbox()
+        assert box is not None and box[0] >= 0 and box[1] >= 0 and box[2] <= 128 and box[3] <= 64
+        seen.add(box[:2])
+    xs, ys = {x for x, _ in seen}, {y for _, y in seen}
+    # It moves both ways and reaches every edge: no pixel is held on for long.
+    assert min(xs) == lit[0] and max(xs) + w >= 127 and len(xs) > 20
+    assert min(ys) == lit[1] and max(ys) + h >= 63 and len(ys) > 10
+    # Slowly: at most one pixel per step, and still within a couple of seconds.
+    assert render_oled.saver_card(1.0).tobytes() == render_oled.saver_card(0.0).tobytes()
+
+
+def test_saver_card_walk_bounces_inside_the_panel():
+    assert [render_oled._bounce(k, 3) for k in range(8)] == [0, 1, 2, 3, 2, 1, 0, 1]
+    assert render_oled._bounce(5, 0) == 0
+    assert render_oled.saver_card_box(0.0, (60, 20)) == (0, 0)
+    assert render_oled.saver_card_box(3 * render_oled.SAVER_CARD_STEP_X, (60, 20))[0] == 3
+
+
 def test_relay_pairing_qr_fits_two_px_modules():
     # The relay's pairing URL (https://<origin>/pair?code=...) is version 4 at
     # level M: 33 modules, 1 px each on the 64 px OLED. Level L is version 3.

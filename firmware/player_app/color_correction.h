@@ -65,4 +65,34 @@ inline void build_lut(const GammaProfile& p, Lut out) {
   }
 }
 
+// The same tables at 16 bits (0..65535): the gamma curve without the 8-bit floor, for
+// the low-brightness temporal dithering (pdm.h). round((v/255)^gamma * 65535 * balance);
+// a non-zero input that would round to 0 gets 1, so a dim channel never vanishes.
+using Lut16 = uint16_t[3][256];
+
+inline void build_lut16(const GammaProfile& p, Lut16 out) {
+  float min_lum = p.luminance[0];
+  for (int c = 1; c < 3; c++) {
+    if (p.luminance[c] < min_lum) min_lum = p.luminance[c];
+  }
+  for (int c = 0; c < 3; c++) {
+    const float gamma = p.gamma[c] > 0.0f ? p.gamma[c] : 1.0f;
+    const float balance = p.luminance[c] > 0.0f ? min_lum / p.luminance[c] : 1.0f;
+    for (int v = 0; v < 256; v++) {
+      float y = std::floor(std::pow(v / 255.0f, gamma) * 65535.0f * balance + 0.5f);
+      if (y < 0.0f) y = 0.0f;
+      if (y > 65535.0f) y = 65535.0f;
+      if (v > 0 && y < 1.0f) y = 1.0f;
+      out[c][v] = static_cast<uint16_t>(y);
+    }
+  }
+}
+
+// A 16-bit table from an 8-bit one (no profile known): the same codes, no extra range.
+inline void lut16_from_lut8(const uint8_t (*lut8)[256], Lut16 out) {
+  for (int c = 0; c < 3; c++) {
+    for (int v = 0; v < 256; v++) out[c][v] = static_cast<uint16_t>(lut8[c][v] * 257u);
+  }
+}
+
 }  // namespace cc

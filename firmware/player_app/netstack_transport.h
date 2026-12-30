@@ -9,14 +9,30 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Before a PLANNED restart (esp_restart for an OTA handoff / install): leave the AP
-// cleanly (the factory MAC comes straight back with the same DHCP lease).
+#include "session_takeover.h"  // lm_takeover::Busy
+
+// Before a PLANNED restart (an OTA handoff / install, a resize or console restart): leave
+// the AP cleanly (disassoc + deauth, ACKed) and carry the 802.11 sequence counter into the
+// next boot, so the factory MAC comes straight back with the same DHCP lease.
 void netstack_prepare_restart(void);
+
+// Before an update's handoff to the loader: a mesh member tells its gateway it is leaving
+// (ctrldrop C11). Nothing without the mesh.
+void netstack_mesh_leaving(void);
 
 // Bring up the transport. Call from setup() AFTER the shared player init + improv_ble_begin
 // (BLE must init before we hijack the MAC so our radio config wins). Runs AES self-test +
 // the heapless STA RX bring-up + TLS server init.
 void netstack_setup(void);
+
+// LM_LINK (link_transport.cpp): whether this board's C6 ever ran our front end, so the lamp has
+// a way out it can lose; and whether it answers now (safe_start.h).
+bool link_had_front_end(void);
+bool link_front_end_up(void);
+
+// LM_LINK (link_transport.cpp): take the link's buffers now, before the LED buffers are sized
+// from what is left. netstack_setup takes them itself otherwise. False: out of memory.
+bool link_reserve_buffers(void);
 
 // Service the transport once per loop(): RX drain + on_ip + DHCP + BLE-Improv join + TLS
 // handshake + WS pump. Non-blocking. Complete WS messages are handed to lm_ws_dispatch().
@@ -60,6 +76,10 @@ void netstack_restore_credentials(const char *ssid, const char *pass);
 // rekey is visible even when it scrolls past the serial-log tail).
 uint32_t netstack_rekey_count(void);
 
+// Bytes and newline-terminated lines read off the USB-serial console since boot (injected
+// lines excluded), surfaced in the status line as con_rx=<bytes>/<lines>.
+void netstack_console_rx(uint32_t *bytes, uint32_t *lines);
+
 // Diagnostics for the periodic status line: TCP receive/retransmit counters, RX-ring
 // high-water / full polls, and the longest gap between two netstack_loop() passes since the
 // last call (reset on read). Formats one "[net] ..." fragment into `buf`.
@@ -91,16 +111,26 @@ extern void (*g_ns_reply_hook)(int outcome);
 // length (>0), 0 (no reply), or <0 (drop the connection).
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply);
 
+// PROVIDED BY the app (not by the OTA loader: weak). The reply (`n` bytes) to a message of the
+// Wi-Fi WebSocket, before it is sent: adds our address `ip` to a greeting that asks for it
+// (welcome_address.h). Never called for Bluetooth, the mesh or the front-end link.
+int lm_ws_greeting(const uint8_t *in, size_t len, const uint8_t *reply, int n, const uint8_t ip[4])
+    __attribute__((weak));
+
 // Whether the reply lm_ws_dispatch just returned is a best-effort live-control reply
 // (a ControlAck, or a legacy set_uniforms' playback_state) that the transport may drop
 // when its send window can't take it, instead of blocking RX behind a full window.
 bool lm_ws_reply_droppable(void);
 
 // Whether the app's open session must not be taken over by a new client right now (#444):
-// an upload, mapping, an FX-debugger pause or a video stream in progress. Asked only after
-// the client has been quiet for kTakeoverIdleMs. Takes the player mutex (bounded wait; a
-// busy mutex answers true). The OTA loader answers true (never take over an update).
-bool lm_ws_session_busy(void);
+// lm_takeover::Busy (session_takeover.h). kHold = never (an upload, an update in the OTA
+// loader); kBusy = not while its client is there (mapping, a test pattern, an FX-debugger
+// pause, a video stream). Asked only after the client has been quiet for kIdleMs. Takes the
+// player mutex (bounded wait; a busy mutex answers kHold: ask again).
+lm_takeover::Busy lm_ws_session_busy(void);
+// The session was handed to a newcomer: end what its client left running (a mapping or test
+// pattern, an FX-debugger pause), so the lamp goes back to its effect.
+void lm_ws_session_handover(void);
 
 // A UDP datagram for the native OSC port (udp/9000): stash it for the next frame
 // (latest value per address). Called on the network task; must not block.
@@ -140,6 +170,14 @@ void lm_publish_tls_info(const char *state, const char *cert_sha256, bool persis
 // Writes the DNS message into `out`; returns its length, 0 = nothing to send, <0 = error.
 int lm_mdns_reply(const uint8_t *query, size_t qlen, uint16_t src_port, const uint8_t *ip,
                   uint8_t *out, size_t cap, bool *unicast);
+// PROVIDED BY main.cpp. The goodbye (TTL 0) for the name last announced, when the device
+// has been renamed since (lm_mdns_goodbye); 0 = nothing to withdraw.
+int lm_mdns_goodbye_reply(const uint8_t *ip, uint8_t *out, size_t cap);
+// The device was renamed (poll_device_rename): on the next idle tick, withdraw the old
+// name (goodbye) and restart the 3-announcement burst under the new one, so browsers
+// show the rename at once instead of at the next 60 s refresh, with the old name
+// lingering for its 4500 s TTL. Any task.
+void netstack_mdns_renamed(void);
 
 // --- Wi-Fi rejoin policy (docs/design/wifi-rejoin-policy.md) -------------------------
 // mode: 0 auto (5 s -> scan_cap_s backoff; opt-in decay to sparse_interval_s after

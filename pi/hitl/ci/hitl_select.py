@@ -55,6 +55,20 @@ def run(a) -> select_core.Selection:
         rules = select_core.load_rules(open(a.rules).read())
     except (OSError, select_core.RulesError) as e:
         rules_error = str(e)
+    stages = list(select_core.STAGES)
+    try:
+        soak = select_core.load_soak(open(a.rules).read())
+    except (OSError, select_core.RulesError):
+        soak = None  # rules_error already fails safe if the map is broken
+    if soak is not None:
+        # No image list (query not run / failed) => the stage keeps the soaks.
+        stages.append(select_core.soak_stage(soak, _maybe_lines(a.image_files)))
+    try:
+        gated = select_core.load_gated(open(a.rules).read())
+    except (OSError, select_core.RulesError):
+        gated = None  # rules_error already fails safe if the map is broken
+    if gated is not None:
+        stages.append(select_core.gated_stage(gated))
     return select_core.select(
         pool,
         changed,
@@ -63,7 +77,7 @@ def run(a) -> select_core.Selection:
         impact_error=impact_error[-300:],
         rules=rules,
         rules_error=rules_error,
-        stages=select_core.STAGES,
+        stages=stages,
         force_all=a.force_all,
         base=a.base,
         head=a.head,
@@ -72,7 +86,7 @@ def run(a) -> select_core.Selection:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--pool", required=True, help="every hitl-tagged pool test, one per line")
+    p.add_argument("--pool", help="every hitl-tagged pool test, one per line")
     p.add_argument("--changed-files", help="paths changed by the PR / merge group")
     p.add_argument("--impacted", help="target-determinator's impacted targets")
     p.add_argument("--impact-error", help="file holding target-determinator's error, if any")
@@ -81,11 +95,36 @@ def main(argv=None) -> int:
     p.add_argument("--force-all", default="", help="run everything for this reason")
     p.add_argument("--base", default="")
     p.add_argument("--head", default="")
+    p.add_argument(
+        "--skip-scheduled-only",
+        action="store_true",
+        help="drop the overrides.toml [scheduled] tests (every run but the scheduled ones on main)",
+    )
+    p.add_argument(
+        "--skip-quarantined",
+        metavar="QUARANTINE_TOML",
+        help="drop the tests this quarantine list names (PR, push and merge-queue runs)",
+    )
     p.add_argument("--out-json")
     p.add_argument("--out-pool", help="selected pool tests, one per line")
     p.add_argument("--github-output", help="append step outputs here ($GITHUB_OUTPUT)")
     p.add_argument("--summary", help="append a markdown summary here ($GITHUB_STEP_SUMMARY)")
+    p.add_argument(
+        "--image-files",
+        help="main-repo files built into the DUT image the soak tests flash (bazel query)",
+    )
+    p.add_argument(
+        "--print-soak-tests",
+        action="store_true",
+        help="print the soak tests' labels from the override map and exit",
+    )
     a = p.parse_args(argv)
+    if a.print_soak_tests:
+        soak = select_core.load_soak(open(a.rules).read())
+        print("\n".join(soak.tests) if soak else "")
+        return 0
+    if not a.pool:
+        p.error("--pool is required")
 
     try:
         sel = run(a)
@@ -95,6 +134,22 @@ def main(argv=None) -> int:
         pool = _lines(a.pool)
         sel = select_core.select(pool, None, None, base=a.base, head=a.head)
         sel.fail_safe = f"selector error: {tb.strip().splitlines()[-1]}"
+
+    if a.skip_scheduled_only:
+        try:
+            with open(a.rules) as f:
+                sch = select_core.scheduled_only_tests(f.read())
+            sel = select_core.skip_scheduled_only(sel, sch)
+        except Exception as e:  # noqa: BLE001 - such a test then fails for want of its secret
+            print(f"could not read the [scheduled] tests from {a.rules}: {e}")
+
+    if a.skip_quarantined:
+        try:
+            with open(a.skip_quarantined) as f:
+                q = select_core.quarantined_tests(f.read())
+            sel = select_core.skip_quarantined(sel, q)
+        except Exception as e:  # noqa: BLE001 - fail safe: keep them (costs bench time only)
+            print(f"could not read {a.skip_quarantined}: {e}; running quarantined tests too")
 
     changed = _maybe_lines(a.changed_files)
     md = select_core.summary_markdown(sel, len(changed) if changed is not None else None)

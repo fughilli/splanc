@@ -23,6 +23,7 @@ ssh/scp to the unit's endpoint. Stdlib only (urllib/subprocess/threading).
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import random
@@ -41,9 +42,13 @@ import urllib.request
 from contextlib import contextmanager
 from typing import NamedTuple
 
+import dut_console
+import dut_park
 import esptool_reset
 import hitl_metrics
+import phase_timer
 import serial_capture
+import toolbox
 
 
 def _host_of(base_url: str) -> str:
@@ -53,6 +58,14 @@ def _host_of(base_url: str) -> str:
 
 class ReserveError(RuntimeError):
     pass
+
+
+class RigLost(ReserveError):
+    """The rig went away UNDER a held reservation: an ssh into its container failed
+    and the daemon no longer holds the reservation as active (a restart that could
+    not re-adopt it, a rig reboot). Not a test failure: the message starts with
+    "rig-lost:", which the CI verdict (pi/hitl/ci/verdict_core.py) treats as
+    re-run-and-excuse — a later passing attempt makes the test a plain PASS."""
 
 
 class DutUnreachable(ReserveError):
@@ -73,6 +86,26 @@ _REQUIRE_ALIASES = {
     "analyzer-led-strip": "logic-analyzer-led-strip",
     "analyzer-spi": "logic-analyzer-spi",
 }
+
+
+# Caps a plain C6 player serves (catalog.json type esp32c6, plus the analyzer taps any
+# discovered unit may carry). The ESP32-C3 type offers the same ones, so a request made of
+# only these, with no chip, would match a C3 too (rig-1's two C3s, 2026-12-23).
+_C6_PLAIN_CAPS = frozenset({"flash", "jtag", "improv", "wss-app", "led-strip"})
+
+
+def default_sku(sku: str | None, device: str | None, caps: list[str]) -> str | None:
+    """The unit type to ask for: `sku` when given; else "esp32c6" for a request that names
+    no unit, no chip (no `chip:*` cap) and only plain-player caps, since the harness's
+    firmware targets the C6 unless a test says otherwise. A request for other hardware (a
+    P4's `p4`/`ethernet`, a network DUT's `spi-fpga`, ...) is left alone."""
+    if sku or device:
+        return sku
+    if any(c.startswith("chip:") for c in caps):
+        return None
+    if all(c in _C6_PLAIN_CAPS or c.startswith("logic-analyzer") for c in caps):
+        return "esp32c6"
+    return None
 
 
 def default_hitl() -> list[str]:
@@ -195,11 +228,105 @@ PRIORITY_CLASSES = ("merge-queue", "pr-ci", "dev")
 SURVEY_RETRIES = 3
 SURVEY_RETRY_S = 5.0
 
+# A redeploy restarts hitl-reserved: its API refuses connections for ~35-75 s, and an
+# older daemon then lists no discovered units for a few seconds more. Running
+# reservations survive that (the daemon re-adopts them), so a client must too: every
+# call to a daemon rides out a restarting one for this long (s, $HITL_RESTART_WINDOW)
+# before it fails. The window is counted in time slept, not wall time, so it is
+# bounded and deterministic under a fake sleep.
+RESTART_WINDOW_S = float(os.environ.get("HITL_RESTART_WINDOW") or 180)
+_RESTART_STEP_MAX_S = 30.0
+
+
+def daemon_restarting(e: BaseException) -> bool:
+    """Whether `e` looks like a daemon that is restarting (worth waiting out): refused
+    or reset connections and 5xx answers. A 4xx is a real answer and a timeout is a
+    daemon that is up but slow, so neither is retried here."""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code >= 500
+    if isinstance(e, ReserveError):  # _post's wrapped HTTPError: "<url>: <code> <detail>"
+        m = re.search(r": (\d{3}) ", str(e))
+        return bool(m and m.group(1).startswith("5"))
+    if isinstance(e, urllib.error.URLError):
+        return not isinstance(e.reason, (TimeoutError, socket.timeout))
+    return isinstance(e, (ConnectionError, FileNotFoundError)) or (
+        isinstance(e, OSError) and not isinstance(e, TimeoutError)
+    )
+
+
+def daemon_call(fn, what: str = "daemon call", window: float | None = None):
+    """fn() retried with backoff while the daemon looks like it is restarting
+    (daemon_restarting), for up to `window` s (RESTART_WINDOW_S) of waiting; then the
+    last error is raised. Use it for every request a test makes to hitl-reserved
+    mid-run (/status, /shared/... analyzer ops) so a redeploy is not a test failure."""
+    budget = RESTART_WINDOW_S if window is None else window
+    waited, step = 0.0, 2.0
+    while True:
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 (re-raised unless transient)
+            if not daemon_restarting(e) or waited + step > budget:
+                raise
+            print(
+                f"[hitl] {what}: {e}; daemon restarting? retrying in {step:.0f}s "
+                f"({waited:.0f}/{budget:.0f}s)",
+                flush=True,
+            )
+            time.sleep(step)
+            waited += step
+            step = min(step * 2, _RESTART_STEP_MAX_S)
+
+
+# A class file older than this is stale: the request falls back to $HITL_PRIORITY.
+PRIORITY_FILE_MAX_AGE_S = 120.0
+# The classes a class file may name (CI's two; dev is never written by CI).
+_FILE_CLASSES = ("merge-queue", "pr-ci")
+
+
+def priority_from_file(text: str | None, now: float, max_age: float, start: str) -> str:
+    """The class a request should use, from the class file's text (pure).
+
+    The file is "<class> <unix seconds written>" and is kept current by the
+    workflow while the job runs (hitl.yaml: a merge train's job re-reads its PR's
+    `hitl-speculative` label every 30 s, so a train that becomes the chain head
+    while its suite is queued requests its remaining boards as merge-queue, and one
+    that stops being the head goes back to pr-ci). A missing, unreadable, stale
+    (older than `max_age`, or from the future) or unknown entry means the job's own
+    starting class `start` ($HITL_PRIORITY)."""
+    try:
+        cls, ts = (text or "").split()
+        age = now - float(ts)
+    except ValueError:
+        return start
+    cls = cls.strip().lower()
+    if cls not in _FILE_CLASSES or not -5.0 <= age <= max_age:
+        return start
+    return cls
+
 
 def _priority() -> str:
-    """$HITL_PRIORITY normalized to a class name (default dev). Unknown values pass
-    through lowercased; the daemon maps anything it doesn't know to dev."""
-    return (os.environ.get("HITL_PRIORITY") or "dev").strip().lower() or "dev"
+    """The scheduling class for a request made now: $HITL_PRIORITY normalized to a
+    class name (default dev; unknown values pass through lowercased, and the daemon
+    maps anything it doesn't know to dev), unless $HITL_PRIORITY_FILE holds a fresh
+    class (see priority_from_file)."""
+    start = (os.environ.get("HITL_PRIORITY") or "dev").strip().lower() or "dev"
+    path = os.environ.get("HITL_PRIORITY_FILE")
+    if not path:
+        return start
+    try:
+        with open(path) as f:
+            text = f.read(200)
+    except OSError:
+        text = None
+    max_age = _env_float("HITL_PRIORITY_FILE_MAX_AGE", PRIORITY_FILE_MAX_AGE_S)
+    return priority_from_file(text, time.time(), max_age or PRIORITY_FILE_MAX_AGE_S, start)
+
+
+def higher_class(new: str, old: str) -> bool:
+    """Whether the rigs serve class `new` ahead of `old` (an unknown class counts as dev)."""
+    order = _FILE_CLASSES[::-1]  # lowest first; anything else is below them all
+    rank = {c: i for i, c in enumerate(order, 1)}
+    return rank.get(new, 0) > rank.get(old, 0)
 
 
 def _env_float(name: str, default: float | None) -> float | None:
@@ -213,7 +340,11 @@ class WaitPolicy:
     """When a queued client stops waiting for activation. Pure (see QueueWatch).
 
     * legacy_timeout — against a daemon that predates priorities (no queue-progress
-      fields): the old fixed timeout (2400 s), unchanged behaviour.
+      fields, e.g. amd-rig's :8088 phone daemon): give up once our queue position
+      has not dropped for this long (2400 s). It used to be a fixed cap on the whole
+      wait, which failed a waiter still moving up a long FIFO (main's
+      android_kiosk_journey went from position 12 to 1, then gave up at 2400 s). A
+      daemon that reports no position still gives up at 2400 s, as before.
     * stall_timeout ($HITL_QUEUE_STALL_TIMEOUT, default 3600 s) — against a
       priority-aware daemon: give up only after the queue made NO progress for this
       long (progress = our position dropped, or a unit we can use was freed). Default
@@ -357,8 +488,15 @@ class QueueWatch:
         if p.hard_cap is not None and waited >= p.hard_cap:
             return f"within {p.hard_cap:.0f}s"
         if not self.aware:
-            if waited >= p.legacy_timeout:
-                return f"within {p.legacy_timeout:.0f}s"
+            if waited >= p.max_wait:
+                return f"within the {p.max_wait:.0f}s safety cap (HITL_ACTIVATE_MAX)"
+            if now - self.progress_at >= p.legacy_timeout:
+                if self.progress_at == self.start:
+                    return f"within {p.legacy_timeout:.0f}s"
+                return (
+                    f"(queue position stalled for {now - self.progress_at:.0f}s; "
+                    f"waited {waited:.0f}s)"
+                )
             return None
         if waited >= p.max_wait:
             return f"within the {p.max_wait:.0f}s safety cap (HITL_ACTIVATE_MAX)"
@@ -372,6 +510,10 @@ class QueueWatch:
             and now - self.unreachable_since >= p.unreachable_timeout
         ):
             return f"(rig unhealthy: daemon unreachable for {now - self.unreachable_since:.0f}s)"
+        if self.blocked == "suspended":
+            # The daemon fails such a reservation itself (state released, message
+            # "rig-down: ..."); this covers the poll that sees it still queued.
+            return "(rig unhealthy: every unit that can serve this request is suspended)"
         if (
             self.blocked == "no-unit"
             and self.blocked_since is not None
@@ -384,6 +526,40 @@ class QueueWatch:
 def _get(url: str, timeout: float = 10.0) -> dict:
     with urllib.request.urlopen(url, timeout=timeout) as r:  # noqa: S310 (trusted tailnet)
         return json.load(r)
+
+
+# Counters since the daemon's start that tell a released booking from a lost one.
+_COUNTERS = ("hitl_reservations_total", "hitl_reservation_abandoned_total")
+_HEARTBEAT_FRESH_S = 120.0  # the lease is minutes long: a beat this recent keeps it
+
+
+def queue_counters(metrics: str) -> tuple[float, float] | None:
+    """(bookings made, bookings that left the queue without starting) since the daemon
+    started, from its /metrics text; None if it counts no bookings (pure). The second
+    counter is absent until the first one leaves."""
+    made, gone = (
+        [float(v) for v in re.findall(rf"(?m)^{n}(?:\{{.*\}})? +(\S+)$", metrics)]
+        for n in _COUNTERS
+    )
+    return (sum(made), sum(gone)) if made else None
+
+
+def was_released(before: tuple | None, now: tuple | None, heartbeat_age: float) -> bool:
+    """Whether a waiting booking the daemon no longer knows was released on purpose, not
+    lost (pure). A restart sets the counters back to 0, so counters that went on, with one
+    more booking gone from the queue, mean the same daemon let it go; and our lease did not
+    just run out if a heartbeat got through lately. Unsure = lost: book again."""
+    if before is None or now is None or heartbeat_age > _HEARTBEAT_FRESH_S:
+        return False
+    return now[0] >= before[0] and now[1] > before[1]
+
+
+def _read_counters(server: str) -> tuple[float, float] | None:
+    try:
+        with urllib.request.urlopen(f"{server}/metrics", timeout=10.0) as r:  # noqa: S310
+            return queue_counters(r.read().decode(errors="replace"))
+    except Exception:  # noqa: BLE001 (unknown: the caller books again, as before)
+        return None
 
 
 def _post(url: str, body: dict | None = None, timeout: float = 15.0) -> dict:
@@ -400,9 +576,60 @@ def _post(url: str, body: dict | None = None, timeout: float = 15.0) -> dict:
         raise ReserveError(f"{url}: {e.code} {detail}") from e
 
 
+def unit_health(u: dict) -> str:
+    """The rig's own health verdict on a unit (hitl-reserve health checks): "ok",
+    "suspect" (its last probe failed: withheld until one passes) or "suspended"
+    (never granted). "ok" from a daemon that predates health checks."""
+    return (u.get("health") or {}).get("state") or "ok"
+
+
+# Units with this capability need the rig's provisioning AP (hitl-reserve's
+# --health-ap-capability default).
+AP_CAPABILITY = "wss-app"
+
+
+def ap_down(st: dict) -> dict | None:
+    """The rig's provisioning AP when its health check says it is down (hitl-reserve
+    /status `ap`, state "suspended"), else None. A down AP suspends no unit, but
+    the rig fails every request only AP units could serve as rig-down."""
+    ap = st.get("ap") or {}
+    return ap if ap.get("state") == "suspended" else None
+
+
+def with_ap_health(st: dict) -> dict:
+    """st with every AP unit marked suspended (component "ap:IFACE") while the
+    rig's AP is down, so routing, capacity and rig-down messages treat them like
+    any unit the rig will not grant. st itself is not changed."""
+    ap = ap_down(st)
+    if ap is None:
+        return st
+    iface = ap.get("component") or "?"
+    units = []
+    for u in st.get("units") or []:
+        if AP_CAPABILITY in (u.get("capabilities") or []) and unit_health(u) != "suspended":
+            u = dict(u)
+            u["health"] = {
+                "state": "suspended",
+                "component": f"ap:{iface}",
+                "probe": "ap",
+                "reason": f"the rig's Wi-Fi AP {iface} is down: {ap.get('reason') or '?'}",
+                "since": ap.get("since"),
+            }
+        units.append(u)
+    return {**st, "units": units}
+
+
+def suspended_note(base: str, u: dict) -> str:
+    """One suspended unit, for a rig-down message: name, rig, why and since when."""
+    h = u.get("health") or {}
+    comp = f"{h['component']}: " if h.get("component") else ""
+    since = f" (failing since {h['since']})" if h.get("since") else ""
+    return f"{u.get('name', '?')} on {_host_of(base) or base}: {comp}{h.get('reason') or 'suspended'}{since}"
+
+
 def _unit_serves(u: dict, unit_type: str, caps: list[str]) -> bool:
     """Whether a FREE unit can serve the request under the pin rules the pool sees."""
-    if u.get("active") is not None:
+    if u.get("active") is not None or unit_health(u) != "ok":
         return False
     if unit_type and u.get("type") != unit_type:
         return False
@@ -459,7 +686,8 @@ def host_slot(base: str, st: dict, queue: dict | None, matches, priority: str = 
             continue
         t = u.get("type")
         all_by_type[t] = all_by_type.get(t, 0) + 1
-        if u.get("active") is None:
+        # A unit the rig's health checks withhold (suspect) is not free.
+        if u.get("active") is None and unit_health(u) == "ok":
             free_by_type[t] = free_by_type.get(t, 0) + 1
     admit = 0
     for t, n in free_by_type.items():
@@ -491,6 +719,20 @@ def host_slot(base: str, st: dict, queue: dict | None, matches, priority: str = 
     else:
         ahead = int(st.get("queue_length") or 0)
     return HostSlot(base, admit, ahead, capacity, bool(st.get("cordoned")))
+
+
+def rebalance_targets(slots: list[HostSlot], need: int = 1) -> list[HostSlot]:
+    """The hosts a queued request of `need` units may move to (pure): not cordoned,
+    able to run all `need` at once (capacity after caps), with room for all of them
+    now. A plain request has need 1; a shaped one, its member count."""
+    return [s for s in slots if not s.cordoned and s.capacity >= need and s.room >= need]
+
+
+# The rig AP's {"ssid", "psk"}, as a file in a reservation's container.
+WIFI_FILE = "/run/hitl/wifi.json"
+
+# How long a rig may leave GET /status unanswered before that is the error.
+STATUS_PATIENCE_S = 60.0
 
 
 def serves_ap(status: dict) -> bool:
@@ -537,11 +779,17 @@ class Reservation:
         extra_servers: list[str] | None = None,
         exclude_servers: list[str] | None = None,
         needs_ap: bool | None = None,
+        shape: list[str | None] | None = None,
+        colocate: str | None = "rf",
+        pinned: bool | None = None,
     ) -> None:
         # $HITL_SERVER pins a specific rig for every script (the old CLI honored it on
         # every subcommand); an explicit arg still wins.
         self.server = server or os.environ.get("HITL_SERVER") or None
-        self._pinned_server = bool(self.server)  # pinned => never migrate off it
+        # pinned => never migrate off the server. A server is a pin unless the caller
+        # says it is only where to START (pinned=False: mesh_gang picked the rig from
+        # the pool, and the gang may still move to another rig that can start it).
+        self._pinned_server = bool(self.server) if pinned is None else bool(pinned and self.server)
         # Scheduling class on a priority-aware daemon: CI sets $HITL_PRIORITY from the
         # GitHub event (merge-queue / pr-ci); humans and agents default to dev.
         self.priority = _priority()
@@ -568,6 +816,8 @@ class Reservation:
         # -> unit (pin by exact name). $HITL_DEVICE pins it for drivers that take no
         # --device flag (e.g. an fx_bench A/B on one DUT), like $HITL_SERVER above.
         self.device = device or os.environ.get("HITL_DEVICE") or None
+        # No chip named: a plain-player request means a C6, never the same-caps C3.
+        self.sku = default_sku(self.sku, self.device, self.require_caps)
         self.id: str | None = None
         self.host: str | None = None
         self.port: int | None = None
@@ -576,7 +826,11 @@ class Reservation:
         self._unit: str | None = None
         self._reserve_body: dict | None = None  # kept so a lost queued slot can re-queue
         self._next_rebalance = 0.0  # next cross-rig work-stealing check (see _try_rebalance)
+        self._beat_ok = 0.0  # when a heartbeat last got through (see was_released)
+        self._counters: dict[str, tuple | None] = {}  # per rig, first read there
+        self._next_upgrade = 0.0  # earliest next try for a higher class (see _try_upgrade)
         self._hb_stop: threading.Event | None = None
+        self._held_id: str | None = None  # the active reservation this test holds
         self._hb_thread: threading.Thread | None = None
         self._keydir: str | None = None
         self._keyfile: str | None = None
@@ -584,10 +838,14 @@ class Reservation:
         # HITL_SERIAL_CAPTURE=0; `serial_logs` holds {log name: text} after release().
         self.serial_capture = os.environ.get("HITL_SERIAL_CAPTURE", "1") != "0"
         self._serial_on = False
+        # The harness's hitl-flash dir in the reservation (toolbox), first on PATH.
+        self._toolbox_dir: str | None = None
         self.serial_logs: dict[str, str] = {}
         # esptool --before for DUT 0, from the unit's catalog identity (see
         # esptool_reset); set at acquire(). Tests that run esptool themselves use it.
         self.esptool_before = esptool_reset.DEFAULT_RESET
+        # The unit's HITL_* env (from the acquire-time probe); dut_park reads it.
+        self._unit_env: dict[str, str] | None = None
         # Route only to rigs that serve a provisioning AP (see needs_rig_ap). A caller
         # that brings its own network (the phone benches: the phone and its C6 share
         # the bench's own Wi-Fi, not a rig AP in /status) passes needs_ap=False.
@@ -606,11 +864,32 @@ class Reservation:
         # slot and raises ReserveError). mesh_gang uses it to let go of a partial gang.
         self._abort = threading.Event()
         self._abort_reason = ""
+        # A SHAPED reservation (hitl-reserve "shape"): several units granted together
+        # in ONE reservation, all or none, inside one `colocate` domain (a domain kind;
+        # "rf" = boards sharing an RF environment / AP). `shape` lists the members:
+        # a unit name, or None for any unit of `sku`. Only for daemons whose /status
+        # lists the "shape" feature (see supports_shapes); mesh_gang decides. Once
+        # active, `members` holds one Reservation-like handle per unit in `shape`
+        # order (members[0] is this object), each with its own endpoint.
+        self.shape = list(shape) if shape else None
+        self.colocate = colocate
+        self.members: list[Reservation] = [self]
+        # Each surveyed daemon's /status "features" (see supports), by base URL.
+        self.features: dict[str, list[str]] = {}
 
     # --- lifecycle -------------------------------------------------------
     def acquire(self) -> None:
         """Reserve a matching free rig and hold it with a heartbeat thread."""
+        t_req = time.monotonic()
         self._gen_key()
+        # The class is read per request: a merge train that became the chain head
+        # since this object was made asks as merge-queue (see priority_from_file).
+        cls = _priority()
+        if cls != self.priority:
+            print(
+                f"[hitl] class {cls} (was {self.priority}): the train's state changed", flush=True
+            )
+            self.priority = cls
         if self.priority == "dev":
             self._dev_backoff()
         base = self._pick_server()
@@ -623,26 +902,43 @@ class Reservation:
             "priority": self.priority,
             "actor": self.actor,
         }
-        if self.device:
-            body["unit"] = self.device
-        if self.sku:
-            body["unit_type"] = self.sku
-        if self.require_caps:
-            body["require_caps"] = self.require_caps
+        if self.shape:
+            body.update(shape_body(self.shape, self.sku, self.require_caps, self.colocate))
+        else:
+            if self.device:
+                body["unit"] = self.device
+            if self.sku:
+                body["unit_type"] = self.sku
+            if self.require_caps:
+                body["require_caps"] = self.require_caps
         self._reserve_body = body
-        res = _post(base + "/reserve", body)
+        res = self._post_reserve(base, body)
+        base = self._reserve_base
         self.server = base
         self.id = res.get("id")
         if not self.id:
             raise ReserveError(f"reserve gave no id: {res}")
+        if self.shape and len(self.shape) > 1 and int(res.get("size") or 0) != len(self.shape):
+            # A daemon that predates shapes ignores the field and would hand us ONE
+            # unit: let it go at once rather than run a mesh test on one board.
+            try:
+                _post(f"{base}/reservation/{self.id}/release?outcome=cancelled")
+            except Exception:  # noqa: BLE001 (its lease will lapse)
+                pass
+            self.id = None
+            raise ReserveError(f"{base} does not support shaped reservations (got {res})")
         self._start_heartbeat()
         # $HITL_ACTIVATE_TIMEOUT, if set, is a hard cap on the wait (s); otherwise a
         # priority-aware daemon is waited on for as long as its queue makes progress
         # (see WaitPolicy), and an old daemon for the legacy fixed 2400 s.
         env = os.environ.get("HITL_ACTIVATE_TIMEOUT")
         self._await_active(float(env) if env else None)
+        self._t_active = time.monotonic()
+        self._held_id = self.id
+        phase_timer.record("reserve-wait", t_req, self._t_active)
         print(
-            f"reserved: id={self.id} on {self.server} unit={self._unit} class={self.priority}",
+            f"reserved: id={self.id} on {self.server} unit={self._unit} class={self.priority}"
+            f" waited={self._t_active - t_req:.0f}s",
             flush=True,
         )
         # Default the gate's HITL_METRIC records to this rig + DUT.
@@ -650,6 +946,27 @@ class Reservation:
         self._start_hold_watchdog()
         self._serial_start()
         self._esptool_setup()
+        self._toolbox_setup()
+
+    def _post_reserve(self, base: str, body: dict) -> dict:
+        """POST /reserve, riding out a restarting daemon (daemon_call). A daemon that
+        predates the pre-serve discovery scan (hitl-reserve #34) briefly answers a
+        pinned unit with 400 "unknown unit" right after a restart: wait that out too,
+        re-picking the host, within the same RESTART_WINDOW_S. Sets _reserve_base."""
+        waited = 0.0
+        while True:
+            try:
+                res = daemon_call(lambda: _post(base + "/reserve", body), f"reserve on {base}")
+                self._reserve_base = base
+                return res
+            except ReserveError as e:
+                msg = str(e)
+                if not (": 400 " in msg and "unknown unit" in msg) or waited + 5 > RESTART_WINDOW_S:
+                    raise
+                print(f"[hitl] {msg}: daemon still discovering? retrying in 5s", flush=True)
+                time.sleep(5)
+                waited += 5
+                base = self._pick_server()
 
     def _pool(self) -> list[str]:
         return _pool(self.extra_servers, self.exclude_servers)
@@ -660,13 +977,21 @@ class Reservation:
         errors); a host with no unit that could ever serve us is left out."""
         slots: list[HostSlot] = []
         inventories, errs = [], []
+        self._suspended: list[str] = []
         for base in pool:
             try:
-                st = _get(base + "/status")
+                # A rig whose AP is down cannot serve AP units: route around them.
+                st = with_ap_health(_get(base + "/status"))
             except Exception as e:  # noqa: BLE001
                 errs.append(f"{base}: {e}")
                 continue
             units = st.get("units") or []
+            self.features[base] = list(st.get("features") or [])
+            if not units:
+                # A daemon that lists no units at all has just (re)started and not yet
+                # discovered its boards (or lost every one): not an answer to route on.
+                errs.append(f"{base}: no units listed (daemon just restarted?)")
+                continue
             if self.needs_ap and not serves_ap(st):
                 # The netstack tests provision the DUT onto the rig's own AP. A rig
                 # with no AP (a phone bench's C6s) can only SKIP or fail them in
@@ -681,7 +1006,15 @@ class Reservation:
                     for u in units
                 )
             )
-            if not any(self._unit_matches(u) for u in units):
+            # A unit the rig suspended (its own health checks: the phone left adb, the
+            # board left its USB port) is never granted: route around it, and name it
+            # if nothing else can serve us.
+            self._suspended += [
+                suspended_note(base, u)
+                for u in units
+                if self._unit_matches(u) and unit_health(u) == "suspended"
+            ]
+            if not any(self._usable(u) for u in units):
                 continue
             q = None
             if "queue_by_class" in st:  # priority-aware daemon: per-type queue depth
@@ -689,7 +1022,7 @@ class Reservation:
                     q = _get(base + "/queue", timeout=5)
                 except Exception:  # noqa: BLE001 (fall back to /status queue_length)
                     q = None
-            slots.append(host_slot(base, st, q, self._unit_matches, self.priority))
+            slots.append(host_slot(base, st, q, self._usable, self.priority))
         return slots, inventories, errs
 
     def _pick_server(
@@ -721,11 +1054,19 @@ class Reservation:
                 "no hosts: set --server, $HITL_HOSTS/$HITL_SERVERS, or join a tailnet "
                 f"with rigs tagged {os.environ.get('HITL_TAG') or DEFAULT_TAG}"
             )
-        for attempt in range(retries + 1):
+        # At least `retries` re-surveys (a dropped /status); and while a host that
+        # could not answer may be a restarting daemon, keep surveying for up to
+        # RESTART_WINDOW_S of waiting (retries=0 = one look, for rebalancing).
+        waited, attempt = 0.0, 0
+        while True:
             slots, inventories, errs = self._survey(pool)
-            if slots or not errs or attempt == retries:
+            wait = min(SURVEY_RETRY_S * (attempt + 1), _RESTART_STEP_MAX_S)
+            if slots or not errs or not retries:
                 break
-            wait = SURVEY_RETRY_S * (attempt + 1)
+            if attempt >= retries and waited + wait > RESTART_WINDOW_S:
+                break
+            attempt += 1
+            waited += wait
             print(
                 f"[hitl] no matching unit among the hosts that answered; {'; '.join(errs)}: "
                 f"surveying again in {wait:.0f}s",
@@ -746,10 +1087,22 @@ class Reservation:
         requested = (
             f"device={self.device or 'any'}, sku={self.sku or 'any'}, caps={self.require_caps}"
         )
+        suspended = getattr(self, "_suspended", [])
+        if suspended:
+            # Rig down, not a skip: the only units that could run this are suspended
+            # by their rigs' health checks (hitl-reserve), named here.
+            raise ReserveError(
+                f"no reachable host with a matching unit ({requested}): every matching "
+                "unit is suspended by its rig's health checks: " + "; ".join(suspended)
+            )
         raise ReserveError(
             f"no reachable host with a matching unit ({requested}); "
             + "; ".join(inventories + errs)
         )
+
+    def _usable(self, u: dict) -> bool:
+        """_unit_matches, minus units the rig has suspended."""
+        return self._unit_matches(u) and unit_health(u) != "suspended"
 
     def _unit_matches(self, u: dict) -> bool:
         """Like _unit_serves but ignoring free/busy — for routing to a queueable host."""
@@ -836,8 +1189,11 @@ class Reservation:
     def _await_active_inner(self, policy: "WaitPolicy") -> None:
         watch = QueueWatch(policy, time.time())
         requeues = 0
+        self._beat_ok = time.time()
         while True:
             now = time.time()
+            if self.server not in self._counters:
+                self._counters[self.server] = _read_counters(self.server)
             reason = watch.verdict(now)
             if reason:
                 break
@@ -847,12 +1203,21 @@ class Reservation:
             try:
                 r = _get(f"{self.server}/reservation/{self.id}")
             except urllib.error.HTTPError as e:
-                # 404 while QUEUED = the daemon lost our slot (it keeps its queue in
-                # memory; a redeploy/restart drops every waiter). Re-queue on the same
+                # 404 while QUEUED = the daemon lost our slot (an older one keeps its queue
+                # in memory; a restart drops every waiter), or somebody released it on
+                # purpose (was_released: then stop). Lost: re-queue on the same
                 # host instead of failing the test attempt — we lose our position, not
                 # the run. Bounded, so a daemon that keeps forgetting us still fails.
                 if e.code != 404 or not self._reserve_body or requeues >= _MAX_REQUEUES:
                     raise
+                age = time.time() - self._beat_ok
+                if was_released(self._counters.get(self.server), _read_counters(self.server), age):
+                    # Somebody withdrew this booking on the rig. Booking again would bring
+                    # it back as a ghost nobody asked for.
+                    raise ReserveError(
+                        f"reservation released before activating: {self.id} was withdrawn on "
+                        f"the rig while it waited (rig {self.server})"
+                    ) from e
                 old = self.id
                 try:
                     res = _post(f"{self.server}/reserve", self._reserve_body)
@@ -865,6 +1230,7 @@ class Reservation:
                     time.sleep(5)  # daemon not listening yet; retry the GET loop
                     continue
                 self.id = res.get("id") or old
+                self._counters.pop(self.server, None)  # a new daemon counts from 0
                 requeues += 1
                 print(
                     f"requeued: daemon lost reservation {old} (restart?); now {self.id}", flush=True
@@ -888,11 +1254,14 @@ class Reservation:
                 self.host = _host_of(self.server) or ep.get("host")
                 self._unit = r.get("unit")
                 self.endpoint = f"{self.user}@{self.host}:{self.port}"
+                if self.shape:
+                    self._build_members(r)
                 # The daemon marks active as the container starts; give its sshd a
                 # moment to bind so the first scp/ssh doesn't race it (best-effort, as
                 # the old CLI's waitPort did — proceed regardless so a real failure
                 # surfaces on the actual scp/ssh with a clear error).
-                _wait_port(self.host, int(self.port), timeout=45)
+                for m in self.members:
+                    _wait_port(m.host, int(m.port), timeout=45)
                 return
             if state == "released":
                 raise ReserveError(
@@ -910,6 +1279,9 @@ class Reservation:
                 requeues += 1
                 watch.reset_progress(time.time())
                 continue
+            if self._upgrade_due(time.time()) and self._try_upgrade():
+                watch.reset_progress(time.time())
+                continue
             if self._rebalance_due(time.time()) and self._try_rebalance():
                 watch.reset_progress(time.time())
                 continue
@@ -921,6 +1293,19 @@ class Reservation:
             pass
         # "(rig <url>)" lets the CI verdict name the rig that is down.
         raise ReserveError(f"reservation {reservation_id} did not activate {reason} (rig {server})")
+
+    def _build_members(self, view: dict) -> None:
+        """One handle per unit of an active shaped reservation (see GangMember)."""
+        units = view.get("units") or [view.get("unit")]
+        eps = view.get("endpoints") or [view.get("endpoint") or {}]
+        if len(units) != len(self.shape or []) or len(eps) != len(units):
+            raise ReserveError(
+                f"shaped reservation {self.id} came back with {len(units)} units / "
+                f"{len(eps)} endpoints for {len(self.shape or [])} members (rig {self.server})"
+            )
+        self.members = [self]
+        for i in range(1, len(units)):
+            self.members.append(GangMember(self, i, units[i], eps[i] or {}))
 
     def abort(self, reason: str) -> None:
         """Make a queued acquire() (in another thread) give up within ~2 s: it releases
@@ -970,6 +1355,11 @@ class Reservation:
     # It never gives up its place blindly: it reserves there first, keeps the old
     # slot until the new one is ACTIVE, and drops the new one if it queues instead
     # (someone else got the unit first).
+    #
+    # A SHAPED reservation (a mesh gang) moves the same way, but only to a host with
+    # room for ALL its members now (2026-12-24: seven 3-board gangs sat 45+ min on
+    # one rig with 2 boards free while two other rigs had all 4 C6s idle, because a
+    # gang used to be pinned to the rig it first queued on).
     _REBALANCE_PROBE_S = 12.0
 
     def _rebalance_due(self, now: float) -> bool:
@@ -993,7 +1383,7 @@ class Reservation:
             slots, _, _ = self._survey(others)
         except Exception:  # noqa: BLE001
             return False
-        free = [s for s in slots if not s.cordoned and s.room > 0]
+        free = rebalance_targets(slots, len(self.shape or [None]))
         if not free:
             return False
         target = random.choices([s.base for s in free], weights=[s.room for s in free])[0]
@@ -1005,7 +1395,8 @@ class Reservation:
         if not new_id:
             return False
         state = res.get("state")
-        give_up = time.time() + self._REBALANCE_PROBE_S
+        # A gang starts one container per member before it reports active.
+        give_up = time.time() + self._REBALANCE_PROBE_S * max(1, len(self.shape or []))
         while state != "active" and time.time() < give_up:
             time.sleep(2)
             try:
@@ -1030,6 +1421,63 @@ class Reservation:
         )
         return True
 
+    # --- a waiting reservation whose class went up ---------------------------
+    # A daemon keeps the class a reservation was booked with. The suite books nearly
+    # all its boards at the start, so a merge train that became the head later had
+    # nothing waiting as merge-queue (#2182). A queued client therefore books again on
+    # the same rig when its class goes up, and gives up the old place only if the new
+    # one stands and is not later.
+    _UPGRADE_RETRY_S = 300.0
+
+    def _upgrade_due(self, now: float) -> bool:
+        if not self._reserve_body or now < self._next_upgrade:
+            return False
+        return higher_class(_priority(), self.priority)
+
+    def _try_upgrade(self) -> bool:
+        """Swap our queued place for one in the current, higher class on the same rig.
+        Returns whether we swapped. Exactly one of the two places is released, also
+        when interrupted half way."""
+        self._next_upgrade = time.time() + self._UPGRADE_RETRY_S
+        cls, old_cls = _priority(), self.priority
+        if not higher_class(cls, old_cls):
+            return False  # the class file changed or went stale since the check
+        server, old_id = self.server, self.id
+        body = {**self._reserve_body, "priority": cls}
+        try:
+            new_id = _post(f"{server}/reserve", body).get("id")
+        except Exception as e:  # noqa: BLE001 (keep waiting in the old place)
+            print(f"[hitl] class {cls}: could not book again ({e})", flush=True)
+            return False
+        if not new_id:
+            return False
+        loser, why = new_id, "the rig did not answer"
+        try:
+            new = _get(f"{server}/reservation/{new_id}")
+            old = _get(f"{server}/reservation/{old_id}")
+            eta, old_eta = new.get("eta_seconds"), old.get("eta_seconds")
+            if old.get("state") == "active":
+                why = "the old place just started"
+            elif new.get("state") not in ("active", "queued"):
+                why = f"the new place is {new.get('state')}"
+            elif new["state"] == "queued" and None not in (eta, old_eta) and eta > old_eta:
+                why = f"it would start later ({_fmt_s(eta)}, not {_fmt_s(old_eta)})"
+            else:
+                self.id, self.priority, self._reserve_body = new_id, cls, body
+                loser = old_id
+        except Exception as e:  # noqa: BLE001 (keep the old place)
+            why = str(e) or why
+        finally:
+            try:
+                _post(f"{server}/reservation/{loser}/release?outcome=cancelled")
+            except Exception:  # noqa: BLE001 (its lease will lapse)
+                pass
+        if loser == new_id:
+            print(f"[hitl] class {cls}: keeping {old_id} as {old_cls}: {why}", flush=True)
+            return False
+        print(f"[hitl] class {cls} (was {old_cls}): {old_id} is now {new_id}", flush=True)
+        return True
+
     def _start_heartbeat(self) -> None:
         self._hb_stop = threading.Event()
 
@@ -1037,11 +1485,43 @@ class Reservation:
             while not self._hb_stop.wait(20):
                 try:
                     _post(f"{self.server}/reservation/{self.id}/heartbeat")
+                    self._beat_ok = time.time()
                 except Exception:  # noqa: BLE001
                     pass  # transient; the next tick retries, the reaper is the backstop
+                if self._gone_while_held():
+                    return
 
         self._hb_thread = threading.Thread(target=beat, daemon=True)
         self._hb_thread.start()
+
+    def _gone_while_held(self) -> bool:
+        """The daemon ended this reservation while the test still holds it. The likely
+        cause is a dev hold released for waiting CI (hitl-reserve --dev-hold-limit,
+        the pool rigs): CI's runs on main and the periodic runs reserve as dev. A
+        released reservation is removed, so the daemon answers 404. Say so as a rig
+        loss, which the verdict re-runs and excuses (verdict_core `rig-lost:`); the
+        test's next step against the stopped container would otherwise read as a
+        failure. Our own release() stops this thread first, and an unreachable daemon
+        (restarting; it re-adopts) is not a loss."""
+        rid, server = self._held_id, self.server
+        if not rid or not server or rid != self.id:
+            return False  # still queued (a lost queued slot re-queues itself), or done
+        try:
+            _get(f"{server}/reservation/{rid}")
+            return False
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                return False
+        except Exception:  # noqa: BLE001 - unreachable: the next tick asks again
+            return False
+        if self._held_id != rid or self._hb_stop is None or self._hb_stop.is_set():
+            return False  # our own release() got there first
+        print(
+            f"rig-lost: reservation {rid} on {server} was ended by the rig while the test "
+            f"held it (class {self.priority}; a dev hold yields to CI that has waited)",
+            flush=True,
+        )
+        return True
 
     def _start_hold_watchdog(self) -> None:
         """$HITL_HOLD_MAX (s): bound how long this process may HOLD the unit once
@@ -1076,9 +1556,18 @@ class Reservation:
             self._hold_timer.cancel()
             self._hold_timer = None
         self._serial_fetch()
+        self._park_duts()
         self._tmp_cleanup()
         if failing:
             _dump_serial_logs()
+        # A shaped reservation's other members are released with it (one lease);
+        # fetch their serial logs / clean their scratch dirs first.
+        for m in self.members[1:]:
+            try:
+                m.release(outcome)
+            except Exception as e:  # noqa: BLE001
+                print(f"release member {m._unit}: {e}", flush=True)
+        self._held_id = None
         if self._hb_stop:
             self._hb_stop.set()
         if self.id and self.server:
@@ -1087,7 +1576,11 @@ class Reservation:
             q = "?outcome=cancelled" if outcome == "cancelled" else ""
             try:
                 _post(f"{self.server}/reservation/{self.id}/release{q}")
-                print("released", flush=True)
+                held = getattr(self, "_t_active", None)
+                print(
+                    "released" + (f" held={time.monotonic() - held:.0f}s" if held else ""),
+                    flush=True,
+                )
             except Exception as e:  # noqa: BLE001
                 print(f"release: {e}", flush=True)
         self.id = None
@@ -1121,6 +1614,36 @@ class Reservation:
         except Exception as e:  # noqa: BLE001 — capture must never fail the test
             print(f"[serial] capture unavailable: {e}", flush=True)
 
+    # --- release-time DUT park (dut_park) ----------------------------------
+    def _park_duts(self) -> None:
+        """Leave this reservation's native-USB C6/C3 DUTs in the ROM download loop, and a
+        P4's C6 front end in Wi-Fi offline mode, so they drop off the bench AP until the
+        next flash, reset or provision (see dut_park). Runs
+        after the serial capture has released the port. Never fails the test."""
+        if not self.user or not self.id or self._unit_env is None:
+            return
+        if not dut_park.enabled(os.environ):
+            print(f"[park] skipped ({dut_park.ENV_OPT_OUT}=0)", flush=True)
+            return
+        if dut_park.is_fixture(self._unit_env, self._unit or ""):
+            print(f"[park] skipped: {self._unit} is a fixture (left running)", flush=True)
+            return
+        cmds = []
+        indexes = dut_park.park_indexes(self._unit_env, self._unit or "")
+        if indexes:
+            cmds.append(dut_park.park_cmd(indexes))
+        console = dut_park.console_park_indexes(self._unit_env, self._unit or "")
+        if console:  # a P4: Wi-Fi offline on its console (dut_park)
+            cmds.append(dut_park.console_park_cmd(console))
+        for cmd in cmds:
+            try:
+                p = self.ssh(cmd, capture=True, timeout=dut_park.REMOTE_TIMEOUT, _raw=True)
+                lines = dut_park.parse(p.stdout or "") or [f"park: rc={p.returncode}"]
+            except Exception as e:  # noqa: BLE001 — the park is hygiene, never the verdict
+                lines = [f"park: unavailable: {e}"]
+            for line in lines:
+                print(f"[{line.split(':', 1)[0]}]{line.split(':', 1)[1]}", flush=True)
+
     # --- esptool reset selection (esptool_reset) ---------------------------
     def _esptool_setup(self) -> None:
         """Resolve DUT 0's esptool --before from the unit's identity env and, in a
@@ -1133,6 +1656,7 @@ class Reservation:
         try:
             p = self.ssh(esptool_reset.PROBE_CMD, capture=True, timeout=30, _raw=True)
             system, env = esptool_reset.parse_probe(p.stdout or "")
+            self._unit_env = env
             self.esptool_before = esptool_reset.before_mode(env)
             if not esptool_reset.should_seed(env, system):
                 print(f"[esptool] --before {self.esptool_before} (no config seeded)", flush=True)
@@ -1142,6 +1666,55 @@ class Reservation:
             print(f"[esptool] {out[-1] if out else f'seed rc={q.returncode}'}", flush=True)
         except Exception as e:  # noqa: BLE001 — must never fail the test
             print(f"[esptool] reset selection unavailable: {e}", flush=True)
+
+    # --- the harness's hitl-flash (toolbox) ---------------------------------
+    def _toolbox_setup(self) -> None:
+        """Ship the harness's hitl-flash (hitl_flash.py, the same source the rig image
+        builds its copy from) into the reservation and put it first on PATH for every
+        command, so a flash fix applies on every rig as soon as it merges. Never fails
+        the test: without it the image's hitl-flash runs, as before."""
+        if not self.user or not self.id:
+            return
+        try:
+            rdir = f"{self.tmp}/toolbox"
+            p = self.ssh(toolbox.install_cmd(rdir), capture=True, timeout=60, _raw=True)
+            out = (p.stdout or "") + (p.stderr or "")
+            if p.returncode == 0 and toolbox.installed(out, rdir):
+                self._toolbox_dir = rdir
+                print("[toolbox] hitl-flash: the harness's copy", flush=True)
+            else:
+                last = out.strip().splitlines()[-1:] or [f"rc={p.returncode}"]
+                print(f"[toolbox] hitl-flash: the image's ({last[0][:120]})", flush=True)
+        except Exception as e:  # noqa: BLE001 - must never fail the test
+            print(f"[toolbox] hitl-flash: the image's ({e})", flush=True)
+
+    @property
+    def unit(self) -> str:
+        """The reserved unit's name ("" before acquire)."""
+        return self._unit or ""
+
+    # The rig's declared board for a unit (hitl-app.nix dutBoards), mounted into every
+    # reservation; read by the same rule as the toolbox's dut_board (container.nix).
+    _DUT_BOARD_CMD = (
+        'u="${HITL_UNIT:-}"; case "$u" in ""|*[!A-Za-z0-9._-]*) exit 0;; esac; '
+        'f="/run/hitl/dut/board-$u"; [ -f "$f" ] && cat "$f"; exit 0'
+    )
+
+    def dut_board(self) -> str:
+        """The board the rig declares for the reserved unit (e.g. "xiao-c6"), or ""
+        when it declares none (the default board). Raises ReserveError when the
+        reservation's container can't be asked, so a check that depends on the board
+        never silently assumes the default."""
+        p = self.ssh(self._DUT_BOARD_CMD, capture=True, timeout=30, _raw=True)
+        if p.returncode != 0:
+            raise ReserveError(
+                f"could not read the declared board for {self.unit}: rc={p.returncode} "
+                f"{(p.stderr or '').strip()[-200:]}"
+            )
+        v = (p.stdout or "").strip()
+        if v and not re.fullmatch(r"[a-z0-9-]{1,15}", v):
+            raise ReserveError(f"declared board for {self.unit} is malformed: {v[:40]!r}")
+        return v
 
     def _serial_dir(self) -> str:
         """The serial logger's dir: per reservation, since a Mac rig shares /tmp."""
@@ -1241,18 +1814,54 @@ class Reservation:
         background serial capture paused around it."""
         if isinstance(remote_cmd, list):
             remote_cmd = shlex.join(remote_cmd)
+        remote_cmd = toolbox.with_path(remote_cmd, getattr(self, "_toolbox_dir", None))
         if not _raw and self._serial_on and serial_capture.needs_port(remote_cmd):
             remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
         argv = self._ssh_base() + [f"{self.user}@{self.host}", "sh", "-c", shlex.quote(remote_cmd)]
-        return subprocess.run(
-            argv,
-            check=False,
-            timeout=timeout,
-            capture_output=capture,
-            text=capture or None,
-            encoding="utf-8" if capture else None,
-            errors="replace" if capture else None,
-        )
+        writes_flash = is_flash_write(remote_cmd)
+        try:
+            with flash_guard(writes_flash, getattr(self, "_unit", None)):
+                res = subprocess.run(
+                    argv,
+                    check=False,
+                    timeout=timeout,
+                    capture_output=capture,
+                    text=capture or None,
+                    encoding="utf-8" if capture else None,
+                    errors="replace" if capture else None,
+                    # Not in our process group: a group-wide SIGTERM (bazel's test timeout, a
+                    # cancelled CI job) would kill the ssh, and the flash with it.
+                    start_new_session=writes_flash,
+                )
+        except subprocess.TimeoutExpired as e:
+            e.cmd = f"ssh {self.user}@{self.host}"  # not the whole script in the test log
+            raise
+        if res.returncode == 255:  # ssh itself failed (connection), not the command
+            self._raise_if_lost()
+        return res
+
+    def _raise_if_lost(self) -> None:
+        """Raise RigLost when the daemon no longer holds this reservation as active.
+        A daemon that is briefly unreachable (restarting; it re-adopts running
+        reservations) is NOT a loss: the caller just sees the ssh error."""
+        if not getattr(self, "id", None) or not getattr(self, "server", None):
+            return
+        try:
+            r = _get(f"{self.server}/reservation/{self.id}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise RigLost(
+                    f"rig-lost: reservation {self.id} on {self.server} is gone while the "
+                    "test held it (rig restarted or rebooted without re-adopting it)"
+                ) from e
+            return
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError, ValueError):
+            return
+        if r.get("state") != "active":
+            raise RigLost(
+                f"rig-lost: reservation {self.id} on {self.server} is {r.get('state')!r} "
+                "while the test held it"
+            )
 
     # Well-known container path of the per-rig "serialize the USB-serial device ops"
     # lock dir. The daemon bind-mounts it (a host-shared dir) into every container
@@ -1286,6 +1895,15 @@ class Reservation:
         lock_dir = lock_dir or self.SERIALIZE_LOCK_DIR
         if isinstance(remote_cmd, list):
             remote_cmd = shlex.join(remote_cmd)
+        kind = phase_timer.classify_remote(remote_cmd)
+        if kind:
+            with phase_timer.phase(kind):
+                return self._ssh_serialized(remote_cmd, capture, timeout, lock_dir)
+        return self._ssh_serialized(remote_cmd, capture, timeout, lock_dir)
+
+    def _ssh_serialized(
+        self, remote_cmd: str, capture: bool, timeout: float | None, lock_dir: str
+    ) -> subprocess.CompletedProcess:
         # Pause the serial capture INSIDE the base64'd command (ssh() can't see it).
         if self._serial_on and serial_capture.needs_port(remote_cmd):
             remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
@@ -1299,6 +1917,67 @@ class Reservation:
         )
         wrapped = f"python3 -c {shlex.quote(py)} {b64}"
         return self.ssh(wrapped, capture=capture, timeout=timeout, _raw=True)
+
+    # --- the DUT's console ------------------------------------------------
+    def _recording(self, dut: int, since: int | None = None) -> tuple[int, list[str]]:
+        if not self._serial_on:
+            raise dut_console.NoAnswer(
+                "no serial recording in this reservation to read answers from"
+            )
+        cmd = dut_console.recording_cmd(self._serial_dir(), dut, since)
+        p = self.ssh(cmd, capture=True, timeout=60, _raw=True)
+        live, size, lines = dut_console.parse_recording((p.stdout or "") + (p.stderr or ""))
+        if not live:
+            raise dut_console.NoAnswer("the serial recorder isn't running (paused or stopped)")
+        return size, lines
+
+    def console(
+        self, line: str, expect: str, timeout: float = 15, dut: int = 0
+    ) -> dut_console.Answer:
+        """Send `line` to the DUT's console and return the lamp's first line after it that
+        matches the regex `expect`; NoAnswer when there is none within `timeout` s.
+
+        Writes only: the recorder keeps reading, holds the port open (so this does not restart
+        the board) and its log is where the answer is read. `expect` must be a line the lamp
+        prints because of this command, not one it prints anyway. Never sends twice."""
+        since, _ = self._recording(dut)
+        write = dut_console.write_cmd(line, dut_console.dut_tty(dut))
+        # _raw: the port's name must not pause the recorder
+        p = self.ssh(dut_console.bounded_cmd(write, 10), capture=True, timeout=60, _raw=True)
+        if p.returncode:
+            raise dut_console.NoAnswer(
+                f"console: {line!r} was not written (rc {p.returncode}): {(p.stderr or '')[-300:]}"
+            )
+        return dut_console.Answer(self.console_wait(expect, since, timeout, dut, line), since)
+
+    def console_wait(
+        self, expect: str, since: int, timeout: float, dut: int = 0, sent: str = ""
+    ) -> str:
+        """The first recorded line after `since` (Answer.since) matching `expect`, waiting up
+        to `timeout` s; NoAnswer, with the last lines, when none comes."""
+        end = time.monotonic() + timeout
+        while True:
+            _, lines = self._recording(dut, since)
+            hit = dut_console.first_match(lines, expect)
+            if hit is not None:
+                return hit
+            if time.monotonic() >= end:
+                after = f" after {sent!r}" if sent else ""
+                raise dut_console.NoAnswer(
+                    f"console: no line matching {expect!r}{after} within {timeout:g} s. Last lines:\n"
+                    + "\n".join(lines[-20:] or [dut_console.SILENT])
+                )
+            time.sleep(0.5)
+
+    def run_python(self, source: str, timeout: float) -> str:
+        """Run a Python script in the reservation; its output. A failing script raises with
+        everything it printed, so its traceback can't get lost."""
+        cmd = "python3 - <<'PYEOF'\n" + source.rstrip("\n") + "\nPYEOF"
+        p = self.ssh_serialized(cmd, capture=True, timeout=timeout)
+        out = (p.stdout or "") + (p.stderr or "")
+        if p.returncode:
+            raise RuntimeError(f"the script in the reservation failed (rc {p.returncode}):\n{out}")
+        return out
 
     # Well-known container path of the per-rig "AP-exclusive bandwidth" lock dir — the
     # airtime twin of the flash/BLE-adapter locks. Every DUT on a rig shares ONE AP on
@@ -1332,9 +2011,10 @@ class Reservation:
         never strand the rig's airtime. Best-effort: no lock dir (rig not yet
         redeployed) ⇒ the holder prints UNSERIALIZED and we run the body unserialized.
 
-        LOCK ORDER: benches take ONLY this lock, and always AFTER provisioning has
-        released the BLE-adapter lock, so the global order (adapter before AP) holds and
-        the two locks can't deadlock — see hitl_improv._ap_lock.
+        LOCK ORDER: a body holding this lock may still take the BLE-adapter lock (the
+        mesh tests' BLE phases do). That can't deadlock with provisioning, because the
+        provisioner never waits for the AP lock while holding the adapter lock (it lets
+        the adapter go and backs off) — see hitl_improv._provision_locks.
         """
         lock_dir = lock_dir or self.AP_LOCK_DIR
         hb_timeout = max(heartbeat * 3.0, 5.0)  # holder releases if it misses ~3 beats
@@ -1448,6 +2128,7 @@ class Reservation:
     def _tmp_cleanup(self) -> None:
         path, self._tmp = self._tmp, None
         self._shipped.clear()
+        self._toolbox_dir = None  # it lived in the scratch dir
         if not path:
             return
         try:  # best effort: a container rig drops it anyway, a Mac would keep it
@@ -1499,18 +2180,45 @@ class Reservation:
         subprocess.run(argv, check=True)
         self._shipped.update(targets)
 
+    def _rig_status(self) -> dict:
+        """GET /status, asked again for up to STATUS_PATIENCE_S. The daemon answers
+        nobody while it starts a gang's containers (up to 14 s, 2026-12-28)."""
+        end = time.monotonic() + STATUS_PATIENCE_S
+        while True:
+            left = end - time.monotonic()
+            try:
+                return _get(f"{self.server}/status", timeout=max(1.0, min(20.0, left)))
+            except (OSError, http.client.HTTPException, ValueError) as e:
+                if time.monotonic() + 2 >= end:
+                    raise ReserveError(
+                        f"{self.host or self.server}: GET /status failed for {STATUS_PATIENCE_S:.0f} s: {e}"
+                    ) from e
+                print(f"[hitl] GET /status failed ({e}); asking again", flush=True)
+            time.sleep(2)
+
     def wifi(self) -> tuple[str, str] | None:
         """The rig's provisioning-network creds as (ssid, psk), or None if it runs
         none. Lets the e2e provision the DUT onto the rig's own AP with no external
-        network — the daemon serves the creds via /status.provisioning."""
-        try:
-            st = _get(f"{self.server}/status")
-        except Exception:  # noqa: BLE001
-            return None
-        p = st.get("provisioning")
+        network. From /status if it has both, else from the file in the reservation's
+        container (WIFI_FILE). A rig that doesn't answer raises ReserveError: None is
+        only for one that answered and has no network."""
+        p = self._rig_status().get("provisioning")
         if not p or not p.get("ssid"):
             return None
-        return (p["ssid"], p.get("psk", ""))
+        if p.get("psk"):
+            return (p["ssid"], p["psk"])
+        r = self.ssh(f"cat {WIFI_FILE}", capture=True, timeout=60)
+        try:
+            w = json.loads(r.stdout) if r.returncode == 0 else {}
+        except ValueError:
+            w = {}
+        if not isinstance(w, dict) or not w.get("ssid") or not w.get("psk"):
+            # The network is there, so None ("runs none") would mislead.
+            raise ReserveError(
+                f"{self.host}: the rig serves {p['ssid']} but its container has no usable "
+                f"{WIFI_FILE} (exit {r.returncode})"
+            )
+        return (w["ssid"], w["psk"])
 
     def wifi_stations(self, dut_ip: str | None = None) -> dict:
         """The rig AP's per-station link stats for THIS reservation's DUT(s).
@@ -1577,13 +2285,30 @@ class Reservation:
         AP" on every subnet. The forwarded port is the one that actually matters —
         if the rig can open it, the tunnel works.
         """
+        if host.rstrip(".").lower().endswith(".local"):
+            # A network DUT is seeded by its mDNS name and the rig's daemon resolves it
+            # host-side before injecting it (the reservation container has no mDNS). A
+            # name still ending in .local here means the RIG could not resolve it: its
+            # mDNS (avahi) is down, which is rig trouble, not the DUT. hitl-rig-1's avahi
+            # failed at boot on 2026-12-15 (stale PID file) and fpga_ws281x reported a
+            # "foreign AP" for two days while the board sat on the LAN, resolvable from
+            # rig-2.
+            raise ReserveError(
+                f"rig could not resolve DUT name {host} (the rig's mDNS is down: check "
+                f"`systemctl status avahi-daemon` on the rig)"
+            )
         ports = tuple(dict.fromkeys(ports))  # de-dup (the forwarded port may be 443)
         portlist = " ".join(str(p) for p in ports)
         # POSIX sh (no `seq`); /dev/tcp is a bash feature, so the connect is bash -c.
+        # A darwin session (hitl-rig-mac-2) has no timeout(1): there BSD nc's -G
+        # (connect timeout) does the connect. Without the fallback every probe there
+        # failed and a joined DUT was reported unreachable.
         probe = (
+            "if command -v timeout >/dev/null 2>&1; then "
+            f'c() {{ timeout {connect_timeout} bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; }}; '
+            f'else c() {{ nc -z -G {connect_timeout} "$1" "$2" >/dev/null 2>&1; }}; fi; '
             f"n=0; while [ $n -lt {tries} ]; do for p in {portlist}; do "
-            f'timeout {connect_timeout} bash -c "exec 3<>/dev/tcp/{host}/$p" 2>/dev/null '
-            f"&& exit 0; done; n=$((n+1)); sleep 2; done; exit 7"
+            f"c {host} $p && exit 0; done; n=$((n+1)); sleep 2; done; exit 7"
         )
         try:
             proc = self.ssh(
@@ -1606,8 +2331,9 @@ class Reservation:
         )
 
     @contextmanager
-    def forward(self, remote_host: str, remote_port: int):
-        """Local-forward a fresh localhost port to remote_host:remote_port via the rig.
+    def forward(self, remote_host: str, remote_port: int, local_port: int | None = None):
+        """Local-forward a localhost port (`local_port`, else a fresh one) to
+        remote_host:remote_port via the rig.
 
         The tunnel's far end is dialed FROM the reservation's container (the -L
         target is resolved on the ssh server side), so the rig reaches the device;
@@ -1618,7 +2344,8 @@ class Reservation:
         association into a clear error rather than a downstream socket timeout.
         """
         self.assert_reachable(remote_host, ports=(remote_port, 80, 81, 443))
-        local_port = _free_local_port()
+        if local_port is None:
+            local_port = _free_local_port()
         # ExitOnForwardFailure so ssh dies (rather than sitting with no tunnel) if the
         # local bind fails — otherwise the caller would burn its retry budget dialing a
         # port nothing listens on.
@@ -1626,8 +2353,7 @@ class Reservation:
             "-N",
             "-o",
             "ExitOnForwardFailure=yes",
-            "-L",
-            f"{local_port}:{remote_host}:{remote_port}",
+            *_loopback_forwards(local_port, f"{remote_host}:{remote_port}"),
             f"{self.user}@{self.host}",
         ]
         proc = subprocess.Popen(argv)
@@ -1650,9 +2376,254 @@ class Reservation:
                 proc.kill()
 
 
+class GangMember(Reservation):
+    """Member i (>= 1) of an active shaped reservation: its own unit, endpoint and
+    environment, sharing the parent's lease and ssh key. ssh/scp/tmp/forward work as
+    on a Reservation; release() only fetches its serial log and cleans its scratch
+    dir (the parent's release ends the lease for every member)."""
+
+    def __init__(self, parent: Reservation, index: int, unit: str, ep: dict) -> None:
+        super().__init__(server=parent.server, owner=parent.owner, sku=parent.sku, needs_ap=False)
+        self.parent = parent
+        # The daemon names member i's environment "<id>-<i>"; use it for the
+        # rig-side scratch/serial dirs so members never share one (a Mac rig shares /tmp).
+        self.id = f"{parent.id}-{index}"
+        self._keydir, self._keyfile = None, parent._keyfile
+        self.port, self.user = ep.get("port"), ep.get("user")
+        self.host = parent.host or ep.get("host")
+        self._unit = unit
+        self.endpoint = f"{self.user}@{self.host}:{self.port}"
+        self.serial_capture = parent.serial_capture
+        self.priority = parent.priority
+        self.members = [self]
+        self._serial_start()
+        self._toolbox_setup()
+
+    def wifi_stations(self, dut_ip: str | None = None) -> dict:
+        # The daemon keys AP station ownership by the reservation, which is the
+        # parent's (the whole gang is one reservation).
+        return self.parent.wifi_stations(dut_ip)
+
+    def _raise_if_lost(self) -> None:
+        # The daemon knows the gang by the parent's id only: it answers 404 for
+        # "<id>-<i>", so any dropped ssh connection to a member read as rig-lost.
+        self.parent._raise_if_lost()
+
+    def acquire(self) -> None:  # pragma: no cover — members come from the parent
+        raise ReserveError("a gang member is acquired through its parent reservation")
+
+    def release(self, outcome: str | None = None) -> None:
+        if self.id is None:
+            return
+        self._serial_fetch()
+        self._tmp_cleanup()
+        self.id = None
+
+
+def shape_body(
+    members: list[str | None], sku: str | None, caps: list[str] | None, colocate: str | None
+) -> dict:
+    """The reserve-body fields of a shaped request (pure): one member per entry, in
+    order (a unit name pins it; None = any unit of `sku` with `caps`), colocated
+    within `colocate`. The test target, when known, keys the daemon's hold estimate."""
+    out = []
+    for u in members:
+        if u:
+            out.append({"unit": u})
+        else:
+            m: dict = {}
+            if sku:
+                m["unit_type"] = sku
+            if caps:
+                m["require_caps"] = list(caps)
+            out.append(m)
+    shape: dict = {"members": out}
+    if colocate:
+        shape["colocation"] = {"within": colocate}
+    body: dict = {"shape": shape}
+    key = os.environ.get("HITL_ESTIMATE_KEY") or os.environ.get("TEST_TARGET")
+    if key:
+        body["estimate_key"] = key
+    return body
+
+
+def supports(status: dict, feature: str) -> bool:
+    """Whether a daemon's /status lists `feature` ("shape", "quote")."""
+    return feature in (status.get("features") or [])
+
+
+# Quotes this close to the earliest are equally good: pick among them at random, so
+# gangs that look at the pool in the same seconds don't all take the single minimum.
+NEAR_QUOTE_S = 60.0
+
+
+def choose_quoted_host(
+    quotes: dict[str, float],
+    slots: list[HostSlot],
+    n: int,
+    rng: random.Random,
+    near: float = NEAR_QUOTE_S,
+) -> str | None:
+    """Pick a host for a shaped request from planner quotes (pure).
+
+    `quotes` maps a host that answered POST /quote (feasible) to its planned start
+    in seconds from now; `slots` rates every candidate host for one unit (see
+    host_slot), so a host without a planner still competes by free room. A host that
+    can start the whole request now (quote 0, or room >= n on a non-quoting host
+    whose capacity >= n) wins, at random among such; else the earliest quote, at
+    random among those within `near` s of it; None when no host quoted (the caller
+    falls back to choose_gang_host)."""
+    if not quotes:
+        return None
+    now = [b for b, t in quotes.items() if t <= 0]
+    now += [
+        s.base
+        for s in slots
+        if s.base not in quotes and not s.cordoned and s.capacity >= n and s.room >= n
+    ]
+    if now:
+        return rng.choice(sorted(now))
+    best = min(quotes.values())
+    return rng.choice(sorted(b for b, t in quotes.items() if t <= best + near))
+
+
+def schedule_backlog(schedule: dict, priority: str, unit_type: str | None) -> float:
+    """A lower bound (s) on when a new request of `priority` could start on a host,
+    from its GET /schedule (pure): the board-seconds of every QUEUED slot in a class
+    at or ahead of ours, on units of `unit_type`, spread over those units.
+
+    POST /quote alone cannot say this: the daemon plans a waiter younger than its
+    reserve-after (30 min) as a non-binding ETA that blocks no one, so a rig with
+    twenty young gangs queued quotes as if it had none, and a whole CI burst of
+    gangs lands on it (2026-12-25 22:02Z: 16 of 16 gangs to one rig, then 9 more
+    at 22:23Z, while three rigs had short queues; quote 300 s for 10 gangs queued
+    ahead in the engine itself). The daemon still lists those waiters, with their
+    units and estimates, in /schedule."""
+    try:
+        rank = PRIORITY_CLASSES.index(priority)
+    except ValueError:
+        rank = len(PRIORITY_CLASSES) - 1
+    ahead_classes = set(PRIORITY_CLASSES[: rank + 1])
+    types = {u.get("name"): u.get("type") for u in schedule.get("units") or []}
+    pool = [n for n, t in types.items() if unit_type is None or t == unit_type]
+    if not pool:
+        return 0.0
+    board_s = 0.0
+    for sl in schedule.get("slots") or []:
+        if sl.get("running") or sl.get("priority") not in ahead_classes:
+            continue
+        units = [u for u in sl.get("units") or [] if u in pool]
+        if not units and not sl.get("units"):
+            # Not placeable in the plan at all: count its members from the shape.
+            shape = sl.get("shape") or ""
+            if unit_type is None or unit_type in shape:
+                units = [None] * sum(int(n) for n in re.findall(r"(\d+)x\[", shape))
+        board_s += len(units) * float(sl.get("estimate_seconds") or 0)
+    return board_s / len(pool)
+
+
+def queued_backlog(base: str, priority: str, unit_type: str | None, timeout: float = 5.0) -> float:
+    """schedule_backlog of `base`'s GET /schedule; 0 when it has none or doesn't answer."""
+    try:
+        return schedule_backlog(_get(base + "/schedule", timeout=timeout), priority, unit_type)
+    except Exception:  # noqa: BLE001 (planner off = 404, or unreachable: quote alone)
+        return 0.0
+
+
+def quote(base: str, body: dict, timeout: float = 10.0) -> float | None:
+    """POST /quote: the planned start (s from now) for `body`, or None when the
+    daemon has no planner (404), finds it infeasible, or doesn't answer."""
+    try:
+        q = _post(base + "/quote", body, timeout=timeout)
+    except Exception:  # noqa: BLE001 (404 = planner off; anything else: no quote)
+        return None
+    if not q.get("feasible") or q.get("start_seconds") is None:
+        return None
+    return float(q["start_seconds"])
+
+
 # Set once SIGTERM arrives (a Bazel test timeout, a cancelled CI job, or the
 # HITL_HOLD_MAX watchdog): release() then reports outcome=cancelled.
 _TERMINATING = False
+
+# --- a stop never cuts a flash off -------------------------------------------------
+# A P4's bundle flash erases the whole chip, then writes the bootloader, the partition
+# table and app0 only (app1 stays blank). Stopped part way, the board is left with no
+# bootable app, rebooting forever (#1925 p4-c, 12-28 13:29Z: a SIGTERM 32 s into the
+# flash). So a SIGTERM that arrives while a flash runs waits for it to finish, up to
+# FLASH_STOP_LIMIT_S, and only then stops the test. Past the limit it stops anyway and
+# says the board needs flashing (FLASH_NEEDED_MARK), so the next holder knows.
+FLASH_STOP_LIMIT_S = float(os.environ.get("HITL_FLASH_STOP_LIMIT_S", "420"))
+FLASH_NEEDED_MARK = "[flash] NEEDS-FLASHING"
+_FLASH_WRITE = re.compile(
+    r"(?:^|[\s'\"(;])hitl-flash\b"
+    r"|(?:^|[\s'\"(;/])esptool(?:\.py|5)?\b[^;|&]*\b(?:write[-_]flash|erase[-_]flash|erase[-_]region)\b"
+)
+_FLASHING: list[str] = []  # the unit of each flash running now
+_TERM_AT: float | None = None  # when a SIGTERM arrived during a flash
+_FLASH_TIMER: threading.Timer | None = None
+
+
+def is_flash_write(cmd: str) -> bool:
+    """A rig command that erases or writes a DUT's flash (a stop must not cut it off)."""
+    return bool(_FLASH_WRITE.search(cmd))
+
+
+def _flash_stop_expired() -> None:
+    # Re-deliver the stop: the handler sees the limit passed and ends the test.
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _term_during_flash() -> bool:
+    """For the SIGTERM handler: True = deferred (a flash runs, inside the limit)."""
+    global _TERM_AT, _FLASH_TIMER
+    if not _FLASHING:
+        return False
+    now = time.monotonic()
+    if _TERM_AT is None:
+        _TERM_AT = now
+        print(
+            f"[flash] SIGTERM during a flash of {', '.join(_FLASHING)}: finishing it first"
+            f" (up to {FLASH_STOP_LIMIT_S:g} s), then stopping",
+            flush=True,
+        )
+        _FLASH_TIMER = threading.Timer(FLASH_STOP_LIMIT_S, _flash_stop_expired)
+        _FLASH_TIMER.daemon = True
+        _FLASH_TIMER.start()
+        return True
+    if now - _TERM_AT < FLASH_STOP_LIMIT_S:
+        return True  # a repeated stop inside the limit changes nothing
+    print(
+        f"{FLASH_NEEDED_MARK} {', '.join(_FLASHING)}: the flash was still running"
+        f" {FLASH_STOP_LIMIT_S:g} s after the stop; it was cut off and the board may not boot",
+        flush=True,
+    )
+    return False
+
+
+@contextmanager
+def flash_guard(active: bool = True, unit: str | None = None):
+    """Around a command that writes a DUT's flash: a SIGTERM inside it is deferred until
+    it ends (see FLASH_STOP_LIMIT_S), then stops the test as SystemExit(143)."""
+    global _TERM_AT, _FLASH_TIMER
+    if not active:
+        yield
+        return
+    _FLASHING.append(unit or "the DUT")
+    try:
+        yield
+    finally:
+        _FLASHING.pop()
+        if not _FLASHING and _TERM_AT is not None:
+            if _FLASH_TIMER is not None:
+                _FLASH_TIMER.cancel()
+                _FLASH_TIMER = None
+            _TERM_AT = None
+            print("[flash] the flash finished; stopping now (SIGTERM during the flash)", flush=True)
+            global _TERMINATING
+            _TERMINATING = True
+            raise SystemExit(128 + signal.SIGTERM)
+
 
 # --- failure hooks: print the DUT serial tail when the test is failing ------------
 # [label, text, dumped] for every log fetched in this process.
@@ -1706,6 +2677,8 @@ def _install_failure_hooks() -> None:
 
                 def _term(signum, _frame):
                     global _TERMINATING
+                    if _term_during_flash():
+                        return
                     _TERMINATING = True
                     print("[serial] SIGTERM (test timeout?) — releasing", flush=True)
                     raise SystemExit(128 + signum)
@@ -1743,10 +2716,41 @@ def _ap_holder_script(lock_dir: str, hb_timeout: float) -> str:
     )
 
 
+def _have_ipv6_loopback() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+            s.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
 def _free_local_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port free on every loopback address. "localhost" resolves to ::1 first: a port
+    free on 127.0.0.1 alone can be another program's on ::1, and the test then talks to
+    that program (a Bazel server answered a device's wss with WRONG_VERSION_NUMBER)."""
+    v6 = _have_ipv6_loopback()
+    for _ in range(50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+            if not v6:
+                return port
+            with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s6:
+                try:
+                    s6.bind(("::1", port))
+                except OSError:
+                    continue
+            return port
+    raise ReserveError("no local port is free on both 127.0.0.1 and ::1")
+
+
+def _loopback_forwards(local_port: int, target: str) -> list[str]:
+    """ssh -L options for local_port on each loopback address by itself. For a plain
+    `-L port:...` ssh is content with one of the two, even with ExitOnForwardFailure;
+    named one by one, a taken address ends ssh and the tunnel fails with an error."""
+    addrs = ["127.0.0.1"] + (["[::1]"] if _have_ipv6_loopback() else [])
+    return [a for addr in addrs for a in ("-L", f"{addr}:{local_port}:{target}")]
 
 
 def _wait_port(host: str, port: int, timeout: float) -> bool:
@@ -1784,6 +2788,40 @@ def queue_status(pool: list[str] | None = None) -> list[dict]:
     return out
 
 
+def fleet_health(pool: list[str] | None = None) -> list[dict]:
+    """Every pool host's unit health (GET /health): its suspended units with why and
+    since when, its provisioning AP when that is down ("ap_down": the AP's health
+    plus the units that need it), and the recent state changes. A host that can't
+    answer, or predates health checks, appears as {"url": ..., "error": ...}."""
+    if pool is None:  # the CI pool plus the phone daemons ($HITL_EXTRA_SERVERS)
+        pool = _pool(_split_hosts(os.environ.get("HITL_EXTRA_SERVERS")))
+    out = []
+    for base in pool:
+        try:
+            h = _get(base + "/health", timeout=5)
+            st = _get(base + "/status", timeout=5)
+            h["url"] = base
+            h["suspended"] = [
+                {"unit": u.get("name"), "type": u.get("type"), **(u.get("health") or {})}
+                for u in st.get("units") or []
+                if unit_health(u) == "suspended"
+            ]
+            ap = ap_down(st)
+            if ap is not None:
+                h["ap_down"] = {
+                    **ap,
+                    "units": [
+                        u.get("name")
+                        for u in st.get("units") or []
+                        if AP_CAPABILITY in (u.get("capabilities") or [])
+                    ],
+                }
+            out.append(h)
+        except Exception as e:  # noqa: BLE001
+            out.append({"url": base, "error": str(e)})
+    return out
+
+
 def _print_queue(summaries: list[dict]) -> None:
     for q in summaries:
         if "error" in q:
@@ -1810,6 +2848,11 @@ def _print_queue(summaries: list[dict]) -> None:
 
 _install_failure_hooks()
 
+# HITL_BACKEND=pyrite: every `from hitl_client import Reservation` gets the simulator-backed one
+# (pi/hitl/sim/README.md).
+if os.environ.get("HITL_BACKEND") == "pyrite":
+    from pyrite_backend import PyriteReservation as Reservation  # noqa: E402,F811
+
 if __name__ == "__main__":
     # `python3 hitl_client.py queue [--json]`: the cheap pre-reserve check.
     if len(sys.argv) >= 2 and sys.argv[1] == "queue":
@@ -1818,6 +2861,27 @@ if __name__ == "__main__":
             print(json.dumps(res, indent=2))
         else:
             _print_queue(res)
+    elif len(sys.argv) >= 2 and sys.argv[1] == "health":
+        # `python3 hitl_client.py health [--json]`: every rig's suspended units.
+        res = fleet_health()
+        if "--json" in sys.argv[2:]:
+            print(json.dumps(res, indent=2))
+        else:
+            for h in res:
+                if "error" in h:
+                    print(f"{h['url']}  UNAVAILABLE ({h['error']})")
+                    continue
+                print(f"{h['url']}  suspended={len(h['suspended'])}")
+                if h.get("ap_down"):
+                    ap = h["ap_down"]
+                    print(
+                        f"  AP {ap.get('component')} DOWN: {ap.get('reason')} since {ap.get('since')}"
+                        f" (rig-down for {', '.join(ap.get('units') or [])})"
+                    )
+                for u in h["suspended"]:
+                    print(
+                        f"  {u['unit']} ({u.get('component')}): {u.get('reason')} since {u.get('since')}"
+                    )
     else:
-        print("usage: hitl_client.py queue [--json]", file=sys.stderr)
+        print("usage: hitl_client.py queue|health [--json]", file=sys.stderr)
         sys.exit(2)

@@ -88,7 +88,7 @@ pub fn aggregate(samples: &[Sample], f: usize) -> Estimate {
     for (x, s) in v.iter_mut().zip(samples) {
         *x = s.offset_us;
     }
-    v[..n].sort_unstable();
+    crate::sort::by_key(&mut v[..n], |x| *x);
     let median = v[n / 2];
     let err = samples.iter().map(|s| s.err_us).min().unwrap_or(i64::MAX);
     Estimate { offset_us: median, err_us: err, agree, confidence: Confidence::Low }

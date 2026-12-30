@@ -11,11 +11,11 @@ import { test } from "node:test";
 
 import {
   DEFAULTS,
-  ACCENT_HEX,
   DEFAULT_VIEW_BG,
   normalizeSettings,
   resolveAccent,
   resolveThemeVars,
+  ACCENT_HEX,
   resolveRenderSettings,
   updateAppearance,
   getAppearance,
@@ -33,16 +33,39 @@ test("defaults reproduce today's dark indigo look", () => {
   assert.equal(vars["color-scheme"], "dark");
 });
 
-test("default render settings match MapView's original constants", () => {
+test("text on the accent turns black once the accent is light", () => {
+  const on = (accent: string) => resolveThemeVars({ ...DEFAULTS, accentPreset: "custom", accent })["--on-accent"];
+  for (const dark of [ACCENT_HEX.indigo, ACCENT_HEX.violet, ACCENT_HEX.rose, "#0000ff", "#000000"]) assert.equal(on(dark), "#ffffff", dark);
+  for (const light of ["#ffffff", "#ffff00", "#00ff88", ACCENT_HEX.amber, ACCENT_HEX.teal]) assert.equal(on(light), "#000000", light);
+});
+
+test("the stop colour is the accent a sixth of the way round the hue wheel", () => {
+  const stop = (accent: string) => resolveThemeVars({ ...DEFAULTS, accentPreset: "custom", accent })["--accent-turned"];
+  assert.equal(stop("#ff0000"), "#ffff00");
+  assert.equal(stop("#0000ff"), "#ff00ff");
+  assert.notEqual(stop("#ffffff"), "#ffffff"); // still tells apart from a white accent
+});
+
+test("default render settings match MapView's original constants, with a small glow", () => {
   const r = resolveRenderSettings(DEFAULTS);
   assert.deepEqual(r, {
     ledSize: 1,
     viewBg: DEFAULT_VIEW_BG,
-    glow: 1,
+    glow: 0.1,
     showGrid: false,
     showTriad: false,
     showStats: true,
   });
+});
+
+test("thumbnail loops are on by default and can be disabled", () => {
+  assert.equal(normalizeSettings({}).animateEffectThumbnails, true);
+  assert.equal(normalizeSettings({ renderFxPreviews: false }).animateEffectThumbnails, true);
+  assert.equal(normalizeSettings({ animateEffectThumbnails: true }).animateEffectThumbnails, true);
+  assert.equal(normalizeSettings({ animateEffectThumbnails: false }).animateEffectThumbnails, false);
+  assert.equal(normalizeSettings({}).effectPreviewQuality, "high");
+  assert.equal(normalizeSettings({ effectPreviewQuality: "low" }).effectPreviewQuality, "low");
+  assert.equal(normalizeSettings({ effectPreviewQuality: "ultra" }).effectPreviewQuality, "high");
 });
 
 test("normalize clamps out-of-range numbers and rejects junk", () => {
@@ -101,4 +124,9 @@ test("updateAppearance persists a partial patch and live renderSettings tracks i
   assert.equal(s.glow, DEFAULTS.glow);
   resetAppearance();
   assert.equal(renderSettings().ledSize, 1);
+});
+
+test("cueing to a live deck asks unless turned off", () => {
+  assert.equal(normalizeSettings({}).confirmLiveCue, true);
+  assert.equal(normalizeSettings({ confirmLiveCue: false }).confirmLiveCue, false);
 });

@@ -2,10 +2,12 @@
 # gated on per-component version tags (deploys never happen on a plain push to main;
 # see test.yaml / macos.yaml, which only build + preview per commit):
 #
-#   firmware-vX.Y.Z  -> build both ESP32-C6 flashbundles and the ESP32-P4 player's,
-#                       attach them and their signed .ota packages as Release assets;
+#   firmware-vX.Y.Z  -> build the ESP32-C6 and ESP32-P4 players' flashbundles,
+#                       put them and their signed .ota packages on a DRAFT release;
 #                       then (job `max`) the signed Splanc MAX over-the-air images
-#                       (docs/design/max-ota.md), one per board, on the same release.
+#                       (docs/design/max-ota.md), one per board, on the same draft.
+#                       A person publishes it after the board tests, no job does
+#                       (docs/firmware-release.md).
 #   agent-vX.Y.Z     -> the agent bundle alone (splanc-agent-X.Y.Z.tgz), between
 #                       firmware releases; job `agent` says which firmware its
 #                       compiler matches. splanc.io then serves the newest bundle.
@@ -34,7 +36,7 @@ on:
       - 'pi-v*'
 
 permissions:
-  contents: write # create GitHub Releases + push gh-pages (webapp)
+  contents: write # create GitHub Releases + push gh-pages-next (webapp)
 
 jobs:
   # --- agent-vX.Y.Z : the agent bundle alone (MCP hub, bridge, CLI, skill) ------
@@ -42,7 +44,7 @@ jobs:
   # bundle still carries a compiler + VM (built from this commit), and bundle.json
   # must say which released firmware they match (agent/bundle.bzl): their repo
   # sources (bazel deps of the compiler + VM, MODULE.bazel(.lock), .bazelrc)
-  # unchanged since the newest firmware-v* tag, or their files byte-identical to
+  # unchanged since the newest published firmware-v*, or their files byte-identical to
   # that release's bundle -> that version, else "none" (the
   # agent then compiles each release player's effects with the player's own
   # bundle, toolchain.ts). A wrong "none" only costs a download; a wrong version
@@ -61,6 +63,8 @@ jobs:
 
       - name: Free runner disk space
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
+        with:
+          skip-components: gh-cli # a later step needs gh
 
       - name: Install Nix
         uses: ./.github/actions/install-nix
@@ -117,7 +121,12 @@ jobs:
               | grep '^//' | sed -E 's#^//##; s#:#/#; s#^/##'
             echo MODULE.bazel; echo MODULE.bazel.lock; echo .bazelrc
           }
-          FW=$(git tag -l 'firmware-v*' --merged HEAD --sort=-v:refname | head -1 | sed 's/^firmware-v//')
+          # Published ones only: a tag's release is a draft until its board tests passed, and
+          # may never ship. Fails the job if GitHub can't be asked: guessing could name a
+          # wrong version.
+          FW=$(python3 tools/firmware_release.py newest-published \
+            $(git tag -l 'firmware-v*' --merged HEAD --sort=-v:refname))
+          FW="${FW#firmware-v}"
           MATCH=none
           WHY="no firmware release in history"
           if [ -n "$FW" ]; then
@@ -172,7 +181,7 @@ jobs:
           make_latest: false
           target_commitish: ${{ github.sha }}
 
-  # --- firmware-v* : both ESP32-C6 variants as release assets ------------------
+  # --- firmware-v* : the ESP32-C6 and ESP32-P4 players as release assets --------
   firmware:
     if: startsWith(github.ref, 'refs/tags/firmware-v')
     runs-on: ubuntu-latest
@@ -241,34 +250,31 @@ jobs:
       - name: Show tracked-file changes (dirty-stamp diagnostic)
         run: git status --porcelain --untracked-files=no
 
-      # The vendor player firmware was deprecated/removed; only the heapless-netstack
-      # variant ships now. (The webapp's release source still recognizes an
-      # esp32c6-vendor-*.tar for OLD releases; new releases carry only -netstack-.)
-      - name: Build the netstack flashbundle
+      # One C6 image, in one flash layout: the player with its updater (docs/design/ota.md).
+      # Releases up to 1.19.x also carried esp32c6-netstack-<ver>.tar, the layout without
+      # the updater; nothing installs that any more (#2031).
+      - name: Build the ESP32-C6 flashbundle
         run: |
           # The discovery manifest names this release's agent bundle (built above).
           bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             --//firmware/player_app:agent_bundle_url="${AGENT_BUNDLE_URL}" \
             --//firmware/player_app:agent_bundle_sha256="${AGENT_BUNDLE_SHA256}" \
-            //firmware/player_app:esp32c6_netstack_flashbundle \
             //firmware/player_app:esp32c6_ota_flashbundle \
             //firmware/ota:ota_sign
 
-      # Rename to a versioned, variant-tagged asset name the webapp's release source
-      # matches (web/src/flash/githubReleaseRepo.ts ASSET_RE = esp32c6-<variant>-*.tar).
       - name: Stage release assets
         run: |
           VER="${GITHUB_REF_NAME#firmware-v}"
           mkdir -p _assets
-          cp bazel-bin/firmware/player_app/esp32c6_netstack_flashbundle.tar "_assets/esp32c6-netstack-${VER}.tar"
           cp "bazel-bin/agent/splanc-agent-${VER}.tgz" "bazel-bin/agent/splanc-agent-${VER}.tgz.sha256" _assets/
           # The mesh HITL image carries the dev-only site key (owner desk #67): never published.
           if ls _assets | grep -qi meshdev; then echo "refusing to publish a meshdev image" >&2; exit 1; fi
 
       # Over-the-air updates (docs/design/ota.md): sign the app with the release key
       # (the loader in esp32c6-ota-<ver>.tar trusts only firmware/ota/keys/release.pub)
-      # -> esp32c6-netstack-<ver>.ota (what update_firmware / "Update over Wi-Fi"
-      # stream) + esp32c6-ota-<ver>.tar (the loader + app USB bundle, package inside).
+      # -> esp32c6-netstack-<ver>.ota (the Wi-Fi update; keep this name, installed agents
+      # and bridges download it by it) + esp32c6-ota-<ver>.tar (the loader + app USB
+      # bundle, package inside).
       # A release without the key can't ship an OTA layout nobody could update, so
       # this fails loudly instead of skipping.
       # Fail before anything is published if the secret isn't the key whose public
@@ -334,19 +340,18 @@ jobs:
             --pubkey firmware/ota/keys/release.pub --key-epoch firmware/ota/keys/epoch.bin \
             --out-dir _assets
 
-      - name: Publish Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            _assets/*.tar
-            _assets/*.ota
-            _assets/key-epoch.bin
-            _assets/*.tgz
-            _assets/*.tgz.sha256
-          generate_release_notes: true
-          # Record the exact tagged commit so the webapp can show + link the build
-          # each firmware asset was cut from (githubReleaseRepo reads this).
-          target_commitish: ${{ github.sha }}
+      # On a draft: nothing the app, the agent, a bridge or splanc.io reads shows it. The
+      # signed files are tested on boards as they lie there, then a person publishes the
+      # draft (docs/firmware-release.md). No job does, and a re-run can't replace a file.
+      - name: Put the files on the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s failglob
+          python3 tools/firmware_release.py stage --tag "$GITHUB_REF_NAME" --target "$GITHUB_SHA" \
+            _assets/*.tar _assets/*.ota _assets/key-epoch.bin _assets/*.tgz _assets/*.tgz.sha256 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
   # --- firmware-v* : Splanc MAX over-the-air images (docs/design/max-ota.md) ---
   # One signed image per board, on the SAME release as the C6 firmware, so "latest"
@@ -361,7 +366,7 @@ jobs:
   # --key-id 1 without --key-file (docs/design/ota.md "Key rotation").
   max:
     if: startsWith(github.ref, 'refs/tags/firmware-v')
-    needs: firmware # publish onto the release the firmware job created
+    needs: firmware # onto the draft the firmware job made
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
@@ -450,12 +455,14 @@ jobs:
             --key-env OTA_SIGNING_KEY --out-dir _assets
           ls -l _assets
 
-      - name: Publish onto the release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            _assets/max-*.nixclosure
-            _assets/max-*.manifest
+      - name: Put the image on the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s failglob
+          python3 tools/firmware_release.py stage --tag "$GITHUB_REF_NAME" --existing \
+            _assets/max-*.nixclosure _assets/max-*.manifest | tee -a "$GITHUB_STEP_SUMMARY"
 
   # --- pi-v* : Pi 3 player SD image + wiring README ---------------------------
   # Native aarch64 build on GitHub's arm64 Linux runner (the SD image is an
@@ -684,8 +691,17 @@ jobs:
     needs: app_review # nothing ships before the owner approved the notes + previews
     runs-on: ubuntu-latest
     environment: Deploy environment
+    permissions:
+      contents: write
+      actions: write # start the Pages publisher
+    # gh-pages-next writers each have a group the others can't evict (a group keeps only
+    # ONE pending job; a newer job cancels the waiting one: app-v1.21.0's webapp was
+    # cancelled that way behind Traceability runs). The two site-root deploys
+    # (this and deploy-web.yml) share gh-pages-root: both rewrite the root (clean: true), so
+    # they must not overlap. Traceability (traceability/) and PR previews
+    # (pr-preview/pr-N/) write disjoint paths and push with rebase-and-retry.
     concurrency:
-      group: gh-pages-deploy
+      group: gh-pages-root
       cancel-in-progress: false
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -697,6 +713,8 @@ jobs:
 
       - name: Free runner disk space
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
+        with:
+          skip-components: gh-cli # a later step needs gh
 
       - name: Install Nix
         uses: ./.github/actions/install-nix
@@ -743,6 +761,14 @@ jobs:
       # and approved in app_review; its notes are mirrored into the app's
       # "What's new?" card below, then "Publish app Release" publishes it.
 
+      # The About page's contributors as of this build (tools/about/gen_contributors.py).
+      # Best effort: without GitHub, the committed list ships.
+      - name: Refresh the contributors
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/about/gen_contributors.py
+
       # Mirror every product's release notes (app, firmware, bridge; + their
       # images/videos) into whatsnew/ for the in-app card
       # (tools/whatsnew/whatsnew_mirror.py). Best effort: without it the app
@@ -761,6 +787,9 @@ jobs:
           LEDMAPPER_DOCS_SITE: ${{ github.workspace }}/docs/site/html
           LEDMAPPER_WHATSNEW_DIR: ${{ github.workspace }}/_whatsnew
         run: bazel run //web:stage_site --disk_cache="$HOME/.cache/bazel-disk" -- "$GITHUB_WORKSPACE/_site"
+
+      - name: Check the app's version stamp
+        run: python3 tools/build_info/check_app_version.py "$GITHUB_WORKSPACE/_site/build-info.json" --release "${GITHUB_REF_NAME#app-v}"
 
       # splanc.io/app consumes this exact release tree, including its version
       # stamp and matching compiler/VM/solver bundles.
@@ -794,12 +823,26 @@ jobs:
       - name: Deploy to GitHub Pages (main site)
         uses: JamesIves/github-pages-deploy-action@v4
         with:
+          # Never force-push gh-pages-next: PR previews (tools/ci/gh_pages_preview.py) write it in
+          # parallel. On a rejected push the action fetches, rebases this deploy onto the
+          # new tip (paths are disjoint, so no conflicts) and retries, immediately, up to
+          # attempt-limit times: 10, not 3, so a burst of previews can't exhaust it.
+          force: false
+          attempt-limit: 10
           folder: _site
-          branch: gh-pages
+          branch: gh-pages-next
           clean: true
           clean-exclude: |
             pr-preview/
             traceability/
+
+      # Publishes it with whatever else has collected, one Pages build at a time (#2066).
+      - name: Start the GitHub Pages publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run gh-pages-publish.yaml --ref main -R "$GITHUB_REPOSITORY" ||
+          echo "::warning::could not start the publisher; the next one publishes this"
 
       - name: Deploy to Cloudflare Pages (production)
         if: env.CLOUDFLARE_API_TOKEN != ''

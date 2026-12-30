@@ -165,6 +165,20 @@ describe("crossfade (one player)", { skip }, () => {
     assert.ok(steps >= 2 && steps <= 8, `paced to the player: ${steps} steps`);
   });
 
+  test("ppa_blend (experimental, P4) rides on the glide; off by default", async () => {
+    player.features = [...DECK_FEATURES, "xf_ramp"];
+    session.close();
+    session = await connect(player);
+    await session.deployEffect("calm", CALM, true);
+    const cue = await session.cueCrossfade("storm", STORM, await compile(STORM));
+    await session.fadeCrossfade(cue.to, 0.3, { from: cue.from, curve: "linear", ppaBlend: true });
+    const glide = player.xfTimeline.filter((e) => e.durationMs > 0);
+    assert.equal(glide.length, 1);
+    assert.equal(glide[0]!.ppaBlend, true);
+    await session.fadeCrossfade(cue.from, 0.3, { curve: "linear" });
+    assert.equal(player.xfTimeline.filter((e) => e.durationMs > 0).at(-1)!.ppaBlend, undefined, "off unless asked");
+  });
+
   test("the outgoing effect is the rollback target even when this bridge didn't deploy it", async () => {
     // The app put "aurora" on deck A; the bridge has no record (and no bytecode) of it.
     const c = await compile(CALM);
@@ -368,12 +382,15 @@ describe("crossfade_to (MCP, several players)", { skip }, () => {
 
   test("an over-budget estimate never blocks (it is uncalibrated); firmware without decks is told to use deploy_effect", async () => {
     await call("deploy_effect", { effect_id: "calm", source: CALM, players: "all" });
-    const heavy = `vec3 shade(Led led) { float a = 0.0; ${"a = a + sin(a + led.pos.x) * cos(a);".repeat(400)} return vec3(a); }`;
+    // Heavy enough to estimate over budget, small enough to fit a C6's 4 KiB effect buffer
+    // (the fakes report no fx_max, so the app assumes a C6 and refuses a larger .fxb outright).
+    const heavy = `vec3 shade(Led led) { float a = 0.0; ${"a = a + sin(a + led.pos.x) * cos(a);".repeat(100)} return vec3(a); }`;
     const over = await call("crossfade_to", { effect_id: "heavy", source: heavy, players: "all" });
     if (over.isError) {
       // Only a compile failure may stop it, never the estimate.
       assert.match(over.text, /doesn't compile/);
     } else {
+      assert.match(over.text, /may run over the frame budget; crossfaded anyway/);
       assert.doesNotMatch(over.text, /nothing changed/);
       for (const p of players) assert.notEqual(p.deckB, null, "cued despite the estimate");
     }

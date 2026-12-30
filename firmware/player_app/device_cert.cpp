@@ -22,6 +22,9 @@
 #include "mbedtls/x509_crt.h"
 #include "serial_log.h"
 
+// incident.h (weak: the loader keeps no ring).
+extern "C" bool lm_incident_storage_lost(const char *file, int32_t what, uint8_t code) __attribute__((weak));
+
 namespace {
 
 lm_cert::Machine g_machine;
@@ -71,6 +74,7 @@ bool load() {
   if (e != lm_cert::BlobError::kOk) {
     Log().printf("[tls] stored device identity unusable (%s, %u B); regenerating\n",
                  lm_cert::blob_error_name(e), (unsigned)n);
+    if (lm_incident_storage_lost) lm_incident_storage_lost("tls_id.bin", 0, 0);
     free(buf);
     return false;
   }

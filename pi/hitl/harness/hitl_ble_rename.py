@@ -44,6 +44,7 @@ from urllib.parse import urlparse
 
 import ble_rename_core as core
 import hitl_ws
+from ble_lock_core import PROVISION_LOCK_WAIT_S
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SHIP = [
@@ -213,10 +214,11 @@ def _conn_phase(res, address: str, name: str, args) -> dict:
     frames = ",".join(base64.b64encode(f).decode("ascii") for f in (hello, rename, hello))
     cmd = (
         f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_ble_player.py exchange "
-        f"--frames-b64 {frames} --timeout 30 --address {address}"
+        f"--frames-b64 {frames} --timeout 30 --address {address} "
+        f"--lock-wait {PROVISION_LOCK_WAIT_S:g}"
     )
     try:
-        proc = res.ssh(cmd, capture=True, timeout=240)
+        proc = res.ssh(cmd, capture=True, timeout=240 + PROVISION_LOCK_WAIT_S)
         ex = _json_tail(proc.stdout)
         if proc.stderr:
             sys.stderr.write(proc.stderr)
@@ -279,8 +281,6 @@ def run(args) -> int:
             raise HarnessError(f"hitl-flash exited {proc.returncode}")
         ensure_booted(res, (proc.stdout or "") + (proc.stderr or ""), 10.0)
         address = reserved_board_ble_mac(res)
-        if not address:
-            raise HarnessError("no BLE address in the boot log")
         setup["address"] = address
         url = wire_provision_dut(res, ssid, password, args.lease_timeout)
         ip = urlparse(url).hostname

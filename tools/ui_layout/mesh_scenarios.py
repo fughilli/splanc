@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 
+from connect_scenarios import DEVICE_DETAILS
 from layout_guard import Scenario
 
 LAMPS = [
@@ -107,15 +108,125 @@ SCENARIOS += [
         "#/maps",
         search="?demo=device,meshtopo",
         steps=[
-            ("wait_for", ".tab[data-tab=device]", 15000),
-            ("click", ".tab[data-tab=device]"),
-            ("wait_for", ".k-sheet button[title=Options]", 15000),
-            ("click", ".k-sheet button[title=Options]"),
+            *DEVICE_DETAILS,
             ("wait_for", 'button:has-text("Show the mesh map")', 15000),
         ],
-        # The detail sheet only (the device list sheet stays open under it).
-        root=".k-sheet:has(.mesh-section)",
+        root=".device-detail",
         expect='button:has-text("Show the mesh map")',
+    ),
+]
+
+# A lamp that can't be the mesh's gateway (an ESP32-P4 on 1.19 firmware, `meshp4`): the
+# Mesh section says why "Control the whole mesh" isn't offered, and which lamps can.
+NO_GW = 'span:has-text("Not from this lamp")'
+SCENARIOS += [
+    Scenario(
+        "mesh-30-p4-no-gateway",
+        "#/maps",
+        search="?demo=device,meshall,meshp4",
+        steps=[*DEVICE_DETAILS, ("wait_for", NO_GW, 15000), ("hover", NO_GW), ("wait", 300)],
+        root=".device-detail",
+        expect=NO_GW,
+    ),
+]
+
+# "Create a mesh" on the simulated fixtures (`meshsim`) where Porch Arch has too many LEDs
+# to join with room to spare (`meshjoinlow`): the flow stops on it with what may happen and
+# "Join anyway" (MeshProvision.force).
+SIM_LAMPS = ["Kitchen", "Porch Arch", "Stair Rail"]
+ANYWAY = btn("Join anyway")
+SCENARIOS += [
+    Scenario(
+        "mesh-36-join-anyway",
+        "#/mesh/new",
+        search="?demo=device,meshsim,meshjoinlow",
+        steps=[
+            ("wait", 1500),
+            ("click", btn("Get started")),
+            ("wait_for", title("Which fixtures?")),
+            *[("check", f".mf-pick-row:has-text('{n}') input") for n in SIM_LAMPS],
+            ("click", btn("Continue")),
+            ("wait_for", title("Name your mesh")),
+            ("click", btn("Create mesh")),
+            ("wait_for", ANYWAY, 60000),
+            ("wait", 300),
+        ],
+        expect=".mf-anyway-note",
+    ),
+]
+
+# A lamp with too many LEDs to join a mesh by itself (`meshleds`, MeshState.listen): the
+# Mesh section and Device information say so and what to do.
+TOO_MANY = '.mesh-section .mesh-listen-note:has-text("Too many LEDs")'
+LOW_MEMORY = '.mesh-section .mesh-listen-note:has-text("Low on memory")'
+SCENARIOS += [
+    Scenario(
+        "mesh-32-too-many-leds",
+        "#/maps",
+        search="?demo=device,meshleds",
+        steps=[*DEVICE_DETAILS, ("wait_for", TOO_MANY, 15000), ("hover", TOO_MANY), ("wait", 300)],
+        root=".device-detail",
+        expect=TOO_MANY,
+    ),
+    Scenario(
+        "mesh-33-too-many-leds-details",
+        "#/maps",
+        search="?demo=device,meshleds",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", TOO_MANY, 15000),
+            ("hover", ".sheet-details .mesh-listen-note"),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect=".sheet-details .mesh-listen-note",
+    ),
+    Scenario(
+        "mesh-34-member-low-memory",
+        "#/maps",
+        search="?demo=device,meshlow",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", LOW_MEMORY, 15000),
+            ("hover", LOW_MEMORY),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect=LOW_MEMORY,
+    ),
+    Scenario(
+        "mesh-35-member-low-memory-details",
+        "#/maps",
+        search="?demo=device,meshlow",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", LOW_MEMORY, 15000),
+            ("hover", ".sheet-details .mesh-listen-note"),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect=".sheet-details .mesh-listen-note",
+    ),
+]
+
+# The device panel scrolled to its foot. On desktop only the panel's body scrolls: the
+# head with Close stays clear of the rows (it overlapped "Control the whole mesh" and the
+# fixture rows once scrolled). The root is the whole panel or bottom sheet, head included:
+# on phone too only the sheet's body scrolls (tokens.css), so Close stays clear there.
+LAST_IN_PANEL = ":is(.desktop-detail-panel, .k-sheet) button >> nth=-1"
+SCENARIOS += [
+    Scenario(
+        "mesh-31-device-panel-scrolled",
+        "#/maps",
+        search="?demo=device,meshall,meshp4",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", NO_GW, 15000),
+            ("hover", LAST_IN_PANEL),
+            ("wait", 300),
+        ],
+        root=".desktop-detail-panel, .k-sheet",
+        expect=NO_GW,
     ),
 ]
 
@@ -123,13 +234,8 @@ SCENARIOS += [
 # (Living Room, Kitchen, Porch Arch) plus a paired Splanc bridge in no mesh; the flow runs
 # end to end on the simulated bridge and gateway. `-noradio`: the bridge's software has no
 # mesh radio; `-deaf`: no fixture ever hears its join (the 45 s timeout).
-# The connected fixture's row (the demo lists the simulated others too).
-CONNECTED_OPTIONS = ".device-row:has(.device-dot[data-state=connected]) button[title=Options]"
 TO_SECTION = [
-    ("wait_for", ".tab[data-tab=device]", 15000),
-    ("click", ".tab[data-tab=device]"),
-    ("wait_for", CONNECTED_OPTIONS, 15000),
-    ("click", CONNECTED_OPTIONS),
+    *DEVICE_DETAILS,
     ("wait_for", btn("Add bridge to mesh"), 15000),
 ]
 TO_BRIDGE_CHECK = TO_SECTION + [
@@ -143,7 +249,7 @@ SCENARIOS += [
         search="?demo=device,meshjoinbridge",
         # Scrolled to the button (the hover brings it into view).
         steps=TO_SECTION + [("hover", btn("Add bridge to mesh")), ("wait", 300)],
-        root=".k-sheet:has(.mesh-section)",
+        root=".device-detail",
         expect=btn("Add bridge to mesh"),
     ),
     Scenario(
@@ -184,5 +290,76 @@ SCENARIOS += [
             ("wait_for", title("The bridge didn't join"), 90000),
         ],
         expect=".mf-step--err",
+    ),
+]
+
+# Nearby fixtures (docs/design/mesh-discovery-invite.md, `meshnearby`): the owner's Mesh
+# section lists the fixtures in no mesh the mesh hears, one row and one Join button each
+# (one heard over Bluetooth, one that must be power-cycled first), and other meshes in range.
+SCENARIOS += [
+    Scenario(
+        "mesh-40-nearby",
+        "#/maps",
+        search="?demo=device,meshnearby",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", '.mesh-nearby button:has-text("Join")', 20000),
+            # Scroll the sheet to the list (hover scrolls it into view).
+            ("hover", ".mesh-nearby .mesh-nearby-row >> nth=1"),
+            ("wait", 400),
+        ],
+        root=".device-detail",
+        expect=".mesh-nearby",
+    ),
+]
+
+# Joining one of them: the row says how the invite goes (asking, joined, or "didn't join yet"
+# with Try again). In the demo the one with the weak signal misses the first invite.
+_INVITED = [
+    *DEVICE_DETAILS,
+    ("wait_for", '.mesh-nearby button:has-text("Join")', 20000),
+    ("click", '.mesh-nearby-row:has-text("Weak signal") button:has-text("Join")'),
+    ("wait_for", '.mesh-nearby-row button:has-text("Joining")', 10000),
+    ("click", '.mesh-nearby-row:has-text("Strong signal") button:has-text("Join")'),
+]
+SCENARIOS += [
+    Scenario(
+        "mesh-41-nearby-joining",
+        "#/maps",
+        search="?demo=device,meshnearby",
+        steps=[*_INVITED, ("hover", ".mesh-nearby .mesh-nearby-row >> nth=1"), ("wait", 300)],
+        root=".device-detail",
+        expect='.mesh-nearby-row button:has-text("Joining")',
+    ),
+    Scenario(
+        "mesh-42-nearby-outcomes",
+        "#/maps",
+        search="?demo=device,meshnearby",
+        steps=[
+            *_INVITED,
+            ("wait_for", '.mesh-nearby-row button:has-text("Try again")', 20000),
+            ("wait_for", '.mesh-nearby-row:has-text("Joined.")', 20000),
+            ("hover", ".mesh-nearby .mesh-nearby-row >> nth=1"),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect='.mesh-nearby-row:has-text("Joined.")',
+    ),
+    # A lamp the mesh has not heard lately enough to invite waits; one whose invite came too late
+    # is checked again (and then asked once more by itself).
+    Scenario(
+        "mesh-43-nearby-checking",
+        "#/maps",
+        search="?demo=device,meshnearby,meshrecheck",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", '.mesh-nearby button:has-text("Join")', 20000),
+            ("click", '.mesh-nearby-row:has-text("Strong signal") button:has-text("Join")'),
+            ("wait_for", '.mesh-nearby-row button:has-text("Checking")', 10000),
+            ("hover", ".mesh-nearby .mesh-nearby-row >> nth=1"),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect='.mesh-nearby-row:has-text("Checking the lamp again")',
     ),
 ]

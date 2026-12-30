@@ -12,6 +12,21 @@
 using lm_wifi_scan::ChannelHop;
 using lm_wifi_scan::ScanSchedule;
 
+static void test_a_hint_skips_the_gap_and_keeps_the_backoff() {
+  ScanSchedule s;
+  s.hurry(100);  // no need for a scan: no scan
+  assert(!s.due(true, 1000));
+  s.hurry(1200);
+  assert(s.due(true, 1200));
+  s.on_scan_done(3000);
+  s.on_scan_done(3000, 60000);
+  s.hurry(4000);
+  assert(s.due(true, 4000));
+  assert(s.attempt() == 2);
+  s.hurry(5000);  // already due
+  assert(s.next_ms() == 4000);
+}
+
 static void test_backoff_is_capped_and_unbounded() {
   assert(lm_wifi_scan::scan_delay_ms(0) == 5000);
   assert(lm_wifi_scan::scan_delay_ms(1) == 10000);
@@ -424,10 +439,29 @@ static void test_improv_report_floor_is_wrap_safe() {
          R::Action::kReportNotFound);
 }
 
+static void test_boot_scan_miss_sweeps_at_once() {
+  using lm_wifi_scan::first_scan_gap_ms;
+  using lm_wifi_scan::kScanFirstMs;
+  // A missed boot scan sweeps at once; any other need keeps the policy's first gap.
+  assert(first_scan_gap_ms(kScanFirstMs, true) == 0);
+  assert(first_scan_gap_ms(kScanFirstMs, false) == kScanFirstMs);
+  assert(first_scan_gap_ms(600000, false) == 600000);
+  // offline (never) stays never, missed or not.
+  assert(first_scan_gap_ms(0xFFFFFFFFu, true) == 0xFFFFFFFFu);
+  // Through the schedule: the need appears at the miss (t=4265 on c6-003f08) and the
+  // sweep is due right then, not at t=9265; after it, the backoff is the usual one.
+  ScanSchedule s;
+  assert(s.due(true, 4265, first_scan_gap_ms(kScanFirstMs, true)));
+  s.on_scan_done(5800);
+  assert(!s.due(true, 5801, first_scan_gap_ms(kScanFirstMs, false)));
+  assert(s.due(true, 5800 + lm_wifi_scan::scan_delay_ms(1), kScanFirstMs));
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(
       argc, argv, "wifi_scan",
       {
+          {"boot_scan_miss_sweeps_at_once", test_boot_scan_miss_sweeps_at_once},
           {"improv_reports_an_ssid_no_sweep_finds", test_improv_reports_an_ssid_no_sweep_finds},
           {"improv_slow_gap_reports_after_three_sweeps_past_the_floor",
            test_improv_slow_gap_reports_after_three_sweeps_past_the_floor},
@@ -438,6 +472,8 @@ int main(int argc, char **argv) {
            test_improv_found_or_cancelled_never_reports},
           {"improv_background_sweeps_count_as_misses",
            test_improv_background_sweeps_count_as_misses},
+          {"a_hint_skips_the_gap_and_keeps_the_backoff",
+           test_a_hint_skips_the_gap_and_keeps_the_backoff},
           {"backoff_is_capped_and_unbounded", test_backoff_is_capped_and_unbounded},
           {"scan_wanted_only_while_the_join_cannot_progress",
            test_scan_wanted_only_while_the_join_cannot_progress},

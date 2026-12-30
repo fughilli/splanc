@@ -1,0 +1,85 @@
+# splanc.touch firmware: an ATtiny1616 at 10 MHz on avr-libc, built with @embedded's
+# attiny1616 board (cc_toolchain on the Nix avr-gcc; fughilli/embedded#16).
+#
+#   bazel build -c opt //peripherals/splanc.touch/firmware:splanc_touch
+#     -> splanc_touch.bin: the raw flash image from address 0, i.e. the driver blob that
+#        //firmware/sensor:drivers/updi_flash.fx writes (the agent's flash_peripheral)
+#   bazel build //peripherals/splanc.touch/firmware:splanc_touch --output_groups=elf
+#     -> splanc_touch.elf (avr-size / avr-objdump)
+load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "eeprom_layout.h",
+    "regs.h",
+])
+
+# The app, linked after the 1 KB bootloader (FUSE.BOOTEND = 4: APPCODE starts at 0x0400;
+# its interrupt vectors follow the boot section, CPUINT.IVSEL = 0).
+cc_binary(
+    name = "splanc_touch_elf",
+    srcs = [
+        "eeprom_layout.h",
+        "main.c",
+        "regs.h",
+    ],
+    copts = [
+        "-Os",
+        "-std=gnu11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-DF_CPU=10000000UL",
+    ],
+    linkopts = ["-Wl,--section-start=.text=0x400"],
+    tags = ["manual"],
+    target_compatible_with = ["@embedded//platforms:attiny1616_board"],
+    deps = ["//third_party/ptc_touch"],
+)
+
+firmware_binary(
+    name = "splanc_touch",
+    binary = ":splanc_touch_elf",
+    board = "attiny1616",
+    opt_mode = "opt",
+)
+
+# The end-of-line image: the bootloader padded to 1 KB, then the app, from address 0. Written
+# over UPDI together with FUSE.BOOTEND = 4 (flash_peripheral). Field updates send only the
+# app (:splanc_touch, which starts at 0x0400) over I2C (update_peripheral).
+genrule(
+    name = "splanc_touch_eol",
+    srcs = [
+        "//peripherals/splanc.touch/bootloader:boot",
+        ":splanc_touch",
+    ],
+    outs = ["splanc_touch_eol.bin"],
+    cmd = """
+set -eu
+B=$(location //peripherals/splanc.touch/bootloader:boot)
+n=$$(wc -c < $$B)
+test $$n -le 1024
+cat $$B > $@
+head -c $$((1024 - n)) /dev/zero | tr '\\000' '\\377' >> $@
+cat $(location :splanc_touch) >> $@
+""",
+)
+
+# The bootloader fits its 1 KB section; the app fits after it; the EOL image is both.
+sh_test(
+    name = "image_fits_test",
+    srcs = ["image_fits_test.sh"],
+    args = [
+        "$(rootpath //peripherals/splanc.touch/bootloader:boot)",
+        "$(rootpath :splanc_touch)",
+        "$(rootpath :splanc_touch_eol)",
+    ],
+    data = [
+        ":splanc_touch",
+        ":splanc_touch_eol",
+        "//peripherals/splanc.touch/bootloader:boot",
+    ],
+)

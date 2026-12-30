@@ -1,0 +1,220 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.INA226: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C49851"
+}
+
+.TPS259474: @STD::Import { .uri &= "parts/jlc_c2864845/Texas_Instruments_TPS259474LRPWR.ato" }
+
+.LVC1T45: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C7843"
+}
+
+.DEGSON3: @STD::Import { .uri &= "parts/degson_2edgrc/DEGSON_2EDGRC_5_08_03P_14_100A_H.ato" }
+
+.LedChannel: @type {
+    /// One monitored + switched WS2812-class LED channel on the selectable
+    /// 5 V / 12 V strip rail (pled):
+    /// shunt -> INA226 (I2C V/I) -> TPS259474L eFuse (2.0 A circuit breaker,
+    /// latch-off, OVLO 14.4 V)
+    /// -> 3-pole 5.08 mm pluggable header (RAIL / DATA / GND), the same DEGSON
+    /// 2EDGRC-5.08-03P-14-100A(H) used on Splanc Max.
+    /// Data is level-shifted 3V3 -> 5 V with VCCB on the FIXED logic 5 V rail
+    /// (`logic_5v`), never on the strip rail, so 12 V mode cannot over-volt it.
+    /// `en` turns the eFuse on (active high); `fault` is the open-drain wire-OR
+    /// of the INA226 ALERT and the eFuse PG output (low = fault OR channel off). The caller straps
+    /// `ina_a0`/`ina_a1` for the address. INA226 VBUS is the load side of the
+    /// shunt, so firmware can ramp strip load and watch per-channel droop.
+    /// Routing envelope (v1): 2 A RMS per port through shunt, eFuse and
+    /// connector pin 1.
+
+    .pled:     ELEC::V2::Power::Interface  # 5-12 V LED strip rail in
+    .logic_5v: ELEC::V2::Power::Interface  # fixed 5 V: data shifter VCCB only
+    .p3v3:     ELEC::V2::Power::Interface  # logic: INA226 supply + shifter A side
+    .data_in:  ELEC::Electrical            # WS2812 data from the MCU (3V3)
+    .data_out: ELEC::Electrical            # level-shifted data to the connector
+    .en:       ELEC::Electrical            # channel enable, active high
+    .fault:    ELEC::Electrical            # open-drain fault to the I/O expander
+    .chan_out: ELEC::Electrical            # switched strip rail to the connector
+    .sda:      ELEC::Electrical
+    .scl:      ELEC::Electrical
+    .ina_a0 := .ina.A0
+    .ina_a1 := .ina.A1
+    .pled.gnd ~ .p3v3.gnd
+    .pled.gnd ~ .logic_5v.gnd
+
+    # Shunt + INA226 monitor. Bus voltage sensed on the load side of the shunt.
+    .shunt:    PAS::RshuntLed
+    .ina:      INA226::Texas_Instruments_INA226AIDGSR
+    .shunt.p1    ~ .pled.vcc
+    .ina.VINpos  ~ .pled.vcc
+    .ina.VINneg  ~ .shunt.p2
+    .ina.VBUS    ~ .shunt.p2
+    .ina.VSpos   ~ .p3v3.vcc
+    .ina.GND     ~ .pled.gnd
+    .ina.SDA     ~ .sda
+    .ina.SCL     ~ .scl
+    .ina.Alert   ~ .fault
+    .fault_pu: PAS::R10k
+    .fault_pu.p1 ~ .p3v3.vcc
+    .fault_pu.p2 ~ .fault
+    .ina_dec:  PAS::C100n
+    .ina_dec.p1  ~ .p3v3.vcc
+    .ina_dec.p2  ~ .pled.gnd
+
+    # TPS259474L 2.7-23 V eFuse (TI SLVSFC9C): circuit-breaker overcurrent,
+    # LATCH-OFF after a fault (p.4 Device Comparison Table; p.31), hardware
+    # current limit independent of MCU timing. Same die, pinout, RPW package
+    # and electrical table as the out-of-stock auto-retry TPS259474A (p.4, p.5
+    # Table 5-1, p.9 EC), so every external part below is unchanged.
+    # Retry is firmware's job: a circuit-breaker or thermal trip stays latched
+    # until EN/UVLO goes below VSD(F) (0.45 V min, p.9) or VIN is cycled to 0 V
+    # (p.38 Table 7-3 and text). Pulling EN only below the UVLO threshold does
+    # NOT clear the latch (p.38). OVLO is not latched (Table 7-3).
+    # Catalog pin names carry the family alternates: on the 74x variant pin 2
+    # OVLO_OVCSEL = OVLO, pin 3 PG_AUXOFF = PG, pin 4 nPGTH_FLT = PGTH (p.4).
+    .load_sw: TPS259474::Texas_Instruments_TPS259474LRPWR
+    .load_sw.IN  ~ .shunt.p2
+    .load_sw.OUT ~ .chan_out
+    .load_sw.GND ~ .pled.gnd
+    # EN/UVLO (1.20 V rising): driven by a 3V3 AW9523B push-pull P1 port
+    # (6.5 V max), which drives it LOW from power-up/reset (AD1/AD0 defaults,
+    # AW9523B V1.1.1 p.11 Table 1). The 100k pull-down holds it off while the
+    # expander is held in reset or unpowered. Firmware retry after a latch:
+    # drive `en` low (P-port VOL 70 mV at 20 mA, VCC 3.6 V, AW p.6, below the
+    # 0.45 V VSD(F) minimum), then high again.
+    .load_sw.EN_UVLO ~ .en
+    .en_pd: PAS::R100k
+    .en_pd.p1        ~ .en
+    .en_pd.p2        ~ .pled.gnd
+    # ILM: 2k || 10k = 1.67k -> ILIM = 3334 / 1667 = 2.0 A (eq. 5; 1.65k is
+    # 1.80-2.20 A in the EC table). Circuit breaks above ILIM, fast-trips >2x.
+    .ilim_a: PAS::R2k
+    .ilim_b: PAS::R10k
+    .ilim_a.p1 ~ .load_sw.ILM
+    .ilim_a.p2 ~ .pled.gnd
+    .ilim_b.p1 ~ .load_sw.ILM
+    .ilim_b.p2 ~ .pled.gnd
+    # ITIMER open: minimum overcurrent blanking (datasheet p.30 note 1).
+    # OVLO (1.20 V rising / 1.09 V falling) from IN: 100k over 10k || 100k
+    # (9.09k) -> trips at 14.4 V, recovers at 13.1 V. 12 V mode is legal;
+    # a converter fault above ~14 V cuts the strips.
+    .ovlo_top:  PAS::R100k
+    .ovlo_bot:  PAS::R10k
+    .ovlo_bot2: PAS::R100k
+    .ovlo_top.p1  ~ .shunt.p2
+    .ovlo_top.p2  ~ .load_sw.OVLO_OVCSEL
+    .ovlo_bot.p1  ~ .load_sw.OVLO_OVCSEL
+    .ovlo_bot.p2  ~ .pled.gnd
+    .ovlo_bot2.p1 ~ .load_sw.OVLO_OVCSEL
+    .ovlo_bot2.p2 ~ .pled.gnd
+    # dVdt: 10 nF -> SR = 2000 / 10000 pF = 0.2 V/ms (eq. 4): 12 V in 60 ms,
+    # 1 mF of strip bulk draws 0.2 A inrush. <= 10 nF needs no series R.
+    .dvdt: PAS::C10n
+    .dvdt.p1 ~ .load_sw.DVDT
+    .dvdt.p2 ~ .pled.gnd
+    # PG: open drain, high = output good. Shares the fault line (and its 10k
+    # pull-up to 3V3) with the INA226 ALERT, so `fault` reads LOW whenever the
+    # channel is disabled, starting, OVLO/OC-tripped or below the PG threshold.
+    # Firmware qualifies `fault` with `en`.
+    .load_sw.PG_AUXOFF ~ .fault
+    # PGTH (1.20 V rising / 1.09 V falling) from OUT: 100k / 42.2k -> PG at
+    # 4.04 V rising, 3.67 V falling; valid in both 5 V and 12 V modes. At 12.6 V
+    # the pin sees 3.7 V (6.5 V abs max).
+    .pgth_top: PAS::R100k
+    .pgth_bot: PAS::R42k2
+    .pgth_top.p1 ~ .chan_out
+    .pgth_top.p2 ~ .load_sw.nPGTH_FLT
+    .pgth_bot.p1 ~ .load_sw.nPGTH_FLT
+    .pgth_bot.p2 ~ .pled.gnd
+
+    # 3V3 -> 5V data level shift (DIR high = A->B) + series termination.
+    # DIR is referenced to VCCA (TI datasheet). VCCB is the fixed logic 5 V.
+    .shifter:       LVC1T45::Texas_Instruments_SN74LVC1T45DBVR
+    .shifter.VCCA     ~ .p3v3.vcc
+    .shifter.VCCB     ~ .logic_5v.vcc
+    .shifter.GND      ~ .pled.gnd
+    .shifter.DIR      ~ .p3v3.vcc
+    .shifter.A        ~ .data_in
+    .term:          PAS::R33
+    .term.p1          ~ .shifter.B
+    .term.p2          ~ .data_out
+    .shifter_dec:   PAS::C100n
+    .shifter_dec.p1   ~ .logic_5v.vcc
+    .shifter_dec.p2   ~ .logic_5v.gnd
+    .shifter_a_dec: PAS::C100n
+    .shifter_a_dec.p1 ~ .p3v3.vcc
+    .shifter_a_dec.p2 ~ .p3v3.gnd
+
+    # 3-pole LED port: DEGSON 2EDGRC-5.08-03P-14-100A(H) (LCSC C669315), green
+    # right-angle pluggable header, mates with 2EDGKDF-5.08-03P-14-00A(H)
+    # (C691852). Same part and pinout as Splanc Max outputs:
+    # pin 1 switched strip rail (5 V or 12 V), pin 2 data, pin 3 return.
+    .conn: DEGSON3::DEGSON_2EDGRC_5_08_03P_14_100A_H
+    .conn.'1' ~ .chan_out
+    .conn.'2' ~ .data_out
+    .conn.'3' ~ .pled.gnd
+    # 4.7 uF 25 V: rated for the 12 V setpoint.
+    .chan_bulk: PAS::C4u7
+    .chan_bulk.p1 ~ .chan_out
+    .chan_bulk.p2 ~ .pled.gnd
+
+    # ---- current terminals for the board power simulation ----
+    # Up to 2 A, the eFuse limit, through each copper segment of the channel;
+    # the lower bound is the reduced_9v_12v case in main.ato. The
+    # shunt is a real link; the eFuse loss is stated at the end of this type.
+    # The sensed node and the switched rail carry no power interface of their
+    # own; the simulation needs one to know each net's return.
+    .sim_sense_rail: ELEC::V2::Power::Bus { .voltage &= 4.75V..12.6V }
+    .sim_sense_rail.interface.vcc ~ .shunt.p2
+    .sim_sense_rail.interface.gnd ~ .pled.gnd
+    .sim_port_rail: ELEC::V2::Power::Bus { .voltage &= 4.75V..12.6V }
+    .sim_port_rail.interface.vcc  ~ .chan_out
+    .sim_port_rail.interface.gnd  ~ .pled.gnd
+    # The channel shunt is a real part between pled and the sensed node and
+    # carries the channel's current itself: no terminal pair stands in for
+    # it. (A SOURCE held on its load side beside the LED-rail converter
+    # holding VOUT put the two rails' voltage difference across the shunts.)
+    # IN as a power sink (local part copy parts/jlc_c2864845, 2.7 V minimum).
+    .load_sw.supply.interface ~ .sim_sense_rail.interface
+    .load_sw.supply.current.sink        &= 1.08A..2A
+    .load_sw.supply.connection_required &= false
+    .sim_port_out: ELEC::PCB::Placement::CurrentTerminal {
+        .nodes :=: [load_sw.OUT]
+        .role    &= ELEC::PCB::Placement::TerminalRole.SOURCE
+        .current &= 1.08A..2A
+    }
+    .sim_port_in:  ELEC::PCB::Placement::CurrentTerminal {
+        .nodes :=: [conn.'1']
+        .role    &= ELEC::PCB::Placement::TerminalRole.SINK
+        .current &= 1.08A..2A
+    }
+
+    # ---- eFuse heat ----
+    # TPS259474L ZHCSL91B p.8: RON (IN-OUT) 28.2 mohm typ at VIN 12 V, 3 A,
+    # TJ 25 C; 45 mohm max over 2.7-23 V, -40..125 C. Current is the
+    # channel's, so the reduced case narrows it with the terminal. The
+    # 610 uA max quiescent current (p.8; 7 mW at 12 V) is not included.
+    @trait(.sw_heat, .load_sw): ELEC::V2::has_power_dissipation { .resistance &= 28.2mohm..45mohm }
+    .sw_heat.current &= .load_sw.supply.current.sink
+    # p.7, 7.4 Thermal Information, note 3: JEDEC 2s2p board, no thermal
+    # vias. p.7, 7.3: TJ -40..125 C (the absolute maximum is "internally
+    # limited", so the operating rating is the only one).
+    @trait(.sw_theta, .load_sw):  ELEC::V2::has_thermal_resistance {
+        .theta_ja        &= 74.5KpW
+        .ja_board        &= ELEC::V2::has_thermal_resistance::JABoard.JESD51_7
+        .theta_ja_source &= "ZHCSL91B p.7, 7.4 Thermal Information, note 3"
+        .psi_jb          &= 27.6KpW
+        .psi_jb_source   &= "ZHCSL91B p.7, 7.4 Thermal Information, note 3"
+    }
+    @trait(.sw_rating, .load_sw): ELEC::V2::has_operating_temperature {
+        .junction &= -40degC..125degC
+    }
+}

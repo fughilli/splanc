@@ -17,9 +17,9 @@
 import { BRIDGE_FIRMWARE, deviceHasMesh, type MeshMemberResultInfo, type MeshResultInfo, type MeshStateInfo } from "../../web/src/net/mesh";
 import { isMemberOf, unlockFixture } from "../../web/src/net/meshAdmin";
 import { deviceHasMeshCue, MESH_MEMBER_LATE } from "../../web/src/net/meshEffect";
-import type { BridgeMesh } from "./bridge/mesh";
+import { commandGateway, type BridgeMesh } from "./bridge/mesh";
 import type { Hub } from "./hub";
-import type { DeviceSession } from "./session";
+import { ToolError, type DeviceSession } from "./session";
 
 /** Members one mesh_send can name (splanc_mesh::ports::Targets::MAX_NODES). */
 export const MESH_MAX_NODES = 8;
@@ -175,4 +175,61 @@ export function memberOutcome(r: MeshResultInfo | undefined, node: number): { ou
   if (st === "MESH_MEMBER_REFUSED" || st === "2") return { outcome: "refused", ...base };
   if (st === "MESH_MEMBER_FAILED" || st === "3") return { outcome: "failed", ...base };
   return { outcome: "missing", ...base };
+}
+
+// -- by mesh node (members the agent has no session to; docs/design/mesh-messaging.md §5) --
+
+/** Targets named by mesh node id (get_mesh), through one gateway: the gateway's own node
+ * (if named) and the other members. */
+function splitNodes(nodes: number[], own: number): { own: boolean; members: number[] } {
+  const uniq = [...new Set(nodes)];
+  const members = uniq.filter((n) => n !== own);
+  if (members.length > MESH_MAX_NODES) throw new ToolError(`at most ${MESH_MAX_NODES} mesh members at once (got ${members.length})`);
+  return { own: uniq.includes(own), members };
+}
+
+function outcomes(r: MeshResultInfo, nodes: number[]): Record<string, unknown>[] {
+  return nodes.map((n) => {
+    const o = memberOutcome(r, n);
+    return { node: n, outcome: o.outcome, ...(o.code ? { code: o.code } : {}), ...(o.latencyMs ? { latency_ms: o.latencyMs } : {}) };
+  });
+}
+
+/** deploy_driver{nodes}: compiled once by the gateway, loaded on the gateway itself (if
+ * named) directly and on the members through it (feature "mesh_topics"). */
+export async function deployDriverToNodes(
+  hub: Hub,
+  mesh: BridgeMesh | null,
+  a: { source: string; intervalMs: number; feedImu: boolean; name?: string; nodes: number[]; gateway?: string },
+): Promise<Record<string, unknown>> {
+  const g = await commandGateway(hub, mesh, a.gateway);
+  const own = (g.state.node ?? 0) >>> 0;
+  const t = splitNodes(a.nodes, own);
+  const out: Record<string, unknown> = { gateway: g.name, gateway_node: own };
+  if (t.own) out["gateway_driver"] = await g.session.deployDriver(a.source, a.intervalMs, a.feedImu, a.name);
+  if (t.members.length) {
+    const r = await g.session.meshDeployDriver(a.source, { intervalMs: a.intervalMs, feedImu: a.feedImu, ...(a.name ? { name: a.name } : {}) }, t.members);
+    out["driver_hash"] = (r.hash >>> 0).toString(16).padStart(8, "0");
+    out["fxb_bytes"] = r.fxbBytes;
+    out["members"] = outcomes(r.result, t.members);
+  }
+  return out;
+}
+
+/** deploy_effect{nodes}: compiled by the gateway and shared to the named members (and the
+ * gateway, if named), all switching together; members load it on deck A. */
+export async function deployEffectToNodes(
+  hub: Hub,
+  mesh: BridgeMesh | null,
+  a: { effectId: string; source: string; activate: boolean; nodes: number[]; gateway?: string },
+): Promise<Record<string, unknown>> {
+  const g = await commandGateway(hub, mesh, a.gateway);
+  const own = (g.state.node ?? 0) >>> 0;
+  const t = splitNodes(a.nodes, own);
+  const c = await g.session.compile(a.source);
+  if (!c.ok) throw new ToolError(`the effect doesn't compile:\n${c.diagnostics.map((x) => `${x.line}:${x.col}: ${x.msg}`).join("\n")}`);
+  const base = { gateway: g.name, gateway_node: own, effect_id: a.effectId, bytecode_bytes: c.bytecodeBytes, uniforms: c.uniforms.map((u) => u.name) };
+  if (!t.members.length) return { ...base, gateway_result: await g.session.deployEffect(a.effectId, a.source, a.activate, c) };
+  const r = await g.session.meshShare(a.effectId, c.fxb, { nodes: t.members, activate: a.activate, skipGateway: !t.own });
+  return { ...base, ...(t.own ? { gateway_loaded: true } : {}), members: outcomes(r, t.members) };
 }

@@ -9,8 +9,8 @@
  * once sent.
  */
 
-import { meshAdminError, MESH_MODE, type MeshAdminOp, type MeshAdminResultInfo, type MeshPendingInfo, type MeshStateInfo } from "./mesh";
-import { decodeDelegation, keyHash, NO_EXPIRY, ORDER_REVOKED, randomBytes, randomU32, signGrant, signRekeyOrder, toHex, type MeshAdminSigner } from "./meshKeys";
+import { meshAdminError, meshModeName, MESH_MODE, type MeshAdminOp, type MeshAdminResultInfo, type MeshNearbyInfo, type MeshPendingInfo, type MeshStateInfo } from "./mesh";
+import { decodeDelegation, keyHash, NO_EXPIRY, ORDER_REVOKED, randomBytes, randomU32, signGrant, signInvite, signRekeyOrder, toHex, type MeshAdminSigner } from "./meshKeys";
 import type { MeshMemberRecord, MeshRecord } from "../store/meshStore";
 
 /** What these operations need of a connection (LedMapperClient has it). */
@@ -72,12 +72,15 @@ export async function provisionFixture(
   c: MeshAdminClient,
   mesh: Pick<MeshRecord, "meshId" | "adminPublic">,
   siteSecret: Uint8Array | null,
+  opts: { force?: boolean } = {},
 ): Promise<ProvisionResult> {
   const ans = await admin(c, {
     provision: {
       meshId: mesh.meshId >>> 0,
       ...(siteSecret ? { siteSecret } : {}),
       adminKey: mesh.adminPublic,
+      // "Join anyway": join even under the fixture's heap floor (it refused with NO_MEMORY).
+      ...(opts.force ? { force: true } : {}),
     },
   });
   // The node id is the fixture's own (from its device key); ask until the mesh reports it.
@@ -211,6 +214,13 @@ export async function ejectMember(c: MeshAdminClient, node: number, keyHashHex: 
   await admin(c, { eject: { node, keyHash: fromHex8(keyHashHex) } });
 }
 
+/** Set the mesh groups one member is in (its lamp sets: a scene entry targets one;
+ * net/scenes.ts), replacing its list (at most 8 ids 1..255; [] = none). Through the
+ * unlocked gateway. */
+export async function assignGroups(c: MeshAdminClient, node: number, groups: readonly number[]): Promise<void> {
+  await admin(c, { groups: { node, groups: [...groups] } });
+}
+
 /** Switch the whole mesh open ("show mode": any Splanc fixture nearby that is in no mesh
  * joins it as a full member) or closed (mesh.md §7.3a). Through the gateway unlocked with the
  * owner's own key: a delegate's (shared access) is refused with MESH_ADMIN_ADMIN_ONLY. */
@@ -218,10 +228,65 @@ export async function setMeshMode(c: MeshAdminClient, mode: "open" | "closed"): 
   await admin(c, { setMode: { mode: MESH_MODE[mode] } });
 }
 
+/** Open (or keep open: renew within a minute) or close the gateway's Nearby list
+ * (MeshState.nearby). Listing needs no unlock. */
+export async function watchNearby(c: MeshAdminClient, on: boolean): Promise<void> {
+  await admin(c, { nearby: { on } });
+}
+
+/** Whether a Nearby entry can be invited now (it said who it is). */
+export function canInvite(n: MeshNearbyInfo): boolean {
+  return !!n.keyHash && n.keyHash.length === 8 && !!n.nonce;
+}
+
+/** Invite a nearby fixture into this mesh (docs/design/mesh-discovery-invite.md §6): signed
+ * with the admin key and sent through the unlocked gateway; the members that hear the fixture
+ * deliver it, and it joins by itself. `state` is the gateway's MeshState. Owner only (a
+ * delegate's session is refused with MESH_ADMIN_ADMIN_ONLY). */
+export async function inviteNearby(c: MeshAdminClient, signer: MeshAdminSigner, state: MeshStateInfo, n: MeshNearbyInfo): Promise<void> {
+  if (!canInvite(n)) throw new MeshAdminFailure("that fixture has not said who it is yet", "MESH_ADMIN_BAD_REQUEST");
+  if (!state.meshId) throw new MeshAdminFailure("this fixture is not in a mesh", "MESH_ADMIN_NO_MESH");
+  const fields = { meshId: state.meshId, channel: state.channel ?? 0, mode: meshModeName(state.mode), node: n.node, keyHash: n.keyHash!, nonce: n.nonce!, notAfter: 0 };
+  const sig = await signInvite(signer, fields);
+  await admin(c, { invite: { node: n.node, keyHash: n.keyHash!, nonce: n.nonce!, notAfter: 0, sig } });
+}
+
 /** The connected fixture leaves its mesh: with its provisioner token (D-324), or on a
  * connection unlocked with a grant. */
 export async function leaveMesh(c: MeshAdminClient, provisionerToken?: Uint8Array | null): Promise<void> {
   await admin(c, { leave: provisionerToken ? { provisionerToken } : {} });
+}
+
+/** leaveMesh by whichever right this app holds: the fixture's provisioner token, or else a grant
+ * signed with the mesh's admin key. The grant also works while the fixture is still joining,
+ * when ensureUnlocked leaves the connection locked. */
+export async function leaveMeshAsAdmin(
+  c: MeshAdminClient,
+  meshId: number,
+  provisionerToken: Uint8Array | null,
+  lookup: (meshId: number) => Promise<{ signer: MeshAdminSigner; delegation?: Uint8Array | null } | null>,
+): Promise<void> {
+  try {
+    return await leaveMesh(c, provisionerToken);
+  } catch (e) {
+    // No token, or one from an earlier time in the mesh.
+    if (!(e instanceof MeshAdminFailure) || !LOCKED_CODES.has(e.code)) throw e;
+    const k = await lookup(meshId);
+    if (!k) throw e;
+    await unlockFixture(c, k.signer, meshId, undefined, { delegation: k.delegation ?? null });
+  }
+  await leaveMesh(c);
+}
+
+/** MeshAdminResult.error "locked" (as a name, or as its number). */
+const LOCKED_CODES = new Set(["MESH_ADMIN_LOCKED", "2"]);
+
+/** Whether a fixture's key number is from before the mesh's. It is one byte and wraps (255 is
+ * followed by 1; 0: no key yet), so the nearer way round counts. */
+export function keyEpochOlder(fixture: number | undefined, mesh: number | undefined): boolean {
+  if (!fixture || !mesh) return false;
+  const ahead = (mesh - fixture + 255) % 255;
+  return ahead > 0 && ahead < 128;
 }
 
 export interface Rotation {

@@ -44,6 +44,18 @@ def applied(text: str) -> list[Applied]:
     ]
 
 
+def first_boot(lines: list[Applied]) -> list[Applied]:
+    """The lines before the soft reset (uptime starts over there). The rules applied after it
+    are the boot's catch-up: one per frame, so the second is always over a frame past the
+    instant the clock became valid. They have no wall-clock instant to be late for, and the
+    after_reset checks grade the state they leave. A rig's console drops these lines (USB
+    re-enumerates during the boot); the simulator's keeps them."""
+    for i in range(1, len(lines)):
+        if lines[i].at_ms < lines[i - 1].at_ms:
+            return lines[:i]
+    return lines
+
+
 def skipped(text: str) -> list[tuple[int, int]]:
     """Every `[sched] skip` line: (rule id, ScheduleSkip value)."""
     return [(int(m[1]), int(m[2])) for m in _SKIP.finditer(text)]
@@ -92,7 +104,7 @@ def verdict(rep: Report) -> tuple[str, list[str]]:
             why.append(f"fire: {msg}")
     if rep.fired_count.get("fire", 0) < 3:
         why.append(f"fire: {rep.fired_count.get('fire', 0)} of 3 rules applied")
-    late = [a for a in rep.applied_lines if a.late_ms > FRAME_MS]
+    late = [a for a in first_boot(rep.applied_lines) if a.late_ms > FRAME_MS]
     if late:
         why.append(f"applied late: {[(a.rule, a.late_ms) for a in late]}")
     if rep.skipped_count < 1 or "LIVE" not in rep.last_skip:

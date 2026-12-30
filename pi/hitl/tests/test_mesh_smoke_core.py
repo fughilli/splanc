@@ -12,6 +12,7 @@ from mesh_smoke_core import (
     neighbours,
     render,
     rx_counters,
+    stats_complete,
     verdict,
 )
 
@@ -77,7 +78,12 @@ def _passing() -> Results:
     r.formation_s = {"a": 7.1, "b": 6.9, "c": 7.4}
     r.deliveries = {"bcast.a": Delivery("bcast.a", 200, {"b": 200, "c": 199})}
     r.gated = ["bcast.a"]
-    r.replay = {"replayed": 20, "dup_delta": {"b": 20, "c": 19}, "extra_rx": 0}
+    r.replay = {
+        "replayed": 20,
+        "rejected": {"b": 20, "c": 17},
+        "opened": {"b": 0, "c": 0},
+        "extra_rx": 0,
+    }
     r.wrong_key = {"bad_mic_delta": {"a": 5, "b": 6}, "leaked": 0, "joined": False}
     r.rejoin = {"back_s": 12.0, "after": 1.0}
     r.render_off = {"a": {"windows": 10, "fps_median": 60}}
@@ -111,3 +117,41 @@ def test_verdict_passes_and_names_each_failure():
         "reset",
     ):
         assert word in text, (word, text)
+
+
+def test_replay_verdict_counts_copies_of_one_frame():
+    def why(**kw):
+        r = _passing()
+        r.replay.update(kw)
+        ok, w = verdict(r)
+        assert ok == (not w)
+        return " | ".join(w)
+
+    assert why() == ""
+    # Ten copies must arrive and be rejected at every receiver, however many were lost on air.
+    assert why(rejected={"b": 10, "c": 10}) == ""
+    assert why(replayed=60, rejected={"b": 55, "c": 10}) == ""
+    assert "need >= 10 of 20" in why(rejected={"b": 20, "c": 9})
+    # One copy let through at the replay table fails, whatever the mesh dropped above it.
+    assert "OPENED" in why(opened={"b": 0, "c": 1})
+    assert "delivered" in why(extra_rx=1)
+    # Nothing measured is not a pass.
+    assert "OPENED" in why(opened={}) and "need >=" in why(rejected={})
+    assert "OPENED" in why(opened={"b": 0, "c": -1})
+
+
+def test_stats_reply_needs_every_counter_line():
+    # rig-2 c6-71226c, #895's mesh_smoke attempt 2: the console dropped the `env` line while
+    # `statsend` arrived; read as zeros, the replay check's dup delta came out at -4125.
+    link = (
+        "307174 [mesh] link queued=3088 full=23 bcast=1295 ucast_ok=3391 ucast_fail=195 "
+        "attempts=7453 retries=2572"
+    )
+    env = "307174 [mesh] env sealed=2612 opened=5662 bad_mic=0 dup=4083 too_old=0"
+    meshst = "307174 [mesh] meshst originated=670 delivered=1328 relayed=1100 duplicates=1413"
+    end = "307174 [mesh] statsend"
+    assert stats_complete([link, env, meshst, end])
+    assert stats_complete([link, env, meshst])  # end marker lost: the counters still count
+    assert not stats_complete([link, meshst, end])
+    assert not stats_complete([env, meshst, end])
+    assert not stats_complete([link, env, end])

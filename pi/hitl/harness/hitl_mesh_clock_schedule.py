@@ -4,13 +4,16 @@ effect. Two DUTs, the `:esp32c6_netstack_meshdev` image (the dev site key on the
 `[mt] apply k=` lines), every console through the non-resetting `--abs` bridge (the full
 DUT serial logs are saved under --out and named on FAIL).
 
-  setup     flash, wire-provision onto the rig AP, a map + an effect over wss, MESH ON +
-            the run's dev site key on both; mesh time synced
+  setup     flash, wire-provision onto the rig AP, a map + an effect over wss, SNTP off on
+            the member (owner D-777: it must follow mesh time, not keep its own better
+            internet time; restored at the end), MESH ON + the run's dev site key on
+            both; mesh time synced
   clock     the harness (as the app) opens the gateway session on DUT a (get_mesh), sets its
             show epoch (frames on the grid) and its wall clock (time_sync + set_wall_clock);
             DUT b gets NOTHING from the harness. Gate: b logs `[mt] clock taken` from a, its
-            get_clock reports source MESH within its own error of the harness's UTC, and a's
-            get_mesh lists b's clock as MESH
+            get_clock reports source MESH (or keeps its own SNTP clock when that is at least
+            as good as a's record, by design) within its own error of the harness's UTC, and
+            a's get_mesh lists b's clock with that source
   schedule  ONE mesh_send{set_schedule} through the gateway (the group's rules: brightness
             at the next whole minute T and at T + 1 min), answered OK by b
   fire      both rules on both DUTs: on time against the harness's UTC (one frame after the
@@ -181,6 +184,39 @@ def member_clock(state: dict, node: int) -> str:
     return ""
 
 
+async def member_ntp(url: str, on: bool, pings: int) -> dict:
+    """Owner D-777: the member must follow mesh time, so its internet time is off for the
+    test. Off: set_clock_config{ntp_enabled: false}, then a MANUAL set with an unknown
+    error (err_ms 0 = 1 s) drops the SNTP sample it already took at its lease, so the
+    mesh's clock (tens of ms) is always the better source. A lamp that keeps its own
+    better SNTP time is right in the field; with SNTP off, `clock taken` + source MESH
+    is the only correct outcome. On: restores the setting (persisted in NVS, which a
+    re-flash keeps). Returns the clock_state."""
+    c = await Conn.open(url)
+    try:
+        st = await c.call({"type": "set_clock_config", "ntp_enabled": on}, "clock_state")
+        if on:
+            return st
+        off, _ = await sync(c, pings)
+        await c.call(
+            {
+                "type": "set_wall_clock",
+                "unix_ms": int(round(time.time() * 1000.0)),
+                "at_device_ms": int(round(time.monotonic() * 1000.0 + off)),
+                "err_ms": 0,
+                "pushed_by": "WALL_CLOCK_PUSHER_MANUAL",
+                "tz": "UTC0",
+            },
+            "clock_state",
+        )
+        # A MANUAL set is the user's choice and would win over the gateway's clock. Network time
+        # switched on ends it; off again at once (a round starts a second later at the earliest).
+        await c.call({"type": "set_clock_config", "ntp_enabled": True}, "clock_state")
+        return await c.call({"type": "set_clock_config", "ntp_enabled": False}, "clock_state")
+    finally:
+        await c.close()
+
+
 async def drive(a: TimeDut, b: TimeDut, args, rep: core.Report, spans: dict) -> None:
     gw = await Conn.open(a.url)
     mb = await Conn.open(b.url)
@@ -189,6 +225,7 @@ async def drive(a: TimeDut, b: TimeDut, args, rep: core.Report, spans: dict) -> 
         t0 = time.monotonic()
         st, _ = await get_clock(mb)
         rep.member_source_before = str(st.get("source") or "")
+        rep.member_err_before_ms = float(st.get("errMs") or 0) if st.get("source") else None
         ma, mbk = a.mark(), b.mark()
         await gw.call({"type": "get_mesh"}, "mesh")  # opens the gateway session (dev mesh)
         off, rtt = await sync(gw, args.pings)
@@ -235,7 +272,10 @@ async def drive(a: TimeDut, b: TimeDut, args, rep: core.Report, spans: dict) -> 
             rep.member_listed_source = member_clock(
                 await gw.call({"type": "get_mesh"}, "mesh"), int(str(b.node_id), 16)
             )
-            if rep.member_listed_source in core.MESH_SOURCES:
+            want = core.expected_member_source(rep)
+            if rep.member_listed_source == want or (
+                want in core.MESH_SOURCES and rep.member_listed_source in core.MESH_SOURCES
+            ):
                 break
             await asyncio.sleep(2.0)
         spans["clock"] = (t0, time.monotonic())
@@ -298,116 +338,180 @@ async def drive(a: TimeDut, b: TimeDut, args, rep: core.Report, spans: dict) -> 
         await mb.close()
 
 
-def run(args: argparse.Namespace) -> int:
-    os.makedirs(args.out, exist_ok=True)
-    os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
+async def _provision(url: str, tool) -> str | None:
+    """mesh_admin provision (the app's): this run's mesh id, site secret and admin key."""
+    from hitl_mesh_join_admin import _b64 as b64
+    from hitl_mesh_join_admin import admin_msg
+    from mesh_join_admin_core import admin_error
+
+    c = await Conn.open(url)
+    try:
+        body = {
+            "mesh_id": tool.mesh_id,
+            "site_secret": b64(tool.new["site_secret"]),
+            "admin_key": b64(tool.new["admin_key"]),
+        }
+        return admin_error(await c.call(admin_msg("provision", **body), "mesh", timeout=15.0))
+    finally:
+        await c.close()
+
+
+def setup_pair(
+    args: argparse.Namespace,
+    stack: ExitStack,
+    record: dict,
+    duts: list,
+    tool=None,
+    member_ntp_off: bool = False,
+) -> dict:
+    """Two DUTs (or len(args.units)) on one rig, flashed with the dev mesh image, wire-provisioned onto the rig's
+    AP, a map + an effect over wss, MESH ON with one run's dev site key, formed and mesh time
+    synced. With `tool` (hitl_mesh_join_admin.Tool) the mesh is a closed one with this run's
+    admin key instead (mesh_admin provision over wss, as the app does), both members: M6
+    effect shares need it (a dev mesh's envelope trust carries no scene). `duts` gets
+    [gateway, member] as they are reserved (their logs are named on a FAIL); returns each
+    one's log mark at the start. Bench failures: Skip."""
     bundle = _runfile(args.bundle)
     with open(_runfile(args.fxb), "rb") as fh:
         fxb = fh.read()
     shipped = [
         os.path.join(_HERE, f) for f in ("mesh_serial_bridge.py", "hitl_improv.py", "improv.py")
     ]
+    from hitl_client import ReserveError
+    from mesh_gang import acquire_gang
+
+    units = args.units or [None, None]
+    # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+    try:
+        gang = acquire_gang(stack, units, args.server, args.owner)
+    except ReserveError as e:
+        raise Skip(f"no DUT pair: {e}") from e
+    for i, r in enumerate(gang):
+        _log(f"reserved {r._unit} ({r.id})")
+        d = TimeDut(r, "abcdefgh"[i], args.out)
+        d.url = ""
+        stack.callback(d.close)
+        duts.append(d)
+    a = duts[0]
+    wifi = a.res.wifi()
+    if not wifi:
+        raise Skip("the rig serves no AP")
+    ssid, psk = wifi
+    boot: dict[str, str] = {}
+
+    def flash(d: TimeDut) -> None:
+        try:
+            boot[d.label] = _flash(d.res, bundle, d.label)
+        except SystemExit as e:
+            _log(str(e))
+
+    ts = [threading.Thread(target=flash, args=(d,)) for d in duts]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    for d in duts:
+        if d.label not in boot:
+            raise Skip(f"{d.label}: flash did not complete")
+        if not ble_advertising(boot[d.label]):
+            p = d.res.ssh("hitl-monitor --reset --seconds 12", capture=True, timeout=90)
+            boot[d.label] = (p.stdout or "") + (p.stderr or "")
+            if not ble_advertising(boot[d.label]):
+                raise Skip(f"{d.label}: app never came up after flash")
+        d.res.scp_to(shipped)
+        d.proc = None
+        d.start(args.bridge_seconds)
+
+    def lease(d: TimeDut, since: int) -> None:
+        d.ip = _wait_lease(d, since, args.lease_timeout)
+        port = stack.enter_context(d.res.forward(d.ip, 443))
+        d.url = f"wss://localhost:{port}/ws"
+        _log(f"{d.label} ({d.res._unit}) leased {d.ip}")
+
+    for d in duts:
+        m = d.mark()
+        d.send(f"PROV {ssid} {psk}", secret=True)
+        try:
+            lease(d, m)
+        except TimeoutError as e:
+            raise Skip(str(e)) from e
+    for d in duts:
+        asyncio.run(_load_effect(d.url, fxb, args.leds))
+        if not d.alive():  # resized its LED buffers: a reboot before any mesh state
+            m0 = d.mark()
+            d.proc = None
+            d.start(args.bridge_seconds)
+            d.send(f"PROV {ssid} {psk}", secret=True)
+            lease(d, m0)
+    if member_ntp_off:
+        # D-777: internet time off on the member (the second DUT) for the run, restored at
+        # the end, so the mesh's clock is always its better source and the test always
+        # checks that mesh time is followed.
+        b = duts[1]
+        st = asyncio.run(member_ntp(b.url, False, args.pings))
+        _log(f"member SNTP off: clock {st.get('source')} ±{st.get('errMs')} ms")
+        record["member_ntp_off"] = {"source": st.get("source"), "err_ms": st.get("errMs")}
+
+        def ntp_back_on() -> None:
+            try:
+                asyncio.run(member_ntp(b.url, True, args.pings))
+            except Exception as e:  # noqa: BLE001 — best effort, logged
+                _log(f"member: could not turn SNTP back on: {type(e).__name__}: {e}")
+
+        stack.callback(ntp_back_on)  # before the wss forward closes (LIFO)
+    time.sleep(4.0)
+    record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+    start = {d.label: d.mark() for d in duts}
+
+    if tool is None:
+        mesh_id = f"{secrets.randbits(31) | 1:08x}"
+        site = secrets.token_hex(32)
+        for d in duts:
+            m = d.mark()
+            d.send("MESH ON")
+            d.mesh("ok", m, 10.0)
+            d.send(f"MESH KEY {mesh_id} {site}", secret=True)
+            d.mesh("ok", m, 5.0, mesh_id=mesh_id)
+    else:
+        for d in duts:
+            err = asyncio.run(_provision(d.url, tool))
+            if err != "MESH_ADMIN_OK":
+                raise Skip(f"{d.label}: mesh_admin provision: {err}")
+        end = time.monotonic() + args.form_timeout
+        while time.monotonic() < end and not all(d.info3().get("phase") == "member" for d in duts):
+            time.sleep(1.0)
+    ids = {}
+    for d in duts:
+        d.info3()
+        ids[d.label] = d.node_id
+    end = time.monotonic() + args.form_timeout
+    while time.monotonic() < end and not all(
+        formed(d.nb(), [ids[o.label] for o in duts if o is not d]) for d in duts
+    ):
+        time.sleep(0.5)
+    for d in duts:
+        try:
+            d.wait_raw(r"\[mt\] state (forming|synced)", args.sync_timeout, start[d.label])
+        except TimeoutError as e:
+            raise Skip(f"{d.label}: mesh time never synced") from e
+    time.sleep(args.settle)
+    return start
+
+
+def run(args: argparse.Namespace) -> int:
+    os.makedirs(args.out, exist_ok=True)
+    os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
     rep = core.Report()
     spans: dict = {}
     record: dict = {"args": dict(vars(args)), "units": {}}
     duts: list[TimeDut] = []
     # D-648: a run that never reaches a verdict (setup, bench, driver) is a FAIL.
     verdict, why = "FAIL", ["no verdict"]
-    from hitl_client import ReserveError
-    from mesh_gang import acquire_gang
 
     try:
         with ExitStack() as stack:
-            units = args.units or [None, None]
-            # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
-            try:
-                gang = acquire_gang(stack, units, args.server, args.owner)
-            except ReserveError as e:
-                raise Skip(f"no DUT pair: {e}") from e
-            for i, r in enumerate(gang):
-                _log(f"reserved {r._unit} ({r.id})")
-                d = TimeDut(r, "ab"[i], args.out)
-                d.url = ""
-                stack.callback(d.close)
-                duts.append(d)
+            start = setup_pair(args, stack, record, duts, member_ntp_off=True)
             a, b = duts
-            wifi = a.res.wifi()
-            if not wifi:
-                raise Skip("the rig serves no AP")
-            ssid, psk = wifi
-            boot: dict[str, str] = {}
-
-            def flash(d: TimeDut) -> None:
-                try:
-                    boot[d.label] = _flash(d.res, bundle, d.label)
-                except SystemExit as e:
-                    _log(str(e))
-
-            ts = [threading.Thread(target=flash, args=(d,)) for d in duts]
-            for t in ts:
-                t.start()
-            for t in ts:
-                t.join()
-            for d in duts:
-                if d.label not in boot:
-                    raise Skip(f"{d.label}: flash did not complete")
-                if not ble_advertising(boot[d.label]):
-                    p = d.res.ssh("hitl-monitor --reset --seconds 12", capture=True, timeout=90)
-                    boot[d.label] = (p.stdout or "") + (p.stderr or "")
-                    if not ble_advertising(boot[d.label]):
-                        raise Skip(f"{d.label}: app never came up after flash")
-                d.res.scp_to(shipped)
-                d.proc = None
-                d.start(args.bridge_seconds)
-
-            def lease(d: TimeDut, since: int) -> None:
-                d.ip = _wait_lease(d, since, args.lease_timeout)
-                port = stack.enter_context(d.res.forward(d.ip, 443))
-                d.url = f"wss://localhost:{port}/ws"
-                _log(f"{d.label} ({d.res._unit}) leased {d.ip}")
-
-            for d in duts:
-                m = d.mark()
-                d.send(f"PROV {ssid} {psk}", secret=True)
-                try:
-                    lease(d, m)
-                except TimeoutError as e:
-                    raise Skip(str(e)) from e
-            for d in duts:
-                asyncio.run(_load_effect(d.url, fxb, args.leds))
-                if not d.alive():  # resized its LED buffers: a reboot before any mesh state
-                    m0 = d.mark()
-                    d.proc = None
-                    d.start(args.bridge_seconds)
-                    d.send(f"PROV {ssid} {psk}", secret=True)
-                    lease(d, m0)
-            time.sleep(4.0)
-            record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
-            start = {d.label: d.mark() for d in duts}
-
-            mesh_id = f"{secrets.randbits(31) | 1:08x}"
-            site = secrets.token_hex(32)
-            for d in duts:
-                m = d.mark()
-                d.send("MESH ON")
-                d.mesh("ok", m, 10.0)
-                d.send(f"MESH KEY {mesh_id} {site}", secret=True)
-                d.mesh("ok", m, 5.0, mesh_id=mesh_id)
-            ids = {}
-            for d in duts:
-                d.info3()
-                ids[d.label] = d.node_id
-            end = time.monotonic() + args.form_timeout
-            while time.monotonic() < end and not all(
-                formed(d.nb(), [ids[o.label] for o in duts if o is not d]) for d in duts
-            ):
-                time.sleep(0.5)
-            for d in duts:
-                try:
-                    d.wait_raw(r"\[mt\] state (forming|synced)", args.sync_timeout, start[d.label])
-                except TimeoutError as e:
-                    raise Skip(f"{d.label}: mesh time never synced") from e
-            time.sleep(args.settle)
 
             with ExitStack() as ap:
                 if not args.no_ap_lock:
@@ -435,6 +539,8 @@ def run(args: argparse.Namespace) -> int:
         "gw_err_ms": rep.gw_err_ms,
         "member": {
             "source_before": rep.member_source_before,
+            "err_before_ms": rep.member_err_before_ms,
+            "kept_own_clock": core.kept_own_clock(rep),
             "source": rep.member_source,
             "err_ms": rep.member_err_ms,
             "delta_ms": rep.member_delta_ms,

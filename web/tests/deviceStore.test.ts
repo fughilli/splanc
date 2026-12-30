@@ -236,3 +236,19 @@ test("Improv's expected identity moves a stale record aside before connecting", 
 function sameHex(a: string, b: string): boolean {
   return a.replace(/[^0-9a-f]/gi, "").toUpperCase() === b.replace(/[^0-9a-f]/gi, "").toUpperCase();
 }
+
+test("an unfinished update and who set the Wi-Fi up follow the lamp to its new address, and survive a reload", () => {
+  const home = deviceStore.upsert("wss://192.168.1.50/ws", "Lamp");
+  deviceStore.applyWelcome(home.id, { mac: "AA:BB:CC:DD:EE:01", deviceName: "Lamp" });
+  const setup = { ssid: "HomeNet", at: 5, by: "me" };
+  const update = { version: "1.20.0", ssid: "HomeNet", at: 9 };
+  deviceStore.setWifiSetup("wss://192.168.1.50/ws", setup);
+  deviceStore.setUnfinishedUpdate(home.id, update);
+  // It joined another network with the same name: another address, the same MAC.
+  const there = deviceStore.upsert("wss://192.168.43.7/ws");
+  deviceStore.applyWelcome(there.id, { mac: "AA:BB:CC:DD:EE:01", deviceName: "Lamp" });
+  assert.deepEqual(deviceStore.get(there.id)?.unfinishedUpdate, update);
+  assert.deepEqual(deviceStore.get(there.id)?.wifiSetup, setup);
+  deviceStore.setUnfinishedUpdate(there.id, null);
+  assert.equal(deviceStore.get(there.id)?.unfinishedUpdate, undefined);
+});

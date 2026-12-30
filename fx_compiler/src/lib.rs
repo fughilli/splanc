@@ -250,7 +250,13 @@ pub struct UniformInfo {
     /// scalar range (which applies to every component). The `ui` slider then
     /// carries the envelope (min of mins .. max of maxs).
     pub comp_range: Option<(Vec<f32>, Vec<f32>)>,
+    /// The mesh/pool topic this uniform follows (`: topic "imu/quat"`, optionally `age`:
+    /// the topic's age in seconds instead of its value). docs/design/mesh-messaging.md §2.3.
+    pub topic: Option<(String, bool)>,
 }
+
+/// Longest topic name (firmware/mesh `topic::NAME_MAX`: fits the pool's 24-byte names).
+pub const TOPIC_NAME_MAX: usize = 23;
 
 /// The newest `.fxb` format version the compiler emits (the header's version
 /// byte). Must equal `fx_vm::FORMAT_VERSION` (a test pins it): the device
@@ -374,6 +380,8 @@ pub struct ExportInfo {
     pub ty: Ty,
     pub slot: u16,
     pub unit: String,
+    /// Published under this topic instead of `name` (`export ... : topic "rock/spin"`).
+    pub topic: Option<String>,
 }
 
 impl ExportInfo {
@@ -797,6 +805,8 @@ pub struct Compiler {
     mat_scratch: Option<(u8, u8)>,
     /// The target VM's slot arrays ([`CompileOptions::limits`]).
     limits: Limits,
+    /// The host watch build's instrumentation (None in every normal build).
+    watch: Option<Box<WatchCtx>>,
 }
 
 /// A just-emitted numeric literal, for the constant-cast fold (FUG-122).
@@ -903,6 +913,240 @@ pub fn compile_with(src: &str, opts: &CompileOptions) -> Result<Compiled, Vec<Di
     }
 }
 
+// -- host watch build (D-541 Watch) --------------------------------------------
+//
+// The editor's Watch pane shows the value of any expression the author selects,
+// frame by frame, on the HOST preview only (owner answer D-550). The watch build
+// is `__watch(k, expr)` without touching the source text: the selected byte
+// range must be exactly the token span of one sub-expression the parser builds
+// (a recursive-descent parse records every expression span it completes), and
+// right after that sub-expression's code the compiler emits a copy of its value
+// into hidden storage while leaving the value on the stack, so the program
+// computes exactly what it did. Wrapping the text instead would silently change
+// `a + b` selected inside `a + b * c` into `(a + b) * c`; the span check reports
+// "selection is not an expression" there.
+//
+// Storage: in update() / init() / poll() a fresh `state` slot range (one value
+// per frame); in shade() and helpers a hidden LED-arity buffer of raw 32-bit
+// words per up-to-4 components, written at `led.idx` (one value per LED; the
+// last write wins inside a loop). The build runs with the optimizer and the
+// variance pass OFF so every watched value is computed as written. It is never
+// sent to a device (the extra buffers and slots are host-only).
+
+/// Where a watched value lands in the watch VM (see [`WatchInfo`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum WatchStore {
+    /// Not stored (an error, or an expression that never runs per frame).
+    None,
+    /// `width` state words from `slot` (update() / init() / poll()).
+    State { slot: u8 },
+    /// Per-LED: buffer ids, each holding up to 4 raw words per LED.
+    Led { buffers: Vec<u8> },
+}
+
+/// One watched expression of a [`compile_watch`] build.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WatchInfo {
+    /// Why it can't be watched (the selection is not an expression, ...).
+    pub error: Option<String>,
+    /// Source type name (`float`, `vec3`, `int`, `fixed`, `bool`, `mat4`, `color`).
+    pub ty: String,
+    /// Words (components).
+    pub width: u8,
+    /// How to read one raw word: `f32`, `i32`, `bool`, or `qN` (a signed
+    /// fixed-point integer with N fraction bits), `u8` (int 0..255 colour).
+    pub decode: String,
+    /// Variance class: Const / Led / Frame / Dynamic (what it depends on).
+    pub class: Option<Variance>,
+    /// The function the expression is in ("" when none).
+    pub func: String,
+    pub store: WatchStore,
+    /// Where the expression starts (1-based, byte column like diagnostics).
+    pub line: u32,
+    pub col: u32,
+}
+
+/// A [`compile_watch`] result: the instrumented program and one entry per range.
+pub struct WatchCompiled {
+    pub result: Result<Compiled, Vec<Diagnostic>>,
+    pub watches: Vec<WatchInfo>,
+}
+
+/// Per-compile watch instrumentation state.
+struct WatchCtx {
+    /// Token span (first token, one past the last) -> watch index.
+    spans: HashMap<(usize, usize), usize>,
+    infos: Vec<WatchInfo>,
+    /// Whether each watch reached a checkpoint at all.
+    seen: Vec<bool>,
+    /// (span start, span end, code length) after the last emission: the same
+    /// value returning through the outer precedence levels is one watch.
+    last: Option<(usize, usize, usize)>,
+    /// This function's scratch locals (function name, slot, width).
+    scratch: Option<(String, u8, u8)>,
+    /// Code offsets of the slot byte of each watch STORE_STATE / the id byte of
+    /// each watch STORE_BUF (with its chunk), patched once the program is
+    /// parsed: the hidden storage goes AFTER every slot and buffer the program
+    /// itself declares, so those keep the indices they have in the normal build
+    /// (the watch VM can then be synced from the live preview's state + arena).
+    state_patches: Vec<(usize, usize)>,
+    buf_patches: Vec<(usize, usize, usize)>,
+}
+
+/// The message for a selection that is not one whole expression.
+pub const WATCH_NOT_AN_EXPRESSION: &str = "selection is not an expression";
+/// The message for an expression in a declaration (never evaluated per frame).
+pub const WATCH_NOT_PER_FRAME: &str = "a declaration: not evaluated each frame";
+
+/// Compile `src` as a host watch build watching each byte range in `ranges`
+/// (start inclusive, end exclusive; surrounding whitespace is ignored). The
+/// program compiles exactly when `src` does; a range that is not one whole
+/// sub-expression gets [`WATCH_NOT_AN_EXPRESSION`] and is simply not watched.
+pub fn compile_watch(src: &str, ranges: &[(usize, usize)]) -> WatchCompiled {
+    let blank = |error: Option<String>| WatchInfo {
+        error,
+        ty: String::new(),
+        width: 0,
+        decode: String::new(),
+        class: None,
+        func: String::new(),
+        store: WatchStore::None,
+        line: 0,
+        col: 0,
+    };
+    // Lex, keeping each token's byte extent.
+    let line_starts: Vec<usize> =
+        std::iter::once(0).chain(src.bytes().enumerate().filter(|&(_, b)| b == b'\n').map(|(i, _)| i + 1)).collect();
+    let mut lx = Lexer::new(src);
+    let mut toks = Vec::new();
+    let mut extents = Vec::new();
+    loop {
+        match lx.next() {
+            Ok(t) => {
+                let start = line_starts.get(t.1 as usize - 1).copied().unwrap_or(0) + t.2 as usize - 1;
+                extents.push((start, lx.i));
+                let eof = t.0 == Tok::Eof;
+                toks.push(t);
+                if eof {
+                    break;
+                }
+            }
+            Err(d) => {
+                return WatchCompiled {
+                    result: Err(vec![d]),
+                    watches: ranges.iter().map(|_| blank(None)).collect(),
+                }
+            }
+        }
+    }
+    let bytes = src.as_bytes();
+    let mut spans = HashMap::new();
+    let mut infos = Vec::new();
+    for (k, &(a, b)) in ranges.iter().enumerate() {
+        let (mut a, mut b) = (a.min(bytes.len()), b.min(bytes.len()));
+        while a < b && bytes[a].is_ascii_whitespace() {
+            a += 1;
+        }
+        while b > a && bytes[b - 1].is_ascii_whitespace() {
+            b -= 1;
+        }
+        let first = extents.iter().position(|&(s, _)| s == a);
+        let last = extents.iter().position(|&(_, e)| e == b);
+        let mut info = blank(None);
+        match (first, last) {
+            (Some(f), Some(l)) if a < b && f <= l && toks[l].0 != Tok::Eof => {
+                info.line = toks[f].1;
+                info.col = toks[f].2;
+                if spans.contains_key(&(f, l + 1)) {
+                    info.error = Some("already watched".into());
+                } else {
+                    spans.insert((f, l + 1), k);
+                }
+            }
+            _ => info.error = Some(WATCH_NOT_AN_EXPRESSION.into()),
+        }
+        infos.push(info);
+    }
+    let n = infos.len();
+    let mut c = Compiler::new(toks, std::mem::take(&mut lx.comments), false, None);
+    c.watch = Some(Box::new(WatchCtx {
+        spans,
+        infos,
+        seen: vec![false; n],
+        last: None,
+        scratch: None,
+        state_patches: Vec::new(),
+        buf_patches: Vec::new(),
+    }));
+    let r = c.program();
+    let mut w = c.watch.take().map(|w| *w);
+    if r.is_ok() {
+        if let Some(w) = w.as_mut() {
+            if let Err(k) = c.watch_alloc(w) {
+                // Out of hidden storage: build again without this watch.
+                let mut rs = ranges.to_vec();
+                rs[k] = (0, 0);
+                let mut again = compile_watch(src, &rs);
+                again.watches[k].error = Some("too many watches for this effect's free state slots".into());
+                return again;
+            }
+        }
+    }
+    let result = match r {
+        Ok(()) => Ok(c.finish()),
+        Err(d) => Err(vec![d]),
+    };
+    let mut watches = Vec::new();
+    if let Some(w) = w {
+        for (mut info, seen) in w.infos.into_iter().zip(w.seen) {
+            if info.error.is_none() && !seen {
+                info.error = Some(WATCH_NOT_AN_EXPRESSION.into());
+            }
+            watches.push(info);
+        }
+    }
+    WatchCompiled { result, watches }
+}
+
+/// The watches as JSON: [{error, ty, width, decode, class, func, store,
+/// state_slot, buffers, line, col}] (`store` is "none", "state" or "led").
+pub fn watches_json(ws: &[WatchInfo]) -> String {
+    let items: Vec<String> = ws
+        .iter()
+        .map(|w| {
+            let (store, slot, bufs) = match &w.store {
+                WatchStore::None => ("none", -1i32, Vec::new()),
+                WatchStore::State { slot } => ("state", *slot as i32, Vec::new()),
+                WatchStore::Led { buffers } => ("led", -1, buffers.clone()),
+            };
+            let class = match w.class {
+                Some(Variance::Const) => "\"const\"",
+                Some(Variance::Led) => "\"led\"",
+                Some(Variance::Frame) => "\"frame\"",
+                Some(Variance::Dynamic) => "\"dynamic\"",
+                None => "null",
+            };
+            let error = match &w.error {
+                Some(e) => json_str(e, usize::MAX),
+                None => "null".into(),
+            };
+            let bufs: Vec<String> = bufs.iter().map(|b| b.to_string()).collect();
+            format!(
+                "{{\"error\":{error},\"ty\":\"{}\",\"width\":{},\"decode\":\"{}\",\"class\":{class},\"func\":{},\
+                 \"store\":\"{store}\",\"state_slot\":{slot},\"buffers\":[{}],\"line\":{},\"col\":{}}}",
+                w.ty,
+                w.width,
+                w.decode,
+                json_str(&w.func, usize::MAX),
+                bufs.join(","),
+                w.line,
+                w.col
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
 const NO_ENTRY: u16 = 0xFFFF;
 // Mirror the VM's local-array size (fx_vm::MAX_LOCALS) so the compiler rejects
 // programs that would overflow it at runtime. State and uniform slots depend on
@@ -987,6 +1231,7 @@ impl Compiler {
             lint: lint::Lint::default(),
             mat_scratch: None,
             limits: Limits::default(),
+            watch: None,
         }
     }
 
@@ -1268,6 +1513,16 @@ impl Compiler {
             self.advance();
             unit = s;
         }
+        // `export vec3 spin : topic "rock/spin";`: published under the topic (the pool entry,
+        // and the mesh, docs/design/mesh-messaging.md §2.2) instead of the bare name.
+        let mut topic = None;
+        if *self.cur() == Tok::Sym(':') {
+            self.advance();
+            topic = self.parse_topic_clause(false)?.map(|(t, _)| t);
+            if topic.is_none() {
+                return self.err("an export's annotation is `: topic \"name\"`");
+            }
+        }
         self.expect_sym(';')?;
         if is_trigger && unit.is_empty() {
             unit = "trigger".to_string();
@@ -1275,8 +1530,41 @@ impl Compiler {
         let slot = self.alloc_state(ty.width())?;
         self.note_sym("state", &name, slot, ty.width());
         self.syms.insert(name.clone(), Sym { kind: SymKind::State, slot, ty });
-        self.exports.push(ExportInfo { name, ty, slot, unit });
+        self.exports.push(ExportInfo { name, ty, slot, unit, topic });
         Ok(())
+    }
+
+    fn at_ident(&self, k: &str) -> bool {
+        matches!(self.cur(), Tok::Ident(i) if i == k)
+    }
+
+    /// An optional `topic "name"` clause (docs/design/mesh-messaging.md §2.3), with a
+    /// trailing `age` where `allow_age` (a uniform reading the topic's age in seconds).
+    fn parse_topic_clause(&mut self, allow_age: bool) -> Result<Option<(String, bool)>, Diagnostic> {
+        if !self.at_ident("topic") {
+            return Ok(None);
+        }
+        self.advance();
+        let Tok::Str(name) = self.cur().clone() else {
+            return self.err("`topic` takes a quoted name: `topic \"imu/quat\"`");
+        };
+        self.advance();
+        let b = name.as_bytes();
+        let ok = !b.is_empty()
+            && b.len() <= TOPIC_NAME_MAX
+            && b[0] != b'/'
+            && b[b.len() - 1] != b'/'
+            && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'/');
+        if !ok {
+            return self.err(format!(
+                "topic names are 1-{TOPIC_NAME_MAX} characters of a-z, 0-9, _ and / (not starting or ending in /)"
+            ));
+        }
+        let age = allow_age && self.at_ident("age");
+        if age {
+            self.advance();
+        }
+        Ok(Some((name, age)))
     }
 
     // uniform float speed : 0..5 = 1.0;   uniform vec3 tint : color = vec3(..);
@@ -1300,16 +1588,21 @@ impl Compiler {
         let mut ui = default_ui(ty);
         let mut unit = String::new();
         let mut comp_range = None;
+        let mut topic = None;
         if *self.cur() == Tok::Sym(':') {
             self.advance();
-            let (u, cr) = self.parse_ui_annotation(ty)?;
-            ui = u;
-            comp_range = cr;
-            // Optional unit string: `: 0..5 "m/s"` (or just `: "m/s"`).
-            if let Tok::Str(u) = self.cur().clone() {
-                self.advance();
-                unit = u;
+            // `: topic "name" [age]` alone, or after the UI annotation and unit.
+            if !self.at_ident("topic") {
+                let (u, cr) = self.parse_ui_annotation(ty)?;
+                ui = u;
+                comp_range = cr;
+                // Optional unit string: `: 0..5 "m/s"` (or just `: "m/s"`).
+                if let Tok::Str(u) = self.cur().clone() {
+                    self.advance();
+                    unit = u;
+                }
             }
+            topic = self.parse_topic_clause(true)?;
         }
         // default (optional for a matrix: identity)
         let mut default = if ty.is_mat() && *self.cur() == Tok::Sym(';') {
@@ -1344,7 +1637,7 @@ impl Compiler {
             name.clone(),
             Sym { kind: SymKind::Uniform, slot, ty },
         );
-        self.uniforms.push(UniformInfo { name, ty, slot, ui, default, doc, unit, comp_range });
+        self.uniforms.push(UniformInfo { name, ty, slot, ui, default, doc, unit, comp_range, topic });
         Ok(())
     }
 
@@ -1380,6 +1673,7 @@ impl Compiler {
             doc,
             unit,
             comp_range: None,
+            topic: None,
         });
         Ok(())
     }
@@ -2239,6 +2533,8 @@ impl Compiler {
         for (pname, slot, pty) in &param_syms {
             self.syms
                 .insert(pname.clone(), Sym { kind: SymKind::Local, slot: (*slot).into(), ty: *pty });
+            // A helper's parameter can be anything its callers pass (Watch class).
+            self.lint.vars.insert(pname.clone(), lint::Taint::dep(lint::DEP_DYN));
         }
         // args are pushed left→right (last on top), so store params in reverse.
         for (_, slot, pty) in param_syms.iter().rev() {
@@ -2455,7 +2751,10 @@ impl Compiler {
             self.expect_sym('=')?;
             let et = self.expr()?;
             // One element/field of a composite: the variable now ALSO depends on it.
-            let taint = std::mem::take(&mut self.lint.taint);
+            let mut taint = std::mem::take(&mut self.lint.taint);
+            if matches!(sym.kind, SymKind::Local) {
+                taint.dep |= lint::DEP_DYN;
+            }
             let prev = self.lint.vars.remove(&name).unwrap_or_default();
             self.lint.vars.insert(name.clone(), prev.union(taint));
             self.coerce(et, place.ty)?;
@@ -2465,7 +2764,11 @@ impl Compiler {
         // Whole-variable assignment.
         self.expect_sym('=')?;
         let et = self.expr()?;
-        let taint = std::mem::take(&mut self.lint.taint);
+        let mut taint = std::mem::take(&mut self.lint.taint);
+        if matches!(sym.kind, SymKind::Local) {
+            // A re-assigned local is no longer one definition (Watch class).
+            taint.dep |= lint::DEP_DYN;
+        }
         self.lint.vars.insert(name.clone(), taint);
         self.coerce(et, sym.ty)?;
         self.expect_sym(';')?;
@@ -2537,9 +2840,15 @@ impl Compiler {
             let rel = (self.code.len() as isize - (patch_else + 2) as isize) as i16;
             self.code[patch_else..patch_else + 2].copy_from_slice(&rel.to_le_bytes());
             self.advance(); // else
-            self.expect_sym('{')?;
-            self.block(ret)?;
-            self.expect_sym('}')?;
+            if matches!(self.cur().clone(), Tok::Ident(k) if k == "if") {
+                // `else if (...) { ... }`: the chained if is the else branch, the same
+                // bytecode as `else { if (...) { ... } }`.
+                self.if_stmt(ret)?;
+            } else {
+                self.expect_sym('{')?;
+                self.block(ret)?;
+                self.expect_sym('}')?;
+            }
             let rel_end = (self.code.len() as isize - (patch_end + 2) as isize) as i16;
             self.code[patch_end..patch_end + 2].copy_from_slice(&rel_end.to_le_bytes());
         } else {
@@ -2601,7 +2910,10 @@ impl Compiler {
             .ok_or_else(|| self.mkdiag(&format!("unknown identifier '{name}'")))?;
         self.expect_sym('=')?;
         let et = self.expr()?;
-        let taint = std::mem::take(&mut self.lint.taint);
+        let mut taint = std::mem::take(&mut self.lint.taint);
+        if matches!(sym.kind, SymKind::Local) {
+            taint.dep |= lint::DEP_DYN;
+        }
         self.lint.vars.insert(name.clone(), taint);
         self.coerce(et, sym.ty)?;
         let opc = match sym.kind {
@@ -2775,10 +3087,67 @@ impl Compiler {
     // -- expressions (Pratt-ish precedence climbing) --------------------------
 
     fn expr(&mut self) -> Result<Ty, Diagnostic> {
-        self.expr_bp(0)
+        let t = self.expr_bp(0)?;
+        if *self.cur() == Tok::Sym('?') {
+            return self.ternary(t);
+        }
+        Ok(t)
+    }
+
+    /// `cond ? a : b`, after `cond`: the lowest precedence, right-associative (`c1 ? a :
+    /// c2 ? b : c`). Real branches, so only the chosen arm runs (a driver's `c ? uart_tx(x)
+    /// : 0` sends nothing when c is false):
+    ///   <cond> BR_FALSE L1 ; <a> JMP L2 ; L1: <b> (coerced to a's type) ; L2:
+    /// Values the enclosing expression pushed before it stay on the stack across both arms;
+    /// the optimizer, memo pass and JIT never span a branch target, so that is safe. The
+    /// emit-time peepholes that look back at the last bytes written (constant casts, the
+    /// LoadCtxFix rewrite, swizzle provenance) must not see one arm as the whole value, so
+    /// their state is cleared after each arm.
+    fn ternary(&mut self, cond: Ty) -> Result<Ty, Diagnostic> {
+        if cond != Ty::Bool {
+            return self.err("the condition before '?' must be bool (a comparison, && or ||)");
+        }
+        let ct = std::mem::take(&mut self.lint.taint);
+        self.advance(); // '?'
+        self.emit(fx_vm_op::BR_FALSE);
+        let patch_else = self.code.len();
+        self.emit_u16(0);
+        let tt = self.expr()?;
+        let at = std::mem::take(&mut self.lint.taint);
+        self.emit(fx_vm_op::JMP);
+        let patch_end = self.code.len();
+        self.emit_u16(0);
+        self.last_const = None;
+        self.ctx_prov = None;
+        let rel = (self.code.len() as isize - (patch_else + 2) as isize) as i16;
+        self.code[patch_else..patch_else + 2].copy_from_slice(&rel.to_le_bytes());
+        if *self.cur() != Tok::Sym(':') {
+            return self.err("expected ':' in `cond ? a : b`");
+        }
+        self.advance(); // ':'
+        let et = self.expr()?;
+        if et != tt {
+            // The else arm takes the then arm's type (int -> float and the like); anything
+            // coerce refuses is an error, so both arms always leave the same slots.
+            self.coerce(et, tt).map_err(|_| {
+                self.mkdiag(&format!(
+                    "the two arms of `? :` must have the same type (here {} and {})",
+                    ty_name(tt),
+                    ty_name(et)
+                ))
+            })?;
+        }
+        let rel_end = (self.code.len() as isize - (patch_end + 2) as isize) as i16;
+        self.code[patch_end..patch_end + 2].copy_from_slice(&rel_end.to_le_bytes());
+        self.last_const = None;
+        self.ctx_prov = None;
+        let bt = std::mem::take(&mut self.lint.taint);
+        self.lint.taint = ct.union(at).union(bt);
+        Ok(tt)
     }
 
     fn expr_bp(&mut self, min_bp: u8) -> Result<Ty, Diagnostic> {
+        let p0 = self.p;
         let l_start = self.code.len();
         let mut lty = self.unary()?;
         let mut lt = std::mem::take(&mut self.lint.taint);
@@ -2817,6 +3186,7 @@ impl Compiler {
                 self.emit_binop(op, lty, rty)?
             };
             l_lit = None;
+            self.watch_point(p0, lty, lt.dep);
         }
         self.lint.taint = lt;
         Ok(lty)
@@ -3419,7 +3789,174 @@ impl Compiler {
         }
     }
 
+    /// A sub-expression spanning tokens `p0..self.p` was just compiled (its
+    /// value, of type `ty`, is on top of the stack). In a watch build, if that
+    /// span is watched, copy the value into the watch's hidden storage.
+    fn watch_point(&mut self, p0: usize, ty: Ty, dep: u8) {
+        let Some(mut w) = self.watch.take() else { return };
+        if let Some(&k) = w.spans.get(&(p0, self.p)) {
+            if w.last != Some((p0, self.p, self.code.len())) {
+                w.seen[k] = true;
+                if let Err(e) = self.watch_emit(&mut w, k, ty, dep) {
+                    w.infos[k].error.get_or_insert(e);
+                }
+                w.last = Some((p0, self.p, self.code.len()));
+            }
+        }
+        self.watch = Some(w);
+    }
+
+    fn watch_emit(&mut self, w: &mut WatchCtx, k: usize, ty: Ty, dep: u8) -> Result<(), String> {
+        use fx_vm_op::*;
+        let (name, decode) = match ty {
+            Ty::Float | Ty::Vec2 | Ty::Vec3 | Ty::Vec4 | Ty::Mat3 | Ty::Mat4 => (ty_name(ty), "f32".to_string()),
+            Ty::Int => ("int", "i32".into()),
+            Ty::Fixed => ("fixed", "q16".into()),
+            Ty::Fixed16 => ("fixed16", "q14".into()),
+            Ty::Fixed8 => ("fixed8", "q6".into()),
+            Ty::Bool => ("bool", "bool".into()),
+            Ty::Color(COLOR_I8) => ("color", "u8".into()),
+            Ty::Color(f) => ("color", format!("q{f}")),
+            Ty::Void => return Err("a void call has no value to watch".into()),
+            Ty::Struct(_) | Ty::Array(_) => return Err("watch a field or element, not a whole struct / array".into()),
+        };
+        let width = ty.width();
+        let per_frame = matches!(self.cur_fn.as_str(), "update" | "init" | "poll");
+        let class = if per_frame {
+            if dep == 0 {
+                Variance::Const
+            } else {
+                Variance::Frame
+            }
+        } else {
+            lint::Taint::dep(dep).variance()
+        };
+        let info = &mut w.infos[k];
+        if info.error.is_some() {
+            return Ok(());
+        }
+        info.ty = name.to_string();
+        info.width = width;
+        info.decode = decode;
+        info.class = Some(match info.class {
+            Some(c) => memo::join(c, class),
+            None => class,
+        });
+        if info.func.is_empty() {
+            info.func = self.cur_fn.clone();
+        }
+        if self.const_init || self.cur_fn.is_empty() {
+            // A declaration (a state's initial value, a uniform's range).
+            return Err(WATCH_NOT_PER_FRAME.into());
+        }
+        // The storage kind is fixed by the first emission (a helper's watch is
+        // per-LED); the slots / buffer ids are assigned in `watch_alloc`.
+        if info.store == WatchStore::None {
+            info.store = if per_frame {
+                WatchStore::State { slot: 0 }
+            } else {
+                WatchStore::Led { buffers: vec![0; width.div_ceil(4) as usize] }
+            };
+        }
+        let store = info.store.clone();
+        if matches!(store, WatchStore::State { .. }) != per_frame {
+            // A helper called from update(): its per-LED storage has no LED there.
+            return Ok(());
+        }
+        // Park the value in scratch locals, put it back, then store copies.
+        let scratch = match &w.scratch {
+            Some((f, slot, sw)) if *f == self.cur_fn && *sw >= width => *slot,
+            _ => {
+                let slot = self.alloc_local(width).map_err(|_| "out of local slots for watches".to_string())?;
+                w.scratch = Some((self.cur_fn.clone(), slot, width));
+                slot
+            }
+        };
+        self.ctx_prov = None;
+        self.last_const = None;
+        self.emit(STORE_LOCAL);
+        self.emit(scratch);
+        self.emit(width);
+        self.emit(LOAD_LOCAL);
+        self.emit(scratch);
+        self.emit(width);
+        match store {
+            WatchStore::State { .. } => {
+                self.emit(LOAD_LOCAL);
+                self.emit(scratch);
+                self.emit(width);
+                self.emit(STORE_STATE);
+                w.state_patches.push((self.code.len(), k));
+                self.emit(0);
+                self.emit(width);
+            }
+            WatchStore::Led { buffers } => {
+                for i in 0..buffers.len() {
+                    let off = i as u8 * 4;
+                    let n = (width - off).min(4);
+                    self.emit(LOAD_CTX);
+                    self.emit(fx_ctx::LED_IDX);
+                    self.emit(F2I);
+                    self.emit(LOAD_LOCAL);
+                    self.emit(scratch + off);
+                    self.emit(n);
+                    self.emit(STORE_BUF);
+                    w.buf_patches.push((self.code.len(), k, i));
+                    self.emit(0);
+                }
+            }
+            WatchStore::None => {}
+        }
+        Ok(())
+    }
+
+    /// Assign the watches' hidden state slots and buffers after the program's
+    /// own (see `WatchCtx::state_patches`) and patch the stores. `Err(k)` when
+    /// watch `k` does not fit.
+    fn watch_alloc(&mut self, w: &mut WatchCtx) -> Result<(), usize> {
+        for k in 0..w.infos.len() {
+            let width = w.infos[k].width;
+            match &mut w.infos[k].store {
+                WatchStore::State { slot } => {
+                    // The watch STORE_STATE is the narrow (u8 slot) form.
+                    let s = self.alloc_state(width).map_err(|_| k)?;
+                    *slot = u8::try_from(s).map_err(|_| k)?;
+                }
+                WatchStore::Led { buffers } => {
+                    for (i, id) in buffers.iter_mut().enumerate() {
+                        if self.buffers.len() >= 255 {
+                            return Err(k);
+                        }
+                        *id = self.buffers.len() as u8;
+                        let n = (width - i as u8 * 4).min(4);
+                        self.buffers.push(BufferInfo { kind: 0, elem: n, comp: comp::I32, w: 0, h: 0 });
+                    }
+                }
+                WatchStore::None => {}
+            }
+        }
+        for &(at, k) in &w.state_patches {
+            if let WatchStore::State { slot } = w.infos[k].store {
+                self.code[at] = slot;
+            }
+        }
+        for &(at, k, i) in &w.buf_patches {
+            if let WatchStore::Led { buffers } = &w.infos[k].store {
+                self.code[at] = buffers[i];
+            }
+        }
+        Ok(())
+    }
+
     fn unary(&mut self) -> Result<Ty, Diagnostic> {
+        let p0 = self.p;
+        let ty = self.unary_op()?;
+        let dep = self.lint.taint.dep;
+        self.watch_point(p0, ty, dep);
+        Ok(ty)
+    }
+
+    fn unary_op(&mut self) -> Result<Ty, Diagnostic> {
         match self.cur().clone() {
             Tok::Sym('-') => {
                 self.advance();
@@ -3452,12 +3989,15 @@ impl Compiler {
     }
 
     fn postfix(&mut self) -> Result<Ty, Diagnostic> {
+        let p0 = self.p;
         let mut ty = self.primary()?;
         // member / swizzle: .x .xyz .rgb
         while *self.cur() == Tok::Sym('.') {
             self.advance();
             let field = self.eat_ident()?;
             ty = self.emit_swizzle(ty, &field)?;
+            let dep = self.lint.taint.dep;
+            self.watch_point(p0, ty, dep);
         }
         Ok(ty)
     }
@@ -3505,17 +4045,39 @@ impl Compiler {
     /// [`Self::primary_expr`] + the lint taint of the leaf it parsed (a call or a
     /// parenthesized expression sets its own while parsing).
     fn primary(&mut self) -> Result<Ty, Diagnostic> {
+        let p0 = self.p;
         let next_is_call = matches!(self.lx_toks.get(self.p + 1), Some((Tok::Sym('('), _, _)));
         let leaf = match self.cur() {
-            Tok::Ident(id) if id == "led" || id == "imu" || id == "room" => Some(lint::Taint::default()),
+            Tok::Ident(id) if id == "led" || id == "imu" || id == "room" => {
+                // The Watch class of a context field (mirrors memo.rs ctx_variance).
+                let field = match self.lx_toks.get(self.p + 2) {
+                    Some((Tok::Ident(f), _, _)) => f.as_str(),
+                    _ => "",
+                };
+                let dep = match (id.as_str(), field) {
+                    ("led", "pos" | "idx" | "seg" | "s" | "branch" | "uv") => lint::DEP_LED,
+                    ("led", "count") | ("imu", _) | ("room", _) => lint::DEP_FRAME,
+                    _ => lint::DEP_DYN,
+                };
+                Some(lint::Taint::dep(dep))
+            }
             Tok::Ident(id) if id == "time" => Some(lint::Taint::time()),
+            Tok::Ident(id) if (id == "dt" || id == "frame") && !self.syms.contains_key(id) => {
+                Some(lint::Taint::dep(lint::DEP_FRAME))
+            }
             Tok::Ident(id) if !next_is_call => Some(match self.syms.get(id) {
                 Some(s) if matches!(s.kind, SymKind::Uniform) && s.ty != Ty::Bool => {
                     lint::Taint::uniform(id).named(id)
                 }
+                Some(s) if matches!(s.kind, SymKind::Uniform) => lint::Taint::dep(lint::DEP_FRAME),
                 Some(s) if matches!(s.kind, SymKind::State | SymKind::Local) => {
-                    self.lint.vars.get(id).cloned().unwrap_or_default().named(id)
+                    let mut t = self.lint.vars.get(id).cloned().unwrap_or_default().named(id);
+                    if matches!(s.kind, SymKind::State) {
+                        t.dep |= lint::DEP_FRAME;
+                    }
+                    t
                 }
+                Some(s) if matches!(s.kind, SymKind::Buffer) => lint::Taint::dep(lint::DEP_DYN),
                 _ => lint::Taint::default(),
             }),
             Tok::Num(..) | Tok::FixNum(..) => Some(lint::Taint::default()),
@@ -3525,6 +4087,8 @@ impl Compiler {
         if let Some(t) = leaf {
             self.lint.taint = t;
         }
+        let dep = self.lint.taint.dep;
+        self.watch_point(p0, ty, dep);
         Ok(ty)
     }
 
@@ -3669,6 +4233,32 @@ impl Compiler {
         if name == "phase_step" || name == "phase_sync" {
             return self.phase_step_call(name == "phase_sync");
         }
+        // i2c_prefetch(addr, reg, n) (D-864): ONE bus transaction reads registers
+        // reg..reg+n of device `addr`; this poll's i2c_read8/16/16s of those
+        // registers are then answered from it, not the bus. An I2cWrite of
+        // [reg, n] to the pseudo device 0x80 | addr (no 7-bit address reaches
+        // it; 0x80..0x83 are GPIO_DEV / UART_DEV / BLOB_DEV / PRESENT_DEV, below
+        // 0x80 | 0x08, the first real address), so the VM needs no new opcode: the
+        // driver host does the read and serves the window. -> 1 on success.
+        if name == "i2c_prefetch" {
+            for k in 0..3 {
+                let t = self.expr()?;
+                if t != Ty::Int {
+                    return self.err("i2c_prefetch(addr, reg, n): arguments must be int (wrap with int(...))");
+                }
+                if k == 0 {
+                    self.push_const(I2C_PREFETCH_DEV as u32);
+                    self.emit(fx_vm_op::ADD_I);
+                }
+                if k < 2 {
+                    self.expect_sym(',')?;
+                }
+            }
+            self.expect_sym(')')?;
+            self.lint.taint = self.lint.builtin(name);
+            self.emit(fx_vm_op::I2C_WRITE);
+            return Ok(Ty::Int);
+        }
         // GPIO driver intrinsics (docs/design/lamp-power.md): the I2C ops aimed at
         // the pseudo device GPIO_DEV (no 7-bit I2C address reaches 0x80), which
         // the driver host routes to the pins. gpio_read(pin) -> 0 / 1 (-1 when
@@ -3679,6 +4269,7 @@ impl Compiler {
             let args = self.call_args()?;
             self.expect_sym(')')?;
             self.lint.taint = self.lint.builtin(name);
+            self.lint.taint.dep |= lint::DEP_DYN;
             if args.iter().any(|a| !matches!(a, Ty::Int)) {
                 return self.err("gpio arguments must be int (wrap with int(...))");
             }
@@ -3694,6 +4285,32 @@ impl Compiler {
             }
             return Ok(Ty::Int);
         }
+        // UART and blob driver intrinsics (docs/design/sensor-core.md §8.3): like the GPIO ones, I2C
+        // ops aimed at pseudo devices outside the 7-bit range (UART_DEV, BLOB_DEV) that the
+        // driver host routes to a half-duplex UART and to a payload uploaded with
+        // driver_blob. A fixed register, when the intrinsic has one, is pushed before the
+        // arguments, so `uart_tx(b)` is `i2c_write(UART_DEV, 1, b)`.
+        if let Some(&(_, dev, reg, nargs, read_mode)) = PSEUDO_DEV_INTRINSICS.iter().find(|p| p.0 == name) {
+            self.push_const(dev as u32);
+            if let Some(r) = reg {
+                self.push_const(r as u32);
+            }
+            let args = self.call_args()?;
+            self.expect_sym(')')?;
+            self.lint.taint = self.lint.builtin(name);
+            if args.iter().any(|a| !matches!(a, Ty::Int)) {
+                return self.err(format!("{name}() arguments must be int (wrap with int(...))"));
+            }
+            self.need(&args, nargs)?;
+            match read_mode {
+                Some(m) => {
+                    self.emit(fx_vm_op::I2C_READ);
+                    self.emit(m);
+                }
+                None => self.emit(fx_vm_op::I2C_WRITE),
+            }
+            return Ok(Ty::Int);
+        }
         // LED group queries take a group NAME in quotes (a link-time import).
         if GROUP_FUNCS.iter().any(|g| g.0 == name) {
             let ty = self.group_call(name)?;
@@ -3703,7 +4320,7 @@ impl Compiler {
         // Texture ops take a texture NAME (not a value) as their first argument.
         if name == "sample" || name == "paint" {
             let ty = self.texture_call(name)?;
-            self.lint.taint = lint::Taint::default();
+            self.lint.taint = lint::Taint::dep(lint::DEP_DYN);
             return Ok(ty);
         }
         // Type constructor: scalar cast (float/int/fixed) or vecN.
@@ -3766,6 +4383,9 @@ impl Compiler {
                 self.coerce(at, *pty)?;
             }
             self.expect_sym(')')?;
+            // A helper's result: Dynamic for the Watch class (it may read
+            // anything), like the memo pass treats a call.
+            taint.dep |= lint::DEP_DYN;
             self.lint.taint = taint;
             self.emit(fx_vm_op::CALL);
             self.emit_u16(f.entry);
@@ -5274,7 +5894,9 @@ pub fn exports_manifest_json(exports: &[ExportInfo]) -> String {
         let _ = write!(
             s,
             "{{\"name\":\"{}\",\"slot\":{},\"width\":{},\"unit\":{}}}",
-            e.name,
+            // The driver host publishes an export under its manifest name: a topic export
+            // goes out as its topic (osc names allow `/`).
+            e.topic.as_deref().unwrap_or(&e.name),
             e.slot,
             e.ty.width(),
             json_str(&e.unit, MAX_UNIFORM_DOC)
@@ -5284,9 +5906,49 @@ pub fn exports_manifest_json(exports: &[ExportInfo]) -> String {
     s
 }
 
+/// `i2c_prefetch(addr, ...)` writes to the pseudo device `I2C_PREFETCH_DEV + addr`
+/// (0x81..=0xFF for a 7-bit address): the driver host reads the window in one
+/// transaction and answers the poll's reads of it (D-864).
+pub const I2C_PREFETCH_DEV: u8 = 0x80;
+
 /// The pseudo I2C address the GPIO driver intrinsics use (gpio_read /
 /// gpio_mode): outside the 7-bit range, so the driver host routes it to pins.
 pub const GPIO_DEV: u8 = 0x80;
+
+/// The pseudo I2C address of the driver UART (uart_* intrinsics): a half-duplex,
+/// 8E2 serial port on one or two GPIOs that the host opens on request. Registers:
+/// write 1 = send a byte (the host reads back and checks its echo; 1 on a match),
+/// 2 = send `val` UPDI BREAKs, 3 = open at `val` x 1200 baud (0 closes), 4 = TX pin,
+/// 5 = RX pin (default: the TX pin, single-wire), 6 = RX timeout in ms (default 20);
+/// read 1 = the next received byte (-1 on timeout), 2 = bytes waiting.
+pub const UART_DEV: u8 = 0x81;
+
+/// The pseudo I2C address of the driver blob (blob_* intrinsics): a payload uploaded
+/// with `driver_blob`, read through a cursor. Registers: read 0 = length (u16),
+/// 1 = the byte at the cursor, which then advances (-1 past the end), 2 = the cursor
+/// (u16); write 1 = move the cursor to `val` x 64 (a 64-byte page; up to 16 KB).
+pub const BLOB_DEV: u8 = 0x82;
+
+/// The pseudo I2C address of `i2c_present(addr)`: read "register" `addr` = 1 when a
+/// device ACKs that 7-bit address, 0 when none does. An address probe only, and never a
+/// bus error, so a driver can notice a module unplugged (and plugged back) while its
+/// exports keep publishing.
+pub const PRESENT_DEV: u8 = 0x83;
+
+/// (name, pseudo device, fixed register pushed before the args, int args, I2C_READ mode
+/// byte, or None for an I2C_WRITE). See UART_DEV / BLOB_DEV for the registers.
+const PSEUDO_DEV_INTRINSICS: &[(&str, u8, Option<u8>, usize, Option<u8>)] = &[
+    ("uart_cfg", UART_DEV, None, 2, None),
+    ("uart_tx", UART_DEV, Some(1), 1, None),
+    ("uart_break", UART_DEV, Some(2), 1, None),
+    ("uart_rx", UART_DEV, Some(1), 0, Some(1)),
+    ("uart_avail", UART_DEV, Some(2), 0, Some(1)),
+    ("blob_len", BLOB_DEV, Some(0), 0, Some(2)),
+    ("blob_next", BLOB_DEV, Some(1), 0, Some(1)),
+    ("blob_pos", BLOB_DEV, Some(2), 0, Some(2)),
+    ("blob_seek", BLOB_DEV, Some(1), 1, None),
+    ("i2c_present", PRESENT_DEV, None, 1, Some(1)),
+];
 
 pub fn manifest_json(uniforms: &[UniformInfo]) -> String {
     let mut s = String::from("[");
@@ -5328,9 +5990,15 @@ pub fn manifest_json(uniforms: &[UniformInfo]) -> String {
             UiKind::Trigger => (0.0, 16_777_216.0),
             UiKind::Dropdown(o) => (0.0, o.len().saturating_sub(1) as f32),
         };
+        // The topic sits right after the width, before `ui`/`default`/`doc`: the device's
+        // tolerant scanner (osc::for_each_topic) takes the first "topic" key it meets.
+        let topic = match &u.topic {
+            Some((t, age)) => format!(",\"topic\":\"{t}\"{}", if *age { ",\"topic_age\":1" } else { "" }),
+            None => String::new(),
+        };
         let _ = write!(
             s,
-            "{{\"name\":\"{}\",\"slot\":{},\"width\":{},\"ui\":{ui},\"default\":[{}],\"min\":{min},\"max\":{max}",
+            "{{\"name\":\"{}\",\"slot\":{},\"width\":{}{topic},\"ui\":{ui},\"default\":[{}],\"min\":{min},\"max\":{max}",
             u.name,
             u.slot,
             u.ty.width(),

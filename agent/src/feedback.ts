@@ -18,6 +18,12 @@ import { readFileSync } from "node:fs";
 
 import type { FeedbackReport, TraceToolCall } from "../../web/src/feedback/agentTrace";
 import { deliveryOf, validateFeedbackReport } from "../../web/src/feedback/agentTrace";
+import {
+  COMPILE_FAILURE_REASON,
+  COMPILE_SIGNAL_TOOL,
+  rankCompileFailures,
+  renderCompileRanking,
+} from "../../web/src/feedback/compileFailure";
 
 // -- reading reports ---------------------------------------------------------------------
 
@@ -178,6 +184,10 @@ export function renderReport(r: FeedbackReport): string {
       const last = t.rounds[t.rounds.length - 1];
       if (last?.out) out.push(`  reply: ${first(last.out, 200)}`);
     }
+  }
+  if (s.compile) {
+    out.push("", `compile failures (${s.compile.mode}, ${s.compile.from} → ${s.compile.to}):`);
+    out.push(renderCompileRanking(rankCompileFailures([r])));
   }
   if (s.applog?.length) {
     out.push("", `app log (last ${Math.min(10, s.applog.length)} of ${s.applog.length}):`);
@@ -411,4 +421,25 @@ export function regressionFixture(r: FeedbackReport, res: ReplayResult, expect: 
       failing_step_outcome: expect.failingStepOutcome,
     },
   };
+}
+
+// -- compile failures after agent edits ------------------------------------------------------
+
+/** Whether a report (or its summary) is an automatic compile-failure report. */
+export function isCompileReport(r: Pick<SummaryRow, "signal" | "reasons">): boolean {
+  return r.signal?.tool === COMPILE_SIGNAL_TOOL || r.reasons.includes(COMPILE_FAILURE_REASON);
+}
+
+/** The newest `limit` compile-failure reports in the relay's store. */
+export async function compileReports(src: TriageSource, limit = 200): Promise<FeedbackReport[]> {
+  const rows = (await listReports(src)).filter(isCompileReport).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
+  const out: FeedbackReport[] = [];
+  for (const r of rows) {
+    try {
+      out.push((await getReport(src, r.id)).report);
+    } catch {
+      /* deleted meanwhile */
+    }
+  }
+  return out;
 }

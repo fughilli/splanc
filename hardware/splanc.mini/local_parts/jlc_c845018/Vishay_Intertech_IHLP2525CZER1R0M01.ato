@@ -1,0 +1,86 @@
+.ELEC: @STD::Import { .org &= "atopile"; .project &= "electronics" }
+
+.PARTS := .ELEC::PARTS
+
+.Vishay_Intertech_IHLP2525CZER1R0M01: @type {
+    /// 11A 1uH 22A 7.6mΩ ±20% SMD,6.9x6.5mm Power Inductors ROHS
+    .inner: ELEC::Stuff::Inductor
+    @export(.inner)
+
+    # This trait marks this file as auto-generated
+    # If you want to manually change it, remove the trait
+    @trait(_): PARTS::is_auto_generated {
+        .system &= "ato_part"
+        .source &= "easyeda:C845018"
+        .date &= "2026-09-10T17:42:14.479669525Z"
+        .checksum &= "40e0841bcecb83fc2e30a8c2996c2813481dd2b68a9db04913a81b9ca2ea00ef"
+    }
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/assets/3d_models/Vishay_Intertech_IHLP2525CZER1R0M01/Vishay_Intertech_IHLP2525CZER1R0M01.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/assets/3d_models/Vishay_Intertech_IHLP2525CZER1R0M01/Vishay_Intertech_IHLP2525CZER1R0M01.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/Vishay_Intertech_IHLP2525CZER1R0M01.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "Vishay_Intertech_IHLP2525CZER1R0M01.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "Vishay Intertech"
+        .partnumber &= "IHLP2525CZER1R0M01"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider &= "lcsc"
+        .catalog_part_number &= "C845018"
+        .manufacturer &= "Vishay Intertech"
+        .partno &= "IHLP2525CZER1R0M01"
+    }
+    @trait(_): PARTS::has_designator_prefix {
+        .prefix &= "U"
+    }
+    @trait(_): PARTS::has_package {
+        .name &= "SMD,6.9x6.5mm"
+    }
+    @trait(_): PARTS::has_tags {
+        .tags &= "Inductors"
+    }
+
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+    .unnamed[0] ~ .'2'
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+    .unnamed[1] ~ .'1'
+
+    .dc_resistance &= 7.6mohm
+    .inductance &= 1uH +/- 20%
+    .max_current &= 11A
+    .saturation_current &= 22A
+
+    # ---- hand-added for the board power simulation (local copy of jlc C845018) ----
+    # A supply on pin 2, for a buck whose output is this inductor and which is
+    # not modelled as a converter. The user states its capacity and ratings.
+    .out: ELEC::V2::ElectricPowerPeripheral {
+        .active &= true
+        .role   &= ELEC::V2::ElectricPowerRole.SOURCE
+    }
+    .out.interface.vcc ~ .'2'
+}

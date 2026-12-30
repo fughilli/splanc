@@ -360,6 +360,13 @@ in
     networking.networkmanager.settings.main.hostname-mode = "none";
     # brcmfmac power save drops packets / stalls the relay link.
     networking.networkmanager.wifi.powersave = false;
+    # Keep wlan0 on its own MAC. pimesh (splanc-mesh.service) reads the interface MAC once
+    # at start, as its radio address and node id, and it starts before NetworkManager
+    # associates. With scan randomisation on, that's a random scan MAC that NetworkManager
+    # swaps for the real one on association: the bridge then sends from, and listens on, an
+    # address the radio no longer has, and hears no mesh at all (found on the HITL bridge,
+    # docs/design/hitl-bridge-unit.md §5.1).
+    networking.networkmanager.wifi.scanRandMacAddress = false;
 
     # Optional SSH (power users): key-only root login, and sshd only runs when the
     # flasher (or the user) put an authorized_keys file on the boot partition.

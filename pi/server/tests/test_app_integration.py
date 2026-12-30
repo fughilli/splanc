@@ -31,8 +31,7 @@ from server.app import create_app
 from simulator import generate_log
 from websockets.sync.client import connect
 
-# Traceability: PR(s) this suite verifies (see requirements/requirements.yaml).
-pytestmark = pytest.mark.requirements("PR-11", "PR-13")
+pytestmark = pytest.mark.requirements("PR-11")
 
 
 def _free_port() -> int:

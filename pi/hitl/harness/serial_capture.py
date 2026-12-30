@@ -45,9 +45,14 @@ def remote_dir(res_id: str) -> str:
 # string a test hands to Reservation.ssh(); a match pauses the capture around it.
 PORT_USER = re.compile(
     r"\b(hitl-flash|hitl-monitor|hitl-jtag|hitl-gdb|esptool(\.py)?|openocd"
-    r"|ios_serial_diag\.py|led_freeze_probe\.py)\b"
+    r"|ios_serial_diag\.py|mac_dut\.py|led_freeze_probe\.py)\b"
     r"|/dev/tty(ACM|USB)\d|/dev/cu\.|\$\{?HITL_(TTY|ESP_PORT)"
 )
+
+# A Python script that takes the port from its environment and READS it. (One that only
+# writes leaves the recorder running: it reads the answer, e.g. hitl_p4_reserve_faults.)
+_ENV_PORT = re.compile(r"\b(environ|getenv)\b[^\n]{0,8}[\[(]\s*[\"']HITL_(TTY|ESP_PORT)")
+_READS = re.compile(r"\.(read|readline|readlines|read_until|read_all|readinto)\(")
 
 # A command that leaves a port user running in the background after it returns (e.g.
 # `( nohup hitl-monitor ... & )`): resuming right away would put two readers on the
@@ -65,7 +70,7 @@ TAIL_LINES = 80
 
 
 def needs_port(cmd: str) -> bool:
-    return bool(PORT_USER.search(cmd))
+    return bool(PORT_USER.search(cmd) or (_ENV_PORT.search(cmd) and _READS.search(cmd)))
 
 
 def _logger(action: str, remote_dir: str, *extra: str) -> str:
@@ -309,10 +314,48 @@ def read_pid(d):
         return 0
 
 
+def held_ports(d):
+    try:
+        return set(l.strip() for l in open(os.path.join(d, "ports")) if l.strip())
+    except Exception:
+        return set()
+
+
+def reap_orphans(d, mine):
+    """Stop another reservation's logger still holding one of our ports. A Mac rig runs
+    every reservation on the host's one /tmp with no container to tear down, so a client
+    that never fetched (a cancelled CI run, a killed test) leaves its logger reading the
+    C6 forever: every later esptool on that port then fails with "multiple access on
+    port" (main red 2026-12-20, both mac-2 android units). Units are exclusive, so a
+    logger on our port belongs to a reservation that is over."""
+    parent = os.path.dirname(d.rstrip("/")) or "/"
+    base = os.path.basename(d.rstrip("/"))
+    prefix = "hitl-serial"  # REMOTE_DIR's name: remote_dir() appends -<reservation id>
+    reaped = []
+    try:
+        names = os.listdir(parent)
+    except OSError:
+        return reaped
+    for name in names:
+        other = os.path.join(parent, name)
+        if name == base or not name.startswith(prefix) or not os.path.isdir(other):
+            continue
+        pid = read_pid(other)
+        if pid and alive(pid) and held_ports(other) & mine:
+            stop(other, "reaped: its port was taken by reservation dir %s" % d)
+            reaped.append(other)
+    return reaped
+
+
 def start(d):
     pid = read_pid(d)
     if pid and alive(pid):
         return
+    mine = set(p for _, p in ports())
+    if mine:
+        reap_orphans(d, mine)
+        with open(os.path.join(d, "ports"), "w") as f:
+            f.write("\n".join(sorted(mine)) + "\n")
     if os.fork():
         for _ in range(50):  # parent: wait for the daemon to write its pid
             if read_pid(d) and alive(read_pid(d)):

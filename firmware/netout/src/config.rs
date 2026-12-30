@@ -171,8 +171,13 @@ impl Refusal {
     }
 }
 
+/// GPIOs Ethernet may never take: the C6's SDIO, reset and IO2, USB and UART0
+/// (firmware/player_app/never_pins.h kNeverP4; its test holds the two together). On one of
+/// them the lamp would lose Wi-Fi and Bluetooth at every start.
+pub const NEVER_GPIOS: [i32; 12] = [6, 14, 15, 16, 17, 18, 19, 24, 25, 37, 38, 54];
+
 fn gpio_ok(g: i32) -> bool {
-    (0..=MAX_GPIO).contains(&g)
+    (0..=MAX_GPIO).contains(&g) && !NEVER_GPIOS.contains(&g)
 }
 
 /// A netmask is a run of ones then zeros, and not empty.
@@ -426,7 +431,7 @@ impl NetSettings {
         }
         let c = &b[2..2 + CFG_LEN];
         let be = |s: &[u8]| u32::from_be_bytes([s[0], s[1], s[2], s[3]]);
-        let eth = EthConfig {
+        let mut eth = EthConfig {
             enabled: c[0] != 0,
             phy: Phy::from_u8(c[1])?,
             phy_addr: c[2] as i8,
@@ -449,6 +454,14 @@ impl NetSettings {
             netmask: be(&c[14..18]),
             gateway: be(&c[18..22]),
         };
+        // Stored by a firmware that still took them: Ethernet stays off, on the board's own
+        // pins, and the rest of the settings holds.
+        if eth.pins().iter().any(|p| NEVER_GPIOS.contains(p)) {
+            let d = EthConfig::default();
+            eth.enabled = false;
+            (eth.mdc, eth.mdio, eth.reset) = (d.mdc, d.mdio, d.reset);
+            (eth.clock, eth.clock_gpio) = (d.clock, d.clock_gpio);
+        }
         eth.validate(&[]).ok()?;
         let mut outputs = [NetOutput::default(); NET_CHANNELS];
         for (i, o) in outputs.iter_mut().enumerate() {

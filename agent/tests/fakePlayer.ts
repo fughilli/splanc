@@ -57,7 +57,7 @@ export class FakePlayer {
   /** Every crossfade change on the timeline it takes effect (hub ms: its apply_at's
    * instant, else arrival): a cut, or a glide ("xf_ramp": set_crossfade{durationMs},
    * advanced every frame from where the crossfade is). {@link crossfadeAt} replays it. */
-  readonly xfTimeline: { at: number; position: number; durationMs: number; curve: number }[] = [];
+  readonly xfTimeline: { at: number; position: number; durationMs: number; curve: number; ppaBlend?: boolean }[] = [];
   /** Values set_uniforms{effectId} ("fx_values_for") applied, and when they arrived. */
   readonly valuesFor: { effectId: string; deck: number; values: { slot: number; value: number[] }[]; applyAtMs?: number; applied: "now" | "after load" }[] = [];
   /** Scheduled values for an effect not loaded yet: applied right after its load (the
@@ -109,6 +109,9 @@ export class FakePlayer {
   sensor: Record<string, unknown> | null = null;
   /** The loaded sensor driver's driver_state (null = none). */
   driver: Record<string, unknown> | null = null;
+  /** set_topic: the topic values a control set, and the publish settings (mesh_topics). */
+  readonly topics = new Map<string, number[]>();
+  publish: { hz: number; meshScope: boolean; prefix: string } | null = null;
   /** The Wi-Fi rejoin policy (proto3-JSON names; the "wifi_policy" feature).
    * set_wifi_policy merges the set fields; manual/offline are refused while
    * `otaPending` unless forced, like the firmware. */
@@ -151,6 +154,11 @@ export class FakePlayer {
   scheduleHoldUntil = 0;
   /** set_clock_config's location (1e-4 degrees), or null. */
   location: { latE4: number; lonE4: number } | null = null;
+  /** Loops (the "loop" feature): proto3 JSON loops by id, as set_loop pages left them. */
+  loops = new Map<number, Record<string, unknown>>();
+  /** The run: the loop playing (0 = none), its anchor, paused. */
+  loopRun = { loopId: 0, anchorUnixMs: 0, paused: false, entry: 0 };
+
   /** Effects stored with submit_effect{store: true}: id -> name. */
   storedEffects = new Map<string, string>();
 
@@ -169,6 +177,14 @@ export class FakePlayer {
   /** Push a server message to every open session (a mesh result, a state push). */
   pushAll(msg: Msg): void {
     for (const c of this.wss.clients) this.reply(c, msg);
+  }
+
+  /** driver_state's fields: the loaded driver less what only the fake keeps (its name, which
+   * the member records report, not DriverState). */
+  private driverState(): Record<string, unknown> {
+    if (!this.driver) return { running: false };
+    const { name: _name, ...st } = this.driver as Record<string, unknown>;
+    return st;
   }
 
   /** Apply a message as if it arrived (a mesh member taking relayed control or a scene):
@@ -195,6 +211,8 @@ export class FakePlayer {
   }
 
   /** Serve a splanc-agent/1 manifest describing this player. */
+  /** Runs before a manifest request is answered: a test's hook into a connection attempt. */
+  beforeManifest: (() => Promise<void>) | null = null;
   serveManifest(extra: Record<string, unknown> = {}): void {
     this.manifest = {
       schema: "splanc-agent/1",
@@ -215,8 +233,9 @@ export class FakePlayer {
     const sfx = this.identity === 2 ? "2" : "";
     this.server = https.createServer(
       { cert: readFileSync(join(FIXTURES, `cert${sfx}.pem`)), key: readFileSync(join(FIXTURES, `key${sfx}.pem`)) },
-      (req, res) => {
+      async (req, res) => {
         this.connections.push("manifest");
+        await this.beforeManifest?.();
         if (req.url === "/.well-known/splanc.json" && this.manifest !== null) {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify(this.manifest));
@@ -275,19 +294,52 @@ export class FakePlayer {
   private hole: net.Server | null = null;
 
   /** Refuse new connections (TCP reset), as a netstack player does while another client
-   * is using its one Wi-Fi session; open sessions are left alone. {@link free} ends it. */
+   * is using its one Wi-Fi session; open sessions are left alone. {@link free} ends it.
+   *
+   * Refusing means nothing listens on 127.0.0.1:port. If nothing were bound there either,
+   * the kernel could hand the port to any other socket on the machine (a parallel test's
+   * listen(0), or a loopback connect's source port) and {@link free} would fail with
+   * EADDRINUSE. So the port stays bound on 127.0.0.1 itself, by a socket that does not
+   * listen (see {@link holdPort}). */
   busy(): void {
     this.server.close();
+    this.holdPort();
   }
 
   /** Accept connections again (the other client let the session go). */
   async free(): Promise<void> {
     await new Promise<void>((r) => this.server.listen(this.port, "127.0.0.1", r));
+    this.releasePort();
+  }
+
+  private holder: net.Socket | null = null;
+
+  /** Keep 127.0.0.1:port bound while nothing listens on it (see {@link busy}): a TCP
+   * socket bound to the port and connected to itself (a simultaneous open). Connects
+   * from anyone else find no listener and are refused. Both listen(0) and source-port
+   * selection skip a port with a socket bound at the same address. A holder on another
+   * address (::1 or 127.0.0.2, #960) stops only the second: another process's listen(0)
+   * on 127.0.0.1 can still be given the port. That was the remaining busy_test
+   * EADDRINUSE. The holder sets SO_REUSEADDR (libuv), so free() can listen beside it
+   * before dropping it. */
+  private holdPort(): void {
+    this.releasePort();
+    const h = net.connect({ host: "127.0.0.1", port: this.port, localAddress: "127.0.0.1", localPort: this.port });
+    h.on("error", () => {
+      if (this.holder === h) this.holder = null;
+    });
+    this.holder = h;
+  }
+
+  private releasePort(): void {
+    this.holder?.destroy();
+    this.holder = null;
   }
 
   async stop(): Promise<void> {
     this.hole?.close();
     this.hole = null;
+    this.releasePort();
     for (const c of this.wss.clients) c.terminate();
     await new Promise<void>((r) => this.wss.close(() => r()));
     await new Promise<void>((r) => this.server.close(() => r()));
@@ -343,6 +395,42 @@ export class FakePlayer {
       hasLocation: this.location !== null,
       holdS: Math.max(0, Math.ceil((this.scheduleHoldUntil - Date.now()) / 1000)),
       result,
+    };
+  }
+
+  private loopState(loopId = 0, entryOffset = 0, result = "LOOP_RESULT_OK"): Msg {
+    const entriesOf = (l: Record<string, unknown>) => (l["entries"] as Record<string, unknown>[] | undefined) ?? [];
+    const missingOf = (l: Record<string, unknown>) =>
+      entriesOf(l).filter((e) => !this.storedEffects.has(String(e["effectId"]))).map((e) => String(e["effectId"]));
+    const one = loopId ? this.loops.get(loopId) : undefined;
+    const run = this.loops.get(this.loopRun.loopId);
+    const runEntries = run ? entriesOf(run) : [];
+    return {
+      type: "loop_state",
+      loops: [...this.loops.values()].map((l) => ({
+        id: l["id"],
+        name: l["name"] ?? "",
+        nEntries: entriesOf(l).length,
+        cycleS: entriesOf(l).reduce((a, e) => a + Number(e["durationS"] ?? 0), 0),
+        missing: missingOf(l).length,
+      })),
+      ...(one ? { loop: { ...one, entries: entriesOf(one).slice(entryOffset, entryOffset + 8) }, entryOffset } : {}),
+      now: run
+        ? {
+            loopId: this.loopRun.loopId,
+            entryIndex: this.loopRun.entry,
+            nEntries: runEntries.length,
+            effectId: String(runEntries[this.loopRun.entry]?.["effectId"] ?? ""),
+            endsInMs: 60_000,
+            paused: this.loopRun.paused ? "LOOP_PAUSE_MANUAL" : "LOOP_PAUSE_NONE",
+            anchorUnixMs: String(this.loopRun.anchorUnixMs),
+            source: "LOOP_SOURCE_CONTROL",
+          }
+        : {},
+      missing: [...new Set([...this.loops.values()].flatMap(missingOf))],
+      result,
+      capacity: 4,
+      maxEntries: 16,
     };
   }
 
@@ -620,7 +708,13 @@ export class FakePlayer {
         const glideMs = this.features.includes("xf_ramp") ? ((m["durationMs"] as number) ?? 0) : 0;
         const due =
           typeof m["applyAtMs"] === "number" && this.timeBase !== null ? this.timeBase + (m["applyAtMs"] as number) - this.clockOffsetMs : performance.now();
-        this.xfTimeline.push({ at: due, position: Math.min(1, Math.max(0, m["position"] as number)), durationMs: glideMs, curve: (m["curve"] as number) ?? 0 });
+        this.xfTimeline.push({
+          at: due,
+          position: Math.min(1, Math.max(0, m["position"] as number)),
+          durationMs: glideMs,
+          curve: (m["curve"] as number) ?? 0,
+          ...(m["ppaBlend"] ? { ppaBlend: true } : {}),
+        });
         const apply = () => {
           this.crossfade = Math.min(1, Math.max(0, m["position"] as number));
           this.crossfadeMode = (m["mode"] as number) ?? 0;
@@ -821,6 +915,46 @@ export class FakePlayer {
       }
       case "get_schedule":
         return this.reply(ws, this.scheduleState(Number(m["page"] ?? 0)));
+      case "get_loops":
+        return this.reply(ws, this.loopState(Number(m["loopId"] ?? 0), Number(m["entryOffset"] ?? 0)));
+      case "set_loop": {
+        const l = (m["loop"] as Record<string, unknown> | undefined) ?? {};
+        const id = Number(l["id"] ?? 0);
+        if (id < 1 || id > 255) return this.reply(ws, this.loopState(0, 0, "LOOP_RESULT_BAD_LOOP"));
+        const off = Number(m["entryOffset"] ?? 0);
+        const page = (l["entries"] as Record<string, unknown>[] | undefined) ?? [];
+        if (off === 0) {
+          if (!this.loops.has(id) && this.loops.size >= 4) return this.reply(ws, this.loopState(0, 0, "LOOP_RESULT_FULL"));
+          this.loops.set(id, { ...l, entries: [...page] });
+        } else {
+          const cur = this.loops.get(id);
+          if (!cur) return this.reply(ws, this.loopState(0, 0, "LOOP_RESULT_NOT_FOUND"));
+          const entries = [...((cur["entries"] as Record<string, unknown>[]) ?? [])];
+          entries.splice(off, page.length, ...page);
+          cur["entries"] = entries;
+        }
+        return this.reply(ws, this.loopState());
+      }
+      case "delete_loop": {
+        if (m["all"] === true) this.loops.clear();
+        else if (!this.loops.delete(Number(m["id"]))) return this.reply(ws, this.loopState(0, 0, "LOOP_RESULT_NOT_FOUND"));
+        if (!this.loops.has(this.loopRun.loopId)) this.loopRun = { loopId: 0, anchorUnixMs: 0, paused: false, entry: 0 };
+        return this.reply(ws, this.loopState());
+      }
+      case "loop_control": {
+        const a = String(m["action"] ?? "");
+        if (a.endsWith("PLAY")) {
+          const id = Number(m["loopId"] ?? 0);
+          if (!this.loops.has(id)) return this.reply(ws, this.loopState(0, 0, "LOOP_RESULT_NOT_FOUND"));
+          this.loopRun = { loopId: id, anchorUnixMs: Number(m["anchorUnixMs"] ?? Date.now()), paused: false, entry: 0 };
+        } else if (a.endsWith("STOP")) this.loopRun = { loopId: 0, anchorUnixMs: 0, paused: false, entry: 0 };
+        else if (a.endsWith("SKIP") && this.loopRun.loopId) {
+          const n = ((this.loops.get(this.loopRun.loopId)!["entries"] as unknown[]) ?? []).length || 1;
+          this.loopRun.entry = (this.loopRun.entry + 1) % n;
+        } else if (a.endsWith("PAUSE")) this.loopRun.paused = true;
+        else if (a.endsWith("RESUME")) this.loopRun.paused = false;
+        return this.reply(ws, this.loopState());
+      }
       case "list_stored_effects":
         return this.reply(ws, {
           type: "stored_effect_list",
@@ -885,10 +1019,17 @@ export class FakePlayer {
       case "scan_i2c":
         return this.reply(ws, { type: "i2c_scan_result", addresses: [0x40, 0x68] });
       case "submit_driver":
-        this.driver = { running: true, pollIntervalMs: m["pollIntervalMs"], feedImu: m["feedImu"], polls: 3, busOps: 6, exports: [{ name: "imu_ok", value: [1] }] };
-        return this.reply(ws, { type: "driver_state", ...this.driver });
+        this.driver = { name: m["name"] ?? "", running: true, pollIntervalMs: m["pollIntervalMs"], feedImu: m["feedImu"], polls: 3, busOps: 6, exports: [{ name: "imu_ok", value: [1] }] };
+        return this.reply(ws, { type: "driver_state", ...this.driverState() });
       case "get_driver_state":
-        return this.reply(ws, { type: "driver_state", ...(this.driver ?? { running: false }) });
+        return this.reply(ws, { type: "driver_state", ...this.driverState() });
+      case "set_topic": {
+        // No reply (mesh_topics): a topic's value, and/or the publish settings.
+        if (m["name"] && Array.isArray(m["values"]) && (m["values"] as unknown[]).length) this.topics.set(String(m["name"]), (m["values"] as number[]).map(Number));
+        const pub = m["publish"] as Record<string, unknown> | undefined;
+        if (pub?.["set"]) this.publish = { hz: Number(pub["hz"] ?? 0), meshScope: pub["meshScope"] === true, prefix: String(pub["prefix"] ?? "") };
+        return;
+      }
       case "remove_driver":
         this.driver = null;
         return this.reply(ws, { type: "driver_state", running: false });

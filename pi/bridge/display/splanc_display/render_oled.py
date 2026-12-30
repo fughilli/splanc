@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Optional
+from typing import Optional, Tuple
 from urllib.parse import urlsplit
 
 from PIL import Image, ImageChops, ImageDraw
@@ -1026,9 +1026,53 @@ def render(
         return _render(status, view, now, frames)
 
 
+# The screensaver with no online fixture (so no glider): a small two-line card that
+# wanders the panel, one pixel at a time, so it never looks like a dead panel and no
+# pixel stays lit for long (the panel is dimmed in the screensaver anyway).
+SAVER_CARD_LINES = ("Splanc bridge", "press any key")
+SAVER_CARD_STEP_X = 3.0  # seconds per 1 px step across
+SAVER_CARD_STEP_Y = 5.0  # seconds per 1 px step down (a different rate: it covers the panel)
+
+
+def _bounce(k: int, span: int) -> int:
+    """Step ``k`` of a walk 0, 1, .. span, span - 1, .. 0, 1, ..."""
+    if span <= 0:
+        return 0
+    k %= 2 * span
+    return k if k <= span else 2 * span - k
+
+
+def saver_card_box(t: float, size: Tuple[int, int]) -> Tuple[int, int]:
+    """Top-left of a ``size`` (w, h) card ``t`` seconds into the screensaver."""
+    w, h = size
+    return (
+        _bounce(int(t // SAVER_CARD_STEP_X), PANEL_W - w),
+        _bounce(int(t // SAVER_CARD_STEP_Y), PANEL_H - h),
+    )
+
+
+def saver_card(t: float) -> Image.Image:
+    panel = Image.new("1", (PANEL_W, PANEL_H), OFF)
+    dr = ImageDraw.Draw(panel)
+    dr.fontmode = "1"
+    f = F("small")
+    gap = 2
+    sizes = [d.text_size(dr, s, f) for s in SAVER_CARD_LINES]
+    lh = max(h for _, h in sizes)
+    w = max(w for w, _ in sizes)
+    h = len(sizes) * lh + (len(sizes) - 1) * gap
+    x, y = saver_card_box(t, (w, h))
+    for i, (s, (sw, _)) in enumerate(zip(SAVER_CARD_LINES, sizes)):
+        d.text(dr, (x + (w - sw) // 2, y + i * (lh + gap)), s, f, ON)
+    return panel
+
+
 def _render(status: Status, view: View, now: Optional[float], frames) -> Image.Image:
     now = time.time() if now is None else now
     if view.saver:
+        if status.players_ok <= 0:
+            # No glider to fly: a blank panel would look dead (or unplugged).
+            return saver_card(view.saver_t)
         # One per online fixture: the same count as the Fixtures header's "n/m ok".
         return gliders.render(status.players_ok, int(view.saver_t * gliders.GENS_PER_SECOND))
     if frames is None and (

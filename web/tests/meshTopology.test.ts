@@ -141,7 +141,7 @@ function state(): MeshStateInfo {
       { node: 0x20, rssi: -45, seenMsAgo: 300, fps: 80, sync: 2, hops: 1, poseState: 2, pose: pose([3, 1, 0]), neighbours: [{ node: 0x10, rssi: -47, txOkPct: 96 }], topologyMsAgo: 1000 },
       { node: 0x30, rssi: -72, seenMsAgo: 300, fps: 80, sync: 1, hops: 1, poseState: "MESH_POSE_NONE", neighbours: [{ node: 0x10, rssi: -71 }, { node: 0x40, rssi: -80 }], topologyMsAgo: 2000 },
       // Two hops out, unplaced, reports nothing about hops (BFS fills it in).
-      { node: 0x40, seenMsAgo: 20_000, fps: 0, firmware: 7, sync: 2, poseState: "MESH_POSE_NONE", neighbours: [{ node: 0x30, rssi: -82 }], topologyMsAgo: 3000, lastError: 27 },
+      { node: 0x40, seenMsAgo: 20_000, fps: 0, firmware: 7, sync: 2, poseState: "MESH_POSE_NONE", neighbours: [{ node: 0x30, rssi: -82, ble: true }], topologyMsAgo: 3000, lastError: 27 },
       // Older firmware: no topology at all, but the gateway hears it.
       { node: 0x50, rssi: -66, seenMsAgo: 500, fps: 80, sync: 2 },
       // A neighbour that is not a member is ignored.
@@ -168,6 +168,9 @@ test("the map model: links from both ends, hops, health, older firmware", () => 
   assert.deepEqual([link(0x10, 0x20)!.rssiAB, link(0x10, 0x20)!.rssiBA, link(0x10, 0x20)!.rssi, link(0x10, 0x20)!.txOkPct], [-45, -47, -47, 96]);
   assert.equal(link(0x30, 0x40)!.rssi, -82);
   assert.equal(link(0x30, 0x40)!.hops, 2);
+  // A Bluetooth link (either end saying so marks it); the rest are Wi-Fi.
+  assert.equal(m.links.filter((l) => l.ble).length, 1);
+  assert.ok(link(0x30, 0x40)!.ble && !link(0x10, 0x20)!.ble);
   // The old-firmware fixture's only link is the gateway's reading of it.
   assert.deepEqual([link(0x10, 0x50)!.rssiAB, link(0x10, 0x50)!.rssiBA], [-66, null]);
   assert.equal(m.links.length, 4);
@@ -176,7 +179,7 @@ test("the map model: links from both ends, hops, health, older firmware", () => 
   const rows = new Map(nodeDetails(n40, m, (n) => m.nodes.find((x) => x.node === n)!.name));
   assert.equal(rows.get("Route"), "2 hops away");
   assert.match(rows.get("Room position")!, /localize the room/);
-  assert.match(rows.get("Link to Fixture 0030")!, /^Weak · -82 dBm/);
+  assert.match(rows.get("Link to Fixture 0030")!, /^Weak · -82 dBm.* · Bluetooth$/);
   const n20 = m.nodes.find((n) => n.node === 0x20)!;
   assert.match(new Map(nodeDetails(n20, m, String)).get("Room position")!, /^Hall · x 3.00 m, y 1.00 m, z 0.00 m/);
   // Not in a mesh: nothing to draw.

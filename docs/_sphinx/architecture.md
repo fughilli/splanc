@@ -1,139 +1,101 @@
 # Architecture
 
-splanc turns a phone and an addressable-LED fixture into a 3D scanner, then a
-live effects console. This page is the map of the whole system: the components,
-the data that flows between them, and the geometry problem at the center of it.
+A Splanc installation is a group of light sculptures that act together. This page
+shows the parts, what they send each other, and which part does which job. For
+how to build and run them, see {doc}`DEVELOPERS`.
 
-For the durable, decision-level treatment see the {doc}`design spec
-<led-mapper-design>`; for how to build and run each piece see {doc}`DEVELOPERS`.
+## The whole system
 
-## The two halves (and the third)
+```{mermaid}
+flowchart TB
+    app["App<br/>(phone or browser)"]
+    agent["Agent or bridge<br/>(optional)"]
+    subgraph room["The room"]
+        a["Piece A<br/>controller + LEDs"]
+        b["Piece B<br/>controller + LEDs"]
+        c["Piece C<br/>controller + LEDs<br/>+ sensor"]
+        a <-- "mesh: control, effects, time" --> b
+        b <-- "mesh" --> c
+        a <-- "mesh" --> c
+    end
+    app -- "Wi-Fi or Bluetooth" --> a
+    agent -- "Wi-Fi" --> a
+```
 
-There are **two major components** — the **PWA** you point at the fixture, and
-the **firmware** on the controller — plus the shared wire protocol, the Rust
-solver, and the original **Raspberry Pi** path that the design grew out of.
+- **Pieces.** Each one has its own controller, usually an ESP32-C6. It stores its
+  effect, its LED map and its place in the room. It keeps running when the phone, the
+  bridge or the Wi-Fi goes away.
+- **The app** maps the LEDs, edits effects and controls the pieces. It is a web page that
+  talks to the pieces directly.
+- **The agent or bridge** is optional. It lets an AI agent, a smart home or a cloud
+  service control the pieces.
+
+No piece is in charge. The app connects to any one of them, and that piece passes
+messages on.
+
+## What makes separate pieces act as one
+
+| Question                  | Answer                                                       | Page                        |
+| ------------------------- | ------------------------------------------------------------ | --------------------------- |
+| How do they talk?         | Directly by radio, from piece to piece                       | {doc}`network/mesh`         |
+| How do they stay in step? | They share one clock and one frame grid                      | {doc}`network/time`         |
+| Where is each LED?        | A phone maps the LEDs; each piece has a position in the room | {doc}`network/localization` |
+
+Together, these mean that pixels never travel over the network. Each piece gets the same small
+program, knows the time and knows where it stands, so it can calculate its own part of the
+picture. {doc}`network/example` shows this in one short effect.
+
+## Inside one piece
 
 ```{mermaid}
 flowchart LR
-    subgraph Phone["📱 Phone — the PWA (web/)"]
-        cam["Camera + IMU<br/>(getUserMedia + DeviceMotion)"]
-        cv["CV pipeline<br/>detect · track · decode"]
-        editor["Effects editor<br/>+ in-browser VM preview"]
-        cam --> cv
-    end
-
-    subgraph Ctrl["🔌 Controller — firmware (firmware/)"]
-        pat["Hue-code pattern<br/>generator"]
-        leds["WS2812 LEDs<br/>(PARLIO + GDMA)"]
-        vm["Effects VM<br/>(fx_vm)"]
-        wss["Control server<br/>wss:// + BLE"]
-        pat --> leds
-        vm --> leds
-        wss --> vm
-    end
-
-    pat -. "coded light" .-> cam
-    cv -- "detection records (wss)" --> wss
-    editor -- ".fxb bytecode + uniforms (wss)" --> wss
-
-    solve["Solver<br/>(reconstruction / VIO)"]
-    cv --> solve
-    solve -- "per-LED xyz map" --> editor
+    net["Network<br/>Wi-Fi · Bluetooth · mesh"]
+    store["Stored on the piece<br/>effect · LED map · room position<br/>schedules · driver"]
+    drv["Driver engine<br/>reads sensors"]
+    pool["Live values<br/>sensors · clock · sliders"]
+    vm["Effects engine<br/>one color per LED,<br/>every frame"]
+    leds["LEDs"]
+    net --> store --> vm
+    net --> pool
+    drv --> pool --> vm --> leds
 ```
 
-Coded light leaves the fixture, the phone's camera sees it, the CV pipeline
-decodes which blink belongs to which LED, and a solver turns those 2D
-observations across many viewpoints into a 3D position for every LED. That map
-then drives the effects editor, whose compiled effects stream back to the
-controller to play across the fixture's true shape.
+Drawing comes first. The network and the drivers run beside it, so a slow connection or
+an unplugged sensor doesn't stop the light.
 
-**Coordinate frame.** Everything lives in the **WebXR session reference space**:
-right-handed, +Y up, meters, origin fixed where the capture started. It is
-arbitrary but consistent within one capture; re-anchoring to a fixture-local
-frame is a post-processing convenience.
+There are two kinds of controller:
 
-## Capture → map → effects, end to end
+- **ESP32-C6:** one chip does everything. This is the usual choice.
+- **ESP32-P4 with an ESP32-C6:** the P4 draws and the C6 handles the radio. It is for
+  larger pieces and for the Vive tracker ({doc}`docs/design/p4-c6-split`).
+
+There is also a player for a Raspberry Pi or a computer ({doc}`docs/host-player`).
+
+## From a phone capture to a map
+
+The phone finds the LEDs with a blinking color code. The controller blinks, the camera
+watches, and a solver turns many views into one 3D position per LED.
 
 ```{mermaid}
 sequenceDiagram
-    autonumber
-    participant U as User
-    participant P as PWA (phone)
-    participant F as Firmware (controller)
-    participant S as Solver
-
-    U->>P: Start mapping session
-    P->>F: start_mapping (wss)
-    F->>F: Drive Gray-code hue pattern on LEDs
-    loop Each camera frame
-        P->>P: Grab frame + IMU pose
-        P->>P: threshold → CCL → track → decode
+    participant P as App (phone)
+    participant C as Controller
+    P->>C: start mapping
+    C->>C: blink the color code
+    loop every camera frame
+        P->>P: find the spots, read the code
     end
-    P->>S: Batched detection records
-    S->>S: Triangulate → bundle-adjust → reject outliers
-    S-->>P: OutputMap (per-LED xyz + quality)
-    U->>P: Clean up topology, author an effect
-    P->>P: Compile effect → .fxb
-    P->>F: Upload .fxb + uniforms (wss)
-    F->>F: Run effect on the fx_vm across the real geometry
+    P->>P: solve the 3D positions
+    P->>C: store the map
 ```
 
-## The fixtures splanc maps
+{doc}`subsystems/reconstruction` covers the solve and how exact it is.
 
-A "fixture" is however you mounted your LEDs — a line, a grid, a sculpture, a
-tree. The synthetic {doc}`simulator <subsystems/simulator>` models the canonical
-shapes the reconstruction has to recover; these are rendered straight from
-`shared/simulator`:
+## From an effect to light
 
-```{figure} _generated/fixtures.png
-:alt: Line, grid, cube, and helix LED fixtures in 3D
-:width: 100%
-
-The four built-in ground-truth fixtures (`line`, `grid`, `cube`, `helix`) — the
-known geometries the solver is tested against.
-```
-
-## How a map is recovered
-
-During a capture the phone walks a slow arc around the lit fixture. Each frame
-contributes a camera pose and a set of 2D LED detections; parallax between views
-is what makes the depth solvable.
-
-```{figure} _generated/camera_walk.gif
-:alt: Animation of a camera walking an arc around a helix fixture
-:width: 90%
-
-A synthetic capture walk: the camera (viewpoints in orange) arcs around a helix
-fixture, each pose observing the LEDs from a slightly different angle.
-```
-
-The reconstruction then triangulates each LED from its observations, refines all
-positions jointly with a robust (Huber) bundle adjustment, and rejects outliers.
-Run against synthetic ground truth we can measure exactly how well it recovers
-the shape:
-
-```{figure} _generated/reconstruction.png
-:alt: Ground-truth vs reconstructed LED positions with per-LED error
-:width: 100%
-
-Ground truth (hollow) vs the reconstructed positions (filled, colored by error)
-for a helix, produced by running `shared/simulator` through
-`pi/reconstruction`. The tight overlay is the whole point: sub-centimeter
-recovery from a phone walk-around.
-```
-
-```{note}
-Every figure and animation on this page is regenerated by `bazel run
-//docs:build`, which runs the real `simulator` → `reconstruction` code path
-before building the site. Nothing here is hand-drawn or stale. See {doc}`how the
-docs are built <about-these-docs>`.
-```
-
-## The effects path
-
-Once a map exists, effects are authored in a GLSL-ish language, compiled to
-compact `.fxb` bytecode, and run by a tiny stack VM — the _same_ VM in three
-places: on the ESP32-C6, as wasm in the browser preview, and in the host tests.
+Effects are written in a small language that looks like GLSL. A compiler turns them into
+compact bytecode (`.fxb`), and a small virtual machine runs it. The same machine runs in
+three places, so the preview shows what the piece will show.
 
 ```{mermaid}
 flowchart LR
@@ -151,12 +113,12 @@ flowchart LR
     vm --> out["per-LED RGB<br/>every frame"]
 ```
 
-The compiler and VM are covered in depth in {doc}`EFFECTS`, with the design
-rationale in {doc}`docs/design/effects-runtime` and
-{doc}`docs/design/effects-compiler`,
-and measured on-device numbers in {doc}`docs/fx-vm-performance`.
+{doc}`EFFECTS` describes the language, and {doc}`docs/fx-vm-performance` has the
+measured speed on the controller. The design notes explain
+{doc}`the runtime <docs/design/effects-runtime>` and
+{doc}`the compiler <docs/design/effects-compiler>`.
 
-## The agent path
+## Agents and the bridge
 
 The same control protocol that the app speaks is also the interface for AI
 agents. The `agent/` hub is an MCP server and CLI. It finds every player on the
@@ -187,9 +149,8 @@ See {doc}`docs/design/cloud-relay` and {doc}`docs/guides/cloud-agent`.
 
 ## Where to go next
 
-- {doc}`subsystems/index` — a per-component tour with entry points and build
-  targets.
-- {doc}`DEVELOPERS` — build, test, and run the pipeline (with or without
-  hardware).
-- {doc}`led-mapper-design` — the full design spec and module breakdown.
-- {doc}`docs/manifesto` — why the system is built the way it is.
+- {doc}`network/mesh`, {doc}`network/time` and {doc}`network/localization`: the three
+  ideas in detail.
+- {doc}`subsystems/index`: one page per component, with files and build targets.
+- {doc}`DEVELOPERS`: build, test, and run the pipeline, with or without hardware.
+- {doc}`docs/manifesto`: why the system is built this way.

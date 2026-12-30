@@ -7,7 +7,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { decodeClient, encodeClient } from "../src/net/proto";
-import { meshEffectMessage, meshLargeShare, meshShareMessage, type MeshShareOptions } from "../src/net/meshEffect";
+import {
+  meshEffectMessage,
+  meshLargeShare,
+  meshShareMessage,
+  MESH_MEMBER_BAD_MODULE,
+  MESH_MEMBER_CODE_RANGES,
+  MESH_MEMBER_LATE,
+  MESH_MEMBER_MODULE_TOO_LARGE,
+  MESH_MEMBER_NO_STORE,
+  MESH_MEMBER_STALE_MODULE,
+  MESH_MEMBER_STORE_FULL,
+  MESH_MEMBER_STORE_NO_SPACE,
+  type MeshShareOptions,
+} from "../src/net/meshEffect";
 
 // Decoded bytes fields come back base64 (the flat JSON form).
 const bytes = (v: unknown): number[] => Array.from(typeof v === "string" ? Buffer.from(v, "base64") : (v as Uint8Array));
@@ -67,4 +80,19 @@ test("a cue and its timed switch (mesh_cue) reach the wire; deck B parked rides 
   const plain = decodeClient(encodeClient(meshShareMessage(inner, {}))) as unknown as Record<string, unknown>;
   assert.equal(plain["hold"] ?? false, false);
   assert.equal(plain["applyAtMs"], undefined);
+});
+
+test("mesh member code ranges never overlap, and each code is in its range", () => {
+  const r = MESH_MEMBER_CODE_RANGES;
+  for (let i = 0; i < r.length; i++) {
+    assert.ok(r[i]![1] <= r[i]![2], r[i]![0]);
+    for (const b of r.slice(i + 1)) assert.ok(r[i]![2] < b[1] || b[2] < r[i]![1], `${r[i]![0]} overlaps ${b[0]}`);
+  }
+  const within = (name: string, c: number) => {
+    const g = r.find((x) => x[0] === name)!;
+    assert.ok(c >= g[1] && c <= g[2], `${name}: ${c.toString(16)}`);
+  };
+  within("scene", MESH_MEMBER_LATE);
+  for (const c of [MESH_MEMBER_STALE_MODULE, MESH_MEMBER_BAD_MODULE, MESH_MEMBER_MODULE_TOO_LARGE]) within("module", c);
+  for (const c of [MESH_MEMBER_STORE_FULL, MESH_MEMBER_STORE_NO_SPACE, MESH_MEMBER_NO_STORE]) within("store", c);
 });

@@ -174,6 +174,16 @@ interface FxPreviewWasm {
   /** LED groups (absent from VM builds before .fxb format 6). */
   link_module?(fxm: Uint8Array, ledCount: number, groupsHash: number): string;
   clear_link?(): void;
+  // The Watch VM's accessors (D-541); absent from VM builds that predate them.
+  state?(): Uint32Array;
+  set_state?(words: Uint32Array): void;
+  arena?(): Uint8Array;
+  set_arena?(bytes: Uint8Array): void;
+  /** Absent from VM builds before Show Mode's shared preview clock. */
+  seek?(ticks: number): void;
+  /** As {@link seek}. */
+  set_room?(positions: Float32Array, pose: Float32Array, bounds: Float32Array): void;
+  buffer?(id: number, ledCount: number): Uint8Array;
   free(): void;
 }
 interface VmModule {
@@ -207,11 +217,23 @@ export function installFxModules(m: FxModules): void {
   if (m.vm) vmMod = Promise.resolve(m.vm as VmModule);
 }
 
+// Vite serves workers away from the app's deploy root. The worker host passes
+// the page's root so both WASM bundles resolve correctly on subpath installs.
+let workerAssetRoot: string | undefined;
+
+export function setFxAssetRoot(root: string): void {
+  workerAssetRoot = root;
+}
+
+function fxAssetUrl(path: string): string {
+  return workerAssetRoot ? new URL(path, workerAssetRoot).href : assetUrl(path);
+}
+
 // Retrying, cache-busting loads (wasmLoad.ts): a transient download failure is
 // retried with a fresh URL instead of poisoning the module map for the session.
 const compilerLoader = createRetryingLoader<CompilerModule>({
   load: async (attempt) => {
-    const base = assetUrl("fx-compiler");
+    const base = fxAssetUrl("fx-compiler");
     const mod = (await import(/* @vite-ignore */ retryUrl(`${base}/fx_compiler_wasm_pkg.js`, attempt))) as CompilerModule;
     await mod.default(retryUrl(`${base}/fx_compiler_wasm_pkg_bg.wasm`, attempt));
     return mod;
@@ -219,7 +241,7 @@ const compilerLoader = createRetryingLoader<CompilerModule>({
 });
 const vmLoader = createRetryingLoader<VmModule>({
   load: async (attempt) => {
-    const base = assetUrl("fx-vm");
+    const base = fxAssetUrl("fx-vm");
     const mod = (await import(/* @vite-ignore */ retryUrl(`${base}/fx_vm_wasm_pkg.js`, attempt))) as VmModule;
     await mod.default(retryUrl(`${base}/fx_vm_wasm_pkg_bg.wasm`, attempt));
     return mod;
@@ -232,6 +254,11 @@ function loadCompiler(): Promise<CompilerModule> {
 
 function loadVm(): Promise<VmModule> {
   return vmMod ?? vmLoader.get();
+}
+
+/** Start both downloads without waiting for one to instantiate first. */
+export async function warmFxRuntime(): Promise<void> {
+  await Promise.all([loadCompiler(), loadVm()]);
 }
 
 /** The VM wasm's FX-debugger replay surface (fxDebug.ts), from the same module
@@ -350,6 +377,14 @@ export function warningsFeedback(ws: readonly FxDiagnostic[] | undefined): strin
 }
 
 /** Offline preview: the exact device VM run over a map in the browser. */
+/** A fixture's place in the room. */
+export interface RoomPlace {
+  /** Translation xyz, rotation quaternion xyzw, scale (0 = 1). */
+  pose: number[];
+  /** The room's box, min xyz then max xyz; absent: the fixture's own. */
+  bounds?: number[] | undefined;
+}
+
 export class FxPreview {
   private constructor(private readonly inner: FxPreviewWasm) {}
 
@@ -392,6 +427,8 @@ export class FxPreview {
 
   /** Sub-tick remainder of the dts given so far (see {@link tick}). */
   private dtCarry = 0;
+  /** The VM's clock, in ticks (wrapping). */
+  private ticks = 0;
 
   /**
    * Advance one frame (runs update()). `dt` is handed to the VM as a whole
@@ -407,9 +444,34 @@ export class FxPreview {
       const exact = dt * 65536 + this.dtCarry;
       const ticks = Math.floor(exact);
       this.dtCarry = exact - ticks;
+      this.ticks = (this.ticks + ticks) % 2 ** 32;
       q = ticks / 65536;
     }
     this.inner.update(time, q, frame, ledCount);
+  }
+
+  /** Put the effect clock at `time` seconds without running anything (a preview joining a
+   * running show); the next {@link tick} carries on from there. */
+  seek(time: number): void {
+    const exact = time * 65536;
+    const ticks = Math.floor(exact);
+    this.clock = { ticks: ((ticks % 2 ** 32) + 2 ** 32) % 2 ** 32, carry: exact - ticks };
+  }
+
+  /** Exactly where the effect clock is, to come back to. */
+  get clock(): { ticks: number; carry: number } {
+    return { ticks: this.ticks, carry: this.dtCarry };
+  }
+  set clock({ ticks, carry }: { ticks: number; carry: number }) {
+    this.ticks = ticks;
+    this.dtCarry = carry;
+    this.inner.seek?.(ticks);
+  }
+
+  /** Where the fixture is in the room (nowhere in particular: null), for led.room and
+   * room.min / room.max. `positions` as for {@link shadeAll}. */
+  setRoom(positions: Float32Array, room: RoomPlace | null): void {
+    this.inner.set_room?.(positions, new Float32Array(room?.pose ?? []), new Float32Array(room?.bounds ?? []));
   }
 
   /** Shade every LED. `positions` is flat xyz (3*N); returns flat RGB (3*N). */
@@ -428,6 +490,35 @@ export class FxPreview {
   /** Unbind the group module: every group query reads its default. */
   clearLink(): void {
     this.inner.clear_link?.();
+  }
+
+  /** Whether this VM build has the Watch accessors below. */
+  get canWatch(): boolean {
+    const i = this.inner;
+    return !!(i.state && i.set_state && i.arena && i.set_arena && i.buffer);
+  }
+
+  /** The state words (slots, then the flood field), raw: a read-only copy. */
+  state(): Uint32Array {
+    return this.inner.state?.() ?? new Uint32Array(0);
+  }
+
+  setState(words: Uint32Array): void {
+    this.inner.set_state?.(words);
+  }
+
+  /** The buffer arena (a copy). */
+  arena(): Uint8Array {
+    return this.inner.arena?.() ?? new Uint8Array(0);
+  }
+
+  setArena(bytes: Uint8Array): void {
+    this.inner.set_arena?.(bytes);
+  }
+
+  /** Buffer `id`'s bytes for `ledCount` LEDs. */
+  buffer(id: number, ledCount: number): Uint8Array {
+    return this.inner.buffer?.(id, ledCount) ?? new Uint8Array(0);
   }
 
   dispose(): void {

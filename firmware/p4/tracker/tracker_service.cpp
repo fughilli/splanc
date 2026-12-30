@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "firmware/p4/tracker/lh_p4.h"
+#include "firmware/p4/tracker/tracker_start.h"
 #include "firmware/p4/tracker/usb_tracker.h"
 
 
@@ -70,8 +71,9 @@ size_t rec_len_at(size_t t) {
   return 5;  // 'D'
 }
 
+constexpr uint32_t kRecStack = 4608;  // stack_bound_p4.json "lhrec"
 void rec_sender(void *) {
-  static uint8_t batch[kBatchMax];
+  uint8_t batch[kBatchMax];
   uint32_t reported_drops = 0;
   TickType_t last = xTaskGetTickCount();
   for (;;) {
@@ -154,7 +156,13 @@ void rec_tick(int64_t now) {
       if (!g_ring) return;
       // Above the solve worker (g_prio - 1): at 2 it starved behind an 11 s solve and a
       // recording of a stuck lamp came out empty. It sleeps between sends.
-      xTaskCreatePinnedToCore(rec_sender, "lhrec", 3072, nullptr, g_prio > 2 ? g_prio : 2, nullptr, 1);
+      // Stack in PSRAM: it only sends, never touches flash (p4_stack_bound_test).
+      if (xTaskCreatePinnedToCoreWithCaps(rec_sender, "lhrec", kRecStack, nullptr, g_prio > 2 ? g_prio : 2, nullptr, 1,
+                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        heap_caps_free(g_ring);
+        g_ring = nullptr;
+        return;
+      }
     }
     g_recording = true;
     g_rec_sent = g_rec_unsent = 0;
@@ -198,6 +206,13 @@ constexpr UBaseType_t kBacklogMax = 900, kBacklogKeep = 8;
 LhProfile g_profile = {};
 // tracker_service_stream's request (-1 none), applied on this task.
 volatile int g_stream_req = -1;
+// The bench's synthetic tracker (tracker_service_start_synth) instead of the USB port. Only
+// in the bench build (--//firmware/p4:tracker_bench); a released image has none of it.
+#ifdef LM_TRACKER_BENCH
+bool g_synth = false;
+#else
+constexpr bool g_synth = false;
+#endif
 
 void publish(const LhStatus& s) {
   TrackerPose p;
@@ -263,7 +278,7 @@ constexpr int64_t kYieldUs = 4000, kLongUs = 50000;
 
 // Runs the kernel's slow solves (lh_job_run is pure: no tracker state), below the tracker
 // task on its core, so a report always preempts it.
-void worker(void*) {
+void solve_worker(void*) {
   while (true) {
     void* job;
     if (xQueueReceive(g_jobs, &job, portMAX_DELAY) != pdTRUE) continue;
@@ -282,7 +297,7 @@ void exchange_jobs() {
   }
 }
 
-void task(void*) {
+void tracker_task(void*) {
   uint16_t vid = 0, pid = 0;
   bool high = false;
   bool open = false, configured = false;
@@ -294,12 +309,19 @@ void task(void*) {
   while (true) {
     if (wdt) esp_task_wdt_reset();
     const int64_t iter_us = esp_timer_get_time();
-    if (!open && tracker_usb_open(&vid, &pid)) {
+#ifdef LM_TRACKER_BENCH
+    if (g_synth) {
+      // The bench: the synthetic tracker's inputs up to now, then the rest as with a device.
+      lh_synth_step(iter_us);
+      open = configured = true;
+    }
+#endif
+    if (!g_synth && !open && tracker_usb_open(&vid, &pid)) {
       open = true;
       configured = false;
       if (lh_attach(vid, pid) == 1) tracker_usb_stream();
     }
-    if (open && tracker_usb_gone()) {
+    if (!g_synth && open && tracker_usb_gone()) {
       lh_detach();
       tracker_usb_close();
       open = configured = false;
@@ -329,7 +351,7 @@ void task(void*) {
     int n = 0;
     // Wait at most a tick (1 ms) for the first: between reports the kernel still gets the
     // clock (lh_clock below), which sends a sweep as soon as the laser has passed.
-    for (TickType_t wait = 1; n < 16 && xQueueReceive(g_reports, &r, wait) == pdTRUE; wait = 0) {
+    for (TickType_t wait = g_synth ? 0 : 1; n < 16 && xQueueReceive(g_reports, &r, wait) == pdTRUE; wait = 0) {
       const uint32_t depth = uxQueueMessagesWaiting(g_reports);
       const uint32_t lag = (uint32_t)(esp_timer_get_time() - r.us);
       taskENTER_CRITICAL(&g_mux);
@@ -343,7 +365,7 @@ void task(void*) {
       n++;
     }
     rec_tick(esp_timer_get_time());
-    if (configured) lh_clock(esp_timer_get_time());
+    if (configured && !g_synth) lh_clock(esp_timer_get_time());
     exchange_jobs();
     if (configured || any || !open) {
       LhStatus s;
@@ -377,19 +399,85 @@ void task(void*) {
       longs = 0;
       long_max_us = 0;
     }
-    if (took > kYieldUs) vTaskDelay(1);
+    // The bench paces itself as the USB reports pace the real one (a tick between passes).
+    if (took > kYieldUs || g_synth) vTaskDelay(1);
   }
 }
 
 }  // namespace
 
-void tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) {
+namespace {
+
+// The tracker task's stack. In PSRAM: internal RAM is what the LED buffers, the C6 link and
+// Ethernet need, and 32 KB of it here left a tracker lamp with long strips or Ethernet
+// short (docs/design/ram-budget.md). Nothing the task runs touches flash, which a PSRAM
+// stack must not (IDF asserts it in every flash operation; p4_stack_bound_test proves it
+// from the released image: stack_bound_p4.json "psram_stack"). The bench can put it in
+// internal RAM to compare (tracker_service_start_synth).
+// The tracker task's stack, internal RAM. 12 KB: the released image's static bound is
+// 9,216 B, 11,840 B with the stack gates' margin (//firmware/player_app:p4_stack_bound_test,
+// which fails if it grows past this), and the synthetic-tracker bench used at most 5,864 B.
+// It was 32 KB; in PSRAM it cost LED frames (39 -> 30-35 frames/s at 512+512 on the bench:
+// the task's stack traffic through the shared cache), so it stays internal and smaller.
+constexpr uint32_t kTaskStack = 12 * 1024;
+// The solve worker's (a bootstrap's least squares), in PSRAM since #1029: it only computes.
+constexpr uint32_t kWorkerStack = 32 * 1024;
+uint32_t g_stack_bytes = kTaskStack;    // kTaskStack, or the bench's reference size
+TaskHandle_t g_task_handle = nullptr;    // the tracker task, for its stack's low-water mark
+TaskHandle_t g_worker_handle = nullptr;  // the solve worker
+// Internal RAM beside the three stacks: the USB host library, and a connected tracker's
+// endpoints and transfers (p4_internal_ram_budget.json "tracker").
+constexpr size_t kUsbHostRest = 8 * 1024;
+// What must stay free for the rest of the lamp once all of that is taken
+// (p4_internal_ram_budget.json "running_needs" lists it; test_p4_reachable.py).
+constexpr size_t kLeaveFree = 8 * 1024;
+
+bool start(int prio, int tracking_prio, int usb_prio, int core, bool synth, bool internal_stack) {
   g_prio = prio;
   g_tracking_prio = tracking_prio;
-  g_reports = xQueueCreate(1024, sizeof(TrackerReport));
-  g_adopt = xQueueCreate(8, sizeof(Adopt));
-  g_jobs = xQueueCreate(8, sizeof(void*));
-  g_results = xQueueCreate(8, sizeof(void*));
+  // All four in PSRAM (only tasks use them, never an ISR or a flash operation): the
+  // reports queue is 80 KB (~1 s of reports at the full rate; the backlog guard drops to
+  // the newest at 900), and in internal RAM it left a 1620-LED lamp without the room it
+  // needed (tracker_start.h). Checked: a failure turns the tracker off.
+  const trk::QueueSpec spec[] = {{"reports", 1024, sizeof(TrackerReport)},
+                                 {"adopt", 8, sizeof(Adopt)},
+                                 {"jobs", 8, sizeof(void *)},
+                                 {"results", 8, sizeof(void *)}};
+  void *q[4];
+  const char *failed = trk::make_queues(
+      spec, 4, q,
+      [](unsigned depth, unsigned size) -> void * {
+        return xQueueCreateWithCaps(depth, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      },
+      [](void *h) { vQueueDeleteWithCaps(static_cast<QueueHandle_t>(h)); });
+  if (failed) {
+    printf("[tracker] no memory for the %s queue (PSRAM free %u): not started\n", failed,
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    return false;
+  }
+  // Everything it takes from internal RAM, before anything starts: the stacks themselves, then
+  // a look at what is left. All of it or nothing, so it never runs without a part of itself.
+  constexpr uint32_t kCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;  // (the USB host needs DMA memory)
+  static StaticTask_t task_tcb;
+  const size_t need = (internal_stack ? g_stack_bytes : 0) + (synth ? 0 : 2 * kUsbTaskStack + kUsbHostRest + kLeaveFree);
+  const size_t internal_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const bool room = heap_caps_get_free_size(kCaps) >= need;  // (nothing is taken for a moment either, if not)
+  void *stack = !room ? nullptr : heap_caps_malloc(g_stack_bytes, internal_stack ? kCaps : (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  void *usb[2] = {synth || !room ? nullptr : heap_caps_malloc(kUsbTaskStack, kCaps),
+                  synth || !room ? nullptr : heap_caps_malloc(kUsbTaskStack, kCaps)};
+  const size_t left = heap_caps_get_free_size(kCaps);
+  if (!stack || (!synth && (!usb[0] || !usb[1] || left < kUsbHostRest + kLeaveFree))) {
+    heap_caps_free(stack);
+    for (void *u : usb) heap_caps_free(u);
+    for (void *h : q) vQueueDeleteWithCaps(static_cast<QueueHandle_t>(h));
+    printf("[tracker] internal RAM short (free %u, largest block %u): not started\n",
+           (unsigned)heap_caps_get_free_size(kCaps), (unsigned)heap_caps_get_largest_free_block(kCaps));
+    return false;
+  }
+  g_reports = static_cast<QueueHandle_t>(q[0]);
+  g_adopt = static_cast<QueueHandle_t>(q[1]);
+  g_jobs = static_cast<QueueHandle_t>(q[2]);
+  g_results = static_cast<QueueHandle_t>(q[3]);
   // The kernel's EKF runs on the tracker task, its solves on the worker: big stacks for
   // both (the calibration's least squares). The worker first: without it the kernel solves
   // on the tracker task as before.
@@ -397,10 +485,10 @@ void tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
   // endpoints from, and 32 KB more there left it short (ESP_ERR_NO_MEM claiming the IMU's
   // interface: light but no IMU). The worker only computes, never touches flash.
 #ifdef CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
-  const BaseType_t made = xTaskCreatePinnedToCoreWithCaps(worker, "lh_solve", 32 * 1024, nullptr, prio > 1 ? prio - 1 : 1,
-                                                          nullptr, core, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  const BaseType_t made = xTaskCreatePinnedToCoreWithCaps(solve_worker, "lh_solve", kWorkerStack, nullptr, prio > 1 ? prio - 1 : 1,
+                                                          &g_worker_handle, core, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #else
-  const BaseType_t made = xTaskCreatePinnedToCore(worker, "lh_solve", 32 * 1024, nullptr, prio > 1 ? prio - 1 : 1, nullptr, core);
+  const BaseType_t made = xTaskCreatePinnedToCore(solve_worker, "lh_solve", kWorkerStack, nullptr, prio > 1 ? prio - 1 : 1, &g_worker_handle, core);
 #endif
   if (made == pdPASS) {
     g_worker = true;
@@ -408,9 +496,34 @@ void tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
   } else {
     printf("[tracker] no memory for the solve worker; solving on the tracker task\n");
   }
-  tracker_usb_start(g_reports, usb_prio);
-  xTaskCreatePinnedToCore(task, "tracker", 32 * 1024, nullptr, prio, nullptr, core);
+  if (!synth) tracker_usb_start(g_reports, usb_prio, usb[0], usb[1]);  // (it has its stacks: it can't fail)
+#ifdef LM_TRACKER_BENCH
+  if (synth) {
+    g_synth = true;
+    lh_synth_start(esp_timer_get_time());
+  }
+#endif
+  g_task_handle = xTaskCreateStaticPinnedToCore(tracker_task, "tracker", g_stack_bytes, nullptr, prio,
+                                                static_cast<StackType_t *>(stack), &task_tcb, core);
+  // p4_tracker_bench_core.py reads this line.
+  printf("[tracker] task started%s, stack %u B in %s (internal RAM %u -> %u B free)\n", synth ? " on the synthetic tracker" : "",
+         (unsigned)g_stack_bytes, internal_stack ? "internal RAM" : "PSRAM", (unsigned)internal_before,
+         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  return true;
 }
+
+}  // namespace
+
+bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) {
+  return start(prio, tracking_prio, usb_prio, core, false, true);  // stack internal (kTaskStack)
+}
+
+#ifdef LM_TRACKER_BENCH
+bool tracker_service_start_synth(int prio, int tracking_prio, int core, bool internal_stack, uint32_t stack_bytes) {
+  if (stack_bytes) g_stack_bytes = stack_bytes;  // the bench's reference size
+  return start(prio, tracking_prio, 0, core, true, internal_stack);
+}
+#endif
 
 void tracker_service_get(TrackerPose* out) {
   taskENTER_CRITICAL(&g_mux);
@@ -427,6 +540,13 @@ void tracker_service_lag(TrackerLag* out) {
   g_lag_max_us = g_depth_max = 0;
   taskEXIT_CRITICAL(&g_mux);
   out->dropped = tracker_usb_dropped();
+}
+
+void tracker_service_stacks(uint32_t out[4]) {
+  out[0] = g_task_handle ? uxTaskGetStackHighWaterMark(g_task_handle) : 0;
+  out[1] = g_stack_bytes;
+  out[2] = g_worker_handle ? uxTaskGetStackHighWaterMark(g_worker_handle) : 0;
+  out[3] = kWorkerStack;
 }
 
 void tracker_service_profile(LhProfile* out) {

@@ -1,0 +1,77 @@
+.ELEC: @STD::Import { .org &= "atopile"; .project &= "electronics" }
+
+.PARTS := .ELEC::PARTS
+
+.DEGSON_2EDGRC_5_08_03P_14_100A_H: @type {
+    /// -40℃~+105℃ 1 15A 1x3P 3 300V 3P 5.08mm Board Side/Socket - Closed Green Right-Angle 弯插,P=5.08mm Pluggable System Terminal Block ROHS
+
+    # This trait marks this file as auto-generated
+    # If you want to manually change it, remove the trait
+    @trait(_): PARTS::is_auto_generated {
+        .system &= "ato_part"
+        .source &= "easyeda:C669315"
+        .date &= "2026-09-10T17:17:17.974284123Z"
+        .checksum &= "60b9d08d49d41c4ac122f749a5067707344024909e8dd12cd1b343e7f9801ac9"
+    }
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/assets/3d_models/degson-2edgrc-5.08-03p/degson-2edgrc-5.08-03p.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/assets/3d_models/degson-2edgrc-5.08-03p/degson-2edgrc-5.08-03p.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/DEGSON_2EDGRC_5_08_03P_14_100A_H.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "DEGSON_2EDGRC_5_08_03P_14_100A_H.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "DEGSON"
+        .partnumber &= "2EDGRC-5.08-03P-14-100A(H)"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider &= "lcsc"
+        .catalog_part_number &= "C669315"
+        .manufacturer &= "DEGSON"
+        .partno &= "2EDGRC-5.08-03P-14-100A(H)"
+    }
+    @trait(_): PARTS::has_designator_prefix {
+        .prefix &= "U"
+    }
+    @trait(_): PARTS::has_package {
+        .name &= "Push-Pull,P=5.08mm"
+    }
+    @trait(_): PARTS::has_tags {
+        .tags &= "Connectors,Pluggable System Terminal Block"
+    }
+
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+    .'3': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:3)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+}

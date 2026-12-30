@@ -168,6 +168,46 @@ effect:
   `imu_shake` (0..1), `imu_tap` / `imu_shake_count` (counters: react when the
   value changes, in `update()`). Without a sensor they are plain knobs, so the
   effect previews and can be driven by hand. See `examples/imu_tilt.fx`.
+- Make the rock drive the lamps (a "magic rock" is a small Splanc with an IMU,
+  in the same mesh; it publishes its IMU as topics, nothing to set up): deploy
+  an effect on the lamps that should react, not on the rock, subscribing with
+  `topic "..."` after the uniform's range:
+  `uniform vec3 g : topic "imu/gravity" = 0.0, -1.0, 0.0;`,
+  `uniform float s : 0.0 .. 1.0 topic "imu/shake" = 0.0;` (also `imu/quat`,
+  `imu/gyro`, `imu/lin_accel`, `imu/tap`, `imu/shake_count`), plus
+  `uniform float age : 0.0 .. 1000000.0 topic "imu/gravity" age = 0.0;`
+  (seconds since the newest value: dim or fall back past ~1 s). A lamp with its
+  own IMU reads its own. Rates: ≤ 20 Hz while the rock moves, 2 Hz at rest, one
+  hop by default. Any driver can publish too (`export float x : topic
+"name";`), and every member has `mesh/peers` (count of neighbours) and
+  `mesh/nearest` (vec4: direction in the fixture frame, distance in m, -1 when
+  unknown). Topic names: lowercase `a/b`, ≤ 23 chars.
+- The mesh, end to end (firmware with `mesh_topics`; through one meshed lamp, the
+  gateway, also for lamps only the mesh reaches):
+  1. `get_mesh`: every member's `node`, `name`, `capabilities` (`imu`, `driver`,
+     ...), `programs` (deck A/B effect ids, the driver) and `topics`. The rock is
+     the member with `imu`.
+  2. `deploy_driver` with `nodes: [<rock node>]` and a `name` for a derived value
+     (`export float spin : topic "rock/spin";`); `deploy_effect` with `nodes:
+[<lamp nodes>]` for the subscriber effect. No `players` needed.
+  3. `publish_topic` with `nodes: [<rock node>]`: `scope: "mesh"` when a lamp is
+     more than one hop away, `hz` (≤ 50; 0 stops it), `prefix` (≤ 4 bytes keeps
+     all seven IMU topics in one packet; subscribers then name `"rock/imu/..."`).
+     Settings not given go back to the defaults (20 Hz, one hop, no prefix).
+     `publish_topic` with `name` and `values` sets a topic on every lamp by hand
+     (a cue for effects that follow it; a real publisher overwrites it).
+  4. `list_topics`: per topic its publishers, the lamps whose effect binds it
+     (deck, effect, age) and where it is heard (rate, loss, latency). A
+     subscriber with "none yet" hears no publisher: check scope and the name.
+- Scenes (firmware with `mesh_scenes`): a cue-able "who shows what" for the whole
+  mesh. `set_lamp_set` names members (`get_mesh` nodes), e.g. "ring". `save_scene`
+  with entries, most specific first: `{nodes: [<rock>], source: <publisher look>}`,
+  `{lamp_set: "ring", library_id: <follower>, transition_ms: 2000}`, `{library_id:
+<glow>}` (no target: everyone else). It stores each effect and the scene on every
+  lamp and says which nodes each entry reaches. `cue_scene` switches them all from one
+  instant; a lamp that joins later picks up its entry by itself. `list_scenes` shows
+  them. A manual effect change on a lamp ends the scene there. Drivers are not part of
+  a scene: deploy the publisher's driver once with `deploy_driver`.
 - `calibrate_sensors level` when the user says "this is upright"; `gyro_bias`
   after the fixture has sat still a few seconds. Both need it held still: ask
   first.
@@ -190,6 +230,18 @@ effect:
   (`overwrite: true` / `confirmed: true`). An effect rule needs an effect STORED
   on the lamp. Sunrise/sunset rules need the lamp's location, set once from the
   Splanc app.
+- Loops (feature `loop`): a playlist of STORED effects the lamp plays by itself,
+  each for `duration_s` with a crossfade between them (up to 16 entries, 4
+  loops per lamp, 16 stored effects: `list_stored_effects` shows what is
+  stored and the free slots). `list_loops` reads them and the one playing;
+  `set_loop` adds one (omit `id`; entries may bring `library_id` / `source`,
+  stored first); changing a loop (`id` + `overwrite: true`) or `delete_loop`
+  (`confirmed: true`) needs the user's OK first. `play_loop` starts it now,
+  on several lamps from one shared moment (they show the same entry
+  together), or `stop` / `skip` / `pause` / `resume`. To play it on a timetable:
+  `set_schedule` with `action: {type: "loop", loop_id, until: "23:00"}` (the
+  stop is a second rule in the same time block). Changing the effect by hand
+  pauses a loop for 15 min.
 - The in-app editor previews them from the phone's clock (with a "Preview
   time" slider). `preview_effect` does not: pass them explicitly, e.g.
   `uniforms: {"clock_day": 0.27}` for a 06:30 frame. See
@@ -210,6 +262,27 @@ effect:
 - Poll slow sensors slowly (100–1000 ms); one driver runs at a time;
   `driver_state` shows its live exports and errors; `remove_driver` stops it.
 - An IMU (MPU-6050) is driven natively — don't write a driver for it.
+
+## Known modules: the peripheral registry
+
+- Before writing a driver, `find_peripheral` (by `i2c_address` from `scan_i2c`, by
+  USB vid/pid, by `query`, or with `players` to scan and check ID registers). A hit
+  has a reference driver: `deploy_peripheral_driver {id, i2c_address}`.
+- A module with its own MCU (splanc.touch: ATtiny1616) is programmed from the lamp:
+  `flash_peripheral {id, image_path, tx_pin}`. First have the user wire the module's
+  UPDI pad to a free header GPIO (P4 dev kit: 22) plus 3V3 and GND, and unplug it
+  from the I2C bus. Then reconnect it on I2C and deploy its driver.
+- Updating a module that has a bootloader (splanc.touch from end-of-line image 1.1 on):
+  `update_peripheral {id, image_path: <app .bin>, i2c_address}` over the Qwiic bus, no
+  probe. A failed or cut update leaves it in its bootloader at the same address: rerun.
+- Several identical modules on one chain (splanc.touch, firmware 1.1+): no soldering.
+  Have the user plug in ONE new module (it answers at 0x30), then
+  `set_peripheral_address {id, from: 0x30, to: <free>}`, then the next. A lamp runs ONE
+  driver at a time: for several modules, write one driver that reads every address
+  (`peripherals/splanc.touch/examples/two_touch.fx`) and `deploy_driver` it.
+- No hit: write the driver with `deploy_driver`, keep every setting in an
+  `int cfg_<name>() { return N; }` function, and once it works offer to propose it
+  upstream (peripherals/CONTRIBUTING.md in the splanc repository).
 
 ## Wi-Fi rejoin policy / forward-deployed units (feature `wifi_policy`)
 

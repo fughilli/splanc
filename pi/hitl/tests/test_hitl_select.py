@@ -128,12 +128,19 @@ def test_bazel_impacted_tests_run(rules):
 
 @pytest.mark.parametrize(
     "path",
-    [".github/workflows/hitl.yaml", "pi/hitl/ci/select_core.py", "pi/hitl/reserve/catalog.json"],
+    [".github/workflows/hitl.yaml", "pi/hitl/ci/select_core.py", ".bazelversion"],
 )
-def test_lane_selection_and_rig_config_run_everything(rules, path):
+def test_lane_selection_and_bazel_version_run_everything(rules, path):
     s = _sel([path], [], rules)
     assert s.mode == sc.ALL
     assert s.tests[POOL[0]]["why"][0]["stage"] == "override"
+
+
+def test_a_rig_catalog_change_runs_only_what_bazel_says_reads_it(rules):
+    # The rigs serve their deployed catalog, never the one under test.
+    reads_it = "//pi/hitl/harness:rig_isolation"
+    s = _sel(["pi/hitl/reserve/catalog.json"], [reads_it], rules)
+    assert s.pool == [reads_it] and not any(s.lanes.values())
 
 
 def test_web_ota_code_selects_the_web_ota_journey(rules):
@@ -258,3 +265,286 @@ def test_push_runs_the_whole_pool_but_phone_lanes_still_follow_paths(rules):
     assert s.web == [WEB_OTA]
     quiet = _sel(["docs/x.md"], None, rules, force_all="push to main")
     assert quiet.lanes == {"android": False, "ios": False} and quiet.web == []
+
+
+# --- quarantined tests (owner decision: only the scheduled runs run them) ---------
+
+
+def test_quarantined_tests_are_skipped_and_say_why(rules):
+    s = _sel(["web/src/main.ts"], [], rules, force_all="push to main: full suite")
+    q = {"//pi/hitl/harness:fx_bench_netstack", "//pi/hitl/harness:not_in_the_pool"}
+    out = sc.skip_quarantined(s, q)
+    assert "//pi/hitl/harness:fx_bench_netstack" not in out.pool
+    assert out.pool == [t for t in POOL if t != "//pi/hitl/harness:fx_bench_netstack"]
+    assert out.mode == sc.SOME
+    t = out.tests["//pi/hitl/harness:fx_bench_netstack"]
+    assert not t["kept"] and t["why"][0]["stage"] == "quarantine"
+    assert out.stages[-1] == {
+        "stage": "quarantine",
+        "skipped": ["//pi/hitl/harness:fx_bench_netstack"],
+    }
+    # Nothing quarantined in the selection: unchanged.
+    assert sc.skip_quarantined(s, set()) is s
+
+
+def test_only_quarantined_tests_selected_leaves_nothing_to_run(rules):
+    s = _sel(["web/src/main.ts"], [], rules, force_all="push to main: full suite")
+    out = sc.skip_quarantined(s, set(POOL))
+    assert out.pool == [] and out.mode == sc.NONE
+
+
+def test_the_real_quarantine_list_parses():
+    q = sc.quarantined_tests(_repo_file("pi/hitl/ci/quarantine.toml").read_text())
+    assert all(t.startswith("//") for t in q)
+
+
+def test_the_cli_skips_quarantined_tests(tmp_path):
+    import hitl_select
+
+    pool = tmp_path / "pool.txt"
+    pool.write_text("".join(t + "\n" for t in POOL))
+    q = tmp_path / "q.toml"
+    q.write_text(
+        '[[quarantine]]\ntest = "//pi/hitl/harness:rig_isolation"\nreason = "r"\n'
+        'issue = "i"\nowner = "o"\nsince = 2026-12-17\nreview_by = 2026-12-24\n'
+    )
+    out = tmp_path / "sel.txt"
+    gh = tmp_path / "gh.txt"
+    rc = hitl_select.main(
+        [
+            "--pool", str(pool),
+            "--force-all", "workflow_dispatch: the full suite",
+            "--skip-quarantined", str(q),
+            "--out-pool", str(out),
+            "--github-output", str(gh),
+        ]
+    )  # fmt: skip
+    assert rc == 0
+    assert "//pi/hitl/harness:rig_isolation" not in out.read_text().split()
+    assert "pool_count=3" in gh.read_text()
+
+
+# --- scheduled-only tests (D-967: they need a secret only the scheduled runs get) ----
+
+
+def test_scheduled_only_tests_are_skipped_and_say_why(rules):
+    s = _sel(["web/src/main.ts"], [], rules, force_all="push to main: full suite")
+    out = sc.skip_scheduled_only(s, {"//pi/hitl/harness:rig_isolation"})
+    assert "//pi/hitl/harness:rig_isolation" not in out.pool
+    t = out.tests["//pi/hitl/harness:rig_isolation"]
+    assert not t["kept"] and t["why"][0]["stage"] == "scheduled-only"
+    assert out.stages[-1] == {
+        "stage": "scheduled-only",
+        "skipped": ["//pi/hitl/harness:rig_isolation"],
+    }
+    assert sc.skip_scheduled_only(s, set()) is s
+
+
+def test_the_bridge_mesh_join_test_is_scheduled_only_not_quarantined():
+    text = _repo_file("pi/hitl/ci/overrides.toml").read_text()
+    sc.load_rules(text)  # the [scheduled] table is a known top-level key
+    sch = sc.scheduled_only_tests(text)
+    assert "//pi/hitl/harness:bridge_mesh_join" in sch
+    q = sc.quarantined_tests(_repo_file("pi/hitl/ci/quarantine.toml").read_text())
+    assert not sch & q, "a scheduled-only test gates where it runs: never also quarantined"
+
+
+def test_the_cli_skips_scheduled_only_tests(tmp_path):
+    import hitl_select
+
+    pool = tmp_path / "pool.txt"
+    pool.write_text("".join(t + "\n" for t in POOL))
+    rules = tmp_path / "overrides.toml"
+    rules.write_text('[scheduled]\nwhy = "w"\ntests = ["//pi/hitl/harness:rig_isolation"]\n')
+    out = tmp_path / "sel.txt"
+    rc = hitl_select.main(
+        [
+            "--pool", str(pool),
+            "--rules", str(rules),
+            "--force-all", "push to main: the full suite",
+            "--skip-scheduled-only",
+            "--out-pool", str(out),
+        ]
+    )  # fmt: skip
+    assert rc == 0
+    assert "//pi/hitl/harness:rig_isolation" not in out.read_text().split()
+
+
+# --- soak gating (owner decision 2026-12-17) ---------------------------------
+
+SOAK = "//pi/hitl/harness:rejoin_loop"
+SOAK_POOL = POOL + [SOAK, "//pi/hitl/harness:ota_gate"]
+IMAGE = ["firmware/player_app/main.cpp", "shared/protocol/proto/ledmapper.proto"]
+
+
+@pytest.fixture(scope="module")
+def soak():
+    s = sc.load_soak(_repo_file("pi/hitl/ci/overrides.toml").read_text())
+    assert s is not None
+    return s
+
+
+def _soak_sel(files, rules, soak, image=IMAGE, **kw):
+    return sc.select(
+        SOAK_POOL, files, SOAK_POOL, rules=rules, stages=[sc.soak_stage(soak, image)], **kw
+    )
+
+
+def test_the_override_map_names_the_five_soaks(soak):
+    assert sorted(soak.tests) == sorted(
+        "//pi/hitl/harness:" + n
+        for n in (
+            "rejoin_loop",
+            "schedule_fire_netstack",
+            "fx_bench_groups_netstack",
+            "ble_player_e2e_netstack",
+            "ota_gate",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "path", ["web/src/main.ts", "docs/x.md", "agent/server.ts", "pi/server/x.py"]
+)
+def test_a_diff_outside_the_dut_image_drops_the_soaks(rules, soak, path):
+    s = _soak_sel([path], rules, soak)
+    assert SOAK not in s.pool and POOL[0] in s.pool
+    why = s.tests[SOAK]["why"][0]
+    assert why["stage"] == "soak" and "DUT image" in why["why"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "firmware/player_app/main.cpp",  # in the queried image
+        "firmware/deleted_file.c",  # gone at head: still firmware/
+        "shared/protocol/proto/ledmapper.proto",
+        "MODULE.bazel",
+        "patches/embedded-firmware-os.patch",
+    ],
+)
+def test_a_diff_touching_the_dut_image_keeps_the_soaks(rules, soak, path):
+    s = _soak_sel([path, "web/src/main.ts"], rules, soak)
+    assert SOAK in s.pool and "//pi/hitl/harness:ota_gate" in s.pool
+
+
+def test_a_soaks_own_code_keeps_only_that_soak(rules, soak):
+    s = _soak_sel(["pi/hitl/harness/hitl_ota.py"], rules, soak)
+    assert "//pi/hitl/harness:ota_gate" in s.pool and SOAK not in s.pool
+
+
+def test_no_image_list_keeps_the_soaks(rules, soak):
+    s = _soak_sel(["web/src/main.ts"], rules, soak, image=None)
+    assert SOAK in s.pool
+    assert s.stages[-1]["result"] == "unknown"
+
+
+def test_push_and_dispatch_keep_the_soaks(rules, soak):
+    s = _soak_sel(["web/src/main.ts"], rules, soak, force_all="push to main: the full suite")
+    assert s.mode == sc.ALL and SOAK in s.pool
+
+
+def test_the_workflow_or_selector_change_runs_everything_incl_soaks(rules, soak):
+    s = _soak_sel([".github/workflows/hitl.yaml"], rules, soak)
+    assert s.mode == sc.ALL
+
+
+def test_malformed_soak_table_is_rejected():
+    with pytest.raises(sc.RulesError):
+        sc.load_soak('[soak]\nwhy = "x"\nimage = ["a"]\ntests = {"rel:x" = []}\n')
+    with pytest.raises(sc.RulesError):
+        sc.load_soak('[soak]\nwhy = "x"\nimage = ["a"]\ntests = {"//a:b" = []}\nbogus = 1\n')
+
+
+# --- path gating ---------------------------------------------------------------
+
+GATED = "//pi/hitl/harness:mesh_reform_heap"
+GATED_POOL = POOL + [GATED]
+
+
+@pytest.fixture(scope="module")
+def gated():
+    g = sc.load_gated(_repo_file("pi/hitl/ci/overrides.toml").read_text())
+    assert g is not None
+    return g
+
+
+def _gated_sel(files, rules, gated, **kw):
+    return sc.select(
+        GATED_POOL, files, GATED_POOL, rules=rules, stages=[sc.gated_stage(gated)], **kw
+    )
+
+
+def test_the_override_map_gates_mesh_reform_heap(gated):
+    assert GATED in gated.tests
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "firmware/player_app/mesh_glue.h",
+        "firmware/player_app/mesh_disc_pause.h",
+        "firmware/player_app/mesh_ffi.rs",
+        "pi/hitl/harness/mesh_reform_core.py",
+    ],
+)
+def test_a_diff_touching_its_paths_keeps_the_gated_test(rules, gated, path):
+    s = _gated_sel([path, "web/src/main.ts"], rules, gated)
+    assert GATED in s.pool
+
+
+@pytest.mark.parametrize(
+    "path", ["firmware/player_app/main.cpp", "firmware/mesh/src/lib.rs", "web/src/main.ts"]
+)
+def test_other_diffs_drop_the_gated_test(rules, gated, path):
+    s = _gated_sel([path], rules, gated)
+    assert GATED not in s.pool and POOL[0] in s.pool
+    why = s.tests[GATED]["why"][0]
+    assert why["stage"] == "gated" and "none of its paths" in why["why"]
+
+
+def test_push_and_dispatch_keep_the_gated_test(rules, gated):
+    s = _gated_sel(["web/src/main.ts"], rules, gated, force_all="workflow_dispatch: the full suite")
+    assert s.mode == sc.ALL and GATED in s.pool
+
+
+RELAY = "//pi/hitl/harness:mesh_ble_relay"
+
+
+@pytest.mark.parametrize(
+    "path,runs",
+    [
+        ("firmware/mesh/src/ble_leg.rs", True),
+        ("firmware/mesh/swarm/src/mesh.rs", True),
+        ("firmware/blehost/ble_ffi.rs", True),
+        ("firmware/netstack/src/coex.rs", True),
+        ("firmware/netstack/src/hci.rs", True),
+        ("firmware/player_app/mesh_glue.h", True),
+        ("pi/hitl/harness/hitl_mesh_ble_relay.py", True),
+        ("firmware/mesh/meshsim/src/scenarios.rs", False),
+        ("firmware/player_app/main.cpp", False),
+        ("web/src/main.ts", False),
+    ],
+)
+def test_mesh_ble_relay_runs_for_what_it_proves(rules, gated, path, runs):
+    """It needs four C6s of one rig at once, so other trains must not wait for it."""
+    pool = POOL + [RELAY]
+    s = sc.select(pool, [path], pool, rules=rules, stages=[sc.gated_stage(gated)])
+    assert (RELAY in s.pool) == runs
+
+
+def test_push_and_dispatch_keep_mesh_ble_relay(rules, gated):
+    pool = POOL + [RELAY]
+    why = "workflow_dispatch: the full suite"
+    stages = [sc.gated_stage(gated)]
+    s = sc.select(pool, ["web/src/main.ts"], pool, rules=rules, stages=stages, force_all=why)
+    assert RELAY in s.pool
+
+
+def test_malformed_gated_table_is_rejected():
+    with pytest.raises(sc.RulesError):
+        sc.load_gated('[gated]\nwhy = "x"\ntests = {"rel:x" = ["a"]}\n')
+    with pytest.raises(sc.RulesError):
+        sc.load_gated('[gated]\nwhy = "x"\ntests = {"//a:b" = []}\n')
+    with pytest.raises(sc.RulesError):
+        sc.load_gated('[gated]\nwhy = "x"\ntests = {"//a:b" = ["a"]}\nbogus = 1\n')

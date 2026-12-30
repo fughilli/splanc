@@ -13,7 +13,12 @@
 //! - `Linear`: fx_bench's map (x = i/(n-1), y = z = 0, no topology) — used only
 //!   to re-measure fx_bench programs against their goldens.
 
+#[cfg(not(fx_fixture_1024))]
 pub const MAX_LEDS: usize = 2048;
+/// The P4 peripheral bench (two cores' scratch in L2MEM) needs the RAM; its
+/// fixtures are never above 1024 LEDs.
+#[cfg(fx_fixture_1024)]
+pub const MAX_LEDS: usize = 1024;
 pub const N_SEG: usize = 8;
 pub const MAX_SEG: usize = 64;
 

@@ -23,7 +23,7 @@ import { neighbourHint } from "./netdiag";
 import { ms, progress } from "./progress";
 import { Registry, isMacId, type PlayerRecord, type RefreshOptions, type RegistryDeps } from "./registry";
 import { DeviceSession, ToolError } from "./session";
-import { nodeSocketFactory } from "./socket";
+import { nodeSocketFactory, type TlsPolicy } from "./socket";
 import { RESYNC_MS, TimeDiscipline, deviceEpochs, skewBoundMs, type ClockSync, type DriftOptions } from "./timesync";
 import { Toolchains, type ToolchainChoice } from "./toolchain";
 import { decideTrust, trustError, trusted } from "./trust";
@@ -289,7 +289,9 @@ export class Hub {
         .map(([id]) => this.registry.get(id)?.host ?? ""),
     );
     const p = this.registry.refresh({ mdns: this.opts.mdns !== false, ...opts }, live);
-    this.refreshed = p;
+    // ready() waits for `refreshed` before every tool: a full listen (3 s) runs beside
+    // the tools, not in front of them.
+    if (opts.fullListen !== true || this.refreshed === null) this.refreshed = p;
     return p;
   }
 
@@ -401,7 +403,14 @@ export class Hub {
     // the search): the old socket must prove itself before it is used.
     const movedOn = have !== undefined && this.sessionHost.has(have) && this.sessionHost.get(have) !== (this.registry.get(p.id) ?? p).host;
     if (have?.released) {
-      if (!movedOn) return this.resume(have, p);
+      if (!movedOn) {
+        try {
+          return await this.resume(have, p);
+        } catch (e) {
+          if (this.opts.pin || !/pin mismatch/.test((e as Error).message)) throw e;
+          // A new certificate: connect afresh (trust.ts).
+        }
+      }
       // Released, and the player has since been found elsewhere: dial the new address.
       for (const [k, v] of [...this.sessions]) if (v === have) this.sessions.delete(k);
       this.forgetSession(have);
@@ -697,12 +706,15 @@ export class Hub {
     let live: Liveness | undefined;
     const lastErr = { msg: "", at: -Infinity };
     const connectTimeoutMs = this.opts.connectTimeoutMs ?? 8000; // a C6 handshake is ~1 s, 3 s at worst
+    const tls: TlsPolicy = usePin ? { pinSha256: usePin } : {};
     const s = new DeviceSession({
       url: opts.url ?? `wss://${host}/ws`,
-      socketFactory: nodeSocketFactory(usePin ? { pinSha256: usePin } : {}, {
+      socketFactory: nodeSocketFactory(tls, {
         onPeer: (x) => (fp = x),
         onError: (e) => {
           sockErr ??= e.message;
+          // (Closing a socket that isn't open yet says so too: the reason came just before.)
+          if (/closed before the connection/.test(e.message) && performance.now() - lastErr.at < 1000) return;
           lastErr.msg = e.message;
           lastErr.at = performance.now();
         },
@@ -715,6 +727,8 @@ export class Hub {
     this.sockErrors.set(s, lastErr);
     try {
       const w = await s.connect();
+      // Remember the certificate from the first connection.
+      if (fp) tls.pinSha256 ??= fp;
       progress(`${w.deviceName || name}: connected ${ms(t0)}${w.fwVersion ? ` (firmware ${w.fwVersion})` : ""}`);
       live = new Liveness((t) => s.client.ping(t), (why) => this.lost(s, why), this.opts.liveness);
       this.watchSession(s, host, live);
@@ -752,6 +766,10 @@ export class Hub {
             throw new ToolError(`${name} (${id}) isn't at ${host} any more: ${elsewhere(other!.manifest!.device!.name, oid)} answers there now`);
           }
         }
+        // The user confirmed exactly this certificate while the attempt was under way
+        // (trust_player): its verdict is out of date, so connect with the new pin.
+        const stored = this.config.players[id]?.pin;
+        if (stored && stored !== pin && stored === fp) return this.dial(host, name, stored, opts);
         const v = decideTrust({ id, presented: fp, known: pin });
         if (v.kind === "legacy-repin") {
           progress(`${name}: now has its own TLS certificate (was the shared legacy one); re-pinned`);
@@ -796,7 +814,9 @@ export class Hub {
           throw new ToolError(`${p.name} (${p.id}) isn't at ${p.host} any more: ${elsewhere(w.deviceName, w.mac.toUpperCase())} answers there now`);
         }
       } catch (e) {
-        if (p.trust && !trusted(p.trust) && p.trust.kind !== "unverified") throw e; // refused: don't hunt for it
+        // Refused: don't hunt for it. (Ask the registry: a refresh during the dial replaced `p`.)
+        const verdict = this.registry.get(p.id)?.trust;
+        if (verdict && !trusted(verdict) && verdict.kind !== "unverified") throw e;
         if (!isMacId(p.id)) throw e;
         // Busy with another client (it refused): it is right there. Never sweep, hunt or
         // mark it unreachable. Only mDNS (which connects to no player) may say it moved and

@@ -31,6 +31,7 @@ import shlex
 import sys
 
 import stable_identity_core as core
+from private_target import local_target
 
 
 def _log(msg: str) -> None:
@@ -163,7 +164,7 @@ def _flash(res, remote: str, monitor_seconds: float) -> str:
     from provision import ensure_booted
 
     proc = res.ssh_serialized(
-        f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}",
+        f"HITL_FLASH_MONITOR=full hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}",
         capture=True,
         timeout=300 + monitor_seconds,
     )
@@ -178,7 +179,7 @@ def _probe(res, ip: str) -> dict:
     b64 = base64.b64encode(PROBE_SCRIPT.encode()).decode()
     py = f"import base64,sys;exec(base64.b64decode({b64!r}))"
     proc = res.ssh(
-        f"python3 -c {shlex.quote(py)} {shlex.quote(ip)} {shlex.quote(q)}",
+        f"python3 -c {shlex.quote(py)} {local_target(ip)} {shlex.quote(q)}",
         capture=True,
         timeout=120,
     )

@@ -11,9 +11,17 @@ load("@embedded//rules:firmware.bzl", "firmware_binary")
 load("@embedded//rules:flash.bzl", "esptool_flash")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_static_library", "rust_test")
+load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 
 package(default_visibility = ["//visibility:public"])
+
+# The tracker's stack sizes, for //firmware/player_app:p4_stack_bound_test.
+exports_files([
+    "tracker_service.cpp",
+    "usb_tracker.h",
+])
 
 _P4_ONLY = select({
     "@embedded//platforms:is_esp32p4": [],
@@ -50,11 +58,37 @@ rust_test(
     ],
 )
 
+# The bench's synthetic tracker (dev only): two stations, 24 sensors and an IMU on a slow
+# circle, as kernel inputs, so a P4 without a tracker runs the tracker task on them (the
+# rigs have none). no_std: lh_p4 links it with --//firmware/p4:tracker_bench only.
+rust_library(
+    name = "lh_synth",
+    srcs = ["lh_synth.rs"],
+    edition = "2021",
+    deps = ["@lighthouse//kernel:lh_kernel_f32"],
+)
+
+# The f32 kernel, configured as on the P4, locks onto it and follows it.
+rust_test(
+    name = "synth_test",
+    size = "small",
+    srcs = ["tests/synth.rs"],
+    edition = "2021",
+    deps = [
+        ":lh_synth",
+        "@lighthouse//kernel:lh_kernel_f32",
+    ],
+)
+
 # lh_device + lh_kernel behind a C ABI, with a PSRAM global allocator. The f32
 # builds: the P4's FPU has no doubles.
 rust_static_library(
     name = "lh_p4",
     srcs = ["lh_p4.rs"],
+    crate_features = select({
+        "//firmware/p4:tracker_bench_on": ["bench"],
+        "//conditions:default": [],
+    }),
     crate_root = "lh_p4.rs",
     edition = "2021",
     target_compatible_with = _P4_ONLY,
@@ -63,7 +97,10 @@ rust_static_library(
         "@lighthouse//device:lh_device_f32",
         "@lighthouse//kernel:lh_kernel_f32",
         "@lighthouse//protocol:lh_protocol_f32",
-    ],
+    ] + select({
+        "//firmware/p4:tracker_bench_on": [":lh_synth"],
+        "//conditions:default": [],
+    }),
 )
 
 # The tracker inside the P4 player (//firmware/player_app:esp32p4_player_c6): the task
@@ -73,10 +110,19 @@ cc_library(
     srcs = [
         "lh_p4.h",
         "tracker_service.cpp",
+        "tracker_start.h",
         "usb_tracker.cpp",
+    ],
+    hdrs = [
+        "tracker_service.h",
         "usb_tracker.h",
     ],
-    hdrs = ["tracker_service.h"],
+    # The bench's code (here, tracker_module.cpp and main.cpp, which link this) only with
+    # --//firmware/p4:tracker_bench.
+    defines = select({
+        "//firmware/p4:tracker_bench_on": ["LM_TRACKER_BENCH"],
+        "//conditions:default": [],
+    }),
     target_compatible_with = _P4_ONLY,
     deps = [
         ":lh_p4",
@@ -84,14 +130,28 @@ cc_library(
     ],
 )
 
+# The start policy and all-or-nothing queue creation (tracker_start.h), on the host.
+cc_test(
+    name = "tracker_start_test",
+    srcs = [
+        "tracker_start.h",
+        "tracker_start_test.cc",
+    ],
+    deps = ["@rules_requirements//cc:case"],
+)
+
 # The tracker as a player module (player_module.h): link it and it registers itself.
 # The P4 player images take it with --//firmware/p4:tracker.
 cc_library(
     name = "tracker_module",
-    srcs = ["tracker_module.cpp"],
+    srcs = [
+        "tracker_module.cpp",
+        "tracker_start.h",
+    ],
     target_compatible_with = _P4_ONLY,
     deps = [
         ":tracker_service",
+        "//firmware/player_app:incident_ring",
         "//firmware/player_app:player_ffi_hdr",
         "//firmware/player_app:player_module_hdr",
     ],
@@ -143,6 +203,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_tracker_dump",
     app = ":esp32p4_tracker_dump",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",
@@ -161,6 +222,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_tracker",
     app = ":esp32p4_tracker",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",

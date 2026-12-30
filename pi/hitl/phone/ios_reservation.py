@@ -79,6 +79,9 @@ def payload_manifest() -> list[tuple[str, str]]:
         # C6 console reader: the Improv-name readback (pins the phone to THIS board)
         # and the optional wired capture during a phone BLE provision.
         ("pi/hitl/phone/ios_serial_diag.py", "ios_serial_diag.py"),
+        # UI automation (WebDriverAgent client): the allowlist watcher phone_target
+        # runs during the journeys answers the app's permission prompts.
+        ("pi/hitl/phone/ios_ui.py", "ios_ui.py"),
         # The built web app + solver deployment the station serves, and the firmware
         # bundle for flashing the C6 (connect+ journeys).
         ("web/dist", "web/dist"),
@@ -104,6 +107,7 @@ REQUIRED_ARCS = frozenset(
         "journeys",
         "serial_discovery.py",
         "ios_serial_diag.py",
+        "ios_ui.py",
         "web/dist",
     }
 )
@@ -166,6 +170,7 @@ def remote_run_cmd(
         f"IOS_BUILD_SERVER=http://127.0.0.1:{build_port}",
         f"HITL_WEB_DIST={root}/web/dist",
         f"HITL_SOLVER_WEB={root}/solver",
+        f"HITL_UI_SHOTS={root}/ui-shots",
         f"PYTHONPATH={root}",
     ]
     args = [
@@ -283,6 +288,86 @@ def flash_c6_cmd(port: str, root: str = REMOTE_ROOT) -> str:
     )
 
 
+def fetch_ui_shots(res, root: str, dest: str = "") -> list[str]:
+    """Copy back the screenshots the UI watcher took of unknown system prompts, so a
+    permission regression is visible from the container/CI, not only on the Mac."""
+    import base64
+
+    dest = (
+        dest
+        or os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
+        or tempfile.mkdtemp(prefix="ios-ui-shots-")
+    )
+    r = res.ssh(
+        f'cd {root}/ui-shots 2>/dev/null && for f in *.png; do [ -f "$f" ] && '
+        'printf "%s " "$f" && base64 < "$f" | tr -d "\\n" && echo; done; true',
+        capture=True,
+        timeout=120,
+    )
+    got = []
+    for line in (r.stdout or "").splitlines():
+        name, _, b64 = line.partition(" ")
+        if not name.endswith(".png") or "/" in name or not b64:
+            continue
+        path = os.path.join(dest, name)
+        with open(path, "wb") as f:
+            f.write(base64.b64decode(b64))
+        got.append(path)
+        print(f"[ui-watch] unknown-prompt screenshot -> {path}", flush=True)
+    return got
+
+
+# The host's DUT TX attenuation (hitl-darwin.nix dutTxAttenDb, default 20 dB): the
+# Mac's counterpart of the Linux rigs' /run/hitl/dut/txatten-db that hitl-flash reads.
+TXATTEN_FILE = "/etc/hitl/dut-txatten-db"
+
+# Send "WIFI TXATTEN <dB>" once a second until the app answers "[wifi] TXATTEN <dB>
+# dB" (the console parses lines only once the netstack loop runs, and the native-USB
+# C6 re-enumerates after the post-flash reset). Same exchange as container.nix's
+# hitl-flash apply_txatten; argv = port, dB. Exit 0 applied, 2 firmware without the
+# command, 1 no confirmation.
+_TXATTEN_PY = r"""
+import re, sys, time, serial
+port, att = sys.argv[1], int(sys.argv[2])
+want = ("[wifi] TXATTEN %d dB" % att).encode()
+end = time.time() + 30
+ser, buf, last = None, b"", 0.0
+while time.time() < end:
+    if ser is None:
+        try:
+            ser = serial.Serial(port, 115200, timeout=0.2); ser.dtr = False; ser.rts = False
+        except Exception:
+            time.sleep(0.2); continue
+    try:
+        if time.time() - last >= 1.0:
+            ser.write(b"WIFI TXATTEN %d\n" % att); last = time.time()
+        buf = (buf + ser.read(4096))[-8192:]
+    except Exception:
+        try: ser.close()
+        except Exception: pass
+        ser = None; time.sleep(0.2); continue
+    if want in buf:
+        print("DUT TX attenuation %d dB applied" % att); sys.exit(0)
+    if b"[wifi] TXATTEN unsupported" in buf:
+        print("this build has no radio of its own; TXATTEN unsupported"); sys.exit(2)
+    if re.search(rb"WIFI SCANMISS <n>\r?\n", buf):
+        print("this firmware has no WIFI TXATTEN; full power"); sys.exit(2)
+print("WARNING: DUT did not confirm TX attenuation %d dB" % att); sys.exit(1)
+"""
+
+
+def txatten_cmd(port: str, file: str = TXATTEN_FILE) -> str:
+    """Shell command that applies the host's DUT TX attenuation to the freshly flashed
+    C6 at `port`: a no-op (prints why) when the file is absent, empty or 0."""
+    return (
+        "export PATH=/run/current-system/sw/bin:$PATH; "
+        f'att="$(cat {shlex.quote(file)} 2>/dev/null | tr -cd 0-9)"; '
+        'if [ -z "$att" ] || [ "$att" -eq 0 ]; then echo "no DUT TX attenuation set"; exit 0; fi; '
+        '[ "$att" -gt 25 ] && att=25; '
+        f'python3 -c {shlex.quote(_TXATTEN_PY)} {shlex.quote(port)} "$att"'
+    )
+
+
 def needs_wifi(ble_mode: str, journeys: str, wifi_ssid: str) -> bool:
     """Whether the run needs the reserved rig to name a Wi-Fi network: real BLE
     provisions the real C6 (smoke included), so it needs one unless the caller
@@ -344,6 +429,23 @@ def _run(args: argparse.Namespace) -> int:
             if fc.returncode != 0:
                 print((fc.stderr or "")[-1500:], flush=True)
                 raise SystemExit(f"C6 flash failed (rc {fc.returncode})")
+            # 3+. The host's DUT TX attenuation (every bench DUT runs below full power;
+            #     a flash can leave the app at its default). Never fatal: a firmware
+            #     without the command, or no confirmation, only warns.
+            ta = res.ssh(txatten_cmd(port), capture=True, timeout=60)
+            print(
+                f"[ios-res] txatten: {((ta.stdout or '') + (ta.stderr or '')).strip()}", flush=True
+            )
+
+        # 3'. A fixture unit (the `+coil` units on hitl-rig-mac-2 carry
+        #     HITL_FIXTURE_IMAGE): the fixture board is also a plain pool unit, so any C6
+        #     test may have reflashed it. Write its full-flash image back and wait for
+        #     its player socket before the journeys dial it. A no-op for other units.
+        import fixture_restore  # noqa: E402
+
+        fixture_restore.restore_fixture(
+            res, args.device_ws, log=lambda s: print(f"[ios-res] {s}", flush=True)
+        )
 
         # 3a. Resolve the reserved C6's advertised Improv name so the phone pins its BLE
         #     pick to OUR board (not a stray C6 on the shared bench). Real-BLE only —
@@ -391,6 +493,7 @@ def _run(args: argparse.Namespace) -> int:
         )
         print(f"[ios-res] running on the Mac:\n  {cmd}", flush=True)
         cp = res.ssh(cmd, capture=False, timeout=args.timeout)
+        fetch_ui_shots(res, root)
 
         # 4b. Retrieve the concurrent serial capture (if any) for the coex diagnosis.
         if args.serial_monitor > 0:

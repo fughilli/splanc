@@ -1,0 +1,1285 @@
+{
+  "version": 1,
+  "processes": [
+    {
+      "address": "jlc",
+      "process_type": "PKG::atopile/electronics/src/JLCPCB.ato::JLC::PCB::FR4_Process",
+      "manufacturer": "JLCPCB",
+      "role": "fab",
+      "order_options": {
+        "orders_solder_mask.color": "BLACK",
+        "orders_surface_finish.finish": "ENIG",
+        "orders_vias.covering": "TENTED",
+        "orders_vias.min_drill": "300µm",
+        "orders_panel.delivery": "SINGLE"
+      },
+      "recipe_status": "applied",
+      "recipe_reason": null,
+      "cannot_build": [],
+      "limits": [
+        {
+          "rule": "jlc.manufacturing_rules.annular_ring",
+          "rule_kind": "annular_ring",
+          "field": "minimum",
+          "process_field": "min_annular_ring",
+          "value": {
+            "lower": 0.05,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 548,
+              "col": 17,
+              "end_line": 548,
+              "end_col": 58,
+              "text": ".min_annular_ring               >= 0.05mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.annular_ring",
+          "rule_kind": "annular_ring",
+          "field": "nonplated_pad_minimum",
+          "process_field": "min_nonplated_pad_annular_ring",
+          "value": {
+            "lower": 0.45000000000000007,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 555,
+              "col": 17,
+              "end_line": 555,
+              "end_col": 58,
+              "text": ".min_nonplated_pad_annular_ring >= 0.45mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.annular_ring",
+          "rule_kind": "annular_ring",
+          "field": "pad_minimum",
+          "process_field": "min_pad_annular_ring",
+          "value": {
+            "lower": 0.18,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 614,
+              "col": 101,
+              "end_line": 614,
+              "end_col": 147,
+              "text": ".process.limits.min_pad_annular_ring >= 0.18mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.board_size",
+          "rule_kind": "board_size",
+          "field": "maximum_length",
+          "process_field": "max_board_length",
+          "value": {
+            "lower": null,
+            "upper": 670.0
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 678,
+              "col": 21,
+              "end_line": 678,
+              "end_col": 62,
+              "text": ".process.limits.max_board_length <= 670mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.board_size",
+          "rule_kind": "board_size",
+          "field": "maximum_width",
+          "process_field": "max_board_width",
+          "value": {
+            "lower": null,
+            "upper": 600.0
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 679,
+              "col": 21,
+              "end_line": 679,
+              "end_col": 62,
+              "text": ".process.limits.max_board_width  <= 600mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.board_size",
+          "rule_kind": "board_size",
+          "field": "minimum_size",
+          "process_field": "min_board_size",
+          "value": {
+            "lower": 3.0,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 573,
+              "col": 17,
+              "end_line": 573,
+              "end_col": 55,
+              "text": ".min_board_size                 >= 3mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.board_size",
+          "rule_kind": "board_size",
+          "field": "rail_minimum",
+          "process_field": "min_panel_rail_width",
+          "value": null,
+          "unit": "mm",
+          "scope": null,
+          "source": [],
+          "state": "open",
+          "reason": "No effective bound or setting."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.board_size",
+          "rule_kind": "board_size",
+          "field": "vscore_line_length_minimum",
+          "process_field": "min_vscore_line_length",
+          "value": null,
+          "unit": "mm",
+          "scope": null,
+          "source": [],
+          "state": "inapplicable",
+          "reason": "The order delivers single boards."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.board_size",
+          "rule_kind": "board_size",
+          "field": "vscore_lines_maximum",
+          "process_field": "max_vscore_lines_per_axis",
+          "value": null,
+          "unit": "count",
+          "scope": null,
+          "source": [],
+          "state": "inapplicable",
+          "reason": "The order delivers single boards."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.board_size",
+          "rule_kind": "board_size",
+          "field": "vscore_lines_total_maximum",
+          "process_field": "max_vscore_lines",
+          "value": null,
+          "unit": "count",
+          "scope": null,
+          "source": [],
+          "state": "inapplicable",
+          "reason": "The order delivers single boards."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.board_size",
+          "rule_kind": "board_size",
+          "field": "vscore_panel_maximum",
+          "process_field": "max_vscore_panel_size",
+          "value": null,
+          "unit": "mm",
+          "scope": null,
+          "source": [],
+          "state": "inapplicable",
+          "reason": "The order delivers single boards."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.board_size",
+          "rule_kind": "board_size",
+          "field": "vscore_panel_minimum",
+          "process_field": "min_vscore_panel_size",
+          "value": null,
+          "unit": "mm",
+          "scope": null,
+          "source": [],
+          "state": "inapplicable",
+          "reason": "The order delivers single boards."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.board_size",
+          "rule_kind": "board_size",
+          "field": "vscore_panel_width_maximum",
+          "process_field": "max_vscore_panel_width",
+          "value": null,
+          "unit": "mm",
+          "scope": null,
+          "source": [],
+          "state": "inapplicable",
+          "reason": "The order delivers single boards."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.clearance",
+          "rule_kind": "clearance",
+          "field": "minimum",
+          "process_field": "min_clearance",
+          "value": {
+            "lower": 0.1,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "different",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.clearance"
+          },
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 577,
+              "col": 1,
+              "end_line": 577,
+              "end_col": 1,
+              "text": ".FR4_Rules: @type {"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.clearance",
+          "rule_kind": "clearance",
+          "field": "pad_to_pad_minimum",
+          "process_field": "min_pad_to_pad_clearance",
+          "value": {
+            "lower": 0.15,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "different",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.clearance"
+          },
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 542,
+              "col": 17,
+              "end_line": 542,
+              "end_col": 58,
+              "text": ".min_pad_to_pad_clearance       >= 0.15mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.clearance",
+          "rule_kind": "clearance",
+          "field": "pad_to_track_minimum",
+          "process_field": "min_pad_to_track_clearance",
+          "value": {
+            "lower": 0.1,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "different",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.clearance"
+          },
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 541,
+              "col": 17,
+              "end_line": 541,
+              "end_col": 57,
+              "text": ".min_pad_to_track_clearance     >= 0.1mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.drill_aspect_ratio",
+          "rule_kind": "drill_aspect_ratio",
+          "field": "board_thickness",
+          "process_field": null,
+          "value": {
+            "lower": 1.6,
+            "upper": 1.6
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 256,
+              "col": 75,
+              "end_line": 256,
+              "end_col": 102,
+              "text": ".nominal_thickness &= 1.6mm"
+            }
+          ],
+          "state": "inapplicable",
+          "reason": "No maximum drill aspect ratio uses board thickness."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.drill_aspect_ratio",
+          "rule_kind": "drill_aspect_ratio",
+          "field": "maximum_ratio",
+          "process_field": "max_drill_aspect_ratio",
+          "value": null,
+          "unit": "ratio",
+          "scope": null,
+          "source": [],
+          "state": "open",
+          "reason": "No effective bound or setting."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.edge_clearance",
+          "rule_kind": "edge_clearance",
+          "field": "minimum",
+          "process_field": "min_copper_to_edge_clearance",
+          "value": {
+            "lower": 0.2,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "any",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.edge_clearance"
+          },
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 540,
+              "col": 17,
+              "end_line": 540,
+              "end_col": 57,
+              "text": ".min_copper_to_edge_clearance   >= 0.2mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.edge_clearance",
+          "rule_kind": "edge_clearance",
+          "field": "vscore_minimum",
+          "process_field": "min_vscore_copper_clearance",
+          "value": null,
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "any",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.edge_clearance"
+          },
+          "source": [],
+          "state": "inapplicable",
+          "reason": "V-score clearance needs panel records, which single boards lack."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.hole_clearance",
+          "rule_kind": "hole_clearance",
+          "field": "minimum",
+          "process_field": "min_hole_clearance",
+          "value": {
+            "lower": 0.2,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "different",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.hole_clearance"
+          },
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 556,
+              "col": 17,
+              "end_line": 556,
+              "end_col": 57,
+              "text": ".min_hole_clearance             >= 0.2mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.hole_clearance",
+          "rule_kind": "hole_clearance",
+          "field": "pad_minimum",
+          "process_field": "min_pad_hole_clearance",
+          "value": {
+            "lower": 0.3,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "different",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.hole_clearance"
+          },
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 557,
+              "col": 17,
+              "end_line": 557,
+              "end_col": 57,
+              "text": ".min_pad_hole_clearance         >= 0.3mm"
+            }
+          ],
+          "state": "inapplicable",
+          "reason": "The board has no inner copper layers."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.hole_size",
+          "rule_kind": "hole_size",
+          "field": "maximum",
+          "process_field": null,
+          "value": null,
+          "unit": "mm",
+          "scope": null,
+          "source": [],
+          "state": "open",
+          "reason": "No effective bound or setting."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.hole_size",
+          "rule_kind": "hole_size",
+          "field": "minimum",
+          "process_field": "min_hole_size",
+          "value": {
+            "lower": 0.3,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 553,
+              "col": 17,
+              "end_line": 553,
+              "end_col": 58,
+              "text": ".min_hole_size                  >= 0.15mm"
+            },
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 651,
+              "col": 17,
+              "end_line": 651,
+              "end_col": 73,
+              "text": ".process.limits.min_hole_size >= .process.vias.min_drill"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.hole_size",
+          "rule_kind": "hole_size",
+          "field": "nonplated_minimum",
+          "process_field": "min_nonplated_hole_size",
+          "value": {
+            "lower": 0.5,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 639,
+              "col": 17,
+              "end_line": 639,
+              "end_col": 65,
+              "text": ".process.limits.min_nonplated_hole_size >= 0.5mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.hole_size",
+          "rule_kind": "hole_size",
+          "field": "nonplated_slot_minimum",
+          "process_field": "min_nonplated_slot_width",
+          "value": {
+            "lower": 1.0,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 554,
+              "col": 17,
+              "end_line": 554,
+              "end_col": 55,
+              "text": ".min_nonplated_slot_width       >= 1mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.hole_size",
+          "rule_kind": "hole_size",
+          "field": "plated_slot_minimum",
+          "process_field": "min_plated_slot_width",
+          "value": {
+            "lower": 0.5,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 640,
+              "col": 102,
+              "end_line": 640,
+              "end_col": 148,
+              "text": ".process.limits.min_plated_slot_width >= 0.5mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.hole_size",
+          "rule_kind": "hole_size",
+          "field": "via_minimum",
+          "process_field": "min_via_drill",
+          "value": {
+            "lower": 0.3,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 546,
+              "col": 17,
+              "end_line": 546,
+              "end_col": 58,
+              "text": ".min_via_drill                  >= 0.15mm"
+            },
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 650,
+              "col": 17,
+              "end_line": 650,
+              "end_col": 73,
+              "text": ".process.limits.min_via_drill >= .process.vias.min_drill"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.hole_to_hole_clearance",
+          "rule_kind": "hole_to_hole_clearance",
+          "field": "minimum",
+          "process_field": "min_hole_to_hole_clearance",
+          "value": {
+            "lower": 0.2,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 558,
+              "col": 17,
+              "end_line": 558,
+              "end_col": 57,
+              "text": ".min_hole_to_hole_clearance     >= 0.2mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.hole_to_hole_clearance",
+          "rule_kind": "hole_to_hole_clearance",
+          "field": "pad_minimum",
+          "process_field": "min_pad_hole_to_hole_clearance",
+          "value": {
+            "lower": 0.45000000000000007,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 559,
+              "col": 17,
+              "end_line": 559,
+              "end_col": 58,
+              "text": ".min_pad_hole_to_hole_clearance >= 0.45mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.pad_size",
+          "rule_kind": "pad_size",
+          "field": "minimum",
+          "process_field": "min_smd_pad_size",
+          "value": {
+            "lower": 0.2,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 543,
+              "col": 17,
+              "end_line": 543,
+              "end_col": 57,
+              "text": ".min_smd_pad_size               >= 0.2mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.panel_copy_clearance",
+          "rule_kind": "panel_copy_clearance",
+          "field": "minimum",
+          "process_field": "min_clearance",
+          "value": {
+            "lower": 0.1,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 577,
+              "col": 1,
+              "end_line": 577,
+              "end_col": 1,
+              "text": ".FR4_Rules: @type {"
+            }
+          ],
+          "state": "inapplicable",
+          "reason": "This check needs panel records."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.panel_tabs",
+          "rule_kind": "panel_tabs",
+          "field": "mouse_bite_drill_minimum",
+          "process_field": "min_mouse_bite_drill",
+          "value": null,
+          "unit": "mm",
+          "scope": null,
+          "source": [],
+          "state": "open",
+          "reason": "No effective bound or setting."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.panel_tabs",
+          "rule_kind": "panel_tabs",
+          "field": "mouse_bite_spacing_minimum",
+          "process_field": "min_mouse_bite_spacing",
+          "value": null,
+          "unit": "mm",
+          "scope": null,
+          "source": [],
+          "state": "open",
+          "reason": "No effective bound or setting."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.panel_tabs",
+          "rule_kind": "panel_tabs",
+          "field": "tab_spacing_minimum",
+          "process_field": "min_tab_spacing",
+          "value": null,
+          "unit": "mm",
+          "scope": null,
+          "source": [],
+          "state": "open",
+          "reason": "No effective bound or setting."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.panel_tabs",
+          "rule_kind": "panel_tabs",
+          "field": "tab_width_minimum",
+          "process_field": "min_tab_width",
+          "value": null,
+          "unit": "mm",
+          "scope": null,
+          "source": [],
+          "state": "open",
+          "reason": "No effective bound or setting."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.physical_clearance",
+          "rule_kind": "physical_clearance",
+          "field": "minimum",
+          "process_field": "min_clearance",
+          "value": {
+            "lower": 0.1,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "any",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.physical_clearance"
+          },
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 577,
+              "col": 1,
+              "end_line": 577,
+              "end_col": 1,
+              "text": ".FR4_Rules: @type {"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.silk_clearance",
+          "rule_kind": "silk_clearance",
+          "field": "minimum",
+          "process_field": "min_silk_clearance",
+          "value": {
+            "lower": 0.15,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 568,
+              "col": 17,
+              "end_line": 568,
+              "end_col": 58,
+              "text": ".min_silk_clearance             >= 0.15mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.silk_line_width",
+          "rule_kind": "silk_line_width",
+          "field": "minimum",
+          "process_field": "min_silkscreen_line_width",
+          "value": {
+            "lower": 0.15,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 569,
+              "col": 17,
+              "end_line": 569,
+              "end_col": 58,
+              "text": ".min_silkscreen_line_width      >= 0.15mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.silk_text_height",
+          "rule_kind": "silk_text_height",
+          "field": "minimum",
+          "process_field": "min_silkscreen_text_height",
+          "value": {
+            "lower": 1.0,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 570,
+              "col": 17,
+              "end_line": 570,
+              "end_col": 55,
+              "text": ".min_silkscreen_text_height     >= 1mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.solder_mask_bridge",
+          "rule_kind": "solder_mask_bridge",
+          "field": "minimum",
+          "process_field": "min_solder_mask_bridge",
+          "value": {
+            "lower": 0.13,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 567,
+              "col": 17,
+              "end_line": 567,
+              "end_col": 57,
+              "text": ".min_solder_mask_bridge         >= 0.1mm"
+            },
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 633,
+              "col": 78,
+              "end_line": 633,
+              "end_col": 126,
+              "text": ".process.limits.min_solder_mask_bridge >= 0.13mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.track_width",
+          "rule_kind": "track_width",
+          "field": "maximum",
+          "process_field": null,
+          "value": null,
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "any",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.track_width"
+          },
+          "source": [],
+          "state": "open",
+          "reason": "No effective bound or setting."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.track_width",
+          "rule_kind": "track_width",
+          "field": "minimum",
+          "process_field": "min_track_width",
+          "value": {
+            "lower": 0.1,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "any",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.track_width"
+          },
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 577,
+              "col": 1,
+              "end_line": 577,
+              "end_col": 1,
+              "text": ".FR4_Rules: @type {"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.track_width",
+          "rule_kind": "track_width",
+          "field": "preferred",
+          "process_field": null,
+          "value": null,
+          "unit": "mm",
+          "scope": {
+            "__type__": "Type:pcb.layout_rules.Target",
+            "first": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "second": {
+              "__type__": "Type:pcb.layout_rules.Selection",
+              "roles": [
+                "conductor"
+              ],
+              "owners": [],
+              "layers": [],
+              "nets": [],
+              "pads": []
+            },
+            "nets": "any",
+            "priority": 0,
+            "group": "App.jlc.manufacturing_rules.track_width"
+          },
+          "source": [],
+          "state": "open",
+          "reason": "No effective bound or setting."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.via_diameter",
+          "rule_kind": "via_diameter",
+          "field": "minimum",
+          "process_field": "min_via_diameter",
+          "value": {
+            "lower": 0.4,
+            "upper": null
+          },
+          "unit": "mm",
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 547,
+              "col": 17,
+              "end_line": 547,
+              "end_col": 58,
+              "text": ".min_via_diameter               >= 0.25mm"
+            },
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 653,
+              "col": 59,
+              "end_line": 653,
+              "end_col": 100,
+              "text": ".process.limits.min_via_diameter >= 0.4mm"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.via_types",
+          "rule_kind": "via_types",
+          "field": "allow_blind_via",
+          "process_field": "disallow_blind_via",
+          "value": false,
+          "unit": null,
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 549,
+              "col": 17,
+              "end_line": 549,
+              "end_col": 56,
+              "text": ".disallow_blind_via             &= true"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.via_types",
+          "rule_kind": "via_types",
+          "field": "allow_buried_via",
+          "process_field": "disallow_buried_via",
+          "value": false,
+          "unit": null,
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 550,
+              "col": 17,
+              "end_line": 550,
+              "end_col": 56,
+              "text": ".disallow_buried_via            &= true"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        },
+        {
+          "rule": "jlc.manufacturing_rules.via_types",
+          "rule_kind": "via_types",
+          "field": "allow_via",
+          "process_field": "disallow_via",
+          "value": null,
+          "unit": null,
+          "scope": null,
+          "source": [],
+          "state": "open",
+          "reason": "No effective bound or setting."
+        },
+        {
+          "rule": "jlc.manufacturing_rules.via_types",
+          "rule_kind": "via_types",
+          "field": "allow_via_in_pad",
+          "process_field": "disallow_via_in_pad",
+          "value": false,
+          "unit": null,
+          "scope": null,
+          "source": [
+            {
+              "file": "bundled/electronics/src/JLCPCB.ato",
+              "line": 664,
+              "col": 18,
+              "end_line": 664,
+              "end_col": 61,
+              "text": ".process.limits.disallow_via_in_pad &= true"
+            }
+          ],
+          "state": "covered",
+          "reason": null
+        }
+      ]
+    }
+  ]
+}

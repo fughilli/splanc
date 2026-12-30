@@ -22,7 +22,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from flash_render_core import day_seconds, late_frames, stamped
+from flash_render_core import late_frames
+from log_time import run_time, stamped
 
 _FT = re.compile(r"\[ft\] r(\d+):(\d+)/(\d+)/(\d+) .*?fps=(\d+)")
 _RSV = re.compile(r"\[rsv\] frames=(\d+) entered=(\d+)")
@@ -82,12 +83,11 @@ def report(text: str, phases: dict[str, tuple[float, float]]) -> Report:
     """Per phase: late frames, [ft] and [rsv] windows. `phases`: name -> (start, end) in
     epoch seconds. An [ft]/[rsv] line closes the second BEFORE it, so a phase owns the lines
     stamped up to 1 s past its end (never past the next phase's start)."""
-    lines = stamped(text)
+    lines = stamped(text, run_time(phases))
     late, ft, rsv = late_frames(lines), ft_windows(lines), rsv_windows(lines)
     rep = Report()
-    starts = sorted(day_seconds(a) for a, _ in phases.values())
+    starts = sorted(a for a, _ in phases.values())
     for name, (a, b) in phases.items():
-        a, b = day_seconds(a), day_seconds(b)
         nxt = min([x for x in starts if x > a], default=b + 1.0)
         tail = min(b + 1.0, nxt)
         rep.per_phase[name] = {

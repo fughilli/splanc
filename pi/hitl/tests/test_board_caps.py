@@ -95,3 +95,39 @@ def test_real_descriptor_invariants():
         assert _safety_of(caps, gpio) == "PIN_SAFETY_CAUTION", gpio
     for gpio in (18, 19):
         assert _safety_of(caps, gpio) == "PIN_SAFETY_AVOID", gpio
+
+
+# --- which descriptor a declared board reports --------------------------------
+
+
+def _descriptor(name):
+    from python.runfiles import runfiles
+
+    path = runfiles.Create().Rlocation("_main/firmware/player_app/" + name)
+    with open(path, encoding="utf-8") as f:
+        return parse_expected(f.read())
+
+
+def test_descriptor_for_declared_board():
+    from board_caps import descriptor_for_board
+
+    assert descriptor_for_board("") == "board_caps.textproto"
+    assert descriptor_for_board("default") == "board_caps.textproto"
+    assert descriptor_for_board("xiao-c6") == "board_caps_xiao.textproto"
+    assert descriptor_for_board("xiao") == "board_caps_xiao.textproto"
+    assert descriptor_for_board("some-new-board") is None
+
+
+def test_xiao_descriptor_is_checked_strictly_against_its_own_board():
+    # rig-4 train 1226-449: a XIAO checked against the SuperMini descriptor failed on
+    # every pin. Each board's report must match its own descriptor exactly, and still
+    # fail against the other's (the check is not loosened to accept either).
+    xiao = _descriptor("board_caps_xiao.textproto")
+    mini = _descriptor("board_caps.textproto")
+    assert xiao["board"] == "Seeed XIAO ESP32-C6"
+    assert diff_board_caps(xiao, copy.deepcopy(xiao)) == []
+    assert diff_board_caps(mini, copy.deepcopy(mini)) == []
+    assert any("board name" in d for d in diff_board_caps(mini, xiao))
+    assert diff_board_caps(xiao, mini)
+    # The XIAO's RF switch (GPIO3) and antenna select (GPIO14) are not user pins.
+    assert _safety_of(xiao, 3) is None and _safety_of(xiao, 14) is None

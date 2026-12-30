@@ -1,5 +1,7 @@
 # Mesh ranging spike: FTM-style RTT on our own netstack
 
+> Background for developers. To use this feature, start with [Localization](https://fughilli.github.io/splanc/docs/network/localization.html).
+
 A spike for [mesh.md](mesh.md) §13.2: does the ESP32-C6's 802.11mc FTM timestamp hardware
 work under our netstack (which replaces the vendor Wi-Fi stack), and how well does it range
 between two lamps? The target is metre to sub-metre link ranges, fed to the mesh first as
@@ -49,7 +51,22 @@ fold is right.
 The per-queue words are the end of the queue's existing status block (`TXQ_STATUS_BASE`
 `0x600A54E0`, PMD `0x54E8`). The hardware latches them whenever a queued frame gets its ACK.
 No enable bit was needed. The receiver's MAC writes t3 back into the RX vector of the frame
-it ACKed. The vendor waits 50 µs before reading it, and our reap is always later than that.
+it ACKed. The vendor waits 50 µs before reading it.
+
+Our reap is **not** always later. The RX ring hands a frame over as it completes, and the
+loop (or the side queue, when the loop stalls) can copy its RX vector before the write-back
+lands. That copy holds a torn t3: on hitl-rig-1 (c6-711f48 + c6-123170, 2026-12-22) a
+delayed re-read found changed stamp bytes in 4 of 5,231 and 2 of 4,640 copies. Every one
+moved the phase value, typically half a µs (phase 1 for state 41). Among a run's ~12 voting
+stamps, 3–5 such strays made the vote Mixed (mesh_range, "phase 0 after the force").
+
+So while ranging is on, the transport settles each copy (`ftm::settle_stamps`): it
+re-reads the stamp bytes after a short wait, and again while a round changed any (at most
+4). In five pinned runs on the same pair this caught 6 torn copies. Every stamp voted 41,
+except one stable stamp 2.8 µs off, a rare stray the vote tolerates. The vote itself stays
+strict and needs at least 6 stamps. MESH RANGE prints `range rxv settled=…` and each
+neighbour's held stamps (`range stamps id=… st=seq:phase:turn,…`), so a failure's serial
+log carries its evidence.
 
 Other findings:
 
@@ -111,6 +128,41 @@ Over these conditions, the drift-corrected RTT stays within ±0.15 m:
 
 Channel 1 reads about 0.3–0.4 m longer than channels 6 and 11, a small channel term like
 the vendor's.
+
+### One-way asymmetry on some pairs, and the two-way range
+
+The spike pair's two directions agreed to 0.05 m. Some rig pairs do not. On one hitl-rig-1
+pair, A→B read 0.47–0.88 m above B→A in 6 of 6 CI runs. Swapping the harness's A and B
+did not change which reads higher: it is always the direction one device initiates. Drift explains none of it: the pair is
+4 ppm apart, so the correction moves an RTT by under 0.5 raw (0.1 m). Pairs 34–41 ppm apart
+read symmetric.
+
+Each direction's RTT holds one initiator term and one responder term. Device X's stamps
+are late by τ (a different τ per stamp kind), so with
+`I_X = τ_ackRX − τ_dataTX` (X initiating) and `R_X = τ_dataRX − τ_ackTX` (X responding):
+
+```text
+RTT(A→B) = 2 tof + I_A + R_B        RTT(B→A) = 2 tof + I_B + R_A
+difference = D_A − D_B,  D = I − R  mean = 2 tof + (S_A + S_B) / 2,  S = I + R
+```
+
+A device whose stamps are late by the same τ for every kind of frame has I = R = 0 and puts
+nothing in D, which is why most pairs read symmetric. A device whose role terms differ has
+D ≠ 0. The mean contains no D at all, so it cancels the asymmetry rather than halving it;
+what remains is `(S_A + S_B) / 2`, a sum of per-device constants of the same kind as the
+39/41 phase offset, which only ground truth can set (S2 calibration). A term that is in one
+direction only and belongs to no device (a rate or path used one way only) would survive
+as half its size. That is not what rig-1 shows. Over 2026-12-25 triangle runs on three
+boards (each run a fresh flash), pairs without the odd board read symmetric (0.00, 0.00,
+0.06 m), and every asymmetry involved the same board. That board's term moved between
+boots (−0.18, −0.53, −0.88 m against one neighbour), so it cannot be calibrated as a
+constant per device. Within a boot it is a per-device term, which the mean removes.
+
+So each report carries the sender's own one-way estimate of the link (7 bytes appended;
+older decoders ignore them). A node reports the two-way mean as the link's range while the
+neighbour's estimate is under `HIST_MAX_AGE_US` old, and keeps its own direction in
+`oneway_mm`. The HITL gate (`mesh_range`) compares the two ends' two-way values, and bounds the one-way
+difference at 1.5 m (CI's worst so far: 1.17 m) so a broken stamp path still fails.
 
 ### The per-boot offset
 

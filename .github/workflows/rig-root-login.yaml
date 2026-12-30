@@ -1,0 +1,40 @@
+# Proves, from a CI runner, that CI cannot log in as root on the rig hosts
+# (pi/hitl/ci/rig_root_login.py). Green: every host is up and refused the login,
+# or doesn't let CI reach its SSH port.
+# Red: a login worked, or a host gave no clear answer (which proves nothing).
+#
+# By hand only, for now: it is red as long as the tailnet's SSH rules let the CI tag in.
+# Run it before and after changing those rules. No CI job needs port 22 of a rig host:
+# tests log into their reservation's container, on its own port.
+name: Rig root login refused
+
+on:
+  workflow_dispatch:
+    inputs:
+      hosts:
+        description: 'Rig hosts to try (space-separated)'
+        required: false
+        default: 'hitl-rig-1 hitl-rig-2 hitl-rig-4 hitl-rig-5'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.repository == 'fughilli/splanc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: HITL
+    steps:
+      - uses: actions/checkout@v4
+      - name: Join the tailnet
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          args: --accept-routes
+      - name: Try to log in as root
+        env:
+          HOSTS: ${{ inputs.hosts }}
+        run: |
+          read -ra hosts <<<"$HOSTS"
+          python3 pi/hitl/ci/rig_root_login.py "${hosts[@]}"

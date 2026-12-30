@@ -93,6 +93,36 @@ export async function keysHash(meshKey: Uint8Array, siteSecret: Uint8Array): Pro
   return new Uint8Array(await subtle().sign("HMAC", k, msg as BufferSource)).slice(0, 16);
 }
 
+// -- Invitations (docs/design/mesh-discovery-invite.md §6) ---------------------------------
+
+/** The mesh's mode as its wire byte in an invite (splanc_mesh::membership::Mode): not the
+ * MeshMode enum value. */
+export const INVITE_MODE_BYTE = { open: 0, closed: 1, locked: 2 } as const;
+
+export interface InviteFields {
+  meshId: number;
+  channel: number;
+  mode: keyof typeof INVITE_MODE_BYTE;
+  /** The fixture (MeshState.nearby: node, key_hash, nonce). */
+  node: number;
+  keyHash: Uint8Array;
+  nonce: number;
+  /** Mesh seconds after which members stop delivering it (0: no limit). */
+  notAfter: number;
+}
+
+/** The 32 signed bytes: "SMinvit1" ‖ mesh id ‖ channel ‖ mode ‖ node ‖ key hash ‖ nonce ‖
+ * not_after (splanc_mesh::invite::signed, with the domain in front). */
+export function inviteSignedBytes(f: InviteFields): Uint8Array {
+  if (f.keyHash.length !== 8) throw new Error("a key hash is 8 bytes");
+  return new W().put(enc.encode("SMinvit1")).u32(f.meshId).u8(f.channel).u8(INVITE_MODE_BYTE[f.mode]).u16(f.node).put(f.keyHash).u32(f.nonce).u32(f.notAfter).done();
+}
+
+/** The admin's signature over an invite (64 B, r ‖ s). */
+export async function signInvite(signer: MeshAdminSigner, f: InviteFields): Promise<Uint8Array> {
+  return signer.sign(inviteSignedBytes(f));
+}
+
 // -- The session grant ----------------------------------------------------------------
 
 export const GRANT_LEN = 144;

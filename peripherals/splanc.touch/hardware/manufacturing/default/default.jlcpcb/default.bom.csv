@@ -1,0 +1,5 @@
+﻿Designator,Footprint,Quantity,Manufacturer,Partnumber,LCSC Part #,Comment
+C1,0402,1,Samsung Electro-Mechanics,CL05B104KO5NNNC,C1525,
+"CN1, CN2","SMD,P=1mm,Surface Mount，Right Angle",2,JST,SM04B-SRSS-TB(LF)(SN),C160404,
+"R1, R3",0603,2,UNI-ROYAL,0603WAF2201T5E,C4190,
+U1,QFN-20-EP(3x3),1,Microchip Tech,ATTINY1616-MNR,C507118,

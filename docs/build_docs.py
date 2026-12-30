@@ -41,12 +41,19 @@ ROOT_MD = [
     "next_steps.md",
 ]
 
-# Subsystem READMEs `{include}`d by the subsystem pages — mirrored at their real
-# repo paths so the include directives line up.
+# Files outside docs/ that pages include or link: subsystem READMEs, the peripheral
+# registry and its reference driver. Mirrored at their real repo paths.
 NESTED_READMES = [
     "web/README.md",
     "solver/README.md",
     "tools/sim_studio/README.md",
+    "peripherals/README.md",
+    "peripherals/CONTRIBUTING.md",
+    "peripherals/splanc.touch/REGISTERS.md",
+    "peripherals/splanc.touch/driver.fx",
+    "peripherals/splanc.touch/examples/touch_lamp.fx",
+    "peripherals/splanc.touch/hardware/docs/product_shots/touch_3_top.png",
+    "agent/skill/examples/imu_tilt.fx",
 ]
 
 # App icons that the raw-HTML banners in README/design docs reference. Mirrored
@@ -100,6 +107,17 @@ def _stage(ws: Path, stage: Path) -> None:
         if rel.parts and rel.parts[0] in skip_top:
             continue
         _copy(md, stage / "docs" / rel)
+
+    # Their pictures (screenshots, measurement plots), next to the text that shows them.
+    for img in sorted(docs_dir.rglob("*")):
+        if img.suffix in {".png", ".svg"} and img.relative_to(docs_dir).parts[0] not in skip_top:
+            _copy(img, stage / img.relative_to(ws))
+
+    # The programs the pages show with `literalinclude` (checked by
+    # //docs:examples_test).
+    for ex in sorted((docs_dir / "examples").iterdir()):
+        if ex.suffix in {".fx", ".py"}:
+            _copy(ex, stage / "docs" / "examples" / ex.name)
 
     # 4. Subsystem READMEs at their real paths.
     for rel in NESTED_READMES:

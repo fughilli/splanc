@@ -97,9 +97,18 @@
   #   advertise ? true                   tell reservations about it (HITL_WIFI_SSID/PASS
   #                                      in the session env). false while the bench's
   #                                      phones aren't on it yet: a real-BLE phone lane
-  #                                      then routes away from this rig, as before
+  #                                      then routes away from this rig, as before.
+  #                                      [ "android" ] = the Android lane only
+  #                                      (HITL_ANDROID_WIFI_SSID/PASS), for a bench whose
+  #                                      Android phones are on the AP and iPhones aren't
   # See "Managed bench AP" below for what it runs and why not Internet Sharing.
 , benchAp ? null
+  # The bench C6s' TX attenuation in dB below full power (firmware "WIFI TXATTEN",
+  # 0..25), applied after every flash the iOS lane does (ios_reservation.txatten_cmd
+  # reads /etc/hitl/dut-txatten-db). Every HITL DUT runs reduced (owner, 2026-12-17:
+  # SAR + 2.4 GHz congestion); 20 dB matches the Linux rigs' dutTxAttenDb. null =
+  # full power.
+, dutTxAttenDb ? 20
 }:
 { config, pkgs, lib, ... }:
 
@@ -115,7 +124,32 @@ let
   # `websockets`, and serial_discovery needs `pyserial` to enumerate the C6's port for
   # flashing (connect/config journeys). Everything else the iOS lane uses is stdlib.
   # (Real BLE runs on the phone via the Capacitor plugin, so no bleak is needed here.)
-  pyEnv = pkgs.python3.withPackages (ps: with ps; [ websockets pyserial ]);
+  # esptool is in it too, as a module: the release-time DUT park (harness/dut_park.py)
+  # falls back to `python3 -m esptool` with the python that imports pyserial, which is
+  # this one; without it every park failed "No module named esptool" (mac-mini,
+  # 2026-12-21). nixpkgs has esptool only as an application, hence toPythonModule. It
+  # also puts esptool.py/espefuse.py/espsecure.py on the system PATH (so the separate
+  # pkgs.esptool is no longer in systemPackages: the same bin names would collide).
+  pyEnv = pkgs.python3.withPackages (ps: with ps; [
+    websockets
+    pyserial
+    (ps.toPythonModule pkgs.esptool)
+  ]);
+
+  # esptool 5 as `esptool5`, for the ESP32-P4 + C6 boards (the Mac mini's p4-i, behind a
+  # CH343): esptool 4.x cannot sync with a P4 rev 3.x ROM. Same derivation as the rig
+  # image's (esptool5.nix); mac_dut.py picks it for chip esp32p4. python-ecdsa is already
+  # permitted on these hosts (pyEnv's esptool needs it too).
+  esptool5 = import ./esptool5.nix { p = pkgs; };
+
+  # PATH of every reservation session. A reservation is an ssh login as daemonUser,
+  # and macOS sshd gives a login only its compiled-in /usr/bin:/bin:/usr/sbin:/sbin:
+  # no nix toolbox, so `python3` was Apple's CLT python (no pyserial) and
+  # `mac_dut.py flash` failed "pyserial is required" (mac-mini, 2026-12-21). sshd
+  # reads ~/.ssh/environment (PermitUserEnvironment, below) before the runner's
+  # per-key environment= options, so the activation script pins this PATH there.
+  # Same value hitl-rig-mac-2 carried in that file by hand.
+  sessionPath = "/run/current-system/sw/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
   # The iOS build/install/launch server (tools/ios_build_server.py) runs as a launchd
   # SERVICE, not a hand-started process — the reserved session drives it over
@@ -215,6 +249,14 @@ let
       dns = [ "1.1.1.1" "8.8.8.8" ];
       advertise = true;
     } // benchAp;
+  # The session-env prefixes the AP is advertised under (see benchAp.advertise).
+  benchApAdvertise =
+    let a = benchApCfg.advertise; in
+    if builtins.isList a then
+      assert lib.assertMsg (builtins.all (l: l == "android") a)
+        "benchAp.advertise: a list may only name \"android\" (the one lane that reads HITL_<LANE>_WIFI_*)";
+      map (l: "HITL_${lib.toUpper l}_WIFI") a
+    else if a then [ "HITL_WIFI" ] else [ ];
   benchApTool = pkgs.runCommandCC "hitl-bench-ap" { } ''
     mkdir -p $out/bin
     $CC -fobjc-arc -Wno-arc-performSelector-leaks -framework Foundation \
@@ -243,10 +285,11 @@ let
   # Idempotent; run at load and every 60 s, so it also heals after a reboot (the
   # Wi-Fi port comes up as a client first) or anything that knocks the AP down.
   # Never touches the wired uplink or the tailnet: it only changes wifiIf/apIf and
-  # the bridge. Also writes HITL_WIFI_SSID/HITL_WIFI_PASS into the reservation
-  # user's ~/.ssh/environment (the seam phone_e2e and the phone fitness check read)
-  # when advertise is on, and strips them when it's off, keeping any other lines
-  # there; the passphrase is never echoed.
+  # the bridge. Also writes HITL_WIFI_SSID/HITL_WIFI_PASS (or, advertised to the
+  # Android lane only, HITL_ANDROID_WIFI_SSID/PASS) into the reservation user's
+  # ~/.ssh/environment (the seam phone_e2e and the phone fitness check read), and
+  # strips the ones not advertised, keeping any other lines there; the passphrase
+  # is never echoed.
   benchApUp = pkgs.writeShellScript "hitl-bench-ap-up" ''
     set -u
     psk=${benchApCfg.pskFile}
@@ -271,12 +314,12 @@ let
     env=/Users/${daemonUser}/.ssh/environment
     if [ -d "$(dirname "$env")" ]; then
       want=$(mktemp)
-      advertise=${if benchApCfg.advertise then "1" else ""}
-      { [ -f "$env" ] && grep -Ev '^HITL_WIFI_(SSID|PASS)=' "$env"
-        if [ -n "$advertise" ]; then
-          echo "HITL_WIFI_SSID=${benchApCfg.ssid}"
-          printf 'HITL_WIFI_PASS=%s\n' "$(cat "$psk")"
-        fi; } >"$want"
+      { [ -f "$env" ] && grep -Ev '^HITL_(ANDROID_)?WIFI_(SSID|PASS)=' "$env"
+        ${lib.concatMapStrings (v: ''
+        echo "${v}_SSID=${benchApCfg.ssid}"
+        printf '${v}_PASS=%s\n' "$(cat "$psk")"
+        '') benchApAdvertise}
+        true; } >"$want"
       if ! cmp -s "$want" "$env"; then
         install -m 600 -o ${daemonUser} "$want" "$env"
       fi
@@ -534,6 +577,10 @@ in
   # global loosening is acceptable — it's exactly what lets the runner inject each
   # reservation's env (authorized_keys `environment=`) and the hitl user's signing
   # vars (~/.ssh/environment). Everything that CAN be scoped stays in the Match.
+  environment.etc."hitl/dut-txatten-db" = lib.mkIf (dutTxAttenDb != null) {
+    text = toString dutTxAttenDb;
+  };
+
   environment.etc."ssh/sshd_config.d/60-hitl.conf".text = ''
     PermitUserEnvironment yes
     Match User ${daemonUser}
@@ -669,6 +716,19 @@ in
       /usr/bin/dscl . -passwd /Users/${daemonUser} "$(/usr/bin/head -c 32 /dev/urandom | /usr/bin/base64)" || true
     fi
     /bin/mkdir -p /Users/${daemonUser}/.ssh
+    # The session PATH (see sessionPath): replace any PATH= line in the session env
+    # file, keep every other line (the Wi-Fi + signing creds the operator or the
+    # bench-AP keeper put there). Rewritten only when it changes.
+    hitl_env=/Users/${daemonUser}/.ssh/environment
+    hitl_want=$(/usr/bin/mktemp)
+    { echo "PATH=${sessionPath}"
+      [ -f "$hitl_env" ] && /usr/bin/grep -v '^PATH=' "$hitl_env"
+      true; } >"$hitl_want"
+    if ! /usr/bin/cmp -s "$hitl_want" "$hitl_env"; then
+      echo "[hitl-darwin] setting the reservation session PATH in $hitl_env" >&2
+      /usr/bin/install -m 600 "$hitl_want" "$hitl_env" || true
+    fi
+    /bin/rm -f "$hitl_want"
     /usr/sbin/chown -R ${daemonUser}:staff /Users/${daemonUser} 2>/dev/null || true
     /bin/chmod 700 /Users/${daemonUser} /Users/${daemonUser}/.ssh 2>/dev/null || true
     # macOS Remote Login (sshd) is gated by the `com.apple.access_ssh` SACL group,
@@ -685,8 +745,9 @@ in
   # here we provide the cross-cutting tools the harness + ios_build_server need.
   environment.systemPackages = with pkgs; [
     hitl # the `hitl` CLI, for local debugging on the Mac
-    esptool # flash/monitor each C6 host-native
-    pyEnv # python3 (+ websockets) for the reserved session's phone_e2e harness
+    pyEnv # python3 (+ websockets, pyserial, esptool) for the reserved session's
+    #       harness; also esptool.py to flash/monitor each C6 host-native
+    esptool5 # ESP32-P4 flashing (mac_dut.py picks it for chip esp32p4)
     nodejs
     pnpm # build the web bundle the app wraps (Capacitor)
     cocoapods # iOS pod install for the Capacitor app

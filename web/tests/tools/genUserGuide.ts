@@ -551,7 +551,8 @@ function renderShotsManifest(): string {
   const shots = GUIDE_TOPICS.filter((t) => t.screenshot).flatMap((t) => {
     const route = t.screenshot as string;
     const main: Shot = { id: t.id, route };
-    if (t.screenshotClick) main.click = t.screenshotClick;
+    if (Array.isArray(t.screenshotClick)) main.clicks = t.screenshotClick;
+    else if (t.screenshotClick) main.click = t.screenshotClick;
     if (t.screenshotWaitMs) main.waitMs = t.screenshotWaitMs;
     if (t.screenshotDemo) main.demo = t.screenshotDemo;
     const out: Shot[] = [main];

@@ -1,10 +1,17 @@
 # Splanc — instructions for AI agents
 
-Splanc lights are LED fixtures whose every LED has a measured 3-D position (in
-metres). Each fixture is driven by a small player on the local network that runs
+Splanc makes separate light fixtures act as one work. From here you can drive
+every fixture in a house: change the mood, write a new effect, preview it, and
+deploy it so that all of them start on the same frame.
+
+Each fixture is driven by a small player on the local network. The player runs
 **effects**: tiny shader-like programs evaluated per LED, per frame, with named
-knobs (**uniforms**) you can set or glide. You can drive every fixture in a
-house from here: change the mood, write a new effect, preview it, deploy it.
+knobs (**uniforms**) you can set or glide. A mapped fixture knows each LED's
+3-D position in metres. A fixture placed in a room also has a pose, so one
+effect can span several fixtures. Poses are set by the user or a phone capture
+and suit fixed installations. For a fixture that moves, real-time localization
+can come from a Vive tracker on an ESP32-P4 player. Our own ranging over 2.4 GHz
+or UWB combined with IMUs is in development, so don't rely on it.
 
 You need: Node.js >= 20 and a machine on the same LAN as the lights.
 

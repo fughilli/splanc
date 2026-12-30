@@ -15,7 +15,9 @@
 // per-source replay window; firmware/mesh envelope + replay via mesh_spike_ffi.rs) under a
 // DEV-ONLY site key loaded with MESH KEY. Without a key nothing is sent or accepted.
 //
-// Console (one line each; every reply starts "[mesh] "):
+// Console (one line each; every reply starts "[mesh] "). Replies go through Console(), the
+// log ring: a direct Serial.printf at this image's 0 ms TX timeout is dropped whole while
+// the drain task is writing.
 //   MESH ON [mesh_id] | MESH OFF   allocate / free the mesh state (OFF also ends a hold)
 //   MESH KEY <32 hex>              the dev-only site key (epoch-1 mesh key; spike only)
 //   MESH INFO                      own MAC, channel, link state, BLE, coex yields, heap
@@ -250,9 +252,9 @@ uint32_t send_frame(Job &j, uint8_t *frame, uint32_t flen, uint8_t rate, bool ac
     if (j.dbg_left) {
       j.dbg_left--;
       auto rd = [](uintptr_t r) { return *reinterpret_cast<volatile uint32_t *>(r); };
-      Serial.printf("[mesh] txdbg tag=%u a=%u done=%lu dt=%lu pmd=%08lx stA=%08lx stB=%08lx\n", j.tag, a,
-                    (unsigned long)done, (unsigned long)dt, (unsigned long)pmd,
-                    (unsigned long)rd(0x600A4CB0), (unsigned long)rd(0x600A4CB8));
+      Console().printf("[mesh] txdbg tag=%u a=%u done=%lu dt=%lu pmd=%08lx stA=%08lx stB=%08lx\n", j.tag, a,
+                       (unsigned long)done, (unsigned long)dt, (unsigned long)pmd,
+                       (unsigned long)rd(0x600A4CB0), (unsigned long)rd(0x600A4CB8));
     }
     if (!done) {
       j.no_completion++;
@@ -304,18 +306,18 @@ void build_and_send(Job &j, uint8_t type, const uint8_t *da, uint32_t pseq, uint
 
 void print_job() {
   Job &j = g_ms->job;
-  Serial.printf("[mesh] tx tag=%u type=%u rate=%u ack=%u tries=%u len=%u frames=%lu attempts=%lu confirmed=%lu "
-                "failed=%lu nocompl=%lu compl_us=%lu/%lu/%lu pongs=%lu hist=%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu "
-                "st0=%lu st5=%lu stx=%lu acks_seen=%lu\n",
-                j.tag, j.type, j.rate, j.ack, j.tries, j.len, (unsigned long)j.frames, (unsigned long)j.attempts,
-                (unsigned long)j.delivered, (unsigned long)j.failed, (unsigned long)j.no_completion,
-                (unsigned long)(j.compl_n ? j.compl_us_min : 0),
-                (unsigned long)(j.compl_n ? j.compl_us_sum / j.compl_n : 0), (unsigned long)j.compl_us_max,
-                (unsigned long)j.pongs, (unsigned long)j.tries_hist[1], (unsigned long)j.tries_hist[2],
-                (unsigned long)j.tries_hist[3], (unsigned long)j.tries_hist[4], (unsigned long)j.tries_hist[5],
-                (unsigned long)j.tries_hist[6], (unsigned long)j.tries_hist[7], (unsigned long)j.tries_hist[8],
-                (unsigned long)j.status_hist[0], (unsigned long)j.status_hist[5],
-                (unsigned long)(j.compl_n - j.status_hist[0] - j.status_hist[5]), (unsigned long)g_ms->acks_seen);
+  Console().printf("[mesh] tx tag=%u type=%u rate=%u ack=%u tries=%u len=%u frames=%lu attempts=%lu confirmed=%lu "
+                   "failed=%lu nocompl=%lu compl_us=%lu/%lu/%lu pongs=%lu hist=%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu "
+                   "st0=%lu st5=%lu stx=%lu acks_seen=%lu\n",
+                   j.tag, j.type, j.rate, j.ack, j.tries, j.len, (unsigned long)j.frames, (unsigned long)j.attempts,
+                   (unsigned long)j.delivered, (unsigned long)j.failed, (unsigned long)j.no_completion,
+                   (unsigned long)(j.compl_n ? j.compl_us_min : 0),
+                   (unsigned long)(j.compl_n ? j.compl_us_sum / j.compl_n : 0), (unsigned long)j.compl_us_max,
+                   (unsigned long)j.pongs, (unsigned long)j.tries_hist[1], (unsigned long)j.tries_hist[2],
+                   (unsigned long)j.tries_hist[3], (unsigned long)j.tries_hist[4], (unsigned long)j.tries_hist[5],
+                   (unsigned long)j.tries_hist[6], (unsigned long)j.tries_hist[7], (unsigned long)j.tries_hist[8],
+                   (unsigned long)j.status_hist[0], (unsigned long)j.status_hist[5],
+                   (unsigned long)(j.compl_n - j.status_hist[0] - j.status_hist[5]), (unsigned long)g_ms->acks_seen);
 }
 
 void print_peers() {
@@ -323,35 +325,35 @@ void print_peers() {
   for (auto &p : s.peers) {
     if (!p.used) continue;
     uint32_t n = p.frames ? p.frames : 1;
-    Serial.printf("[mesh] rx tag=%u src=%02x:%02x:%02x:%02x:%02x:%02x frames=%lu uniq=%lu retry_bit=%lu "
-                  "env_dup=%lu env_old=%lu env_badmic=%lu env_other=%lu "
-                  "rssi=%ld/%ld/%ld nf=%ld rates=%lu,%lu,%lu,%lu|%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu|%lu ch_ok=%lu "
-                  "ch_bad=%lu len_ok=%lu len_bad=%lu rxst_bad=%lu ts_lag=%ld/%ld ia_n=%lu ia_err_avg=%lu "
-                  "ia_err_max=%lu\n",
-                  p.tag, p.sa[0], p.sa[1], p.sa[2], p.sa[3], p.sa[4], p.sa[5], (unsigned long)p.frames,
-                  (unsigned long)p.env_ok, (unsigned long)p.retry_bit, (unsigned long)p.env_dup,
-                  (unsigned long)p.env_old, (unsigned long)p.env_badmic, (unsigned long)p.env_other,
-                  (long)p.rssi_min, (long)(p.rssi_sum / (int32_t)n), (long)p.rssi_max, (long)(p.nf_sum / (int32_t)n),
-                  (unsigned long)p.rate_hist[0], (unsigned long)p.rate_hist[1], (unsigned long)p.rate_hist[2],
-                  (unsigned long)p.rate_hist[3], (unsigned long)p.rate_hist[4], (unsigned long)p.rate_hist[5],
-                  (unsigned long)p.rate_hist[6], (unsigned long)p.rate_hist[7], (unsigned long)p.rate_hist[8],
-                  (unsigned long)p.rate_hist[9], (unsigned long)p.rate_hist[10], (unsigned long)p.rate_hist[11],
-                  (unsigned long)p.rate_hist[12], (unsigned long)p.ch_ok, (unsigned long)p.ch_bad,
-                  (unsigned long)p.len_ok, (unsigned long)p.len_bad, (unsigned long)p.rxstate_bad,
-                  (long)(p.frames ? p.ts_lag_min : 0), (long)(p.frames ? p.ts_lag_max : 0), (unsigned long)p.ia_n,
-                  (unsigned long)(p.ia_n ? p.ia_abs_sum / p.ia_n : 0), (unsigned long)p.ia_abs_max);
+    Console().printf("[mesh] rx tag=%u src=%02x:%02x:%02x:%02x:%02x:%02x frames=%lu uniq=%lu retry_bit=%lu "
+                     "env_dup=%lu env_old=%lu env_badmic=%lu env_other=%lu "
+                     "rssi=%ld/%ld/%ld nf=%ld rates=%lu,%lu,%lu,%lu|%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu|%lu ch_ok=%lu "
+                     "ch_bad=%lu len_ok=%lu len_bad=%lu rxst_bad=%lu ts_lag=%ld/%ld ia_n=%lu ia_err_avg=%lu "
+                     "ia_err_max=%lu\n",
+                     p.tag, p.sa[0], p.sa[1], p.sa[2], p.sa[3], p.sa[4], p.sa[5], (unsigned long)p.frames,
+                     (unsigned long)p.env_ok, (unsigned long)p.retry_bit, (unsigned long)p.env_dup,
+                     (unsigned long)p.env_old, (unsigned long)p.env_badmic, (unsigned long)p.env_other,
+                     (long)p.rssi_min, (long)(p.rssi_sum / (int32_t)n), (long)p.rssi_max, (long)(p.nf_sum / (int32_t)n),
+                     (unsigned long)p.rate_hist[0], (unsigned long)p.rate_hist[1], (unsigned long)p.rate_hist[2],
+                     (unsigned long)p.rate_hist[3], (unsigned long)p.rate_hist[4], (unsigned long)p.rate_hist[5],
+                     (unsigned long)p.rate_hist[6], (unsigned long)p.rate_hist[7], (unsigned long)p.rate_hist[8],
+                     (unsigned long)p.rate_hist[9], (unsigned long)p.rate_hist[10], (unsigned long)p.rate_hist[11],
+                     (unsigned long)p.rate_hist[12], (unsigned long)p.ch_ok, (unsigned long)p.ch_bad,
+                     (unsigned long)p.len_ok, (unsigned long)p.len_bad, (unsigned long)p.rxstate_bad,
+                     (long)(p.frames ? p.ts_lag_min : 0), (long)(p.frames ? p.ts_lag_max : 0), (unsigned long)p.ia_n,
+                     (unsigned long)(p.ia_n ? p.ia_abs_sum / p.ia_n : 0), (unsigned long)p.ia_abs_max);
     delay(20);  // the console drops what the CDC buffer can't hold (TX timeout 0)
     char hex[65];
     for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", p.got[i]);
-    Serial.printf("[mesh] got tag=%u src=%02x:%02x:%02x:%02x:%02x:%02x bits=%s\n", p.tag, p.sa[0], p.sa[1], p.sa[2],
-                  p.sa[3], p.sa[4], p.sa[5], hex);
+    Console().printf("[mesh] got tag=%u src=%02x:%02x:%02x:%02x:%02x:%02x bits=%s\n", p.tag, p.sa[0], p.sa[1], p.sa[2],
+                     p.sa[3], p.sa[4], p.sa[5], hex);
     delay(20);
   }
-  Serial.printf("[mesh] crypto seal_us=%lu/%lu/%lu n=%lu open_us=%lu/%lu/%lu n=%lu\n",
-                (unsigned long)s.seal.min, (unsigned long)(s.seal.n ? s.seal.sum / s.seal.n : 0),
-                (unsigned long)s.seal.max, (unsigned long)s.seal.n, (unsigned long)s.open.min,
-                (unsigned long)(s.open.n ? s.open.sum / s.open.n : 0), (unsigned long)s.open.max,
-                (unsigned long)s.open.n);
+  Console().printf("[mesh] crypto seal_us=%lu/%lu/%lu n=%lu open_us=%lu/%lu/%lu n=%lu\n",
+                   (unsigned long)s.seal.min, (unsigned long)(s.seal.n ? s.seal.sum / s.seal.n : 0),
+                   (unsigned long)s.seal.max, (unsigned long)s.seal.n, (unsigned long)s.open.min,
+                   (unsigned long)(s.open.n ? s.open.sum / s.open.n : 0), (unsigned long)s.open.max,
+                   (unsigned long)s.open.n);
 }
 
 bool parse_mac(const char *s, uint8_t *out) {
@@ -405,11 +407,11 @@ void start_job(const char *args) {
   if (!j.ack) j.tries = 1;
   j.next_us = now_us();
   j.active = g_ms->keyed;
-  Serial.printf("[mesh] txstart tag=%u da=%02x:%02x:%02x:%02x:%02x:%02x n=%lu iv=%lu len=%u rate=%u pwr=%u ack=%u "
-                "tries=%u type=%u ch=%u keyed=%d\n",
-                j.tag, j.da[0], j.da[1], j.da[2], j.da[3], j.da[4], j.da[5], (unsigned long)j.count,
-                (unsigned long)j.iv_us, j.len, j.rate, j.pwr, j.ack, j.tries, j.type, g_chan, g_ms->keyed);
-  if (!j.active) Serial.printf("[mesh] txend tag=%u (no key: MESH KEY first)\n", j.tag);
+  Console().printf("[mesh] txstart tag=%u da=%02x:%02x:%02x:%02x:%02x:%02x n=%lu iv=%lu len=%u rate=%u pwr=%u ack=%u "
+                   "tries=%u type=%u ch=%u keyed=%d\n",
+                   j.tag, j.da[0], j.da[1], j.da[2], j.da[3], j.da[4], j.da[5], (unsigned long)j.count,
+                   (unsigned long)j.iv_us, j.len, j.rate, j.pwr, j.ack, j.tries, j.type, g_chan, g_ms->keyed);
+  if (!j.active) Console().printf("[mesh] txend tag=%u (no key: MESH KEY first)\n", j.tag);
 }
 
 bool mesh_on(uint32_t mesh_id) {
@@ -452,8 +454,8 @@ bool mesh_spike_rx(uint8_t *rx, uint32_t n, const uint8_t *rxv) {
     s.rxv_dump--;
     char hex[92 * 2 + 1];
     for (int i = 0; i < 92; i++) sprintf(hex + 2 * i, "%02x", rxv[i]);
-    Serial.printf("[mesh] rxv len=%lu reap_us=%lu seq=%u retry=%u %s\n", (unsigned long)n, (unsigned long)t_reap,
-                  f.seq, f.retry, hex);
+    Console().printf("[mesh] rxv len=%lu reap_us=%lu seq=%u retry=%u %s\n", (unsigned long)n, (unsigned long)t_reap,
+                     f.seq, f.retry, hex);
   }
   // Raw (802.11-level) accounting, keyed by sender + the tag in the clear... the tag is in
   // the sealed body, so account copies under tag 0xFF until the envelope opens.
@@ -471,9 +473,9 @@ bool mesh_spike_rx(uint8_t *rx, uint32_t n, const uint8_t *rxv) {
   if (p && p[0] == kPong) {
     if (memcmp(f.da, OUR_MAC, 6) != 0) return true;
     s.job.pongs++;
-    Serial.printf("[mesh] pong tag=%u seq=%lu rtt_us=%lu turn_us=%lu rssi=%d retry=%u\n", p[2],
-                  (unsigned long)get32(p + 16), (unsigned long)(t_reap - get32(p + 12)),
-                  (unsigned long)get32(p + 20), have_v ? v.rssi : 0, f.retry);
+    Console().printf("[mesh] pong tag=%u seq=%lu rtt_us=%lu turn_us=%lu rssi=%d retry=%u\n", p[2],
+                     (unsigned long)get32(p + 16), (unsigned long)(t_reap - get32(p + 12)),
+                     (unsigned long)get32(p + 20), have_v ? v.rssi : 0, f.retry);
     return true;
   }
   // A rejected copy (a MAC retry the replay window dropped) carries no readable tag: it is
@@ -551,7 +553,7 @@ void mesh_spike_tick() {
     if (j.frames >= j.count) {
       j.active = false;
       print_job();
-      Serial.printf("[mesh] txend tag=%u\n", j.tag);
+      Console().printf("[mesh] txend tag=%u\n", j.tag);
     }
   }
 }
@@ -575,23 +577,23 @@ bool mesh_spike_console(const char *line) {
   if (!strncmp(a, "ON", 2) && (a[2] == 0 || a[2] == ' ')) {
     uint32_t id = a[2] ? strtoul(a + 3, nullptr, 0) : kDefaultMeshId;
     bool ok = mesh_on(id ? id : kDefaultMeshId);
-    Serial.printf("[mesh] %s on mesh_id=%08lx state_bytes=%u free_heap=%lu\n", ok ? "ok" : "fail",
-                  (unsigned long)(g_ms ? g_ms->mesh_id : 0), (unsigned)sizeof(State),
-                  (unsigned long)esp_get_free_heap_size());
+    Console().printf("[mesh] %s on mesh_id=%08lx state_bytes=%u free_heap=%lu\n", ok ? "ok" : "fail",
+                     (unsigned long)(g_ms ? g_ms->mesh_id : 0), (unsigned)sizeof(State),
+                     (unsigned long)esp_get_free_heap_size());
     return true;
   }
   if (!strcmp(a, "OFF")) {
     mesh_off();
-    Serial.printf("[mesh] ok off free_heap=%lu\n", (unsigned long)esp_get_free_heap_size());
+    Console().printf("[mesh] ok off free_heap=%lu\n", (unsigned long)esp_get_free_heap_size());
     return true;
   }
   if (!strcmp(a, "INFO")) {
-    Serial.printf("[mesh] info on=%d mac=%02x:%02x:%02x:%02x:%02x:%02x node=%u ch=%u radio=%d hold=%d auth=%d "
-                  "leased=%d ble=%d coex_yields=%lu keyed=%d free_heap=%lu uptime_ms=%lu\n",
-                  g_ms != nullptr, OUR_MAC[0], OUR_MAC[1], OUR_MAC[2], OUR_MAC[3], OUR_MAC[4], OUR_MAC[5],
-                  g_ms ? g_ms->node : 0, g_chan, g_radio_up, g_mspike_hold, g_authenticating, g_leased,
-                  improv_ble_central_connected(), (unsigned long)g_coex_yields, g_ms ? g_ms->keyed : 0,
-                  (unsigned long)esp_get_free_heap_size(), (unsigned long)millis());
+    Console().printf("[mesh] info on=%d mac=%02x:%02x:%02x:%02x:%02x:%02x node=%u ch=%u radio=%d hold=%d auth=%d "
+                     "leased=%d ble=%d coex_yields=%lu keyed=%d free_heap=%lu uptime_ms=%lu\n",
+                     g_ms != nullptr, OUR_MAC[0], OUR_MAC[1], OUR_MAC[2], OUR_MAC[3], OUR_MAC[4], OUR_MAC[5],
+                     g_ms ? g_ms->node : 0, g_chan, g_radio_up, g_mspike_hold, g_authenticating, g_leased,
+                     improv_ble_central_connected(), (unsigned long)g_coex_yields, g_ms ? g_ms->keyed : 0,
+                     (unsigned long)esp_get_free_heap_size(), (unsigned long)millis());
     return true;
   }
   if (!strncmp(a, "CH ", 3)) {
@@ -600,18 +602,18 @@ bool mesh_spike_console(const char *line) {
       g_chan = ch;
       esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
     }
-    Serial.printf("[mesh] ok ch=%u\n", g_chan);
+    Console().printf("[mesh] ok ch=%u\n", g_chan);
     return true;
   }
   if (!strcmp(a, "IDLE")) {
     g_mspike_hold = true;
     g_link_reset_pending = true;  // forget the join on the next loop (as going offline does)
-    Serial.printf("[mesh] ok idle (radio up, not associated)\n");
+    Console().printf("[mesh] ok idle (radio up, not associated)\n");
     return true;
   }
   if (!strcmp(a, "JOIN")) {
     g_mspike_hold = false;
-    Serial.printf("[mesh] ok join\n");
+    Console().printf("[mesh] ok join\n");
     return true;
   }
   if (!strncmp(a, "BLEADV ", 7)) {
@@ -626,11 +628,11 @@ bool mesh_spike_console(const char *line) {
       buf[3] = a[7] == '1' ? 1 : 0;
       r_ble_hci_trans_hs_cmd_tx(buf);
     }
-    Serial.printf("[mesh] ok bleadv=%c\n", a[7]);
+    Console().printf("[mesh] ok bleadv=%c\n", a[7]);
     return true;
   }
   if (!g_ms) {
-    Serial.printf("[mesh] off (MESH ON first): %s\n", a);
+    Console().printf("[mesh] off (MESH ON first): %s\n", a);
     return true;
   }
   State &s = *g_ms;
@@ -640,13 +642,13 @@ bool mesh_spike_console(const char *line) {
       ns_mesh_frame_key(s.mesh_id, site, s.key);
       memset(site, 0, sizeof site);
       s.keyed = true;
-      Serial.printf("[mesh] ok key (dev-only site key loaded; mesh_id=%08lx)\n", (unsigned long)s.mesh_id);
+      Console().printf("[mesh] ok key (dev-only site key loaded; mesh_id=%08lx)\n", (unsigned long)s.mesh_id);
     } else {
-      Serial.printf("[mesh] ? key wants 32 hex digits\n");
+      Console().printf("[mesh] ? key wants 32 hex digits\n");
     }
   } else if (!strncmp(a, "ID ", 3)) {
     s.node = (uint16_t)strtoul(a + 3, nullptr, 0);
-    Serial.printf("[mesh] ok id=%u\n", s.node);
+    Console().printf("[mesh] ok id=%u\n", s.node);
   } else if (!strncmp(a, "TX ", 3)) {
     start_job(a + 3);
   } else if (!strcmp(a, "STOP")) {
@@ -654,23 +656,23 @@ bool mesh_spike_console(const char *line) {
       s.job.active = false;
       print_job();
     }
-    Serial.printf("[mesh] ok stop\n");
+    Console().printf("[mesh] ok stop\n");
   } else if (!strcmp(a, "STATS")) {
     print_peers();
     delay(20);
     print_job();
     delay(20);
-    Serial.printf("[mesh] statsend\n");
+    Console().printf("[mesh] statsend\n");
   } else if (!strcmp(a, "RESET")) {
     memset(s.peers, 0, sizeof s.peers);
     s.acks_seen = 0;
     s.seal = s.open = Cost{};
-    Serial.printf("[mesh] ok reset\n");
+    Console().printf("[mesh] ok reset\n");
   } else if (!strncmp(a, "RXV ", 4)) {
     s.rxv_dump = strtoul(a + 4, nullptr, 0);
-    Serial.printf("[mesh] ok rxv=%lu\n", (unsigned long)s.rxv_dump);
+    Console().printf("[mesh] ok rxv=%lu\n", (unsigned long)s.rxv_dump);
   } else {
-    Serial.printf("[mesh] ? %s\n", a);
+    Console().printf("[mesh] ? %s\n", a);
   }
   return true;
 }

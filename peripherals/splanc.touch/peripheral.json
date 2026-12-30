@@ -1,0 +1,102 @@
+{
+  "id": "splanc.touch",
+  "name": "splanc.touch",
+  "vendor": "splanc",
+  "summary": "Qwiic capacitive touch button: one electrode behind the cover, latched taps and long presses over I2C.",
+  "bus": "i2c",
+  "connector": "qwiic",
+  "supply_v": 3.3,
+  "i2c": {
+    "addresses": [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63],
+    "default_address": 48,
+    "address_note": "0x30 | A3..A0 (solder the A0-A3 jumpers; a soldered jumper is a 1), or set by command without soldering (set_peripheral_address, firmware 1.1+).",
+    "max_hz": 400000,
+    "pullups": "2.2k on board behind the PU bridge; cut it on all but one module per bus",
+    "identify": {
+      "reg": 0,
+      "width": 1,
+      "value": 124
+    },
+    "commissioning": {
+      "new_address_reg": 20,
+      "command_reg": 31,
+      "set_command": 58,
+      "clear_command": 59,
+      "addresses": [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63],
+      "min_firmware": "1.1",
+      "version_reg": 1,
+      "version_min": 17
+    }
+  },
+  "driver": {
+    "source": "driver.fx",
+    "poll_interval_ms": 20,
+    "config": {
+      "cfg_addr": {
+        "from": "address",
+        "doc": "the module's 7-bit I2C address"
+      }
+    },
+    "exports": [
+      {
+        "name": "touch_tap",
+        "kind": "trigger",
+        "doc": "one event per tap"
+      },
+      {
+        "name": "touch_long",
+        "kind": "trigger",
+        "doc": "a hold of LONG_PRESS x 50 ms (default 1 s)"
+      },
+      {
+        "name": "touch_down",
+        "kind": "float",
+        "doc": "1 while touched"
+      },
+      {
+        "name": "touch_delta",
+        "kind": "float",
+        "doc": "PTC counts over the no-touch baseline"
+      },
+      {
+        "name": "touch_ok",
+        "kind": "float",
+        "doc": "1 once the module answered as a splanc.touch"
+      }
+    ]
+  },
+  "registers": "REGISTERS.md",
+  "firmware": {
+    "mcu": "ATtiny1616",
+    "version": "1.1",
+    "source": "firmware/main.c",
+    "bazel_target": "//peripherals/splanc.touch/firmware:splanc_touch_eol",
+    "image": "splanc_touch_eol.bin",
+    "flash": {
+      "method": "updi",
+      "driver": "firmware/sensor/drivers/updi_flash.fx",
+      "signature": 2004001,
+      "page_bytes": 64,
+      "pads": "UPDI / 3V3 / GND: the three round test points on the component side",
+      "warning": "Never program fuses: PA0 must stay UPDI (recovery needs a 12 V pulse the board can't take).",
+      "bootend": 4,
+      "note": "End-of-line: the bootloader + app image, and FUSE.BOOTEND = 4 (a 1 KB boot section). Later updates go over I2C (dfu)."
+    },
+    "dfu": {
+      "method": "i2c",
+      "driver": "firmware/sensor/drivers/i2c_dfu.fx",
+      "bazel_target": "//peripherals/splanc.touch/firmware:splanc_touch",
+      "image": "splanc_touch.bin",
+      "app_start": 1024,
+      "bootloader_who": 125,
+      "bootloader": "bootloader/boot.c"
+    }
+  },
+  "hardware": {
+    "revision": "2026-11-30 (the ordered JLCPCB build)",
+    "source": "atopile project splanc-touch, dev stack 38952, snapshot 8b5828a",
+    "files": "hardware/"
+  },
+  "status": "bench-tested",
+  "maintainers": ["splanc"]
+}

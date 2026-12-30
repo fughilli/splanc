@@ -9,6 +9,9 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
+# never_pins_test holds its NEVER_GPIOS against the firmware's list.
+exports_files(["src/config.rs"])
+
 rust_library(
     name = "netout",
     srcs = glob(["src/*.rs"]),

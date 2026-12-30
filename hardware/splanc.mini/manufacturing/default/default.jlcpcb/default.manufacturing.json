@@ -1,0 +1,2488 @@
+{
+  "bom": [
+    {
+      "description": "",
+      "lcsc": "C1525",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL05B104KO5NNNC",
+      "quantity": 27,
+      "refs": [
+        "C1",
+        "C3",
+        "C33",
+        "C40",
+        "C41",
+        "C43",
+        "C45",
+        "C51",
+        "C53",
+        "C55",
+        "C57",
+        "C73",
+        "C77",
+        "C79",
+        "C81",
+        "C83",
+        "C85",
+        "C88",
+        "C89",
+        "C91",
+        "C92",
+        "C93",
+        "C95",
+        "C97",
+        "C103",
+        "C105",
+        "C107"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C307434",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL05B473KO5NNNC",
+      "quantity": 2,
+      "refs": [
+        "C5",
+        "C7"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C13533",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL05C331JB5NNNC",
+      "quantity": 3,
+      "refs": [
+        "C9",
+        "C115",
+        "C117"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C89632",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL31B106KBHNNNE",
+      "quantity": 14,
+      "refs": [
+        "C11",
+        "C13",
+        "C17",
+        "C19",
+        "C21",
+        "C23",
+        "C25",
+        "C27",
+        "C29",
+        "C31",
+        "C137",
+        "C139",
+        "C141",
+        "C143"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C1591",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL10B104KB8NNNC",
+      "quantity": 3,
+      "refs": [
+        "C15",
+        "C61",
+        "C113"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C15850",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL21A106KAYNNNE",
+      "quantity": 7,
+      "refs": [
+        "C35",
+        "C59",
+        "C69",
+        "C71",
+        "C131",
+        "C133",
+        "C135"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C69335",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL10A475KA8NQNC",
+      "quantity": 4,
+      "refs": [
+        "C37",
+        "C47",
+        "C87",
+        "C111"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C52923",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL05A105KA5NQNC",
+      "quantity": 7,
+      "refs": [
+        "C38",
+        "C67",
+        "C70",
+        "C96",
+        "C99",
+        "C101",
+        "C119"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C15195",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL05B103KB5NNNC",
+      "quantity": 3,
+      "refs": [
+        "C39",
+        "C49",
+        "C109"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C98190",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL21A226MOQNNNE",
+      "quantity": 2,
+      "refs": [
+        "C63",
+        "C65"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C19702",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL10A106KP8NNNC",
+      "quantity": 1,
+      "refs": [
+        "C75"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C28323",
+      "manufacturer": "Samsung Electro-Mechanics",
+      "mpn": "CL21B105KBFNNNE",
+      "quantity": 5,
+      "refs": [
+        "C121",
+        "C123",
+        "C125",
+        "C127",
+        "C129"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C160404",
+      "manufacturer": "JST",
+      "mpn": "SM04B-SRSS-TB(LF)(SN)",
+      "quantity": 1,
+      "refs": [
+        "CN1"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C42400188",
+      "manufacturer": "ElecSuper",
+      "mpn": "ESTVS2200DRVR",
+      "quantity": 1,
+      "refs": [
+        "D5"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C94934",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TPD2EUSB30ADRTR",
+      "quantity": 1,
+      "refs": [
+        "D6"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C2041319",
+      "manufacturer": "BOURNS",
+      "mpn": "SRP1038A-4R7M",
+      "quantity": 1,
+      "refs": [
+        "L1"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C845006",
+      "manufacturer": "Vishay Intertech",
+      "mpn": "IHLP2020CZER4R7M01",
+      "quantity": 1,
+      "refs": [
+        "L3"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C41556732",
+      "manufacturer": "Murata Electronics",
+      "mpn": "BLM21PG601SN1D",
+      "quantity": 1,
+      "refs": [
+        "L5"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C125094",
+      "manufacturer": "Lite-On",
+      "mpn": "LTST-C190KGKT",
+      "quantity": 1,
+      "refs": [
+        "LED1"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C157740",
+      "manufacturer": "Lite-On",
+      "mpn": "LTST-C190KFKT",
+      "quantity": 1,
+      "refs": [
+        "LED2"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C20344623",
+      "manufacturer": "TDK InvenSense",
+      "mpn": "MMICT5848-00-012",
+      "quantity": 1,
+      "refs": [
+        "MIC1"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C84104",
+      "manufacturer": "ST",
+      "mpn": "MMBT3904",
+      "quantity": 1,
+      "refs": [
+        "Q1"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C145537",
+      "manufacturer": "onsemi",
+      "mpn": "NTMFS5C628NLT1G",
+      "quantity": 2,
+      "refs": [
+        "Q3",
+        "Q5"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C4109",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0402WGF2001TCE",
+      "quantity": 9,
+      "refs": [
+        "R1",
+        "R35",
+        "R57",
+        "R87",
+        "R91",
+        "R101",
+        "R103",
+        "R114",
+        "R116"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C11463",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0402WGF3162TCE",
+      "quantity": 2,
+      "refs": [
+        "R3",
+        "R11"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C25741",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0402WGF1003TCE",
+      "quantity": 18,
+      "refs": [
+        "R5",
+        "R7",
+        "R15",
+        "R17",
+        "R19",
+        "R21",
+        "R27",
+        "R31",
+        "R39",
+        "R43",
+        "R47",
+        "R53",
+        "R61",
+        "R65",
+        "R69",
+        "R99",
+        "R105",
+        "R109"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C26957",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0402WGF1742TCE",
+      "quantity": 1,
+      "refs": [
+        "R9"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C25804",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0603WAF1002T5E",
+      "quantity": 20,
+      "refs": [
+        "R13",
+        "R25",
+        "R32",
+        "R33",
+        "R36",
+        "R37",
+        "R41",
+        "R55",
+        "R59",
+        "R63",
+        "R75",
+        "R79",
+        "R81",
+        "R83",
+        "R85",
+        "R89",
+        "R93",
+        "R95",
+        "R106",
+        "R110"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C25874",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0402WGF2492TCE",
+      "quantity": 1,
+      "refs": [
+        "R23"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C201276",
+      "manufacturer": "Walter Elec",
+      "mpn": "STE1206M1W0R010F",
+      "quantity": 1,
+      "refs": [
+        "R29"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C26979",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0402WGF4222TCE",
+      "quantity": 2,
+      "refs": [
+        "R45",
+        "R67"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C346480",
+      "manufacturer": "SEI",
+      "mpn": "CSRF0805FT10L0",
+      "quantity": 2,
+      "refs": [
+        "R49",
+        "R71"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C138002",
+      "manufacturer": "YAGEO",
+      "mpn": "RC0402FR-0733RL",
+      "quantity": 2,
+      "refs": [
+        "R51",
+        "R73"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C26980",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0402WGF4532TCE",
+      "quantity": 1,
+      "refs": [
+        "R77"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C138066",
+      "manufacturer": "YAGEO",
+      "mpn": "RC0402FR-0710RL",
+      "quantity": 1,
+      "refs": [
+        "R97"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C25905",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0402WGF5101TCE",
+      "quantity": 1,
+      "refs": [
+        "R107"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C26972",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0402WGF2872TCE",
+      "quantity": 1,
+      "refs": [
+        "R112"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C247602",
+      "manufacturer": "UNI-ROYAL",
+      "mpn": "0805W4F500MT5E",
+      "quantity": 1,
+      "refs": [
+        "R118"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C2886925",
+      "manufacturer": "E-Switch",
+      "mpn": "TL3340AF160QG",
+      "quantity": 4,
+      "refs": [
+        "SW1",
+        "SW2",
+        "SW3",
+        "SW4"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C3188898",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TPS552882RPMR",
+      "quantity": 1,
+      "refs": [
+        "U1"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C669315",
+      "manufacturer": "DEGSON",
+      "mpn": "2EDGRC-5.08-03P-14-100A(H)",
+      "quantity": 2,
+      "refs": [
+        "U2",
+        "U6"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C49851",
+      "manufacturer": "Texas Instruments",
+      "mpn": "INA226AIDGSR",
+      "quantity": 4,
+      "refs": [
+        "U3",
+        "U7",
+        "U14",
+        "U26"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C2864845",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TPS259474LRPWR",
+      "quantity": 2,
+      "refs": [
+        "U4",
+        "U8"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C7843",
+      "manufacturer": "Texas Instruments",
+      "mpn": "SN74LVC1T45DBVR",
+      "quantity": 5,
+      "refs": [
+        "U5",
+        "U9",
+        "U17",
+        "U18",
+        "U20"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C2071056",
+      "manufacturer": "Diodes Incorporated",
+      "mpn": "AP63205WU-7",
+      "quantity": 1,
+      "refs": [
+        "U10"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C845018",
+      "manufacturer": "Vishay Intertech",
+      "mpn": "IHLP2525CZER1R0M01",
+      "quantity": 1,
+      "refs": [
+        "U11"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C141836",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TLV62569DBVR",
+      "quantity": 1,
+      "refs": [
+        "U12"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C5366877",
+      "manufacturer": "Espressif Systems",
+      "mpn": "ESP32-C6-WROOM-1-N8",
+      "quantity": 1,
+      "refs": [
+        "U13"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C22391138",
+      "manufacturer": "Bosch Sensortec",
+      "mpn": "BMP580",
+      "quantity": 1,
+      "refs": [
+        "U15"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C404328",
+      "manufacturer": "MEMSIC",
+      "mpn": "MMC5603NJ",
+      "quantity": 1,
+      "refs": [
+        "U16"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C79924",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TLV70018DDCR",
+      "quantity": 1,
+      "refs": [
+        "U19"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C3288646",
+      "manufacturer": "TDK InvenSense",
+      "mpn": "ICM-42670-P",
+      "quantity": 1,
+      "refs": [
+        "U21"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C2876380",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TPD6S300ARUKR",
+      "quantity": 1,
+      "refs": [
+        "U22"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C22438973",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TPS25730DREFR",
+      "quantity": 1,
+      "refs": [
+        "U23"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C963429",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TPS7A2030PDBVR",
+      "quantity": 1,
+      "refs": [
+        "U24"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C148077",
+      "manufacturer": "AWINIC",
+      "mpn": "AW9523BTQR",
+      "quantity": 1,
+      "refs": [
+        "U25"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C140331",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TPS2552DBVR-1",
+      "quantity": 1,
+      "refs": [
+        "U27"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C699536",
+      "manufacturer": "Texas Instruments",
+      "mpn": "TMP117AIDRVR",
+      "quantity": 1,
+      "refs": [
+        "U28"
+      ]
+    },
+    {
+      "description": "",
+      "lcsc": "C53207140",
+      "manufacturer": "BXCONN",
+      "mpn": "TYPE-C-24P-IPX8",
+      "quantity": 1,
+      "refs": [
+        "USB1"
+      ]
+    }
+  ],
+  "build": "default",
+  "checks": [
+    {
+      "against": "JLCPCB process `jlc`",
+      "failures": [
+        {
+          "label": "Copper balance",
+          "limit": "0.3 mm",
+          "value": "0.7473 mm"
+        }
+      ],
+      "key": "manufacturing:jlc",
+      "label": "Manufacturing rules",
+      "ok": true,
+      "result": "Passed"
+    },
+    {
+      "against": "the design's layout rules",
+      "failures": [
+        {
+          "label": "Body overhang",
+          "value": "2.74 mm",
+          "where": "x 69.3699 y 28.7398 mm",
+          "x_mm": 69.3699,
+          "y_mm": 28.7398
+        },
+        {
+          "label": "Body overhang",
+          "value": "2.74 mm",
+          "where": "x 69.3699 y 9.7398 mm",
+          "x_mm": 69.3699,
+          "y_mm": 9.7398
+        },
+        {
+          "label": "Body overhang",
+          "value": "2.8 mm",
+          "where": "x -1.4 y 24.61 mm",
+          "x_mm": -1.4,
+          "y_mm": 24.61
+        },
+        {
+          "label": "Ipc clearance",
+          "value": "IPC clearance: the design states no voltage between some nets, so the spacing between them is not checked. Nets with no voltage to the rest of the board: 1, 14, 15, 16, 17, 2, 3, 4, 5, 6, 7, 8 and 115 more. The nearest such copper is pad of SW2 on net mcu.btn_reset.switch-2 and pour on front on net gnd. Bound each net's voltage: carry it on a rail that states its `.voltage` (`ELEC::V2::Power::Bus`, `ELEC::V2::Power::Peripheral` or `ELEC::Interfaces::Power`), make it the `.line` of an `ELEC::Interfaces::Logic` or `ELEC::Interfaces::Signal` whose `.reference` is such a rail, or join it to a bounded net through a resistor, inductor or fuse.",
+          "where": "x 33.7 y 3.535 mm",
+          "x_mm": 33.7,
+          "y_mm": 3.535
+        }
+      ],
+      "key": "design",
+      "label": "Design rules",
+      "ok": false,
+      "result": "1 unresolved"
+    },
+    {
+      "against": "the board's physical rules",
+      "key": "physics",
+      "label": "Physics rules",
+      "ok": true,
+      "result": "Passed"
+    },
+    {
+      "against": "the layout rules themselves",
+      "key": "validator",
+      "label": "Rule validation",
+      "ok": true,
+      "result": "Passed"
+    },
+    {
+      "against": "BOM",
+      "key": "placements",
+      "label": "Placements",
+      "ok": true,
+      "result": "186 placed, all in the BOM"
+    }
+  ],
+  "commit": "0010bba5abb0ec82bf7f693aa529c30842cbc1c0",
+  "fabrication_notes": {
+    "board": {
+      "bottom_mask_color": {
+        "basis": "resolved",
+        "value": "MATTE_BLACK"
+      },
+      "bottom_silk_color": {
+        "basis": "to_confirm",
+        "value": null
+      },
+      "calculated_thickness_mm": {
+        "basis": "calculated",
+        "value": 1.5642
+      },
+      "copper_layers": {
+        "basis": "resolved",
+        "value": 4
+      },
+      "finish": {
+        "basis": "resolved",
+        "value": "ENIG"
+      },
+      "h_mm": {
+        "basis": "resolved",
+        "value": 55
+      },
+      "ordered_nominal_thickness_mm": {
+        "basis": "resolved",
+        "value": 1.6
+      },
+      "top_mask_color": {
+        "basis": "resolved",
+        "value": "MATTE_BLACK"
+      },
+      "top_silk_color": {
+        "basis": "to_confirm",
+        "value": null
+      },
+      "w_mm": {
+        "basis": "resolved",
+        "value": 68
+      }
+    },
+    "build": "default",
+    "buildability_reason": null,
+    "cam_files": [
+      {
+        "archive": {
+          "basis": "resolved",
+          "value": "default.gerber.zip"
+        },
+        "format": "Gerber / Excellon",
+        "members": [
+          "default-front_conductor.gbr",
+          "default-inner_1_conductor.gbr",
+          "default-inner_2_conductor.gbr",
+          "default-back_conductor.gbr",
+          "default-front_paste.gbr",
+          "default-back_paste.gbr",
+          "default-front_silkscreen.gbr",
+          "default-back_silkscreen.gbr",
+          "default-front_mask.gbr",
+          "default-back_mask.gbr",
+          "default-front_fabrication.gbr",
+          "default-front_courtyard.gbr",
+          "default-back_courtyard.gbr",
+          "default-edge_cuts.gbr",
+          "default-user_comments.gbr",
+          "default-PTH.drl",
+          "default-NPTH.drl"
+        ],
+        "scope": "single_board"
+      },
+      {
+        "archive": {
+          "basis": "resolved",
+          "value": "default.odbpp.zip"
+        },
+        "format": "ODB++",
+        "members": [
+          "default/matrix/matrix",
+          "default/steps/pcb/profile"
+        ],
+        "scope": "single_board"
+      }
+    ],
+    "cannot_build": null,
+    "drill_reconciliation": null,
+    "drill_scope": "Gerber / Excellon · Single board",
+    "drills": [
+      {
+        "authored_width_mm": 0.15,
+        "basis": "resolved",
+        "count": 463,
+        "excellon_tool_mm": 0.15,
+        "from_layer": 1,
+        "origin": "via",
+        "plating": "plated",
+        "slot_length_mm": null,
+        "span": "through",
+        "to_layer": 4
+      },
+      {
+        "authored_width_mm": 0.2,
+        "basis": "resolved",
+        "count": 8,
+        "excellon_tool_mm": 0.2,
+        "from_layer": 1,
+        "origin": "via",
+        "plating": "plated",
+        "slot_length_mm": null,
+        "span": "through",
+        "to_layer": 4
+      },
+      {
+        "authored_width_mm": 0.3,
+        "basis": "resolved",
+        "count": 175,
+        "excellon_tool_mm": 0.3,
+        "from_layer": 1,
+        "origin": "via",
+        "plating": "plated",
+        "slot_length_mm": null,
+        "span": "through",
+        "to_layer": 4
+      },
+      {
+        "authored_width_mm": 0.2,
+        "basis": "resolved",
+        "count": 12,
+        "excellon_tool_mm": 0.2,
+        "from_layer": 1,
+        "origin": "pad",
+        "plating": "plated",
+        "slot_length_mm": null,
+        "span": "through",
+        "to_layer": 4
+      },
+      {
+        "authored_width_mm": 0.5,
+        "basis": "resolved",
+        "count": 2,
+        "excellon_tool_mm": 0.5,
+        "from_layer": 1,
+        "origin": "pad",
+        "plating": "plated",
+        "slot_length_mm": 1.45,
+        "span": "through",
+        "to_layer": 4
+      },
+      {
+        "authored_width_mm": 0.5,
+        "basis": "resolved",
+        "count": 2,
+        "excellon_tool_mm": 0.5,
+        "from_layer": 1,
+        "origin": "pad",
+        "plating": "plated",
+        "slot_length_mm": 1.65,
+        "span": "through",
+        "to_layer": 4
+      },
+      {
+        "authored_width_mm": 1.599996,
+        "basis": "resolved",
+        "count": 6,
+        "excellon_tool_mm": 1.6,
+        "from_layer": 1,
+        "origin": "pad",
+        "plating": "plated",
+        "slot_length_mm": null,
+        "span": "through",
+        "to_layer": 4
+      },
+      {
+        "authored_width_mm": 0.500024,
+        "basis": "resolved",
+        "count": 1,
+        "excellon_tool_mm": 0.5,
+        "from_layer": 1,
+        "origin": "pad",
+        "plating": "nonplated",
+        "slot_length_mm": null,
+        "span": "through",
+        "to_layer": 4
+      },
+      {
+        "authored_width_mm": 0.9,
+        "basis": "resolved",
+        "count": 8,
+        "excellon_tool_mm": 0.9,
+        "from_layer": 1,
+        "origin": "pad",
+        "plating": "nonplated",
+        "slot_length_mm": null,
+        "span": "through",
+        "to_layer": 4
+      },
+      {
+        "authored_width_mm": 2.7,
+        "basis": "resolved",
+        "count": 4,
+        "excellon_tool_mm": 2.7,
+        "from_layer": 1,
+        "origin": "pad",
+        "plating": "nonplated",
+        "slot_length_mm": null,
+        "span": "through",
+        "to_layer": 4
+      }
+    ],
+    "layout_rules": {
+      "basis": "resolved",
+      "value": {
+        "kinds": [],
+        "violations": 0
+      }
+    },
+    "odbpp_drills": {},
+    "open_items": {
+      "finished_hole_tolerances": {
+        "basis": "to_confirm",
+        "value": null
+      },
+      "finished_thickness_tolerance": {
+        "basis": "to_confirm",
+        "value": null
+      },
+      "impedance_targets": {
+        "basis": "to_confirm",
+        "value": null
+      },
+      "ipc_class_acceptance": {
+        "basis": "to_confirm",
+        "value": null
+      },
+      "laminate_grade": {
+        "basis": "to_confirm",
+        "value": null
+      }
+    },
+    "order_status": "review_open_items",
+    "panel": {
+      "delivery": {
+        "basis": "resolved",
+        "value": "single_board"
+      }
+    },
+    "panel_order": {},
+    "process": {
+      "basis": "resolved",
+      "value": "FR4 Process"
+    },
+    "process_buildable": {
+      "basis": "resolved",
+      "value": true
+    },
+    "process_path": {
+      "basis": "resolved",
+      "value": "jlc"
+    },
+    "profile": {
+      "basis": "resolved",
+      "value": {
+        "height_mm": 55,
+        "rings": [
+          [
+            [
+              0,
+              3
+            ],
+            [
+              0.012797471,
+              2.723194922
+            ],
+            [
+              0.051080701,
+              2.448751447
+            ],
+            [
+              0.11452307,
+              2.17901103
+            ],
+            [
+              0.202583312,
+              1.916275001
+            ],
+            [
+              0.314510126,
+              1.662784933
+            ],
+            [
+              0.449348593,
+              1.420703511
+            ],
+            [
+              0.605948318,
+              1.192096091
+            ],
+            [
+              0.782973248,
+              0.978913069
+            ],
+            [
+              0.978913069,
+              0.782973248
+            ],
+            [
+              1.192096091,
+              0.605948318
+            ],
+            [
+              1.420703511,
+              0.449348593
+            ],
+            [
+              1.662784933,
+              0.314510126
+            ],
+            [
+              1.916275001,
+              0.202583312
+            ],
+            [
+              2.17901103,
+              0.11452307
+            ],
+            [
+              2.448751447,
+              0.051080701
+            ],
+            [
+              2.723194922,
+              0.012797471
+            ],
+            [
+              3,
+              0
+            ],
+            [
+              65,
+              0
+            ],
+            [
+              65.276805078,
+              0.012797471
+            ],
+            [
+              65.551248553,
+              0.051080701
+            ],
+            [
+              65.82098897,
+              0.11452307
+            ],
+            [
+              66.083724999,
+              0.202583312
+            ],
+            [
+              66.337215067,
+              0.314510126
+            ],
+            [
+              66.579296489,
+              0.449348593
+            ],
+            [
+              66.807903909,
+              0.605948318
+            ],
+            [
+              67.021086931,
+              0.782973248
+            ],
+            [
+              67.217026752,
+              0.978913069
+            ],
+            [
+              67.394051682,
+              1.192096091
+            ],
+            [
+              67.550651407,
+              1.420703511
+            ],
+            [
+              67.685489874,
+              1.662784933
+            ],
+            [
+              67.797416688,
+              1.916275001
+            ],
+            [
+              67.88547693,
+              2.17901103
+            ],
+            [
+              67.948919299,
+              2.448751447
+            ],
+            [
+              67.987202529,
+              2.723194922
+            ],
+            [
+              68,
+              3
+            ],
+            [
+              68,
+              52
+            ],
+            [
+              67.987202529,
+              52.276805078
+            ],
+            [
+              67.948919299,
+              52.551248553
+            ],
+            [
+              67.88547693,
+              52.82098897
+            ],
+            [
+              67.797416688,
+              53.083724999
+            ],
+            [
+              67.685489874,
+              53.337215067
+            ],
+            [
+              67.550651407,
+              53.579296489
+            ],
+            [
+              67.394051682,
+              53.807903909
+            ],
+            [
+              67.217026752,
+              54.021086931
+            ],
+            [
+              67.021086931,
+              54.217026752
+            ],
+            [
+              66.807903909,
+              54.394051682
+            ],
+            [
+              66.579296489,
+              54.550651407
+            ],
+            [
+              66.337215067,
+              54.685489874
+            ],
+            [
+              66.083724999,
+              54.797416688
+            ],
+            [
+              65.82098897,
+              54.88547693
+            ],
+            [
+              65.551248553,
+              54.948919299
+            ],
+            [
+              65.276805078,
+              54.987202529
+            ],
+            [
+              65,
+              55
+            ],
+            [
+              3,
+              55
+            ],
+            [
+              2.723194922,
+              54.987202529
+            ],
+            [
+              2.448751447,
+              54.948919299
+            ],
+            [
+              2.17901103,
+              54.88547693
+            ],
+            [
+              1.916275001,
+              54.797416688
+            ],
+            [
+              1.662784933,
+              54.685489874
+            ],
+            [
+              1.420703511,
+              54.550651407
+            ],
+            [
+              1.192096091,
+              54.394051682
+            ],
+            [
+              0.978913069,
+              54.217026752
+            ],
+            [
+              0.782973248,
+              54.021086931
+            ],
+            [
+              0.605948318,
+              53.807903909
+            ],
+            [
+              0.449348593,
+              53.579296489
+            ],
+            [
+              0.314510126,
+              53.337215067
+            ],
+            [
+              0.202583312,
+              53.083724999
+            ],
+            [
+              0.11452307,
+              52.82098897
+            ],
+            [
+              0.051080701,
+              52.551248553
+            ],
+            [
+              0.012797471,
+              52.276805078
+            ],
+            [
+              0,
+              52
+            ]
+          ]
+        ],
+        "width_mm": 68
+      }
+    },
+    "profile_diagnostics": [],
+    "requirements": {},
+    "stackup": {
+      "layers": [
+        {
+          "color": {
+            "basis": "to_confirm",
+            "value": null
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "silk_screen"
+          },
+          "label": "Top silk screen",
+          "material": {
+            "basis": "to_confirm",
+            "value": null
+          },
+          "name": "front_silkscreen",
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 0.01
+          }
+        },
+        {
+          "color": {
+            "basis": "resolved",
+            "value": "MATTE_BLACK"
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "solder_mask"
+          },
+          "label": "Top solder mask",
+          "material": {
+            "basis": "resolved",
+            "value": "Liquid Photoimageable"
+          },
+          "name": "front_mask",
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 0.02
+          }
+        },
+        {
+          "conductor_kind": {
+            "basis": "resolved",
+            "value": "signal"
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "copper"
+          },
+          "label": "Top copper",
+          "material": {
+            "basis": "resolved",
+            "value": "copper"
+          },
+          "name": "front_conductor",
+          "plating_mm": {
+            "basis": "to_confirm",
+            "value": null
+          },
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 0.035
+          }
+        },
+        {
+          "er": {
+            "basis": "resolved",
+            "value": 4.1
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "prepreg"
+          },
+          "label": "Prepreg",
+          "material": {
+            "basis": "resolved",
+            "value": "fr4"
+          },
+          "name": "dielectric_1",
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 0.0994
+          }
+        },
+        {
+          "conductor_kind": {
+            "basis": "resolved",
+            "value": "signal"
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "copper"
+          },
+          "label": "Inner 1 copper",
+          "material": {
+            "basis": "resolved",
+            "value": "copper"
+          },
+          "name": "inner_1_conductor",
+          "plating_mm": {
+            "basis": "to_confirm",
+            "value": null
+          },
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 0.0152
+          }
+        },
+        {
+          "er": {
+            "basis": "resolved",
+            "value": 4.43
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "core"
+          },
+          "label": "Core",
+          "material": {
+            "basis": "resolved",
+            "value": "fr4"
+          },
+          "name": "dielectric_2",
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 1.265
+          }
+        },
+        {
+          "conductor_kind": {
+            "basis": "resolved",
+            "value": "signal"
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "copper"
+          },
+          "label": "Inner 2 copper",
+          "material": {
+            "basis": "resolved",
+            "value": "copper"
+          },
+          "name": "inner_2_conductor",
+          "plating_mm": {
+            "basis": "to_confirm",
+            "value": null
+          },
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 0.0152
+          }
+        },
+        {
+          "er": {
+            "basis": "resolved",
+            "value": 4.1
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "prepreg"
+          },
+          "label": "Prepreg",
+          "material": {
+            "basis": "resolved",
+            "value": "fr4"
+          },
+          "name": "dielectric_3",
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 0.0994
+          }
+        },
+        {
+          "conductor_kind": {
+            "basis": "resolved",
+            "value": "signal"
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "copper"
+          },
+          "label": "Bottom copper",
+          "material": {
+            "basis": "resolved",
+            "value": "copper"
+          },
+          "name": "back_conductor",
+          "plating_mm": {
+            "basis": "to_confirm",
+            "value": null
+          },
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 0.035
+          }
+        },
+        {
+          "color": {
+            "basis": "resolved",
+            "value": "MATTE_BLACK"
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "solder_mask"
+          },
+          "label": "Bottom solder mask",
+          "material": {
+            "basis": "resolved",
+            "value": "Liquid Photoimageable"
+          },
+          "name": "back_mask",
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 0.02
+          }
+        },
+        {
+          "color": {
+            "basis": "to_confirm",
+            "value": null
+          },
+          "kind": {
+            "basis": "resolved",
+            "value": "silk_screen"
+          },
+          "label": "Bottom silk screen",
+          "material": {
+            "basis": "to_confirm",
+            "value": null
+          },
+          "name": "back_silkscreen",
+          "thickness_mm": {
+            "basis": "resolved",
+            "value": 0.01
+          }
+        }
+      ],
+      "name": {
+        "basis": "resolved",
+        "value": "JLC04161H-3313"
+      }
+    },
+    "units": "mm",
+    "unsupported_drills": [],
+    "vendor": {
+      "basis": "resolved",
+      "value": "JLCPCB"
+    }
+  },
+  "process": {
+    "options": [
+      {
+        "location": {
+          "line": 60,
+          "path": "src/main.ato"
+        },
+        "name": "orders_solder_mask.color",
+        "source": "code",
+        "value": "MATTE_BLACK"
+      },
+      {
+        "location": {
+          "line": 62,
+          "path": "src/main.ato"
+        },
+        "name": "orders_surface_finish.finish",
+        "source": "code",
+        "value": "ENIG"
+      },
+      {
+        "location": {
+          "line": 67,
+          "path": "src/main.ato"
+        },
+        "name": "orders_vias.covering",
+        "source": "code",
+        "value": "EPOXY_FILLED"
+      },
+      {
+        "location": {
+          "line": 64,
+          "path": "src/main.ato"
+        },
+        "name": "orders_vias.min_drill",
+        "source": "code",
+        "value": "150µm"
+      }
+    ],
+    "process": "FR4 Process",
+    "vendor": "JLCPCB"
+  },
+  "process_coverage": "default.processes.json",
+  "sources": {
+    ".gitattributes": "6af987d1a26c179ba773f20b59ea75caf2ebea2c0f3f7807d59f29f74a7f7b6a",
+    ".gitignore": "cd11cb445016a0e5efedf6ae4985e93695092f871753d1977c74848d187519c1",
+    "README.md": "b565fb1ce37f3fd47d986247a128b67f046f345ac208dc5d96e5893e12b8eb0e",
+    "art/build_cobrand.py": "0fc48b024b6b3d2d1822edfb678614e4d9e18f38fc5237f4329e2dfb1303837f",
+    "art/build_silk_text.py": "50e974adc7679330dd8ea1a74d7333a24d10e70da2ddb95c6d6ded345bca3ad6",
+    "art/build_subtext.py": "4c2d670ede8aae8fed7535c1d5f69017efefd685bb013a30acf1bcf6315ad5e2",
+    "art/cobrand.ids.json": "e62489eaf77ff12c2c552477ac5148e050f8d1007471d578ec877883b648a364",
+    "art/cobrand.svg": "64c31a0a47a6c05d6da72c56e0a280558a446ca2877d1470b5c1ce1e8814698c",
+    "art/silk.ids.json": "2573b24723d52f1b436e9bb9ecf653d185db4a9d7b1baaca14694d6f28c42512",
+    "art/src/atopile_logo.svg": "5b0a1ce8d619ceded82de01ae4669641125f698565e1751b6e4c9afb81b08866",
+    "art/src/silk_text.json": "232ba2fc8b42a3565a1dea11da591b9b6dac0bdc3937c07b91f575ce1e7fdcff",
+    "art/src/splanc_icon.svg": "a66e8657ef9be021b11ba330d22d704c97e274f36c9d6ad95a576a11785c235c",
+    "art/src/studio_fug_coming_soon.svg": "110d3e938f4bc2736b0ca1c88fce8e7c5e7f539c38f75009fb46da697ef2613e",
+    "art/src/subtext.svg": "adff0e7ba676ea1040ad7eff3310874203197d10afe1fc08875dcefb8d7d5f60",
+    "ato.yaml": "1ace7cb3b76ba6c657be07108ed70a4f9c5c902082581ceef0359d8f58de79ad",
+    "docs/atopile-feedback-route-hang.md": "7c57d91292024bd4cb377fe685fac662bcaeb4b87170e773918405603b5de295",
+    "docs/expander-area.png": "8563dadf29346d33fa1eb2959f6bf2d71619600b7ad9ef196abfe082734b98e5",
+    "docs/mechanical-model-coverage.md": "11c6ea2cca8c7a196b95d0c5e702ff322f9af4a2985f5c0f45a8529ee9569a1f",
+    "docs/p3v3-feed-back.png": "58a8185ab21d221d4f59440fa451ea7fc27371a241a8d219dfce3b4fe924c90d",
+    "docs/power-routing/01-current-state.md": "854e858e25787255529a532f653178baab2cf46b196b03e7b63bd44a54e6b683",
+    "docs/power-routing/02-power-path.md": "ed2e7cf78d98254f1452912626c21121044c5c40bfd0b2bd5e1ac8b6843a6012",
+    "docs/power-routing/03-noise-zoning.md": "2e1c400d5b9d5f46233c0aabb62d597e368f956382b7cd24f02e9de7eddb433c",
+    "docs/power-routing/README.md": "0be8cea6d37b0f35c737bbfe999ec1e5bb339e17c6179150f3e5c5393e969c58",
+    "docs/power-routing/img/00-present-all-layers.png": "96181091f8c0a4b4e488100ff1fc315ce7ddc3fa99a5f319eaf54fb37c6e2270",
+    "docs/power-routing/img/00-present-efuse-led0.png": "25113f7c9a943b423444a3a3bb31792a6d9562bc372f0d298c2091494964b7e7",
+    "docs/power-routing/img/00-present-power-highlight.png": "af604c3db104b60f93e6c8c7be7b082fc0fec1b6edb62b5f30ebf959533ba160",
+    "docs/power-routing/img/01-present-power-width.png": "3e278ef86c87bb5d03e7bcf44e149fd57cdf8dfc483f22429dab23bbf4435186",
+    "docs/power-routing/img/02-planned-power-path.png": "aafd6fd39c2b91f78e454dd7eed477241869a27a77638f1bc38e5db378c59168",
+    "docs/power-routing/img/03-zoning.png": "2baae27c9503707aaeb6eda5a174179c42a4f32ab2f5677f481b05a5715197c8",
+    "docs/power-routing/sim/full_load_current.png": "cb59bcb694d469ad954597f0d87f0fbcc0bdc92dce99f58db8104b4f7a24cc31",
+    "docs/power-routing/sim/full_load_thermal.png": "800110e4ecb6df15353c3032edb6fd19bd7ce9946abc99afdaa50177c5918d8a",
+    "docs/power-routing/sim/full_load_vbus_current.png": "21e21fb6920b4b9ce469575c6fadef69ed19b1239361047859735badd7730d86",
+    "docs/power-routing/sim/full_load_vbus_pour_current.png": "cb51a1d54494923ff40d08fb9ce71fb4a5b62e03373a2088d7c11c4559ee3653",
+    "docs/power-routing/sim/full_load_vout_pour_current.png": "350882d5bf4bd616e808db5735b77775516ef6a1e4a2f0cad2ce16f84cd5de08",
+    "docs/qwiic-corner.png": "4d18b9fc5753fabf4517ce7029ddf6019e6ac16bb6cb592b462aee497ecbfb07",
+    "docs/qwiic-efuse-handoff.md": "f969c6d48d692fe4be05f984ab879e98ad6150ac9457fe7520f7165168735167",
+    "docs/qwiic-efuse.md": "1e3514f34037197caae9015be975f888b01f2014d473a258f0143804b516afd1",
+    "docs/routing-status.md": "34690ed22096dda56e8b1a7fb71040ad492955742672f7d0bac9c37d314c490b",
+    "docs/silk/back.png": "31f68a886390406258e6a117752b8f6db635b210f9b473e6bfbdc2555ba3eac0",
+    "docs/silk/top.png": "b87ff00da6465f4225b68b1b791f1f328b8ed4f0f70db0ea4417050a118887de",
+    "docs/test-lands.md": "510afb32d5aa28af42a0409ef65282c0e555fdae4b69a9b7d16ecf1cc3c65423",
+    "docs/trials/pd_input_wrapper_trial.ato.txt": "d5371d18ef00e693bc1457ff890363d5473f7555babb1e798524c4cb9c32a078",
+    "layouts/default/default.pcb.hl/altium_decorators.ato.json": "0339b2bd552f4194ba2078e4b8195566e6ea7e25eac52f2eea358fa7e334dfa5",
+    "layouts/default/default.pcb.hl/assets/3d_models/AWINIC_AW9523BTQR/AWINIC_AW9523BTQR.3dmodel.glb": "6e222caf9d7ef1bccf2e2a1ebd8cc37fe5c22bd2ecebb76a68680326fa089b56",
+    "layouts/default/default.pcb.hl/assets/3d_models/AWINIC_AW9523BTQR/AWINIC_AW9523BTQR.3dmodel.step": "d156582bb954990a2a632481a3ac8425a04589df2a6b81305bc3d13c168ffe37",
+    "layouts/default/default.pcb.hl/assets/3d_models/BOURNS_SRP1038A_4R7M/BOURNS_SRP1038A_4R7M.3dmodel.glb": "37c9831bd17aed3c9501e3569985b7459fe6c654b5be7d670ecd3cebab47cdb7",
+    "layouts/default/default.pcb.hl/assets/3d_models/BOURNS_SRP1038A_4R7M/BOURNS_SRP1038A_4R7M.3dmodel.step": "3b553148bab141f24c55ab8a85fd742236972858cc4363a467b0a96d20eaf774",
+    "layouts/default/default.pcb.hl/assets/3d_models/Bosch_Sensortec_BMP580/Bosch_Sensortec_BMP580.3dmodel.glb": "bc4ac4ea1cec037f43e48397e20aca302d3863d110a0924301046e76f8f5145f",
+    "layouts/default/default.pcb.hl/assets/3d_models/Bosch_Sensortec_BMP580/Bosch_Sensortec_BMP580.3dmodel.step": "2d8b4fdec34b14243887516ffd4f21add9766f24c2406509da01fecef18cdea6",
+    "layouts/default/default.pcb.hl/assets/3d_models/Diodes_Incorporated_AP63205WU_7/Diodes_Incorporated_AP63205WU_7.3dmodel.glb": "b138bd51220117fea789f4449a3d4d877343c9a6c3d6f93907804129bacd47e5",
+    "layouts/default/default.pcb.hl/assets/3d_models/Diodes_Incorporated_AP63205WU_7/Diodes_Incorporated_AP63205WU_7.3dmodel.step": "1c09ff6b99dd1f88056dddf0f60fd0e3c07030b4a5490431e637b5912988c141",
+    "layouts/default/default.pcb.hl/assets/3d_models/ElecSuper_ESTVS2200DRVR/ElecSuper_ESTVS2200DRVR.3dmodel.glb": "acd9a3daa2afbd0c2a58c85949cc5c12019ea92d10001fc65c4fd54e3c35b7b3",
+    "layouts/default/default.pcb.hl/assets/3d_models/ElecSuper_ESTVS2200DRVR/ElecSuper_ESTVS2200DRVR.3dmodel.step": "7b5a77ec9dce6dc97ffbaead3dbd6ae9d48824609811dd63fc16d645ba6a8a86",
+    "layouts/default/default.pcb.hl/assets/3d_models/JST_SM04B_SRSS_TB_LF_SN/JST_SM04B_SRSS_TB_LF_SN.3dmodel.glb": "59fd4de40ac4f3c5934f128d21140c5a270105321f610c1f8254833e43bab56a",
+    "layouts/default/default.pcb.hl/assets/3d_models/JST_SM04B_SRSS_TB_LF_SN/JST_SM04B_SRSS_TB_LF_SN.3dmodel.step": "38261079c2d8f24fc927d89c1bb9098825ec77d8769e01f7d5aa5dd8a0feb171",
+    "layouts/default/default.pcb.hl/assets/3d_models/Lite_On_LTST_C190KFKT/Lite_On_LTST_C190KFKT.3dmodel.glb": "8e777330a7eac9a737f2fddf526ea2834c1f2fd6b4a50688b56b3ffbce606df1",
+    "layouts/default/default.pcb.hl/assets/3d_models/Lite_On_LTST_C190KFKT/Lite_On_LTST_C190KFKT.3dmodel.step": "333becd0f15a8ca35f496f320ecbc748ea1f704bb36a662f61a2bb9570137a11",
+    "layouts/default/default.pcb.hl/assets/3d_models/Lite_On_LTST_C190KGKT/Lite_On_LTST_C190KGKT.3dmodel.glb": "8e777330a7eac9a737f2fddf526ea2834c1f2fd6b4a50688b56b3ffbce606df1",
+    "layouts/default/default.pcb.hl/assets/3d_models/Lite_On_LTST_C190KGKT/Lite_On_LTST_C190KGKT.3dmodel.step": "333becd0f15a8ca35f496f320ecbc748ea1f704bb36a662f61a2bb9570137a11",
+    "layouts/default/default.pcb.hl/assets/3d_models/MEMSIC_MMC5603NJ/MEMSIC_MMC5603NJ.3dmodel.glb": "67cc3bda7b33b6ac783085f98247a4cc311a9e5231badc54c36382fa86771fe3",
+    "layouts/default/default.pcb.hl/assets/3d_models/MEMSIC_MMC5603NJ/MEMSIC_MMC5603NJ.3dmodel.step": "8ebf1a81c77989677bc7e505ede5cbed47bdef7c2f2281e66d53d8d881eefcbf",
+    "layouts/default/default.pcb.hl/assets/3d_models/Murata_Electronics_BLM21PG601SN1D/Murata_Electronics_BLM21PG601SN1D.3dmodel.glb": "5494562ec86c78d23a266e040f1e5ef30d4ed7fc5e4c6c19b1c225c819649708",
+    "layouts/default/default.pcb.hl/assets/3d_models/Murata_Electronics_BLM21PG601SN1D/Murata_Electronics_BLM21PG601SN1D.3dmodel.step": "835190647c4ec118839c4353b40ea2f02adefc09438cf8653f5210192f214916",
+    "layouts/default/default.pcb.hl/assets/3d_models/SEI_CSRF0805FT10L0/SEI_CSRF0805FT10L0.3dmodel.glb": "6cdda00612fabb94bea2e4dba265748d5c9717aac4f395904e87293d72ea9bdd",
+    "layouts/default/default.pcb.hl/assets/3d_models/SEI_CSRF0805FT10L0/SEI_CSRF0805FT10L0.3dmodel.step": "20cdbf2f6cdc2d73271020d4bf035a8e24e884ef034fd0dd61559b7cdcdeac78",
+    "layouts/default/default.pcb.hl/assets/3d_models/ST_MMBT3904/ST_MMBT3904.3dmodel.glb": "bf29d94b074f5e5bae19b3dee469f8952d438d1ec4e4459c5da8b7d281b0d777",
+    "layouts/default/default.pcb.hl/assets/3d_models/ST_MMBT3904/ST_MMBT3904.3dmodel.step": "df7337d80f55a26f5388fa72cb86ede81a2ea75b74c944d564a5a9cc859a9114",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05A105KA5NQNC/Samsung_Electro_Mechanics_CL05A105KA5NQNC.3dmodel.glb": "9297f81ef0d92bcfea72c0e51b22771a311404b2f2eaca06f5b8b0f9273c30a6",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05A105KA5NQNC/Samsung_Electro_Mechanics_CL05A105KA5NQNC.3dmodel.step": "5b9ab24d9c723838424804ce43c712097c815f3ab19360d3aaf6e3b617040c17",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B103KB5NNNC/Samsung_Electro_Mechanics_CL05B103KB5NNNC.3dmodel.glb": "9297f81ef0d92bcfea72c0e51b22771a311404b2f2eaca06f5b8b0f9273c30a6",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B103KB5NNNC/Samsung_Electro_Mechanics_CL05B103KB5NNNC.3dmodel.step": "5b9ab24d9c723838424804ce43c712097c815f3ab19360d3aaf6e3b617040c17",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B104KO5NNNC/Samsung_Electro_Mechanics_CL05B104KO5NNNC.3dmodel.glb": "9297f81ef0d92bcfea72c0e51b22771a311404b2f2eaca06f5b8b0f9273c30a6",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B104KO5NNNC/Samsung_Electro_Mechanics_CL05B104KO5NNNC.3dmodel.step": "5b9ab24d9c723838424804ce43c712097c815f3ab19360d3aaf6e3b617040c17",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B473KO5NNNC/Samsung_Electro_Mechanics_CL05B473KO5NNNC.3dmodel.glb": "9297f81ef0d92bcfea72c0e51b22771a311404b2f2eaca06f5b8b0f9273c30a6",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B473KO5NNNC/Samsung_Electro_Mechanics_CL05B473KO5NNNC.3dmodel.step": "5b9ab24d9c723838424804ce43c712097c815f3ab19360d3aaf6e3b617040c17",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05C331JB5NNNC/Samsung_Electro_Mechanics_CL05C331JB5NNNC.3dmodel.glb": "9297f81ef0d92bcfea72c0e51b22771a311404b2f2eaca06f5b8b0f9273c30a6",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05C331JB5NNNC/Samsung_Electro_Mechanics_CL05C331JB5NNNC.3dmodel.step": "5b9ab24d9c723838424804ce43c712097c815f3ab19360d3aaf6e3b617040c17",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10A106KP8NNNC/Samsung_Electro_Mechanics_CL10A106KP8NNNC.3dmodel.glb": "0965981dce86e344b8f95abe441bb095663e1240256f28f8f126540fd44a893e",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10A106KP8NNNC/Samsung_Electro_Mechanics_CL10A106KP8NNNC.3dmodel.step": "ec2ee09ff43ddbaaf2e0cb9da5fee93a2d48085b10a875cb66a8b3b646585887",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10A475KA8NQNC/Samsung_Electro_Mechanics_CL10A475KA8NQNC.3dmodel.glb": "0965981dce86e344b8f95abe441bb095663e1240256f28f8f126540fd44a893e",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10A475KA8NQNC/Samsung_Electro_Mechanics_CL10A475KA8NQNC.3dmodel.step": "ec2ee09ff43ddbaaf2e0cb9da5fee93a2d48085b10a875cb66a8b3b646585887",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10B104KB8NNNC/Samsung_Electro_Mechanics_CL10B104KB8NNNC.3dmodel.glb": "0965981dce86e344b8f95abe441bb095663e1240256f28f8f126540fd44a893e",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10B104KB8NNNC/Samsung_Electro_Mechanics_CL10B104KB8NNNC.3dmodel.step": "ec2ee09ff43ddbaaf2e0cb9da5fee93a2d48085b10a875cb66a8b3b646585887",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21A106KAYNNNE/Samsung_Electro_Mechanics_CL21A106KAYNNNE.3dmodel.glb": "8042036b524eb935340975ebede3f3c492d338a6ddf7c4a84996246ef1b3a3d1",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21A106KAYNNNE/Samsung_Electro_Mechanics_CL21A106KAYNNNE.3dmodel.step": "8b5776951600fc3c5873666c6fada706cd47af14c7ba62179a7e6bfe585a7dbe",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21A226MOQNNNE/Samsung_Electro_Mechanics_CL21A226MOQNNNE.3dmodel.glb": "8042036b524eb935340975ebede3f3c492d338a6ddf7c4a84996246ef1b3a3d1",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21A226MOQNNNE/Samsung_Electro_Mechanics_CL21A226MOQNNNE.3dmodel.step": "8b5776951600fc3c5873666c6fada706cd47af14c7ba62179a7e6bfe585a7dbe",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21B105KBFNNNE/Samsung_Electro_Mechanics_CL21B105KBFNNNE.3dmodel.glb": "8042036b524eb935340975ebede3f3c492d338a6ddf7c4a84996246ef1b3a3d1",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21B105KBFNNNE/Samsung_Electro_Mechanics_CL21B105KBFNNNE.3dmodel.step": "8b5776951600fc3c5873666c6fada706cd47af14c7ba62179a7e6bfe585a7dbe",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL31B106KBHNNNE/Samsung_Electro_Mechanics_CL31B106KBHNNNE.3dmodel.glb": "bf13d5e6d5ad27d9a1e6a03b4ea14f0032bf407ae8ff89b49b6ad2091effbb0a",
+    "layouts/default/default.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL31B106KBHNNNE/Samsung_Electro_Mechanics_CL31B106KBHNNNE.3dmodel.step": "a86ebe0e9049a9ff27565275bf57ca44764826c6b1cb2dd5b68016182b33d50f",
+    "layouts/default/default.pcb.hl/assets/3d_models/TDK_InvenSense_ICM_42670_P/TDK_InvenSense_ICM_42670_P.3dmodel.glb": "211059b60e5931f3e02f6d8b33f9454a63d918f42ae57cb0bfe1e16057ad3a8a",
+    "layouts/default/default.pcb.hl/assets/3d_models/TDK_InvenSense_ICM_42670_P/TDK_InvenSense_ICM_42670_P.3dmodel.step": "eb6c7bb8d7eae4ed59dcd10e0a9d7ceb19a4b3bfed4b190c320ce86e828f435f",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_INA226AIDGSR/Texas_Instruments_INA226AIDGSR.3dmodel.glb": "fb7f9e712bb12758ebd6b20cf70f9f133578bf7cd7c2128e2b57b91b5ff65f31",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_INA226AIDGSR/Texas_Instruments_INA226AIDGSR.3dmodel.step": "56d848e4278085f6a00f239b4da5c2da201da2ce378dd8628573f8dc6ced76fc",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_SN74LVC1T45DBVR/Texas_Instruments_SN74LVC1T45DBVR.3dmodel.glb": "6b82cc00aa2ce404a22c8a89fc68fc624dd7f26d9b80487a46100c232b6a6082",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_SN74LVC1T45DBVR/Texas_Instruments_SN74LVC1T45DBVR.3dmodel.step": "a7fa68dcc271c95a4d63d8f29b4af16b25975b9823fd626a3e5bdde67662fe00",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TLV62569DBVR/Texas_Instruments_TLV62569DBVR.3dmodel.glb": "a44eae226ca7f7bcd7e5530d757ad2f45e68d166facfc4b863e5c95ef61cc875",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TLV62569DBVR/Texas_Instruments_TLV62569DBVR.3dmodel.step": "03e0f6c169aa167836ffb336b346997b0fa146542ca79befbb79d230f951ff7d",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TLV70018DDCR/Texas_Instruments_TLV70018DDCR.3dmodel.glb": "a44eae226ca7f7bcd7e5530d757ad2f45e68d166facfc4b863e5c95ef61cc875",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TLV70018DDCR/Texas_Instruments_TLV70018DDCR.3dmodel.step": "03e0f6c169aa167836ffb336b346997b0fa146542ca79befbb79d230f951ff7d",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TMP117AIDRVR/Texas_Instruments_TMP117AIDRVR.3dmodel.glb": "a7272776e09a52f7e58a4b898e96ea713b1f8e889a4f73ba3bba6a0cc0164779",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TMP117AIDRVR/Texas_Instruments_TMP117AIDRVR.3dmodel.step": "867b8e0161c3f88fb4354029ccfcca10214849acdcb833ec2b7cad79afe0ed56",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPD2EUSB30ADRTR/Texas_Instruments_TPD2EUSB30ADRTR.3dmodel.glb": "09470b67e77f7a1e69aa5f30fa7b21ec0d7c384fe3c282456d76fd4df3180cb3",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPD2EUSB30ADRTR/Texas_Instruments_TPD2EUSB30ADRTR.3dmodel.step": "e66c1eb03eccab2cd16bb3c7933089b1febcd46ac6636f4846c9c9b7785d4a12",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPD6S300ARUKR/Texas_Instruments_TPD6S300ARUKR.3dmodel.glb": "ea0a7f0a07cbfad1c72f7fdb3c7502ecbcedc36179f7512cc3dd5a30facd99e3",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPD6S300ARUKR/Texas_Instruments_TPD6S300ARUKR.3dmodel.step": "51665088a245ad086fe0b4132342a1b20f3713b004e96dda061206854c543733",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPS2552DBVR_1/Texas_Instruments_TPS2552DBVR_1.3dmodel.glb": "6b82cc00aa2ce404a22c8a89fc68fc624dd7f26d9b80487a46100c232b6a6082",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPS2552DBVR_1/Texas_Instruments_TPS2552DBVR_1.3dmodel.step": "a7fa68dcc271c95a4d63d8f29b4af16b25975b9823fd626a3e5bdde67662fe00",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPS259474LRPWR/Texas_Instruments_TPS259474LRPWR.3dmodel.glb": "a4f3d546e7f0e304d2b6ff524510ca0c7ef3fb8e13dd8f395a03b67b9f4c7c42",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPS259474LRPWR/Texas_Instruments_TPS259474LRPWR.3dmodel.step": "3a9d17c8a9244f05a0cf99c32855418d4b362c527800ae456502d39e50f356c0",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPS552882RPMR/Texas_Instruments_TPS552882RPMR.3dmodel.glb": "36a0dd0de7a32584fde8f5eb6f010e862d7179905e1e4d40c9cd603c1e86bc3f",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPS552882RPMR/Texas_Instruments_TPS552882RPMR.3dmodel.step": "69cb85014e4a4045909a53a836866afda3262668ee0e7c5e7ea8518a7619a9f2",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPS7A2030PDBVR/Texas_Instruments_TPS7A2030PDBVR.3dmodel.glb": "7433f8d20bfa38e61a94ece08bf5b7c8661ea0e8e97a62f8278cf3de62a49957",
+    "layouts/default/default.pcb.hl/assets/3d_models/Texas_Instruments_TPS7A2030PDBVR/Texas_Instruments_TPS7A2030PDBVR.3dmodel.step": "f0ad7fb3b3be80d7c05682f121d58ff3bbd34c1a21bf049be0546aa20248a6fe",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF1003TCE/UNI_ROYAL_0402WGF1003TCE.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF1003TCE/UNI_ROYAL_0402WGF1003TCE.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF1742TCE/UNI_ROYAL_0402WGF1742TCE.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF1742TCE/UNI_ROYAL_0402WGF1742TCE.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF2001TCE/UNI_ROYAL_0402WGF2001TCE.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF2001TCE/UNI_ROYAL_0402WGF2001TCE.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF2492TCE/UNI_ROYAL_0402WGF2492TCE.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF2492TCE/UNI_ROYAL_0402WGF2492TCE.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF2872TCE/UNI_ROYAL_0402WGF2872TCE.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF2872TCE/UNI_ROYAL_0402WGF2872TCE.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF3162TCE/UNI_ROYAL_0402WGF3162TCE.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF3162TCE/UNI_ROYAL_0402WGF3162TCE.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF4222TCE/UNI_ROYAL_0402WGF4222TCE.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF4222TCE/UNI_ROYAL_0402WGF4222TCE.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF4532TCE/UNI_ROYAL_0402WGF4532TCE.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF4532TCE/UNI_ROYAL_0402WGF4532TCE.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF5101TCE/UNI_ROYAL_0402WGF5101TCE.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0402WGF5101TCE/UNI_ROYAL_0402WGF5101TCE.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0603WAF1002T5E/UNI_ROYAL_0603WAF1002T5E.3dmodel.glb": "7f283c48ced3a4482014d69c63353abae0e7e5b45b569c0755295f4789539b24",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0603WAF1002T5E/UNI_ROYAL_0603WAF1002T5E.3dmodel.step": "2e4f969a396572521f9d36d2b088611d8bde6dc58a55148225cd03110772c4c4",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0805W4F500MT5E/UNI_ROYAL_0805W4F500MT5E.3dmodel.glb": "6cdda00612fabb94bea2e4dba265748d5c9717aac4f395904e87293d72ea9bdd",
+    "layouts/default/default.pcb.hl/assets/3d_models/UNI_ROYAL_0805W4F500MT5E/UNI_ROYAL_0805W4F500MT5E.3dmodel.step": "20cdbf2f6cdc2d73271020d4bf035a8e24e884ef034fd0dd61559b7cdcdeac78",
+    "layouts/default/default.pcb.hl/assets/3d_models/Vishay_Intertech_IHLP2020CZER4R7M01/Vishay_Intertech_IHLP2020CZER4R7M01.3dmodel.glb": "6bf7322510d00295087c7da75dbcc016372dc00ac999a69cf4675c3a085bedbe",
+    "layouts/default/default.pcb.hl/assets/3d_models/Vishay_Intertech_IHLP2020CZER4R7M01/Vishay_Intertech_IHLP2020CZER4R7M01.3dmodel.step": "2c13edb044628b369bf7678306db1574e7adcc9eedab66ac00de6f5f91fa4458",
+    "layouts/default/default.pcb.hl/assets/3d_models/Vishay_Intertech_IHLP2525CZER1R0M01/Vishay_Intertech_IHLP2525CZER1R0M01.3dmodel.glb": "3d0448115422c4f0b32e3a825260251afb3537c28a64cd14337fe8aa2e4f6cc3",
+    "layouts/default/default.pcb.hl/assets/3d_models/Vishay_Intertech_IHLP2525CZER1R0M01/Vishay_Intertech_IHLP2525CZER1R0M01.3dmodel.step": "e6be271a3be98b5e417b61b5e306e44287a5d193547076e00f64143c94b3581a",
+    "layouts/default/default.pcb.hl/assets/3d_models/Walter_Elec_STE1206M1W0R010F/Walter_Elec_STE1206M1W0R010F.3dmodel.glb": "48e347b6046692a1c6d63dbc7b6af975d567acb17d2000857ad88766693848d6",
+    "layouts/default/default.pcb.hl/assets/3d_models/Walter_Elec_STE1206M1W0R010F/Walter_Elec_STE1206M1W0R010F.3dmodel.step": "799f6bd07965760fe8a2ef86d0fbc31ca92157011f209675a1127ca73ebcf145",
+    "layouts/default/default.pcb.hl/assets/3d_models/YAGEO_RC0402FR_0710RL/YAGEO_RC0402FR_0710RL.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/YAGEO_RC0402FR_0710RL/YAGEO_RC0402FR_0710RL.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/YAGEO_RC0402FR_0733RL/YAGEO_RC0402FR_0733RL.3dmodel.glb": "94eb49a03fc500f040ce9b80277aed4ffb55ad45dae5a6025d915281f74285a8",
+    "layouts/default/default.pcb.hl/assets/3d_models/YAGEO_RC0402FR_0733RL/YAGEO_RC0402FR_0733RL.3dmodel.step": "3b320864fb82acf642d4bcecee5352cb7fdf4e2ef7ef86ed0a3e35a16e5b390c",
+    "layouts/default/default.pcb.hl/assets/3d_models/bxconn_typec_24p_ipx8/bxconn_typec_24p_ipx8.3dmodel.glb": "55a18e54a8d7c81b16e25b1e44adb44b7575041a2a822d122738763690d811a1",
+    "layouts/default/default.pcb.hl/assets/3d_models/bxconn_typec_24p_ipx8/bxconn_typec_24p_ipx8.3dmodel.step": "944bde1629d60e8c10ec72e3e84ce7bd920a17acccea8d40d4dce687fc9f2e60",
+    "layouts/default/default.pcb.hl/assets/3d_models/degson-2edgrc-5.08-03p/degson-2edgrc-5.08-03p.3dmodel.glb": "456d39ccd32bed7be8a4ec74065fb77649ed2eaceab3dddcd81047695dd6cd30",
+    "layouts/default/default.pcb.hl/assets/3d_models/degson-2edgrc-5.08-03p/degson-2edgrc-5.08-03p.3dmodel.step": "6b7f44ca8e0ac0f85eda3554b07d830c5adec64cd9c6390b80fb27251f3fd20f",
+    "layouts/default/default.pcb.hl/assets/3d_models/esp32-c6-wroom-1/esp32-c6-wroom-1.3dmodel.glb": "f6f3651a99e2599b44cd59b36184bd5faa24e3ea94c155b47d4bd9c746094909",
+    "layouts/default/default.pcb.hl/assets/3d_models/esp32-c6-wroom-1/esp32-c6-wroom-1.3dmodel.step": "80b60a63148af89a085bb608a92c47ffa1ab82ebecbb2922049b87622c1307af",
+    "layouts/default/default.pcb.hl/assets/3d_models/lga-3.5x2.65-mic/lga-3.5x2.65-mic.3dmodel.glb": "535689ba780e27af910cf15bfb4d6f393e22888374cac5979cb6f50aa4ab7505",
+    "layouts/default/default.pcb.hl/assets/3d_models/lga-3.5x2.65-mic/lga-3.5x2.65-mic.3dmodel.step": "d80c20b249e5ec1475d234adf8b1ef3f67bed593b9c5cb5530edb602253c3568",
+    "layouts/default/default.pcb.hl/assets/3d_models/onsemi_NTMFS5C628NLT1G/onsemi_NTMFS5C628NLT1G.3dmodel.glb": "f5d7f0084b33c78d552b911255275d5af2aa2ff2b69ba44478eb28a12b2a6721",
+    "layouts/default/default.pcb.hl/assets/3d_models/onsemi_NTMFS5C628NLT1G/onsemi_NTMFS5C628NLT1G.3dmodel.step": "6f4b199ff8d44e04eca35536d0c321707fdb076c8a001b2e67c16066b86e8d8f",
+    "layouts/default/default.pcb.hl/assets/3d_models/tl3340af/tl3340af.3dmodel.glb": "e910865476582a078dc2eb9664bb3d7585e633110ed402868fff81e832683952",
+    "layouts/default/default.pcb.hl/assets/3d_models/tl3340af/tl3340af.3dmodel.step": "1182595e20d533f0a1296fa3f77a2532b80b5b977a1dff046307465646409739",
+    "layouts/default/default.pcb.hl/assets/3d_models/wqfn38-4x6/wqfn38-4x6.3dmodel.glb": "20cfaac8c21274a60147d1b71ceff0dd3ec4fbfacb6c0ac5fe889997f4c6f001",
+    "layouts/default/default.pcb.hl/assets/3d_models/wqfn38-4x6/wqfn38-4x6.3dmodel.step": "70abecfe3c3f00d0b3333fbf62b959b915e9da6c79e312e8004c7968099cb990",
+    "layouts/default/default.pcb.hl/atopile_decorators.ato.json": "fe486a7f9f9d732687df0d47fc2e3dfebccb7a9f6d5ed20d0c784f3e21294e19",
+    "layouts/default/default.pcb.hl/easyeda_decorators.ato.json": "5f5a06eb72586a5115ff8bd13c407d81944b9847f498f8590c5c701790444720",
+    "layouts/default/default.pcb.hl/electrical.ato.json": "c5d7f73d9002f3a54a124cf97222880f0d9d0fd3ddc6eafed10ed00a9321dbfe",
+    "layouts/default/default.pcb.hl/kicad_decorators.ato.json": "e95fe6d843430e5d69f1b60144f3357572182b5c32adce9bbbd149629d1b9ae2",
+    "layouts/default/default.pcb.hl/layout_rules.ato.json": "27ecf96894d8f0276b5ddb0b18cf706e189b556ff8cfbe66f1f57551b9b3632b",
+    "layouts/default/default.pcb.hl/manufacturing.ato.json": "ab040666e517c7cc58349065437ce582afef1b06f8c56970264afa9a4be0d0cc",
+    "layouts/default/default.pcb.hl/project.ato.json": "be9b353785217d64a5da24a85388fd2f7497968c7b9610ab4c2a98b766114342",
+    "layouts/default/default.pcb.hl/shape.ato.json": "0db4f5044f8f1775d238d32205ee63061267218506b3cfddeaff7d57cfbd79d5",
+    "local_parts/build_footprints.py": "a259793d16e0928b082efab57d0a75687765d89f8509d277f3ce8eab5e377627",
+    "local_parts/build_library_refits.py": "0e7d8109f1719ef527ced400b03cbb1f9b29814107ab6125a8b99789a81a9cad",
+    "local_parts/bxconn_typec_24p_ipx8/BXCONN_TYPE-C-24P-IPX8.datasheet.pdf": "bee141643befa9711070bb0faced153d218b7ad29ceef61fd6f56647d8a41db0",
+    "local_parts/bxconn_typec_24p_ipx8/build_assets.py": "5c9109e796c085af607653c4043a383b978d79e4e56883ff2b8eef69a8cd1e6f",
+    "local_parts/bxconn_typec_24p_ipx8/build_model.py": "62bf1747250c2f0bce07dc97b972c7cedfaf66ac3cda58e2b2008c8f65daac9a",
+    "local_parts/bxconn_typec_24p_ipx8/main.ato": "1b46223fbdbf167e97420c466ab785180089c85b126d27ad9516bb87174cc63b",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/altium_decorators.ato.json": "210a9dbf2bd914eb19a78369a6ad54aa77e0d7909a70969b2ca877b480ba91f6",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/assets/3d_models/bxconn_typec_24p_ipx8/bxconn_typec_24p_ipx8.3dmodel.glb": "55a18e54a8d7c81b16e25b1e44adb44b7575041a2a822d122738763690d811a1",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/assets/3d_models/bxconn_typec_24p_ipx8/bxconn_typec_24p_ipx8.3dmodel.step": "944bde1629d60e8c10ec72e3e84ce7bd920a17acccea8d40d4dce687fc9f2e60",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/atopile_decorators.ato.json": "b7e688e55e551cf9358022f535375ba3260d935ff7b3f15d17821b037a0bcaf4",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/easyeda_decorators.ato.json": "1a831002a99ed226cce5ce8fb957bfc7aa7fe99cfa4d854b0aff60f99c835003",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/electrical.ato.json": "e7127c0e13f012f4b913a74bafeb4628d46b6eb266b7e92aeed358d7bea944ca",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/kicad_decorators.ato.json": "aff06205257d8cbffca184e8f1d224be13ff2b24cfb0a9e1d162f0a6f4bb88b6",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/layout_rules.ato.json": "e95dac7e30a301630bb9359570626f07990836d1200f4415d6aba69098e7f771",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/manufacturing.ato.json": "b8c61bf56dcfa0e17e1bc57671a8c9f4c2798814caf538a7bf7872725f8651eb",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/project.ato.json": "28afa5d1702911eddcaac0b63d386107579f848a2f62c05ed9fbd7ac31cb6eee",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.pcb.hl/shape.ato.json": "62c0ebc7e130a43f96eb61cddeab581d850da125cfff12a31c62366478fd26d8",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.sch.hl/altium_decorators.ato.json": "7c8ee053e5f93715c851f67a85571a0f633c82feab04e85ff5f8a2cf020b3712",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.sch.hl/electrical.ato.json": "9d7d3b15328829fb4529cfee25acbb60cace5c10336da4d49cc54b3e9d64615f",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.sch.hl/kicad_decorators.ato.json": "c3c43bea8a82e1696db1915a471fd7d626271af449cf5760f553b092468f74d6",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.sch.hl/project.ato.json": "1de6d632e6eab3c1e4a5522ba437cdf71558f64ca24de0df697f70711221ab09",
+    "local_parts/bxconn_typec_24p_ipx8/part/bxconn.sch.hl/shape.ato.json": "03f41365b27af354bc04c16161d46684fa4d127d22394b989739872982b5ea37",
+    "local_parts/bxconn_typec_24p_ipx8/sources/aa.png": "c452c3cf20ac345e5c42a756d096b7ba2095066f0ba0f70693befcdeb3e67b10",
+    "local_parts/bxconn_typec_24p_ipx8/sources/bl.png": "b5c75e389abad161da9679501d63c674f59f335c7e34f55418b7e32901e3e4af",
+    "local_parts/bxconn_typec_24p_ipx8/sources/bl2.png": "2f6e1c638e486a26c70f9cff07bd161b35b3526dda693f2690d2544c3c79a08f",
+    "local_parts/bxconn_typec_24p_ipx8/sources/bl3.png": "c029d313e1cff3934ebf3aa0347b5005b2835e4c19bd3ecfaf81fb008fb707a9",
+    "local_parts/bxconn_typec_24p_ipx8/sources/bxconn_authored.step": "944bde1629d60e8c10ec72e3e84ce7bd920a17acccea8d40d4dce687fc9f2e60",
+    "local_parts/bxconn_typec_24p_ipx8/sources/ml.png": "2aadf868479a0a35772c2228432b2a2f16687c21392213760373843b2dd7aaf0",
+    "local_parts/bxconn_typec_24p_ipx8/sources/ml2.png": "6fa9f8d75ae947ef5069ed4cbec03e982cb67bc6530d67972e81b59007bd131d",
+    "local_parts/bxconn_typec_24p_ipx8/sources/mm.png": "1bab2662db08afbc16243f485d985482c029ccad3a70549321225f4f1c56c970",
+    "local_parts/bxconn_typec_24p_ipx8/sources/tl.png": "d8188aee6dcf90d5769b1ce1e5f992ff179e793fd846c00f619a03ee45ca3e8c",
+    "local_parts/bxconn_typec_24p_ipx8/sources/tm.png": "ea5a96b3c77787a3c5ab8cfce69b9cef2b30310c698832d088d05e6efbd127ba",
+    "local_parts/degson_2edgrc/DEGSON_2EDGRC_5_08_03P_14_100A_H.ato": "425ffbf12b075b4e049db897311f19436e36ffd6890ee29f6472b98a1f2a3a5a",
+    "local_parts/degson_2edgrc/DEGSON_2EDGRC_5_08_03P_14_100A_H.datasheet.pdf": "e80e0c02c2ef9c5ce3da313e54becc388d0e6df2e6c201e41bbd3739306fc627",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/altium_decorators.ato.json": "f82667ffbe138301efaa0cb987eb7df78fbc5f99030396f8f76f96963491b02f",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/assets/3d_models/degson-2edgrc-5.08-03p/degson-2edgrc-5.08-03p.3dmodel.glb": "456d39ccd32bed7be8a4ec74065fb77649ed2eaceab3dddcd81047695dd6cd30",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/assets/3d_models/degson-2edgrc-5.08-03p/degson-2edgrc-5.08-03p.3dmodel.step": "6b7f44ca8e0ac0f85eda3554b07d830c5adec64cd9c6390b80fb27251f3fd20f",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/atopile_decorators.ato.json": "0c68594789a60bdc38d0bbd15e3d035989f93d11d170b9aaecb5753a14b602b9",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/easyeda_decorators.ato.json": "2dad181615daa4d22323878be6689d47e14c21132cd6f613ccfc55fa1b62b4f9",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/electrical.ato.json": "a06ab6019cb74fc7195e11c7e21480834ca3ba40c95a964a95cef7678275259d",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/kicad_decorators.ato.json": "3e78437ada153609a0eeed16112c3f567b665165dd06260470d97e6f9063f89d",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/layout_rules.ato.json": "5d6dc57a86e4187d03fe9e36d8f6f3c069821badf815c3f71641a54a10922b5c",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/manufacturing.ato.json": "390601561a76ff1c7184ff8de39a72d77167301174788574af3f77f4279c6dfe",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/project.ato.json": "13035857938b0a1a5815588177e844735b733ce4ba097636b475e3e7d5ba97b0",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/shape.ato.json": "098c6a937f4a197ae511862c8777f1a39757ae69f41ee220306844cbc5fef4fe",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.sch.hl/altium_decorators.ato.json": "f38cb32ba6679300361c558353a5beab12d46e44162b1dea489da0ef70ed5fa2",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.sch.hl/electrical.ato.json": "e9b35ea3c9731f33faf4f98ac92cc3db5cbf2ac18d9e973f2971fb0208d1103b",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.sch.hl/kicad_decorators.ato.json": "fdcba30a2a4673cf1d35a6c70edefe04a41f4165a218e478fc1823478fffd5ea",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.sch.hl/project.ato.json": "5fc78d25c5e05f3704ae566376bb85d33a9ceadbae655da3f9b720620160f86d",
+    "local_parts/degson_2edgrc/part/DEGSON_2EDGRC_5_08_03P_14_100A_H.sch.hl/shape.ato.json": "44a920a72340d27ab736052b746000b31425e04cb211cb5200db0090028e2879",
+    "local_parts/degson_2edgrc/sources/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/altium_decorators.ato.json": "f38cb32ba6679300361c558353a5beab12d46e44162b1dea489da0ef70ed5fa2",
+    "local_parts/degson_2edgrc/sources/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/atopile_decorators.ato.json": "06f5be762d97d2d3bf1077d37861d1d8047a70006693fd2dc213300ac592be0e",
+    "local_parts/degson_2edgrc/sources/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/easyeda_decorators.ato.json": "64acd755d19c05660eac318470bfe543751c68eb5cce1558d43412daf832c340",
+    "local_parts/degson_2edgrc/sources/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/electrical.ato.json": "e9b35ea3c9731f33faf4f98ac92cc3db5cbf2ac18d9e973f2971fb0208d1103b",
+    "local_parts/degson_2edgrc/sources/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/kicad_decorators.ato.json": "fdcba30a2a4673cf1d35a6c70edefe04a41f4165a218e478fc1823478fffd5ea",
+    "local_parts/degson_2edgrc/sources/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/manufacturing.ato.json": "214a72b141bac12a4a17c0f79aff6268292a676abcca06cb7510c27cf187852e",
+    "local_parts/degson_2edgrc/sources/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/project.ato.json": "7a4bc594ebf29c4e619cf68224a88495611430f2083d06393a29cf336c53df3d",
+    "local_parts/degson_2edgrc/sources/DEGSON_2EDGRC_5_08_03P_14_100A_H.pcb.hl/shape.ato.json": "6bf29e9b5db6e4fbffd8ec0bc86e3779a5739608b692efbc08f60840caf6651a",
+    "local_parts/esp32_c6_wroom_1/Espressif_Systems_ESP32_C6_WROOM_1_N8.ato": "871d11b520b5c8c1d1a1f88c349d99334527e7c389f78dbf7d48beb9a1ef447b",
+    "local_parts/esp32_c6_wroom_1/Espressif_Systems_ESP32_C6_WROOM_1_N8.datasheet.pdf": "0f5f420bb4130c36a62b28037e96c2a9ed1442195ef88991a3b59008de1b0425",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/altium_decorators.ato.json": "3b48bd31edb3be6fb77d8042ea22ecffdd53cbaa76ee7e65d447cb66f35a7312",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/assets/3d_models/esp32-c6-wroom-1/esp32-c6-wroom-1.3dmodel.glb": "f6f3651a99e2599b44cd59b36184bd5faa24e3ea94c155b47d4bd9c746094909",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/assets/3d_models/esp32-c6-wroom-1/esp32-c6-wroom-1.3dmodel.step": "80b60a63148af89a085bb608a92c47ffa1ab82ebecbb2922049b87622c1307af",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/atopile_decorators.ato.json": "4a7c79e280cf3e89d219c12e8916703cd5502f8cbebc11ac001225e9bae61eee",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/easyeda_decorators.ato.json": "c369480179fe864ef83c19b80783759dfa382595f6f92f43f4be28db04366a8d",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/electrical.ato.json": "aa24d205affb7557f06f07896d1f72aa48e0ff1e68c685f62d1f0f472710f9f8",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/kicad_decorators.ato.json": "f116e3ed5a762fabde9e0d8d9c99498615541731164c096b0592c71afe7f998d",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/layout_rules.ato.json": "52f9082524a9952ba74e2c8ce3fdaf45be557c474467c77690c4e8d2c93b13d1",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/manufacturing.ato.json": "854b0224edf312e5a37186e97f05befe3768cfd71ffa33c890833d5e6812519e",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/project.ato.json": "5b0dc721200fa4412c5dc2e1f4485846ac3a6bffbaf83972c909e512e572485c",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/shape.ato.json": "75204adad1d9369ad08ffcf1cb87980cd6cbde2755f4f3d4c2c6ebd086b3d094",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.sch.hl/altium_decorators.ato.json": "18c3cdbdaa86987b12e88f5d7858a73f2c3ec8db3d848472cfc44b7de45bcc6e",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.sch.hl/electrical.ato.json": "7ded608a1f940cfbb5ce3e196f4863be4d6b130bf152dcc49d7eeafc64991aef",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.sch.hl/kicad_decorators.ato.json": "6602223b978a6f20d645a8a16b5d6cfe5bd3ee24adcdd4e51d6c2818d31d426b",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.sch.hl/project.ato.json": "ca9466c06c85954d46a81b72d3568fcdc8239dee104713f9dfd9cdb2cee3c256",
+    "local_parts/esp32_c6_wroom_1/part/Espressif_Systems_ESP32_C6_WROOM_1_N8.sch.hl/shape.ato.json": "33431de95ff4816e99e1060a12ba108ea21e1e5f75249dfe87f1c039d9344949",
+    "local_parts/esp32_c6_wroom_1/sources/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/altium_decorators.ato.json": "18c3cdbdaa86987b12e88f5d7858a73f2c3ec8db3d848472cfc44b7de45bcc6e",
+    "local_parts/esp32_c6_wroom_1/sources/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/atopile_decorators.ato.json": "185c701b63d64839b1948f6533d9b7b492134b25419e80836c190893bac50d4e",
+    "local_parts/esp32_c6_wroom_1/sources/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/easyeda_decorators.ato.json": "ee2f24c4a7b814fac7caf01768a4179fe9978075bf04e043db146d80231c8721",
+    "local_parts/esp32_c6_wroom_1/sources/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/electrical.ato.json": "7ded608a1f940cfbb5ce3e196f4863be4d6b130bf152dcc49d7eeafc64991aef",
+    "local_parts/esp32_c6_wroom_1/sources/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/kicad_decorators.ato.json": "6602223b978a6f20d645a8a16b5d6cfe5bd3ee24adcdd4e51d6c2818d31d426b",
+    "local_parts/esp32_c6_wroom_1/sources/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/manufacturing.ato.json": "dc4ebc445c812d74429606d38f16eb116aa205716f14e140b56a6fc122aaa6d5",
+    "local_parts/esp32_c6_wroom_1/sources/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/project.ato.json": "a863184aff78f9d63ba3d2195c7981eac98d42e8823bf51902ecff5b81567fa6",
+    "local_parts/esp32_c6_wroom_1/sources/Espressif_Systems_ESP32_C6_WROOM_1_N8.pcb.hl/shape.ato.json": "14ef710bc3df74acf6ed994096931c8e29acce312a355ad59eb605efac2b2986",
+    "local_parts/footprints/m2-5-npth-2-7.pcb.hl/altium_decorators.ato.json": "e38b777c896c8b94f5bf889c3f64439c7e3e0fad57a1904367c2612f91bb7712",
+    "local_parts/footprints/m2-5-npth-2-7.pcb.hl/atopile_decorators.ato.json": "412ed77d20264724ed9837674c762211e8eed0f373eb0310f8155f2d39349509",
+    "local_parts/footprints/m2-5-npth-2-7.pcb.hl/easyeda_decorators.ato.json": "7608332ae07bab846aaf0c48f30616f8b47833ea906819659886d04f2b861d35",
+    "local_parts/footprints/m2-5-npth-2-7.pcb.hl/electrical.ato.json": "433438fceea6c85348ff1e010fd300913e870a2a75f4bf06d84402e2aec2f65b",
+    "local_parts/footprints/m2-5-npth-2-7.pcb.hl/kicad_decorators.ato.json": "72fb079b3ddbeecad4e4b4ed2a7a303561e119531baadf796a449e307653e3a4",
+    "local_parts/footprints/m2-5-npth-2-7.pcb.hl/manufacturing.ato.json": "fbabdb29d3e0efe0f9d0b8277a1d97d136b029987a70158d74b86e17ef0d69b1",
+    "local_parts/footprints/m2-5-npth-2-7.pcb.hl/project.ato.json": "73f84c85c84a908fb3815e17bcae86ac3b7db453a5ce199b6f67cc69d8781e70",
+    "local_parts/footprints/m2-5-npth-2-7.pcb.hl/shape.ato.json": "c2969f6cbd7db0377e9ec570f85239e8ca4466030f37ac357674499ce514c82f",
+    "local_parts/footprints/mini-eol-v1-pad.pcb.hl/altium_decorators.ato.json": "e38b777c896c8b94f5bf889c3f64439c7e3e0fad57a1904367c2612f91bb7712",
+    "local_parts/footprints/mini-eol-v1-pad.pcb.hl/atopile_decorators.ato.json": "412ed77d20264724ed9837674c762211e8eed0f373eb0310f8155f2d39349509",
+    "local_parts/footprints/mini-eol-v1-pad.pcb.hl/easyeda_decorators.ato.json": "7608332ae07bab846aaf0c48f30616f8b47833ea906819659886d04f2b861d35",
+    "local_parts/footprints/mini-eol-v1-pad.pcb.hl/electrical.ato.json": "433438fceea6c85348ff1e010fd300913e870a2a75f4bf06d84402e2aec2f65b",
+    "local_parts/footprints/mini-eol-v1-pad.pcb.hl/kicad_decorators.ato.json": "72fb079b3ddbeecad4e4b4ed2a7a303561e119531baadf796a449e307653e3a4",
+    "local_parts/footprints/mini-eol-v1-pad.pcb.hl/manufacturing.ato.json": "8d95e46c2ffcc33abbb4e79d425f57f76a2f71f40d8ce87f657c2a29654f2fd4",
+    "local_parts/footprints/mini-eol-v1-pad.pcb.hl/project.ato.json": "46cbd21a9f6f78838780226f6f5f2732c5feb2ec0ba8cba98c49bce09f4caeb0",
+    "local_parts/footprints/mini-eol-v1-pad.pcb.hl/shape.ato.json": "c91119dc19b40697be285c77e5f0436ebc1ebb97fb3799133837543c60ff5b84",
+    "local_parts/footprints/test-pad-2-5.pcb.hl/altium_decorators.ato.json": "fa64ef6ea23900ad0650b795bba92a4e748f5896b55f0a3d89565a5fbbc7f880",
+    "local_parts/footprints/test-pad-2-5.pcb.hl/atopile_decorators.ato.json": "05af30fc7c0aac469f80f59a5a42deea8b19c234454b1d060445e98b05f90027",
+    "local_parts/footprints/test-pad-2-5.pcb.hl/easyeda_decorators.ato.json": "9733d0f763b5c3eb946e998ba08365e846094e413833b3946e3aa849be752d7e",
+    "local_parts/footprints/test-pad-2-5.pcb.hl/electrical.ato.json": "7b5c9c8ee28fc7bc8af251dbaf481574656de01005f96ab549ba291463381026",
+    "local_parts/footprints/test-pad-2-5.pcb.hl/kicad_decorators.ato.json": "9fd8b6e28813456b5d3b0f9b7be03e28ff792845d3104dbe9ca98bc6880524ee",
+    "local_parts/footprints/test-pad-2-5.pcb.hl/layout_rules.ato.json": "4076adff3332173480767462e9d7fe20d5e563dac39d859535e4afd7ef76f2be",
+    "local_parts/footprints/test-pad-2-5.pcb.hl/manufacturing.ato.json": "32ed8c9f12ef93ef068d49730f7b61908b586dc1db9e815c8531a51abc9af2ff",
+    "local_parts/footprints/test-pad-2-5.pcb.hl/project.ato.json": "23a452c1793c571f36074d3ba5012f2ab43c54f1e26aeb9863d8fa43b5310707",
+    "local_parts/footprints/test-pad-2-5.pcb.hl/shape.ato.json": "d882816cb25d72eb29b255ea5590cf765bd96c0b006aa7960baf21b361fb7288",
+    "local_parts/footprints/tl3340-splanc-v1.pcb.hl/altium_decorators.ato.json": "e38b777c896c8b94f5bf889c3f64439c7e3e0fad57a1904367c2612f91bb7712",
+    "local_parts/footprints/tl3340-splanc-v1.pcb.hl/assets/3d_models/tl3340af/tl3340af.3dmodel.glb": "e910865476582a078dc2eb9664bb3d7585e633110ed402868fff81e832683952",
+    "local_parts/footprints/tl3340-splanc-v1.pcb.hl/assets/3d_models/tl3340af/tl3340af.3dmodel.step": "1182595e20d533f0a1296fa3f77a2532b80b5b977a1dff046307465646409739",
+    "local_parts/footprints/tl3340-splanc-v1.pcb.hl/atopile_decorators.ato.json": "412ed77d20264724ed9837674c762211e8eed0f373eb0310f8155f2d39349509",
+    "local_parts/footprints/tl3340-splanc-v1.pcb.hl/easyeda_decorators.ato.json": "7608332ae07bab846aaf0c48f30616f8b47833ea906819659886d04f2b861d35",
+    "local_parts/footprints/tl3340-splanc-v1.pcb.hl/electrical.ato.json": "433438fceea6c85348ff1e010fd300913e870a2a75f4bf06d84402e2aec2f65b",
+    "local_parts/footprints/tl3340-splanc-v1.pcb.hl/kicad_decorators.ato.json": "72fb079b3ddbeecad4e4b4ed2a7a303561e119531baadf796a449e307653e3a4",
+    "local_parts/footprints/tl3340-splanc-v1.pcb.hl/manufacturing.ato.json": "1eb866d62310faccff58f363334f57ba0f70f5f60608a5d10e54225d1da353c4",
+    "local_parts/footprints/tl3340-splanc-v1.pcb.hl/project.ato.json": "d1fa3475f900fdb2d906ea99b497807b646bc9187aee1d129f55ebb1828357dc",
+    "local_parts/footprints/tl3340-splanc-v1.pcb.hl/shape.ato.json": "15b59783208b541ce55b34caa18c5c84839c21db569971def0a36cc0b885ae49",
+    "local_parts/jlc_c13533/Samsung_Electro_Mechanics_CL05C331JB5NNNC.ato": "be8938be3087ce0f82e92ebc3dd594372714dab5eee173887ae6d30eb429d7f5",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.pcb.hl/altium_decorators.ato.json": "b796015d9053dffa3c5c1d7e5eafa1d000cd3f4c7216b232ffb23d850f13a849",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05C331JB5NNNC/Samsung_Electro_Mechanics_CL05C331JB5NNNC.3dmodel.glb": "9297f81ef0d92bcfea72c0e51b22771a311404b2f2eaca06f5b8b0f9273c30a6",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05C331JB5NNNC/Samsung_Electro_Mechanics_CL05C331JB5NNNC.3dmodel.step": "5b9ab24d9c723838424804ce43c712097c815f3ab19360d3aaf6e3b617040c17",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.pcb.hl/atopile_decorators.ato.json": "76d0a0a29a6d4785c03d7a40f8b3fe6944ffb45dac82c6c51a1d97ba2501c352",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.pcb.hl/easyeda_decorators.ato.json": "5eb50d6e2ec7c100482a6bc5e121bf59c35aa2d9cb6482d49a9a72e2a1313cd8",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.pcb.hl/electrical.ato.json": "0674e2c14fc5c3a4026435c101134be493258efe432fe116f23c42d1b8f52504",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.pcb.hl/kicad_decorators.ato.json": "1cc89c47922ccfd160919959d6e1a4f36a655c715179cbeef14d730c45670c44",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.pcb.hl/manufacturing.ato.json": "eebee04c3fd1eb17b7e9bbdecba35072eb1a0712f382f6686d403da3101996ac",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.pcb.hl/project.ato.json": "f38ed6ab56552abdc00cf5a745f633a5cea3c7b7c0adfd1029bd0e511aaf6305",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.pcb.hl/shape.ato.json": "d59c96194a09952d511e4aedfbe4ee28607f82cc3ce7b7771d750d3f0d00c8db",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.sch.hl/altium_decorators.ato.json": "b796015d9053dffa3c5c1d7e5eafa1d000cd3f4c7216b232ffb23d850f13a849",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.sch.hl/electrical.ato.json": "0674e2c14fc5c3a4026435c101134be493258efe432fe116f23c42d1b8f52504",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.sch.hl/kicad_decorators.ato.json": "1cc89c47922ccfd160919959d6e1a4f36a655c715179cbeef14d730c45670c44",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.sch.hl/project.ato.json": "c94554daedf9a7c62beed04237989f6db9d9bc1edae693971d3233813859906b",
+    "local_parts/jlc_c13533/part/Samsung_Electro_Mechanics_CL05C331JB5NNNC.sch.hl/shape.ato.json": "8b0caadfbe49a56cd1410feb31d66b4f10f7b4f95fb62fd9cd4532e2120ead8d",
+    "local_parts/jlc_c140331/Texas_Instruments_TPS2552DBVR_1.ato": "313261b9d48445dafc8e970e87dc5f6011266f380df133d107f592f734055270",
+    "local_parts/jlc_c140331/Texas_Instruments_TPS2552DBVR_1.datasheet.pdf": "c4784800afc901913fbc1ea9d8c37a3f9ab5f39abc5caa361783971d24f48573",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/altium_decorators.ato.json": "9053cf6ce4132804a2daaabcfe2813d8ef95ac876f91e543a53c16c70ea80489",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/assets/3d_models/Texas_Instruments_TPS2552DBVR_1/Texas_Instruments_TPS2552DBVR_1.3dmodel.glb": "6b82cc00aa2ce404a22c8a89fc68fc624dd7f26d9b80487a46100c232b6a6082",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/assets/3d_models/Texas_Instruments_TPS2552DBVR_1/Texas_Instruments_TPS2552DBVR_1.3dmodel.step": "a7fa68dcc271c95a4d63d8f29b4af16b25975b9823fd626a3e5bdde67662fe00",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/atopile_decorators.ato.json": "c46f38834502ce58428c395d86c86064e31863c8e9bd0edc6597700fe867bbc6",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/easyeda_decorators.ato.json": "97d20404edf517e3f5b1c42831f2434b8113c313e9648fbecb339836c4366a5e",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/electrical.ato.json": "7fec04874f77a4da61b55f4325b3a157130a7b1752dba4c769b1ceb2d82d3636",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/kicad_decorators.ato.json": "a8135ac8170357379b6b9ad0ff01e44c79176515c3c5d5383df747518674ef3e",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/manufacturing.ato.json": "16a9bd94a7bfc2b248fc4d96b753718d7bec753e78ac752a402209624edf2205",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/project.ato.json": "3eba08b72fc07149461545582a479c9d84c40c5ef66669e5755bda5ea4729b37",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/shape.ato.json": "4d2b7c0ea3aee041e9b285c048ec44bc8fae13ac1a1a61696a52d8ce6d56c36a",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.sch.hl/altium_decorators.ato.json": "a9941ae9560a752c6c15dbdb636f782b1443c1a4c1ef4d2bac68524f3680e795",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.sch.hl/electrical.ato.json": "28cdca59ad4bd4cd21c883dca04167c5f542e6b6f9a44e80a51adac07a144b0f",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.sch.hl/kicad_decorators.ato.json": "d41d702f6e5799e940beae4fb60c57842612d532a8ab1fde62e7bd9cb6cef672",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.sch.hl/project.ato.json": "4247129ee2b81a69b81a224602d1e759c02c2defb22245de3fb9230fb1eec50f",
+    "local_parts/jlc_c140331/part/Texas_Instruments_TPS2552DBVR_1.sch.hl/shape.ato.json": "7c9f8723cc317a588d47bc907dbcc0b86646fc09de9f10c929c69e34b661ecc6",
+    "local_parts/jlc_c15195/Samsung_Electro_Mechanics_CL05B103KB5NNNC.ato": "aa742ba321d76f526d1a13b82d239b9c504775971dda9f31c2af4641ba3833be",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.pcb.hl/altium_decorators.ato.json": "fd13cc78fab54ff86370da62f0eacb223e7d7563a096d6fed259f6c32936216e",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B103KB5NNNC/Samsung_Electro_Mechanics_CL05B103KB5NNNC.3dmodel.glb": "9297f81ef0d92bcfea72c0e51b22771a311404b2f2eaca06f5b8b0f9273c30a6",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B103KB5NNNC/Samsung_Electro_Mechanics_CL05B103KB5NNNC.3dmodel.step": "5b9ab24d9c723838424804ce43c712097c815f3ab19360d3aaf6e3b617040c17",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.pcb.hl/atopile_decorators.ato.json": "ec8279f550c5eaa1164e0a3a776d04a870248f2d029c644b9063420038698c70",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.pcb.hl/easyeda_decorators.ato.json": "faecc4f6ac8a814480a3b47dc09640f9ea6076d49c9b75b702677b93d839f637",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.pcb.hl/electrical.ato.json": "307734fd46acf62bae8e1be573fa152415639c8ab3c1de4b3f39eedf1531f4d7",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.pcb.hl/kicad_decorators.ato.json": "579258003913980209b236df16c6b6fea3774d3bc01baf499435438704176334",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.pcb.hl/manufacturing.ato.json": "8568ec0bd8fcb4c9e492d3a19565b320754772b64dad6bda7dd63ed4e1ef16d8",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.pcb.hl/project.ato.json": "08635b534364722a9bdc4643d2caad1b6bd96fd12434c191c65312c865c3ed98",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.pcb.hl/shape.ato.json": "71c85b504f62ff9857dad263b7027a02b0cd380827962c0a0b0f04cc3022edb1",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.sch.hl/altium_decorators.ato.json": "fd13cc78fab54ff86370da62f0eacb223e7d7563a096d6fed259f6c32936216e",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.sch.hl/electrical.ato.json": "307734fd46acf62bae8e1be573fa152415639c8ab3c1de4b3f39eedf1531f4d7",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.sch.hl/kicad_decorators.ato.json": "579258003913980209b236df16c6b6fea3774d3bc01baf499435438704176334",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.sch.hl/project.ato.json": "8ee91138a62b96d4512035152df758eb06d92b560ce7523b85d7981cfcae37a9",
+    "local_parts/jlc_c15195/part/Samsung_Electro_Mechanics_CL05B103KB5NNNC.sch.hl/shape.ato.json": "cff3f8c3ac4b91d7b18ee91353f51615c8f2895f79ee93b906c1bfe3e10818a6",
+    "local_parts/jlc_c1525/Samsung_Electro_Mechanics_CL05B104KO5NNNC.ato": "8d28b32d0b83c5f1d42b463c246035982b3bc5cedd9c80c994e6617b873a63ad",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.pcb.hl/altium_decorators.ato.json": "01bbeb4d224e6eed6cfbfb45a558533e1ca6a3ba724721ec0290b2c32dccf06e",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B104KO5NNNC/Samsung_Electro_Mechanics_CL05B104KO5NNNC.3dmodel.glb": "9297f81ef0d92bcfea72c0e51b22771a311404b2f2eaca06f5b8b0f9273c30a6",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B104KO5NNNC/Samsung_Electro_Mechanics_CL05B104KO5NNNC.3dmodel.step": "5b9ab24d9c723838424804ce43c712097c815f3ab19360d3aaf6e3b617040c17",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.pcb.hl/atopile_decorators.ato.json": "2e0ba0a8b9a4b4d9748e1438af7ac2b121fbeb3623eeec9f72e61de94d482103",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.pcb.hl/easyeda_decorators.ato.json": "3acfc7100ba2856f5187dc3ebdab63d5cdd7912bbc069c5aafba525f41eb7947",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.pcb.hl/electrical.ato.json": "54fc93e74be23a7a3ec10285359b23b70d7ace1f5a39af02c9e63844ab2fe703",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.pcb.hl/kicad_decorators.ato.json": "e694dc1721ff558cb2dfcb705aadb47e377a1d833829843ed567a2f7796105e4",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.pcb.hl/manufacturing.ato.json": "7fb134576318546e3d4598b1c06d097315ed4d9916a1978c8d227230b14db671",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.pcb.hl/project.ato.json": "709fda3067bc4098210d8c25a7710bcea2d79ac6bebe87dd21ad6e1dae3442fe",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.pcb.hl/shape.ato.json": "cb29fc6add01df42df4d7761120ee5d0b4615e53991063d988486662fca502fc",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.sch.hl/altium_decorators.ato.json": "01bbeb4d224e6eed6cfbfb45a558533e1ca6a3ba724721ec0290b2c32dccf06e",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.sch.hl/electrical.ato.json": "54fc93e74be23a7a3ec10285359b23b70d7ace1f5a39af02c9e63844ab2fe703",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.sch.hl/kicad_decorators.ato.json": "e694dc1721ff558cb2dfcb705aadb47e377a1d833829843ed567a2f7796105e4",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.sch.hl/project.ato.json": "3a9916a22d295d419c6215faba52b348766e473edd12d5baf84def03d8aa26be",
+    "local_parts/jlc_c1525/part/Samsung_Electro_Mechanics_CL05B104KO5NNNC.sch.hl/shape.ato.json": "c4cdaba9b8625327ee74296e28a4cc734aff41b378fee7214768129754c3547c",
+    "local_parts/jlc_c15850/Samsung_Electro_Mechanics_CL21A106KAYNNNE.ato": "bc2ed90693b6646489e7128d3516144fa02caa8a6555a27946cb9aec0e79cf17",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.pcb.hl/altium_decorators.ato.json": "ba4843e5becf95a29b5de3911bc59aba4a403030619308e7265cdbafbe1c4c83",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21A106KAYNNNE/Samsung_Electro_Mechanics_CL21A106KAYNNNE.3dmodel.glb": "8042036b524eb935340975ebede3f3c492d338a6ddf7c4a84996246ef1b3a3d1",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21A106KAYNNNE/Samsung_Electro_Mechanics_CL21A106KAYNNNE.3dmodel.step": "8b5776951600fc3c5873666c6fada706cd47af14c7ba62179a7e6bfe585a7dbe",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.pcb.hl/atopile_decorators.ato.json": "571d01c455fd05a9523822be815a8b264a62697e8867731037000a37340ac6f6",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.pcb.hl/easyeda_decorators.ato.json": "06a13b163448a46075c8a72d2ed9c987ef100604c0d9ee3743b1d0a7dd81c8ec",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.pcb.hl/electrical.ato.json": "5c7fbf1a52dafc706b9032afd21eb0ca8e6ed2c327859ef2af2d480f62880450",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.pcb.hl/kicad_decorators.ato.json": "7dcbaf004fd85be7e78dda539e19def18368e304198127f6d9b6f35dbacb51d1",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.pcb.hl/manufacturing.ato.json": "0ccd416b93d50ae02058cb29b7cde3aef36c55f55e9354db2cb86ae81c15dbf1",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.pcb.hl/project.ato.json": "7ca3aad755dffcc09f00e66993a769c55728d4cfbef4576c61df355973ae000c",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.pcb.hl/shape.ato.json": "9cdf472d78e9dc3c0392e6db31d07add7748768a9a56ead9bf896f6d28ccf3c0",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.sch.hl/altium_decorators.ato.json": "ba4843e5becf95a29b5de3911bc59aba4a403030619308e7265cdbafbe1c4c83",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.sch.hl/electrical.ato.json": "5c7fbf1a52dafc706b9032afd21eb0ca8e6ed2c327859ef2af2d480f62880450",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.sch.hl/kicad_decorators.ato.json": "7dcbaf004fd85be7e78dda539e19def18368e304198127f6d9b6f35dbacb51d1",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.sch.hl/project.ato.json": "c2feeb0a693e6c2e2a81acf66d0fe8d275bf4194ccb51b767843443c7abde53a",
+    "local_parts/jlc_c15850/part/Samsung_Electro_Mechanics_CL21A106KAYNNNE.sch.hl/shape.ato.json": "2202da89079534e8c348f4f91f7c5a5ec3753e9499b73461ed0b647606107cd3",
+    "local_parts/jlc_c1591/Samsung_Electro_Mechanics_CL10B104KB8NNNC.ato": "ed7dba94bf5930f8a63aaa2963eafcf3e333d71aa3ec5a0f60fa6b5ac872eee0",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.pcb.hl/altium_decorators.ato.json": "da427d618aa95df7f918a355b237c4a6ca77f2aee44dbb97360dc930745d89a2",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10B104KB8NNNC/Samsung_Electro_Mechanics_CL10B104KB8NNNC.3dmodel.glb": "0965981dce86e344b8f95abe441bb095663e1240256f28f8f126540fd44a893e",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10B104KB8NNNC/Samsung_Electro_Mechanics_CL10B104KB8NNNC.3dmodel.step": "ec2ee09ff43ddbaaf2e0cb9da5fee93a2d48085b10a875cb66a8b3b646585887",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.pcb.hl/atopile_decorators.ato.json": "fe15523aabf9d146f896b9388bd0b8fcda73d6cfc612ba42f0bdd739d563e277",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.pcb.hl/easyeda_decorators.ato.json": "5581af09dcec9d8c73cc8b4770cbcbeecc9a1f6cd8e2fd657071ce95433991c5",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.pcb.hl/electrical.ato.json": "2dbeda5addc1e36535c1b6e42ee340261745903919de48f695f27ee23fbf041d",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.pcb.hl/kicad_decorators.ato.json": "e5cb9a0013694eba676ddad65efd243ad55d744c4e360c39abc7265295e57de2",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.pcb.hl/manufacturing.ato.json": "20c4344d9d2bbaa5799cb1cf77220fd31e793551bbdd9999335646e1c4c26f5d",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.pcb.hl/project.ato.json": "250b9bcbbd54066c6f3c108a5c09cff2ae55c47d4e558b75c05bf89b973dab20",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.pcb.hl/shape.ato.json": "97443e512a10612f239e4e16faf493691b93be24a808310c89dcae2875223736",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.sch.hl/altium_decorators.ato.json": "da427d618aa95df7f918a355b237c4a6ca77f2aee44dbb97360dc930745d89a2",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.sch.hl/electrical.ato.json": "2dbeda5addc1e36535c1b6e42ee340261745903919de48f695f27ee23fbf041d",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.sch.hl/kicad_decorators.ato.json": "e5cb9a0013694eba676ddad65efd243ad55d744c4e360c39abc7265295e57de2",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.sch.hl/project.ato.json": "80cd0da733d134427b057580f5976e6b0cb6acf62283f95089560541b87e3b5e",
+    "local_parts/jlc_c1591/part/Samsung_Electro_Mechanics_CL10B104KB8NNNC.sch.hl/shape.ato.json": "d00467757a5f939fd2264dd89a73d2fa6a7693e79a8a011c00be6641357b98a8",
+    "local_parts/jlc_c19702/Samsung_Electro_Mechanics_CL10A106KP8NNNC.ato": "a520582fcb831c963acfd32ee1858760530d17999460627578b27383270c1e57",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.pcb.hl/altium_decorators.ato.json": "b8620b3e3ee186c755847997d60023b245f0b0130b106719175261c62548bc08",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10A106KP8NNNC/Samsung_Electro_Mechanics_CL10A106KP8NNNC.3dmodel.glb": "0965981dce86e344b8f95abe441bb095663e1240256f28f8f126540fd44a893e",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10A106KP8NNNC/Samsung_Electro_Mechanics_CL10A106KP8NNNC.3dmodel.step": "ec2ee09ff43ddbaaf2e0cb9da5fee93a2d48085b10a875cb66a8b3b646585887",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.pcb.hl/atopile_decorators.ato.json": "2b0a067becdd7a2b04cbc641da6ed0b17742d188fd6d74723fdc3399fc8ede7c",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.pcb.hl/easyeda_decorators.ato.json": "80fd8ea61c91cdbb58847836517cbb588a922f216e23db4f061a7593b1ed6680",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.pcb.hl/electrical.ato.json": "1faca33c869c877b08e9915183df74b85139338e91d35ae0c0683e73d4a3629a",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.pcb.hl/kicad_decorators.ato.json": "3b21a4e8f91b4ae6425e66a655960f9ff9996be79c388a144fb54a6ee4c6ac87",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.pcb.hl/manufacturing.ato.json": "6a07acde705f5584b5932045cfd432d88b8c24ce5f2a7f9f0e544cf3a09c7d3e",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.pcb.hl/project.ato.json": "d66caa91705c23f11ea1d98ca979b8486d00df6368822c0c3fe02c1cc673cf4a",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.pcb.hl/shape.ato.json": "d9f8f238f075e1e075945343a0b8500852472a3625424562a06981ed14a6a315",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.sch.hl/altium_decorators.ato.json": "b8620b3e3ee186c755847997d60023b245f0b0130b106719175261c62548bc08",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.sch.hl/electrical.ato.json": "1faca33c869c877b08e9915183df74b85139338e91d35ae0c0683e73d4a3629a",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.sch.hl/kicad_decorators.ato.json": "3b21a4e8f91b4ae6425e66a655960f9ff9996be79c388a144fb54a6ee4c6ac87",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.sch.hl/project.ato.json": "92c6c1f0bf0b7d16cac34324b9d1a5d0decf64dc99bc98cc2575ba949e8ccd95",
+    "local_parts/jlc_c19702/part/Samsung_Electro_Mechanics_CL10A106KP8NNNC.sch.hl/shape.ato.json": "76b13fa66dc6b47bff82252c99c86f8f7a5f9a2d26a80d3dd7e26b3160b3f82c",
+    "local_parts/jlc_c2071056/Diodes_Incorporated_AP63205WU_7.ato": "e51c767c2fa48a3ea19d34f07952fb7d70c23f1bda21935d9f02a82cafe4f09a",
+    "local_parts/jlc_c2071056/Diodes_Incorporated_AP63205WU_7.datasheet.pdf": "ef99daa3789d835bc025dfcb4c605c5c2e6d3e7223e86d40b33e6b497ea5a722",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.pcb.hl/altium_decorators.ato.json": "6a3c1ddbaf2c6b55a4cf9068d7d4138f721ba648a6699ab1d58f0bda4a57ad50",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.pcb.hl/assets/3d_models/Diodes_Incorporated_AP63205WU_7/Diodes_Incorporated_AP63205WU_7.3dmodel.glb": "b138bd51220117fea789f4449a3d4d877343c9a6c3d6f93907804129bacd47e5",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.pcb.hl/assets/3d_models/Diodes_Incorporated_AP63205WU_7/Diodes_Incorporated_AP63205WU_7.3dmodel.step": "1c09ff6b99dd1f88056dddf0f60fd0e3c07030b4a5490431e637b5912988c141",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.pcb.hl/atopile_decorators.ato.json": "3ab498f797df80d2c408fc99eed6772d7595f9dbaf56ddbb441f84e1700f923b",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.pcb.hl/easyeda_decorators.ato.json": "37a13ed7ba69c0b94f4014a6ac57a99c34d952e523ab555b84248bf173797fe2",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.pcb.hl/electrical.ato.json": "632c150f3c487018e71ae1e8ff8fdcb9b886910fee6dac03c4c1b43a2cc1a65f",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.pcb.hl/kicad_decorators.ato.json": "49d9772eef88e9aa239cf51d046f061ca6bdec7a07807a056763a74b5c9e437b",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.pcb.hl/manufacturing.ato.json": "9323325d128bb804fafa1bf53ca7d5d6acbdecea398f128e14dd10b3e4f5a21d",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.pcb.hl/project.ato.json": "0d932c344b3bcda90b30be61908ffa5008026b1f82e69f3fb06a233363169b6b",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.pcb.hl/shape.ato.json": "23189985bf22eb0cc89dc178189d0dcd371d07399e33485e2abb2fcc17f85582",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.sch.hl/altium_decorators.ato.json": "6a3c1ddbaf2c6b55a4cf9068d7d4138f721ba648a6699ab1d58f0bda4a57ad50",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.sch.hl/electrical.ato.json": "632c150f3c487018e71ae1e8ff8fdcb9b886910fee6dac03c4c1b43a2cc1a65f",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.sch.hl/kicad_decorators.ato.json": "49d9772eef88e9aa239cf51d046f061ca6bdec7a07807a056763a74b5c9e437b",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.sch.hl/project.ato.json": "a5689ae84738b975df01447e5579483fa0dda26452094e93de12ec198c4ae969",
+    "local_parts/jlc_c2071056/part/Diodes_Incorporated_AP63205WU_7.sch.hl/shape.ato.json": "c1dad67f7c82eb5d5dcc99122a09cdbfa9aae0941688df7cab85eae56279568b",
+    "local_parts/jlc_c28323/Samsung_Electro_Mechanics_CL21B105KBFNNNE.ato": "26d397f1c72bbe6c59f7e4ebd1fa7d6f3e0e7f691c1c109795245ffc76c27d87",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.pcb.hl/altium_decorators.ato.json": "961582efc0cd0c5a97ea04d9f2645c8914babe19464cc13a4a7f970d15011211",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21B105KBFNNNE/Samsung_Electro_Mechanics_CL21B105KBFNNNE.3dmodel.glb": "8042036b524eb935340975ebede3f3c492d338a6ddf7c4a84996246ef1b3a3d1",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21B105KBFNNNE/Samsung_Electro_Mechanics_CL21B105KBFNNNE.3dmodel.step": "8b5776951600fc3c5873666c6fada706cd47af14c7ba62179a7e6bfe585a7dbe",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.pcb.hl/atopile_decorators.ato.json": "1b718da4ff29bf3640c557a90421efcb66f831937ac90ee34c55a2ef04debdad",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.pcb.hl/easyeda_decorators.ato.json": "7be6a0a3265c4fea017d22d6bd0cbb092eb45d91e6dcc0630ea2d63b1697a030",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.pcb.hl/electrical.ato.json": "1f2dba142409948c71fbfdfe4c8b226c70bcf6dccb7c4458691ee054b861d069",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.pcb.hl/kicad_decorators.ato.json": "bb46c12f4e35ee0252cf9b76aff80d5e34dd4a2252d0228eceb73daaf023b75d",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.pcb.hl/manufacturing.ato.json": "68365ae17417f0b4ecfa703018e449db4966b1a0775f2620444d429aa8d082b9",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.pcb.hl/project.ato.json": "b0c1677b6e95dba2e2cf5d203677968655a5209a9a2f91070b5874a70d78373e",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.pcb.hl/shape.ato.json": "48b2fab64bdb494506fb805cd8c7da85e17af356e2821525103450789ead1e05",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.sch.hl/altium_decorators.ato.json": "961582efc0cd0c5a97ea04d9f2645c8914babe19464cc13a4a7f970d15011211",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.sch.hl/electrical.ato.json": "1f2dba142409948c71fbfdfe4c8b226c70bcf6dccb7c4458691ee054b861d069",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.sch.hl/kicad_decorators.ato.json": "bb46c12f4e35ee0252cf9b76aff80d5e34dd4a2252d0228eceb73daaf023b75d",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.sch.hl/project.ato.json": "7333633eeb523ce3d8865da4728f98f27448c1da8807177efcf70050acc024a8",
+    "local_parts/jlc_c28323/part/Samsung_Electro_Mechanics_CL21B105KBFNNNE.sch.hl/shape.ato.json": "e999760dfb4c0bdf6cd3f2526c4006b0e16a72d9f173815e147b3881c73532b4",
+    "local_parts/jlc_c2864845/Texas_Instruments_TPS259474LRPWR.ato": "cb47fe3fc13898084044b72564f850dbf44f2836181411d59a24a7777aa3c634",
+    "local_parts/jlc_c2864845/Texas_Instruments_TPS259474LRPWR.datasheet.pdf": "54d00dc315a9f94d800e140637766c51942aa97154771eefd168f1ab41ad1570",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.pcb.hl/altium_decorators.ato.json": "327d0487c1c9b43e4cc948c3aeb664a30197fbf0a5a2661d8d96e72b556c9960",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.pcb.hl/assets/3d_models/Texas_Instruments_TPS259474LRPWR/Texas_Instruments_TPS259474LRPWR.3dmodel.glb": "a4f3d546e7f0e304d2b6ff524510ca0c7ef3fb8e13dd8f395a03b67b9f4c7c42",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.pcb.hl/assets/3d_models/Texas_Instruments_TPS259474LRPWR/Texas_Instruments_TPS259474LRPWR.3dmodel.step": "3a9d17c8a9244f05a0cf99c32855418d4b362c527800ae456502d39e50f356c0",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.pcb.hl/atopile_decorators.ato.json": "80a5822f6877a629a57ffc633da05fe95e35e6a6fb8843e8f178768df7077fee",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.pcb.hl/easyeda_decorators.ato.json": "d4d8e0730b1d9c547497593cbcd35d5282646fef759d9233b08ffba29f1aaf5f",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.pcb.hl/electrical.ato.json": "195d18e18c9f1525254c45e357b4c98da35f23ff8e6d2cb713a2b477001d617d",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.pcb.hl/kicad_decorators.ato.json": "733bb9d805722b117058eef9ff33e8465da7c6a61e8757a11cf625589cd14fa8",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.pcb.hl/manufacturing.ato.json": "ce308bb8976ae591c61cd3a9a05b9a5736f78e0bc3938ffcb328ebd3a89f3aa3",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.pcb.hl/project.ato.json": "848ce7421d57f8ac980b07c8e05a48d194d9aa246cdf791c9e4018a5e6baf1e7",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.pcb.hl/shape.ato.json": "2ba001cd35439c7528950518ba8f3e9cc5664b7111ecefd9b4b4c72951b41781",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.sch.hl/altium_decorators.ato.json": "327d0487c1c9b43e4cc948c3aeb664a30197fbf0a5a2661d8d96e72b556c9960",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.sch.hl/electrical.ato.json": "195d18e18c9f1525254c45e357b4c98da35f23ff8e6d2cb713a2b477001d617d",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.sch.hl/kicad_decorators.ato.json": "733bb9d805722b117058eef9ff33e8465da7c6a61e8757a11cf625589cd14fa8",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.sch.hl/project.ato.json": "a02d04f22d86f1305b47caf839ef06bdc7d65333d7ac5b4c416904d2c1b2f9c4",
+    "local_parts/jlc_c2864845/part/Texas_Instruments_TPS259474LRPWR.sch.hl/shape.ato.json": "cfd0e37c579c01e43099ab30ce4486aab90b0281f9fdd0d8e757d46648ab2467",
+    "local_parts/jlc_c307434/Samsung_Electro_Mechanics_CL05B473KO5NNNC.ato": "958b3bb58b2c1b83a3382bc68b784b81719afe80420f01178d21faf6de55e8d9",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/altium_decorators.ato.json": "cb1d2f855cb3d479b42dab211857a82d0d5eea9847de911f37d05783dd52523b",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B473KO5NNNC/Samsung_Electro_Mechanics_CL05B473KO5NNNC.3dmodel.glb": "9297f81ef0d92bcfea72c0e51b22771a311404b2f2eaca06f5b8b0f9273c30a6",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05B473KO5NNNC/Samsung_Electro_Mechanics_CL05B473KO5NNNC.3dmodel.step": "5b9ab24d9c723838424804ce43c712097c815f3ab19360d3aaf6e3b617040c17",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/atopile_decorators.ato.json": "e90e2c9d70219863f11e72b7e32a00060435000ee0773a47121cb6241da1f962",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/easyeda_decorators.ato.json": "8d284fbdd273cb964911ce9f52aaf0b21ada518bf3690378506a6a32c0a454ea",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/electrical.ato.json": "309a04c0d7b212d60b3b3de5ae1f7d52f7a5734fe26d225e85dfbe407981debd",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/kicad_decorators.ato.json": "b464cc2528aa2c3a3ed0f675cb73d556f50a3bbb0235db5aa715fa47b5ee74b1",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/manufacturing.ato.json": "ceb587866aade1d3a9b50c50758404c83745720cd28f431b74d1a38b940be265",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/project.ato.json": "ecbc9e5d6c9ad18279a251fae7b6a8de4005b52c5946832a410859064718ff57",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.pcb.hl/shape.ato.json": "4f19264281d26d50fbe5810c3a67b1b4a5c57fb965700cd990379d7b1a1b7a15",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.sch.hl/altium_decorators.ato.json": "cb1d2f855cb3d479b42dab211857a82d0d5eea9847de911f37d05783dd52523b",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.sch.hl/electrical.ato.json": "309a04c0d7b212d60b3b3de5ae1f7d52f7a5734fe26d225e85dfbe407981debd",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.sch.hl/kicad_decorators.ato.json": "b464cc2528aa2c3a3ed0f675cb73d556f50a3bbb0235db5aa715fa47b5ee74b1",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.sch.hl/project.ato.json": "0453837b292c5b22ba2e5f9df8b991bc3aa27f12636ca182a854cf6b593a098a",
+    "local_parts/jlc_c307434/part/Samsung_Electro_Mechanics_CL05B473KO5NNNC.sch.hl/shape.ato.json": "86fd21ba044f046edb5dd75d4de1f5740f82689be7b7e872cbc83ddc58580e88",
+    "local_parts/jlc_c52923/Samsung_Electro_Mechanics_CL05A105KA5NQNC.ato": "9d907a07e592f4fc667e9b4abce1996b56e7b450ad999bd81fe79919b59fd3ec",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/altium_decorators.ato.json": "a20c4928e5a2475f88659e359c7d023ef6cb443c45b462effb8ddb58ee086e3b",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05A105KA5NQNC/Samsung_Electro_Mechanics_CL05A105KA5NQNC.3dmodel.glb": "9297f81ef0d92bcfea72c0e51b22771a311404b2f2eaca06f5b8b0f9273c30a6",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL05A105KA5NQNC/Samsung_Electro_Mechanics_CL05A105KA5NQNC.3dmodel.step": "5b9ab24d9c723838424804ce43c712097c815f3ab19360d3aaf6e3b617040c17",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/atopile_decorators.ato.json": "045e06e5c63ca82fa0a940f4b934831fa65f853d44ae34ccc73db6633a891035",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/easyeda_decorators.ato.json": "b660ccb614679a55e9e6ba459fa1ee4f42cec3260a48b070281def9b049b053b",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/electrical.ato.json": "817c8534776a10d2a84509b84319e394a0954c99df966f19790f206f9c2d4570",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/kicad_decorators.ato.json": "bb056628b54338e046c06e180e276a82a219ca42bdd6e476a50c52c83b10cec1",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/manufacturing.ato.json": "31348ebc8f624a16b2b6936a7e8235fa6d721f5c72c9cc4b78886825dd2811a4",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/project.ato.json": "88ed0a3c83eaa36a1466dbd7ca261497ef334f692f54b68154ff5f8cd401fd53",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.pcb.hl/shape.ato.json": "dce4ee78c0f788f10fce612f6dcf3f417f147d548d76bd393a7660787657644f",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.sch.hl/altium_decorators.ato.json": "a20c4928e5a2475f88659e359c7d023ef6cb443c45b462effb8ddb58ee086e3b",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.sch.hl/electrical.ato.json": "817c8534776a10d2a84509b84319e394a0954c99df966f19790f206f9c2d4570",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.sch.hl/kicad_decorators.ato.json": "bb056628b54338e046c06e180e276a82a219ca42bdd6e476a50c52c83b10cec1",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.sch.hl/project.ato.json": "fe4292806424c77f5719c7a4ec6d99ac7989db9f2f31fde7b4a1c180046c7014",
+    "local_parts/jlc_c52923/part/Samsung_Electro_Mechanics_CL05A105KA5NQNC.sch.hl/shape.ato.json": "cb22646b4ea65714da83884a934aba83913a63927e546f63bd0c263990086f37",
+    "local_parts/jlc_c69335/Samsung_Electro_Mechanics_CL10A475KA8NQNC.ato": "0439174e65c58ef90cbc26cd19b97da9c263e31d8b88bca9512ff7a9417f9c1a",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.pcb.hl/altium_decorators.ato.json": "d3c7b58cb12b59fe031fb48f812ce56fd3c837320c8dac167f80b2399cf5ae13",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10A475KA8NQNC/Samsung_Electro_Mechanics_CL10A475KA8NQNC.3dmodel.glb": "0965981dce86e344b8f95abe441bb095663e1240256f28f8f126540fd44a893e",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL10A475KA8NQNC/Samsung_Electro_Mechanics_CL10A475KA8NQNC.3dmodel.step": "ec2ee09ff43ddbaaf2e0cb9da5fee93a2d48085b10a875cb66a8b3b646585887",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.pcb.hl/atopile_decorators.ato.json": "68da69cbc03972010c3806e45f5d6c56d396e4ebfeadf4cdbd20635f98c4c022",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.pcb.hl/easyeda_decorators.ato.json": "35b24ffefa36703affc3ebb069134616d496c3ec137a97992996cbc6287eb4da",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.pcb.hl/electrical.ato.json": "4964a7496133569108aac6be655d41591b843ce242fc194bd9d56268ec38158d",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.pcb.hl/kicad_decorators.ato.json": "00bf6395657f9538ec075f064d6616a4bfc4c7941a779ff9a496af472b4d53c8",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.pcb.hl/manufacturing.ato.json": "f1e5cd68188ad24a5e9f8c2caa5fbee1b6993a217ecfd00c9a9ec729ba1b19f2",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.pcb.hl/project.ato.json": "48df017b15994f89864907153a259168d1e9e1463f8c78a1735a82947c7cbbd2",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.pcb.hl/shape.ato.json": "765a80ffb993ced852db55fe855f4ccf78c1ccb62281478d30838d1d9200ae47",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.sch.hl/altium_decorators.ato.json": "d3c7b58cb12b59fe031fb48f812ce56fd3c837320c8dac167f80b2399cf5ae13",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.sch.hl/electrical.ato.json": "4964a7496133569108aac6be655d41591b843ce242fc194bd9d56268ec38158d",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.sch.hl/kicad_decorators.ato.json": "00bf6395657f9538ec075f064d6616a4bfc4c7941a779ff9a496af472b4d53c8",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.sch.hl/project.ato.json": "5f7a9c21a14e2e673f4f0a60334cc58ba9f6b05a3908a1b946d989eee27433cc",
+    "local_parts/jlc_c69335/part/Samsung_Electro_Mechanics_CL10A475KA8NQNC.sch.hl/shape.ato.json": "fe8e48628efc325c4cf1ac985c5c32a4136229c878b5e17b0e2f2ebb42b0c067",
+    "local_parts/jlc_c845018/Vishay_Intertech_IHLP2525CZER1R0M01.ato": "a2fd7532dd474c57ffbd6e1938b7b68be6107a83671ca6eb0680814d1a0a8d75",
+    "local_parts/jlc_c845018/Vishay_Intertech_IHLP2525CZER1R0M01.datasheet.pdf": "5613e49fcb0520d6b5578fc9610094fadcd49be4f833420c89afe4c0944122cd",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/altium_decorators.ato.json": "f1c46c184bbbbfe8cd67a6795a5987bf65e486263a3181186cd8c8433fcc5adc",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/assets/3d_models/Vishay_Intertech_IHLP2525CZER1R0M01/Vishay_Intertech_IHLP2525CZER1R0M01.3dmodel.glb": "3d0448115422c4f0b32e3a825260251afb3537c28a64cd14337fe8aa2e4f6cc3",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/assets/3d_models/Vishay_Intertech_IHLP2525CZER1R0M01/Vishay_Intertech_IHLP2525CZER1R0M01.3dmodel.step": "e6be271a3be98b5e417b61b5e306e44287a5d193547076e00f64143c94b3581a",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/atopile_decorators.ato.json": "d576911d9cebaf910b085968835dd58f07ffede26729de880f52e1ba87e79859",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/easyeda_decorators.ato.json": "20479ac70f070e6e1fe6434fa423f402d238751dd851c569c6fb0c0a70959c60",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/electrical.ato.json": "fa7aedefde91b9ca9886464dffb5f6480c2d1a409babffafee692d0f7816181b",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/kicad_decorators.ato.json": "43aaf1d69ac65ea78844ecec415b3364849b32f8b3141ba1d689798f672587ee",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/manufacturing.ato.json": "efbb4df481fff1a792605b9c4470831b4fc6cbe0867a010638d7eabbb7afb963",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/project.ato.json": "962896bd0832e392fa23c732a975c330c15f0a8948d79becd460b7a2b8ad7da7",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.pcb.hl/shape.ato.json": "44f732057f21843b2bcb28a40ea33b49c80adadbc4e0915c72e61a99469ab79d",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.sch.hl/altium_decorators.ato.json": "f1c46c184bbbbfe8cd67a6795a5987bf65e486263a3181186cd8c8433fcc5adc",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.sch.hl/electrical.ato.json": "fa7aedefde91b9ca9886464dffb5f6480c2d1a409babffafee692d0f7816181b",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.sch.hl/kicad_decorators.ato.json": "43aaf1d69ac65ea78844ecec415b3364849b32f8b3141ba1d689798f672587ee",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.sch.hl/project.ato.json": "ba9598e6bbfb4d8fc98d2e8393d59f44276a9266ee9e8c8a1d95b25079097a28",
+    "local_parts/jlc_c845018/part/Vishay_Intertech_IHLP2525CZER1R0M01.sch.hl/shape.ato.json": "07fd33de85537d72c04b91e2af010cdc25976a8febeb0c428387c6b6c8c6c233",
+    "local_parts/jlc_c89632/Samsung_Electro_Mechanics_CL31B106KBHNNNE.ato": "f581d5aedb1342b178b924e09ef3b5120fca1ebeada2a3720a88d4ce9a7be6da",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.pcb.hl/altium_decorators.ato.json": "8082028884bcee8f65152aa3ef1a59af31c96726f2c1abc1b1323f06aaa9f553",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL31B106KBHNNNE/Samsung_Electro_Mechanics_CL31B106KBHNNNE.3dmodel.glb": "bf13d5e6d5ad27d9a1e6a03b4ea14f0032bf407ae8ff89b49b6ad2091effbb0a",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL31B106KBHNNNE/Samsung_Electro_Mechanics_CL31B106KBHNNNE.3dmodel.step": "a86ebe0e9049a9ff27565275bf57ca44764826c6b1cb2dd5b68016182b33d50f",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.pcb.hl/atopile_decorators.ato.json": "7b2d1d2321f0b9f7426c8987c712d17ea5fd571824fde20f6411980ad1004fc0",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.pcb.hl/easyeda_decorators.ato.json": "6a32bfb3b8c83422172415478cd7748826e0dd637464624a9f8b4e3ed718f8e0",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.pcb.hl/electrical.ato.json": "1b2df4a990c94848b5f436b12e758d15bade6f71167f1e28e7f48b42a5349e1e",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.pcb.hl/kicad_decorators.ato.json": "9b0fc0e777590889d539a99906bdd188a35990bf3b1d6c28cc567df5c8ffa20b",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.pcb.hl/manufacturing.ato.json": "fd7cbd06b24d0c0bc1804536961c6990bf463f6624f8fe8538151d4df4857a4e",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.pcb.hl/project.ato.json": "79a5b46d8d7724cd68a0ffec66fdd620fd80e8b46590b89c59390298046108d0",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.pcb.hl/shape.ato.json": "ee8bd97f87bf4fbb797ae9fbad3a3f65ba0dbc821cf6517654c6be002f10b343",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.sch.hl/altium_decorators.ato.json": "8082028884bcee8f65152aa3ef1a59af31c96726f2c1abc1b1323f06aaa9f553",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.sch.hl/electrical.ato.json": "1b2df4a990c94848b5f436b12e758d15bade6f71167f1e28e7f48b42a5349e1e",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.sch.hl/kicad_decorators.ato.json": "9b0fc0e777590889d539a99906bdd188a35990bf3b1d6c28cc567df5c8ffa20b",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.sch.hl/project.ato.json": "87bfdb08f1e4c0ef272f01a7f56dfee04158daf3f0fc56e597a73682856434b4",
+    "local_parts/jlc_c89632/part/Samsung_Electro_Mechanics_CL31B106KBHNNNE.sch.hl/shape.ato.json": "c88c6bcfd7a8bc9e584b403aee9eb04d0b00697a147ae47af6e4018ce6c73388",
+    "local_parts/jlc_c98190/Samsung_Electro_Mechanics_CL21A226MOQNNNE.ato": "f6d0df42067536c7dc42b84ea6bee0e614f314b41c4ba54322b5dc3f618dab28",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/altium_decorators.ato.json": "1d0ed4922d4c9b53c61c0cb609687ea0801ad42f062b4e17e0c7925e0885e2fb",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21A226MOQNNNE/Samsung_Electro_Mechanics_CL21A226MOQNNNE.3dmodel.glb": "8042036b524eb935340975ebede3f3c492d338a6ddf7c4a84996246ef1b3a3d1",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21A226MOQNNNE/Samsung_Electro_Mechanics_CL21A226MOQNNNE.3dmodel.step": "8b5776951600fc3c5873666c6fada706cd47af14c7ba62179a7e6bfe585a7dbe",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/atopile_decorators.ato.json": "e5157228ad6ed64970d62b4c83f6b47f6444e1d8f5610197fbdfcac704d24940",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/easyeda_decorators.ato.json": "eefad989bd45145f2e5daab4c42aac726e6eaa9603faf7afe2c62bdc79a79ccc",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/electrical.ato.json": "bcc5e41f92eb50862851b20d77a8e0ab6218c8b12698c263482abe5a4b359f8f",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/kicad_decorators.ato.json": "f957d7986c349797a0d593b532dd6dd84b8b15d406d051d1b996462f19bc3dc9",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/manufacturing.ato.json": "b2fc91d646b2d6453bf3e033b0adcad62efcb82f154abac06c6a0d3de7133ced",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/project.ato.json": "341e90a0e095f500df568b721666657fb364ad2b3a964723a166b9667b726d14",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/shape.ato.json": "0d12713d236ad706a01aa0a1868c905581f0e9b937b370a5852cae39a05aa315",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.sch.hl/altium_decorators.ato.json": "1d0ed4922d4c9b53c61c0cb609687ea0801ad42f062b4e17e0c7925e0885e2fb",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.sch.hl/electrical.ato.json": "bcc5e41f92eb50862851b20d77a8e0ab6218c8b12698c263482abe5a4b359f8f",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.sch.hl/kicad_decorators.ato.json": "f957d7986c349797a0d593b532dd6dd84b8b15d406d051d1b996462f19bc3dc9",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.sch.hl/project.ato.json": "09dbe72f5b3238c4f93c40920f722260fce6e8b0532b3cfdf65f6b0cc161465e",
+    "local_parts/jlc_c98190/part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.sch.hl/shape.ato.json": "90107301a3767cdcf09867ed7eac1bed482f1c35127085d718cf6a14ebc018cb",
+    "local_parts/refit_footprint.py": "e7fc4bafc5aadf1b8ef1b4ce4991f980e3d24ec399c1c134c524b342f5e6b469",
+    "local_parts/splanc_mini_parts.ato": "f2958bc469617958c9e56848994493a843b0438bc5c2d66b9ec3b4ef911276c9",
+    "local_parts/symbols/TL3340AF160QG.sch.hl/altium_decorators.ato.json": "16e848e97c9d8fd905d9de189fd45f79cec2635507ed2f7f75542de81adb343d",
+    "local_parts/symbols/TL3340AF160QG.sch.hl/electrical.ato.json": "0db110a59ef03da4e8f8544a6baf71e83614032f913a22be8590a70cdb5599aa",
+    "local_parts/symbols/TL3340AF160QG.sch.hl/kicad_decorators.ato.json": "3d05682f1e1ea9aa79dfea98e022364c6684afcd6a26898345906fa38bc35f56",
+    "local_parts/symbols/TL3340AF160QG.sch.hl/project.ato.json": "d0a270d5e4e3f878de9e9b89130c11c2e7a6237b4a0a04ca8783536d006654bc",
+    "local_parts/symbols/TL3340AF160QG.sch.hl/shape.ato.json": "3582aca05d456975e971d4cdb3d5687c4e884557bf84e5a6fb7549efc9387fb6",
+    "local_parts/symbols/test_pad.sch.hl/altium_decorators.ato.json": "90f4be07b8d8096a0d92e83e2dea06f1676756fdcca7f63f63b805430d3146ae",
+    "local_parts/symbols/test_pad.sch.hl/electrical.ato.json": "18f777648594c70fe1989c171c74b16330b8a46032dd3f8537d2ad07febc2ee9",
+    "local_parts/symbols/test_pad.sch.hl/kicad_decorators.ato.json": "88aead9b66d81bedb32f05e8dc9fdcc743a65f94d1a5a80b8422edc5f4ed65a9",
+    "local_parts/symbols/test_pad.sch.hl/project.ato.json": "bf77d803467e4d668ff7f1986f08c6da063a2cac698814f3dacccf81634d7d6d",
+    "local_parts/symbols/test_pad.sch.hl/shape.ato.json": "53057a423fd7b68ebba03e2bffcffab1bf21595c67e11469c428da4ef6e7a411",
+    "local_parts/t5848/TDK_InvenSense_MMICT5848_00_012.ato": "47498eb40b89c9ebaba12db8a5392d20e339dc0802aad8a74d7338eed545166c",
+    "local_parts/t5848/TDK_InvenSense_MMICT5848_00_012.datasheet.pdf": "07381c027573391ee312bc5581cdd0a37ccbaa8c70f2602d60b1900a5724ed6b",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/altium_decorators.ato.json": "f82667ffbe138301efaa0cb987eb7df78fbc5f99030396f8f76f96963491b02f",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/assets/3d_models/lga-3.5x2.65-mic/lga-3.5x2.65-mic.3dmodel.glb": "535689ba780e27af910cf15bfb4d6f393e22888374cac5979cb6f50aa4ab7505",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/assets/3d_models/lga-3.5x2.65-mic/lga-3.5x2.65-mic.3dmodel.step": "d80c20b249e5ec1475d234adf8b1ef3f67bed593b9c5cb5530edb602253c3568",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/atopile_decorators.ato.json": "0c68594789a60bdc38d0bbd15e3d035989f93d11d170b9aaecb5753a14b602b9",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/easyeda_decorators.ato.json": "2dad181615daa4d22323878be6689d47e14c21132cd6f613ccfc55fa1b62b4f9",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/electrical.ato.json": "505fb35aa3c42aeeaf9e1c9aaac98433742de5417014f314a866844693918703",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/kicad_decorators.ato.json": "3e78437ada153609a0eeed16112c3f567b665165dd06260470d97e6f9063f89d",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/layout_rules.ato.json": "5d6dc57a86e4187d03fe9e36d8f6f3c069821badf815c3f71641a54a10922b5c",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/manufacturing.ato.json": "c4a01135467e2f345ca337cd9d854c943789b16cdd3338e99b510596a4f994c0",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/project.ato.json": "82cb5f8233b3c86522b81744f98a937a5a93d58978db2fa986f1a8b6c1c423f8",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.pcb.hl/shape.ato.json": "1f0da3fc6e9b44a2ed365d69546c17958667eb464c2d5ef29cbaa016bb987874",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.sch.hl/altium_decorators.ato.json": "e2ed0a4feac90609f9b374b15f1b40e7379c9f01d398752156f44a835434e4c0",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.sch.hl/electrical.ato.json": "2d1e431e1f575454190a4d8f88613d907272f43a7463fe90b0027e157cdb907f",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.sch.hl/kicad_decorators.ato.json": "260b7d18cb0cc6a45a8cabec3952b0bb573948706cde3512612c8e1c2205d82f",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.sch.hl/project.ato.json": "5d7cc32c41280130d9811f92b04fed8201143ed4aed183d7540a857cf23b69c1",
+    "local_parts/t5848/part/TDK_InvenSense_MMICT5848_00_012.sch.hl/shape.ato.json": "2256900e8e70caa7f34c39732833f98ed19bbad8340c7b6a11944e8ecb1b77fc",
+    "local_parts/t5848/sources/TDK_InvenSense_MMICT5848_00_012.pcb.hl/altium_decorators.ato.json": "e2ed0a4feac90609f9b374b15f1b40e7379c9f01d398752156f44a835434e4c0",
+    "local_parts/t5848/sources/TDK_InvenSense_MMICT5848_00_012.pcb.hl/atopile_decorators.ato.json": "0ce2d4c37350d13f9fe3c71d4f11a0f2b6ae1e7da1b885e143359e5a3fc1189b",
+    "local_parts/t5848/sources/TDK_InvenSense_MMICT5848_00_012.pcb.hl/easyeda_decorators.ato.json": "b84ffd462bd9eaa3a6f3653816a76c87674532c1762a1c8b1571f300121a4e8f",
+    "local_parts/t5848/sources/TDK_InvenSense_MMICT5848_00_012.pcb.hl/electrical.ato.json": "2d1e431e1f575454190a4d8f88613d907272f43a7463fe90b0027e157cdb907f",
+    "local_parts/t5848/sources/TDK_InvenSense_MMICT5848_00_012.pcb.hl/kicad_decorators.ato.json": "260b7d18cb0cc6a45a8cabec3952b0bb573948706cde3512612c8e1c2205d82f",
+    "local_parts/t5848/sources/TDK_InvenSense_MMICT5848_00_012.pcb.hl/manufacturing.ato.json": "480664116d5eb99ec7546a43862ee3c5ef09f72885b5ae4637124b0671df5b84",
+    "local_parts/t5848/sources/TDK_InvenSense_MMICT5848_00_012.pcb.hl/project.ato.json": "2a54f917d3f379f68627bb304b8cdb76c946d5f38d3c03dfd75576ce49e26229",
+    "local_parts/t5848/sources/TDK_InvenSense_MMICT5848_00_012.pcb.hl/shape.ato.json": "7b3d1a0e22bda687e7c99b0d75088144d2a308d54a5108eebc294945bad592ba",
+    "local_parts/tps25730/Texas_Instruments_TPS25730DREFR.ato": "c6ff89f6bc690627ab8ba9448d93fbc67a5b6d1b870f91624d9a64e70857858b",
+    "local_parts/tps25730/Texas_Instruments_TPS25730DREFR.datasheet.pdf": "21ea4dc8b4aa380c343104dc4c8e375303f67b4453481f28fb350dbf98461ac2",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/altium_decorators.ato.json": "f82667ffbe138301efaa0cb987eb7df78fbc5f99030396f8f76f96963491b02f",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/assets/3d_models/wqfn38-4x6/wqfn38-4x6.3dmodel.glb": "20cfaac8c21274a60147d1b71ceff0dd3ec4fbfacb6c0ac5fe889997f4c6f001",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/assets/3d_models/wqfn38-4x6/wqfn38-4x6.3dmodel.step": "70abecfe3c3f00d0b3333fbf62b959b915e9da6c79e312e8004c7968099cb990",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/atopile_decorators.ato.json": "0c68594789a60bdc38d0bbd15e3d035989f93d11d170b9aaecb5753a14b602b9",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/easyeda_decorators.ato.json": "2dad181615daa4d22323878be6689d47e14c21132cd6f613ccfc55fa1b62b4f9",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/electrical.ato.json": "5bf43f242b1da0254dfef2b058e1daf7976dc373cd6146ddf7785ad1382e41ed",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/kicad_decorators.ato.json": "3e78437ada153609a0eeed16112c3f567b665165dd06260470d97e6f9063f89d",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/layout_rules.ato.json": "5d6dc57a86e4187d03fe9e36d8f6f3c069821badf815c3f71641a54a10922b5c",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/manufacturing.ato.json": "c4dc1f358fdb84b81ce53e10e46860398b47645fadd907a127eb1f9c054ec236",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/project.ato.json": "a7416f5f2d4d312263c5146a0af9f38a5f1970fe7b5d9748ebdaab5a466a3e3d",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.pcb.hl/shape.ato.json": "dafe57f53e8dd02c6b3899654300b64ddfbd297b295e8e50b635605619d4c3dd",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.sch.hl/altium_decorators.ato.json": "67b46121ba5b8dcf1910f143a8e1b2e0ee718b0649162e5dd7447fa8427cc2bb",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.sch.hl/electrical.ato.json": "1414031b406ac9f93f1fc1306e89a1ba7e3a19325eb40a68ef8792e8d2d3738d",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.sch.hl/kicad_decorators.ato.json": "78f7bf89cb4253eb0bebb24592a5c88188e274fdcbcbde892e71ec6f721cdd2e",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.sch.hl/project.ato.json": "102d77b30dc55f043412535db89c3665ef6d3588e23909ceb11cb21175748ce7",
+    "local_parts/tps25730/part/Texas_Instruments_TPS25730DREFR.sch.hl/shape.ato.json": "1cf3e30939c9f89dae8b855cb733eaafda588c8d37fd67056e627c7c293a999b",
+    "local_parts/tps25730/sources/Texas_Instruments_TPS25730DREFR.pcb.hl/altium_decorators.ato.json": "67b46121ba5b8dcf1910f143a8e1b2e0ee718b0649162e5dd7447fa8427cc2bb",
+    "local_parts/tps25730/sources/Texas_Instruments_TPS25730DREFR.pcb.hl/atopile_decorators.ato.json": "e55b6560a753fed4e047cee24936c8b8c74e123c0a95a3c9c026ba73362888ed",
+    "local_parts/tps25730/sources/Texas_Instruments_TPS25730DREFR.pcb.hl/easyeda_decorators.ato.json": "ba5a8c61ab915dd51903e609f3f7e210147000bba6e659f7fab737d5e6b18df3",
+    "local_parts/tps25730/sources/Texas_Instruments_TPS25730DREFR.pcb.hl/electrical.ato.json": "1414031b406ac9f93f1fc1306e89a1ba7e3a19325eb40a68ef8792e8d2d3738d",
+    "local_parts/tps25730/sources/Texas_Instruments_TPS25730DREFR.pcb.hl/kicad_decorators.ato.json": "78f7bf89cb4253eb0bebb24592a5c88188e274fdcbcbde892e71ec6f721cdd2e",
+    "local_parts/tps25730/sources/Texas_Instruments_TPS25730DREFR.pcb.hl/manufacturing.ato.json": "b430356cb465b6095c773160dedda8efdbb8ec04b4b58c636dae8bec23a10826",
+    "local_parts/tps25730/sources/Texas_Instruments_TPS25730DREFR.pcb.hl/project.ato.json": "99d1844b96cafb449b78f3bb4d558b6a076ce97d481636d28e15c9ce1fce2760",
+    "local_parts/tps25730/sources/Texas_Instruments_TPS25730DREFR.pcb.hl/shape.ato.json": "abbb5feefb8d139dc12cc69a262f39f36ccb077206c8eb4d472b1876571fd16b",
+    "local_parts/usb4105/Global_Connector_Technology_USB4105_GF_A_060.ato": "ad6e76fa688fafeb1e08cffa1abc6cafa63d87daca54519d79424c8bb617c44a",
+    "local_parts/usb4105/Global_Connector_Technology_USB4105_GF_A_060.datasheet.pdf": "0ff2526fc28bbfdcb46a61fd394454be865854212c677e5aa55fc305368a01b1",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/altium_decorators.ato.json": "f82667ffbe138301efaa0cb987eb7df78fbc5f99030396f8f76f96963491b02f",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/assets/3d_models/Global_Connector_Technology_USB4105_GF_A_060/Global_Connector_Technology_USB4105_GF_A_060.3dmodel.glb": "c4350ceedc9423552b3e4971e2c18fd4fe976ebb03948165455c9a8b0e16c177",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/assets/3d_models/Global_Connector_Technology_USB4105_GF_A_060/Global_Connector_Technology_USB4105_GF_A_060.3dmodel.step": "b82dc53dbc66147d9ce2f1516740762e1cdde28be163d6b3e86d57871913a14c",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/atopile_decorators.ato.json": "0c68594789a60bdc38d0bbd15e3d035989f93d11d170b9aaecb5753a14b602b9",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/easyeda_decorators.ato.json": "2dad181615daa4d22323878be6689d47e14c21132cd6f613ccfc55fa1b62b4f9",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/electrical.ato.json": "b9f1f86b12029bf0d3b082dd5e7c1b23abe6ecff169e10408b93e450ef3f8d88",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/kicad_decorators.ato.json": "3e78437ada153609a0eeed16112c3f567b665165dd06260470d97e6f9063f89d",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/layout_rules.ato.json": "5d6dc57a86e4187d03fe9e36d8f6f3c069821badf815c3f71641a54a10922b5c",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/manufacturing.ato.json": "96ef45fdb5af5193b2fe1e6673f22a34ac73e1280574ad6d34a514a5cadab08d",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/project.ato.json": "4bc6da92d94c89749d74e752bee266e2ea5d31b064f3c06b6f9d10a6ca7d371e",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/shape.ato.json": "38872523563c46fd5679ecb61f551d1813abd8de7b7c00f2f652cc856793526c",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.sch.hl/altium_decorators.ato.json": "7c8ee053e5f93715c851f67a85571a0f633c82feab04e85ff5f8a2cf020b3712",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.sch.hl/electrical.ato.json": "9d7d3b15328829fb4529cfee25acbb60cace5c10336da4d49cc54b3e9d64615f",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.sch.hl/kicad_decorators.ato.json": "c3c43bea8a82e1696db1915a471fd7d626271af449cf5760f553b092468f74d6",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.sch.hl/project.ato.json": "1de6d632e6eab3c1e4a5522ba437cdf71558f64ca24de0df697f70711221ab09",
+    "local_parts/usb4105/part/Global_Connector_Technology_USB4105_GF_A_060.sch.hl/shape.ato.json": "98e383130bd0bb8626311493fb8b18935c3156f5d2fe4860008ee5910d5c4411",
+    "local_parts/usb4105/sources/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/altium_decorators.ato.json": "7c8ee053e5f93715c851f67a85571a0f633c82feab04e85ff5f8a2cf020b3712",
+    "local_parts/usb4105/sources/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/assets/3d_models/Global_Connector_Technology_USB4105_GF_A_060/Global_Connector_Technology_USB4105_GF_A_060.3dmodel.glb": "c4350ceedc9423552b3e4971e2c18fd4fe976ebb03948165455c9a8b0e16c177",
+    "local_parts/usb4105/sources/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/assets/3d_models/Global_Connector_Technology_USB4105_GF_A_060/Global_Connector_Technology_USB4105_GF_A_060.3dmodel.step": "b82dc53dbc66147d9ce2f1516740762e1cdde28be163d6b3e86d57871913a14c",
+    "local_parts/usb4105/sources/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/atopile_decorators.ato.json": "39c8781cbae518a04b8c2daa858201392843d85108bf017055f1954efe50e35c",
+    "local_parts/usb4105/sources/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/easyeda_decorators.ato.json": "3737fa717d2503184d9424ce5a1fe0fe2c076dc4977cbdee495d3763698d9d4e",
+    "local_parts/usb4105/sources/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/electrical.ato.json": "9d7d3b15328829fb4529cfee25acbb60cace5c10336da4d49cc54b3e9d64615f",
+    "local_parts/usb4105/sources/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/kicad_decorators.ato.json": "c3c43bea8a82e1696db1915a471fd7d626271af449cf5760f553b092468f74d6",
+    "local_parts/usb4105/sources/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/manufacturing.ato.json": "513c609607035b176f76015cd72f0025947663304c02fc34ab83b467436b8433",
+    "local_parts/usb4105/sources/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/project.ato.json": "d57a7e46e1ea4cfafbaf7f394d73681619d00f9e616911b8df69c2e4399c6190",
+    "local_parts/usb4105/sources/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/shape.ato.json": "9a2034a194f0800d0b9d9f709d30d635ed5d4809adbf1d187264548869735fac",
+    "local_parts/usb4730/GCT_USB4730.datasheet.pdf": "fde44b0ac79cd689b37fb438e962c1b0af5e32ae67c66cb9bc001668b7be5c7a",
+    "local_parts/usb4730/GCT_USB4730_GF_A.ato": "635240d6bf275bac278332a358600d215a5be0d1011b644edc503d2334ea4601",
+    "local_parts/usb4730/build_assets.py": "367ba6a5d16174e67692949576151a626397b4744e031b91257d46d9e1f06d91",
+    "local_parts/usb4730/build_model.py": "ea6089a71ba6c0f6dd6d93d92ed1a503077c62d1dd4020407fa1535c3a1d7362",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/altium_decorators.ato.json": "2d54c3f8b9513ab862093a6bbb3eb0cdc9a125b963e3a17012b6da9f88c4cb3f",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/assets/3d_models/usb4730/usb4730.3dmodel.glb": "802d9d98d3e05366929ccb077e0e83c8d727ab2fa37771124df7a21e731a2a96",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/assets/3d_models/usb4730/usb4730.3dmodel.step": "69325d834c2b363d6113662f72b2f4e97912dd333b760fdefb25dc4995f20f6d",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/atopile_decorators.ato.json": "45e17330d83e6702b32aec11f6679239de71002f9ac9a50885e5c700507a95bd",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/easyeda_decorators.ato.json": "45a8dd42146bcb7ca7238aa3acfde8c129ab6d2ff09c1fd57c8b6afa043f7d8b",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/electrical.ato.json": "57e3f2883eec854f425bf11666a321100dae51f49a39facd5c6fe229998fe842",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/kicad_decorators.ato.json": "b1a560a3c5eecabc8b5c03d47f0fa1af46c337986428ec70e297afb150d66fda",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/layout_rules.ato.json": "b93de0d1f45a02796a57076f7b2bf8e3785d7bc7883b317bd24294a22f22e224",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/manufacturing.ato.json": "d4fc7ee41c545ce5549a2560370dd35c0db87ca48b6f15af7ba20b42691ba781",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/project.ato.json": "275004fed6c34600a3de1b32746ddabbca7475f927123ad04f8506dbb5ceb5ba",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.pcb.hl/shape.ato.json": "908e0fdfef74b73459ead94f14481dba63a40ed17fad2ff56a450610d5103120",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.sch.hl/altium_decorators.ato.json": "7c8ee053e5f93715c851f67a85571a0f633c82feab04e85ff5f8a2cf020b3712",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.sch.hl/electrical.ato.json": "9d7d3b15328829fb4529cfee25acbb60cace5c10336da4d49cc54b3e9d64615f",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.sch.hl/kicad_decorators.ato.json": "c3c43bea8a82e1696db1915a471fd7d626271af449cf5760f553b092468f74d6",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.sch.hl/project.ato.json": "1de6d632e6eab3c1e4a5522ba437cdf71558f64ca24de0df697f70711221ab09",
+    "local_parts/usb4730/part/GCT_USB4730_GF_A.sch.hl/shape.ato.json": "03f41365b27af354bc04c16161d46684fa4d127d22394b989739872982b5ea37",
+    "local_parts/usb4730/sources/GCT_USBTJ-04.datasheet.pdf": "1854620274b9fa5aeddbb5f609d86aa104d90c8f6c005a6ab22d1450db37e4fa",
+    "local_parts/usb4730/sources/usb4730_authored.step": "69325d834c2b363d6113662f72b2f4e97912dd333b760fdefb25dc4995f20f6d",
+    "mechanical/board.svg": "f9522e62ab0d8e7f23bf5f099c736d72806121ed29e6f7756b289e9b87491081",
+    "models/mechanical-coverage/assets/degson-2edgrc-3p-envelope/degson-2edgrc-3p-envelope.3dmodel.glb": "e8c05b57e12e84dc1fa1855975ffb54c040742a6112af5d4d7deca401c1060d0",
+    "models/mechanical-coverage/assets/degson-2edgrc-3p-envelope/degson-2edgrc-3p-envelope.3dmodel.step": "a5947265ca160c32f750e660543007e3ed7d9f8e4ce2efcae37ffc6cafd36d71",
+    "models/mechanical-coverage/assets/esp32-c6-wroom-1-envelope/esp32-c6-wroom-1-envelope.3dmodel.glb": "7c001caf6685ae6b3f17a2602ed4c8ad544619f540c6f3e40bf9fe1791d83578",
+    "models/mechanical-coverage/assets/esp32-c6-wroom-1-envelope/esp32-c6-wroom-1-envelope.3dmodel.step": "35ab0824fc718e89d09b70b29749c649dcd3c901aa566f29e3da469691b02d48",
+    "models/mechanical-coverage/assets/t5848-envelope/t5848-envelope.3dmodel.glb": "b63f8277e7c82ff307d002fea7a73a130e0c7b38cd9768bc3640739ef60a00b5",
+    "models/mechanical-coverage/assets/t5848-envelope/t5848-envelope.3dmodel.step": "196c5419d22ed6e9d1ff016fcc37fd287909eb88a078f5ad3ca04f8b16db86f6",
+    "models/mechanical-coverage/assets/tl3340-envelope/tl3340-envelope.3dmodel.glb": "631ecb8768a529691ebcb9941dc195669090fed81fe142585d0c2ed5b18a3844",
+    "models/mechanical-coverage/assets/tl3340-envelope/tl3340-envelope.3dmodel.step": "b53834998abdac2bcefe286505a3ddd5b62e1a2ae8e1bf36819f8daac4714802",
+    "models/mechanical-coverage/assets/tps25730d-ref-envelope/tps25730d-ref-envelope.3dmodel.glb": "12a51f108507b6f29ef3e7abdf2f4b616bd988d85dd2c14f412dec099b4b03f2",
+    "models/mechanical-coverage/assets/tps25730d-ref-envelope/tps25730d-ref-envelope.3dmodel.step": "c36220374d2ffdd8f2d5bffd482a6aea339be6b1725266ad01a29faec58608b0",
+    "models/mechanical-coverage/binding-manifest.json": "35140c070a3087a56b07740f6cfa3e2ff63e681c51a666e5db18203ca5311bf3",
+    "models/mechanical-coverage/build_envelopes.py": "699b7044b0315b4c47f2911e0aacebc6393beb6454dfe2459b76cc5de187430e",
+    "models/mechanical-coverage/sources/DEGSON_2EDGRC_5_08_03P_14_100A_H.datasheet.pdf": "e80e0c02c2ef9c5ce3da313e54becc388d0e6df2e6c201e41bbd3739306fc627",
+    "models/mechanical-coverage/sources/Espressif_Systems_ESP32_C6_WROOM_1_N8.datasheet.pdf": "0f5f420bb4130c36a62b28037e96c2a9ed1442195ef88991a3b59008de1b0425",
+    "models/mechanical-coverage/sources/TDK_InvenSense_MMICT5848_00_012.datasheet.pdf": "07381c027573391ee312bc5581cdd0a37ccbaa8c70f2602d60b1900a5724ed6b",
+    "models/mechanical-coverage/sources/TL3340AF160QG.datasheet.pdf": "edbe3303f8c07979cb4a1233a0ba7b02b5a99c9bbab6e7f0bfccd370cf290eb3",
+    "models/mechanical-coverage/sources/Texas_Instruments_TPS25730DREFR.datasheet.pdf": "21ea4dc8b4aa380c343104dc4c8e375303f67b4453481f28fb350dbf98461ac2",
+    "models/mechanical-coverage/validation.json": "6002583669262087c846b8ef647adb328f0dcd0e1e79727c9da4600a3744e638",
+    "models/part-models/README.md": "710a7e81106d4170c3b743ccb6431fd38d8834460e6482fd2760d76d924de93d",
+    "models/part-models/aligned/degson-2edgrc-5.08-03p.3dmodel.glb": "456d39ccd32bed7be8a4ec74065fb77649ed2eaceab3dddcd81047695dd6cd30",
+    "models/part-models/aligned/degson-2edgrc-5.08-03p.3dmodel.step": "6b7f44ca8e0ac0f85eda3554b07d830c5adec64cd9c6390b80fb27251f3fd20f",
+    "models/part-models/aligned/esp32-c6-wroom-1.3dmodel.glb": "f6f3651a99e2599b44cd59b36184bd5faa24e3ea94c155b47d4bd9c746094909",
+    "models/part-models/aligned/esp32-c6-wroom-1.3dmodel.step": "80b60a63148af89a085bb608a92c47ffa1ab82ebecbb2922049b87622c1307af",
+    "models/part-models/aligned/lga-3.5x2.65-mic.3dmodel.glb": "535689ba780e27af910cf15bfb4d6f393e22888374cac5979cb6f50aa4ab7505",
+    "models/part-models/aligned/lga-3.5x2.65-mic.3dmodel.step": "d80c20b249e5ec1475d234adf8b1ef3f67bed593b9c5cb5530edb602253c3568",
+    "models/part-models/aligned/tl3340af.3dmodel.glb": "e910865476582a078dc2eb9664bb3d7585e633110ed402868fff81e832683952",
+    "models/part-models/aligned/tl3340af.3dmodel.step": "1182595e20d533f0a1296fa3f77a2532b80b5b977a1dff046307465646409739",
+    "models/part-models/aligned/wqfn38-4x6.3dmodel.glb": "20cfaac8c21274a60147d1b71ceff0dd3ec4fbfacb6c0ac5fe889997f4c6f001",
+    "models/part-models/aligned/wqfn38-4x6.3dmodel.step": "70abecfe3c3f00d0b3333fbf62b959b915e9da6c79e312e8004c7968099cb990",
+    "models/part-models/baked/esp32-c6-wroom-1.3dmodel.glb": "b42b3ec0d21dc18487be38a4e2ce491dd54421de3d8e1da35b0e95e753eba4bb",
+    "models/part-models/baked/esp32-c6-wroom-1.3dmodel.step": "9565ee695edb06a09ae9a7017485ac54391e0ba9f0cab58609fd185e6351f4ac",
+    "models/part-models/baked/mstba-2.5-3-g-5.08.3dmodel.glb": "1741ad26c263b2b4211853f2944c582b0a5c472344576eb3a51d2d9cd34fbec3",
+    "models/part-models/baked/mstba-2.5-3-g-5.08.3dmodel.step": "b7739c5a904aef2a0d8c9a8190259d58c6ddbeab5031b8cea374fb50f64dcd31",
+    "models/part-models/baked/tl3340af.3dmodel.glb": "288a9e38844e37ed15efd5097890684230d22ec5e64e541fbfd042264e07cda8",
+    "models/part-models/baked/tl3340af.3dmodel.step": "4d08ab77da2edd112fe84140d9666db9ee1858347a586f52efe5c7e4ce6bea97",
+    "models/part-models/baked/tps25730d-ref-wqfn38.3dmodel.glb": "afe7745825f8ecf0ca430e163bbcb4754afde5fd8e8b1061b82952ca5952c763",
+    "models/part-models/baked/tps25730d-ref-wqfn38.3dmodel.step": "2bc0de6947c5a29819f5813e6a7c19246fb72795e835cc6e6d4a33ac26ca11b4",
+    "models/part-models/obj_to_step.py": "94db06bda5e2e7e5875f0839ae8cf184fa38efbe3dd39866ad4e5c60e31b8a10",
+    "models/part-models/sources/DEGSON_2EDGRC-5.08-03P_easyeda_36d3c9cc62d14fc79d9dbf92fef586f9.obj": "1002f8cf6b67e1d8dd54e95aee849530f442b9b5309e77fd6e0a6d8d94fd31a6",
+    "models/part-models/sources/DEGSON_2EDGRC-5.08-03P_from_easyeda_mesh.step": "44585bea2501ab372d1431a4d938e458ca29ab3ea71c8c0c502da63c2b650a66",
+    "models/part-models/sources/ESP32-C6-WROOM-1.STEP": "9565ee695edb06a09ae9a7017485ac54391e0ba9f0cab58609fd185e6351f4ac",
+    "models/part-models/sources/InvenSense_ICS-43434-6_3.5x2.65mm.step": "f02a7427658e9b815639a8599501b47d22fa9c90982458b2b8627ea69254b506",
+    "models/part-models/sources/PhoenixContact_MSTBA_2,5_3-G-5,08_1x03_P5.08mm_Horizontal.step": "b7739c5a904aef2a0d8c9a8190259d58c6ddbeab5031b8cea374fb50f64dcd31",
+    "models/part-models/sources/QFN-38-1EP_4x6mm_P0.4mm_EP2.65x4.65mm.step": "2bc0de6947c5a29819f5813e6a7c19246fb72795e835cc6e6d4a33ac26ca11b4",
+    "models/part-models/sources/TL3340AFxxxQG.stp": "4d08ab77da2edd112fe84140d9666db9ee1858347a586f52efe5c7e4ce6bea97",
+    "poses_all.json": "1d4c605ad4d092f62a433ee4c4d2690294ddeccf1a59a2fd77db3a7481515b5a",
+    "repo.ato.yaml": "d9108fe4f23bbf6ac59bb4303eb822159fe3af3c91b405e2e87253f14f05a5d8",
+    "scripts/add_ground_vias.py": "571116c1a9781b632abdee64dfb75002c397a90891230eff31ddf9df05a8f415",
+    "scripts/add_same_net_trace.py": "cfc81ae697a991936e10317dbb67ffbe01d28ef18fdc8275a491f93c97658a24",
+    "scripts/antenna_fence.py": "6b1f80a3a10584263789d16e6bf9cf266c4efe8ff2cc8f5187b3042d78de7974",
+    "scripts/check_jlc_stock.py": "07c7a8cc6371c12225e36136c0762037d7ddd0053d95f579d1dfa9cd3468c3a9",
+    "scripts/drc_fix.py": "d3bd33c9aaed146eb69e8a3a1746c35087b66b9371adb3443c7ba44ff1ea2342",
+    "scripts/drc_fix2.py": "bc4f685393f68aff699325d68823e40f50cf9020b5782a6d1b9f0bd2d63bae4d",
+    "scripts/drc_fix3.py": "bd553f55fea47bc6915c26640368b932f7a40c47732ffb52d7083d581fd6f401",
+    "scripts/drc_fix4.py": "b913d8f0f4a6fad0b2bf05251b624412ad470d58f38216d83b4f432d401d71d5",
+    "scripts/drc_fix5.py": "05c1175c48acdbcad80dd65b35e88e742eb60893848ce1c0919b7f819db971cc",
+    "scripts/drc_fix6.py": "137e5f0f06f5bd73db5e6652bcfede606bd2553afa9f64878ce45eecaac82f22",
+    "scripts/dump_ids.py": "ef2520f9e39003365aa9946c69942277fd54265d2987a466515fc8d69903b34c",
+    "scripts/export_bom.py": "a3583619d3c4b8675972386ba8924ab37d8470f47acbf6020e128f2d8f87ad47",
+    "scripts/gnd_audit.py": "8000ccbc256bf1aab0cfa730d87ccf2401cbe4e0c82b0208a6d1e30be31db1c5",
+    "scripts/gnd_audit_dump.py": "6a507fe0208c49fc0b4bf57a90dd88e0dbf35c0986603143b7258165a69e13fb",
+    "scripts/gnd_stitch.py": "94dfb665ec105965bc09dda89b8d71e2e4215ac41c3c99929aa0ebae7599b69d",
+    "scripts/hl_records.py": "6f30e719674d5a7ab181d0c2630f1ce3d7af0c2a3f987ad2d28fc0ddb7eb7d88",
+    "scripts/place_cobrand.py": "6ad4beb095b6a9460b98114a70cd7d83b3eabe1c04747ba713bdf89996bf6e3a",
+    "scripts/place_silk.py": "e4b7630cb6c631dd1de22dd6e5e9119a96b7c28eff167f9ed78b1bf3b781bebd",
+    "scripts/pnr_dump.py": "d6621ddeb8abb7c3901b26ac8d8b10da4cb1908e94dbcb6023cee39214bc5b54",
+    "scripts/pnr_place_east.py": "1c0d8fd5ab33caaa6e1d3f7a6407916b9810b0fb1864a303465d600a39e86356",
+    "scripts/pnr_power_copper.py": "81b22c3f9668050d866f9d2f82b740f21a9799ce66350fb18d4a721325a91f74",
+    "scripts/pnr_q.py": "87fca0fefa4d0013a1d2acc29a97741b9c2e8819cb4e195fdbf6e2cef2a40a23",
+    "scripts/q3_thermal_vias.py": "35510959593195688830bd03324dcf8902803a323e49023a622096243ff6450a",
+    "scripts/relocate_conflicting_silk_outlines.py": "f46fc7c220c7bbf3af73ed92e763535184414a218cb172091efb9ac45f696961",
+    "scripts/repair_footprint_fabrication.py": "b8ce3225f122f96a8b5ee0fcacf21d4e3bf9e506b46c756473032f56e0366ddc",
+    "scripts/repair_thermal_vias_and_mask.py": "7b9ace83e2c3b55319a4246f07144e4358a9236a0645035298dfa5976dc8ae23",
+    "scripts/u1_thermal_vias.py": "defc8735de73ab778ad025e4fa0509d0b2d447d9c1e83613e78d26709aae7a52",
+    "scripts/u1_vout_stitch.py": "3c61d2c0f538a95b8f09c26f4fc79d44484d2903c7ff93a83339b2ca451c947e",
+    "scripts/usb_data_escape.py": "006a01c5d6ed4436c3aa14f0031bb93952d2a6c67f34f5ca519926d53f289c8a",
+    "scripts/usb_locator_copper_relief.py": "5e826eccc77f364f8124f3291a631b44f8a40f4f1d929a8a9f0f03c0dbfa1d46",
+    "scripts/usb_pair_geometry.py": "f9cbeb8d5f9cd5befe58d6d5597e024a2dad53536dab9e177fc6506e61670245",
+    "src/led/led_channel.ato": "b2d371044f1ea83a832f98dcd83ae5b10b9838a106b8789616bf46ba3856a7d2",
+    "src/main.ato": "0e25947326100445bb806bf99cf622c0dfb9e12a502a302f50fd457b0b3e361b",
+    "src/mcu/io_expander.ato": "ce2bc25ae296c59a5ee63a8dac7ef05291aa249aac6b8756d471bb9dc2bd5aa1",
+    "src/mcu/mcu.ato": "0f1d04d1d4036e3f86cd6a86dc384274d361021aa8a64e5ac10b4c33b65020fa",
+    "src/parts/passives.ato": "9d3c7392a355aff160f55ddf859cf2671de8e28bbdf7e8ff619d560c0bd0f51b",
+    "src/power/logic_3v3.ato": "239946e7ed4f8abc3264829dc78be6b531c18a14f25ba5507de5f7a156375c27",
+    "src/power/logic_5v.ato": "34309f994bbc44f3c1f4ccb054a3c81f2ec360fe0e8670fb91eb019326018bc6",
+    "src/power/pd_input.ato": "f854306c00fc40feb52b4d513505a4e83d0ec443895a60faf752114a271cb6de",
+    "src/power/rail_monitor.ato": "0f36da4c69b6a50b3bb9bd814843fe9e6156fa2957846f1c1b9800aba939af83",
+    "src/power/system_5v.ato": "2e753f1a225f4bcc95c4c20c0cd2cf76e640407e8a9ae263a11bbf8893b85197",
+    "src/power/usb_input.ato": "5b51711f8452889944325e999f9d4d4479bdda719c42d7c4c449e73aa217f05e",
+    "src/sensors/fet_temp.ato": "852563ebd6d773db28adf2d1b54164336fbe67f05e5d2bad7e03ad438e440a15",
+    "src/sensors/microphone.ato": "5bdf3519430a762dd4ac8c4d7fa00d3a9d2f6e84bd5db69f9858bbea51b6f16f",
+    "src/sensors/qwiic.ato": "5a3371342247f251308f7d51d6925022ae85e2712f8753655a49d691b167decc",
+    "src/sensors/sensors.ato": "faa109465ffb601411bf6ce382cb682286f389711c6e7145e6852c35087fc874",
+    "src/test/access_pads.ato": "c7590db754106c679170b2be029d30c76e86de957a8192762505218864050798",
+    "src/test/eol_pads.ato": "e5e01da94cf27dbabe9b3089e391bf9de167724b7b35be3156dd78868b883468"
+  },
+  "stackup": {
+    "layers": [
+      {
+        "kind": "silk_screen",
+        "name": "Top silk screen",
+        "thickness_mm": 0.01
+      },
+      {
+        "color": "Matte Black",
+        "kind": "solder_mask",
+        "material": "Liquid Photoimageable",
+        "name": "Top solder mask",
+        "thickness_mm": 0.02
+      },
+      {
+        "kind": "copper",
+        "material": "copper",
+        "name": "Top copper",
+        "thickness_mm": 0.035
+      },
+      {
+        "er": 4.1,
+        "kind": "prepreg",
+        "material": "fr4",
+        "name": "Prepreg",
+        "thickness_mm": 0.0994
+      },
+      {
+        "kind": "copper",
+        "material": "copper",
+        "name": "Inner 1 copper",
+        "thickness_mm": 0.0152
+      },
+      {
+        "er": 4.43,
+        "kind": "core",
+        "material": "fr4",
+        "name": "Core",
+        "thickness_mm": 1.265
+      },
+      {
+        "kind": "copper",
+        "material": "copper",
+        "name": "Inner 2 copper",
+        "thickness_mm": 0.0152
+      },
+      {
+        "er": 4.1,
+        "kind": "prepreg",
+        "material": "fr4",
+        "name": "Prepreg",
+        "thickness_mm": 0.0994
+      },
+      {
+        "kind": "copper",
+        "material": "copper",
+        "name": "Bottom copper",
+        "thickness_mm": 0.035
+      },
+      {
+        "color": "Matte Black",
+        "kind": "solder_mask",
+        "material": "Liquid Photoimageable",
+        "name": "Bottom solder mask",
+        "thickness_mm": 0.02
+      },
+      {
+        "kind": "silk_screen",
+        "name": "Bottom silk screen",
+        "thickness_mm": 0.01
+      }
+    ],
+    "name": "JLC04161H-3313"
+  },
+  "version": 1
+}

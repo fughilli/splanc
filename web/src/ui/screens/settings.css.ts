@@ -19,6 +19,9 @@ const CSS = `
 .settings-group + .settings-group { margin-top: var(--sp-4); }
 
 .settings-tabs {
+  --tab-ease: var(--ease);
+  position: relative;
+  isolation: isolate;
   display: flex;
   gap: var(--sp-2);
   border-bottom: 1px solid var(--border);
@@ -26,6 +29,12 @@ const CSS = `
   /* Four tabs fit a 390 px phone; scroll rather than squeeze if a fifth lands. */
   overflow-x: auto;
   scrollbar-width: none;
+}
+.settings-tabs > .tab-highlight {
+  inset-block: auto 0;
+  height: 2px;
+  background: var(--accent);
+  opacity: 1;
 }
 .settings-tab {
   background: none;
@@ -40,7 +49,7 @@ const CSS = `
   white-space: nowrap;
   flex: none;
 }
-.settings-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+.settings-tab.on { color: var(--text); }
 .settings-legend {
   font-size: var(--f-caption);
   text-transform: uppercase;
@@ -77,7 +86,7 @@ const CSS = `
   cursor: pointer;
 }
 .settings-seg button:first-child { border-left: 0; }
-.settings-seg button.on { background: var(--accent); color: #fff; }
+.settings-seg button.on { background: var(--accent); color: var(--on-accent, #fff); }
 
 .settings-swatches { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .settings-swatch {
@@ -89,13 +98,19 @@ const CSS = `
   padding: 0;
 }
 .settings-swatch.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
-.settings-swatch--custom {
+.settings-swatch.settings-swatch--custom {
+  width: 1.9rem;
+  height: 1.9rem;
+  border-width: 2px;
+  border-radius: 50%;
   display: grid;
   place-items: center;
   background: var(--surface-2);
   color: var(--text-dim);
 }
-.settings-swatch--custom svg { width: 16px; height: 16px; }
+.settings-swatch--custom svg { position: relative; width: 16px; height: 16px; }
+.settings-swatch--custom:not(.settings-swatch--picked) .k-cswatch-fill { display: none; }
+.settings-swatch--custom.settings-swatch--picked { color: var(--on-accent); }
 
 .settings-select {
   background: var(--surface-2);
@@ -206,6 +221,8 @@ const CSS = `
   flex-direction: column;
   gap: var(--sp-3);
   padding: var(--sp-4);
+  padding-left: calc(env(safe-area-inset-left, 0px) + var(--sp-4));
+  padding-right: calc(env(safe-area-inset-right, 0px) + var(--sp-4));
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-4));
   background: rgba(16, 16, 20, 0.96);
   border-top-left-radius: var(--r-card);
@@ -238,8 +255,8 @@ const CSS = `
 .dbgconn-fail {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + var(--sp-4) + 2.2rem);
-  left: var(--sp-4);
-  right: var(--sp-4);
+  left: calc(env(safe-area-inset-left, 0px) + var(--sp-4));
+  right: calc(env(safe-area-inset-right, 0px) + var(--sp-4));
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);

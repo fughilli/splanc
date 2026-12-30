@@ -3,7 +3,8 @@
 //! behaviour the firmware relies on (the crate itself is `no_std`).
 
 use ledmapper_osc::{
-    for_each_message, ingest, parse_manifest, Config, Mailbox, OscArg, PortTable, MAX_WIDTH,
+    for_each_message, for_each_topic, ingest, parse_manifest, Config, Mailbox, OscArg, PortTable, TopicPort,
+    MAX_WIDTH,
 };
 
 /// Build a null-terminated, 4-byte-padded OSC-string.
@@ -398,4 +399,29 @@ fn mailbox_drops_a_long_message_that_does_not_fit_whole() {
     mb.drain(&cfg, &PortTable::empty(), &mut |slot, v| got.push((slot, v.len())));
     got.sort();
     assert_eq!(got, vec![(4, 4), (8, 4), (12, 1)]);
+}
+
+/// Topic-bound uniforms (docs/design/mesh-messaging.md §2.3): the manifest's `topic` and
+/// `topic_age` fields, and a `doc` that merely mentions "topic" binds nothing.
+#[test]
+fn manifest_topics() {
+    let m = br#"[{"name":"q","slot":0,"width":4,"topic":"imu/quat","ui":{"kind":"slider"},"default":[0,0,0,1]},
+{"name":"age","slot":4,"width":1,"topic":"imu/quat","topic_age":1,"default":[1000000]},
+{"name":"speed","slot":5,"width":1,"default":[1],"doc":"the \"topic\" of the day"}]"#;
+    let mut got = Vec::new();
+    for_each_topic(m, |t| got.push(t));
+    assert_eq!(
+        got,
+        vec![
+            TopicPort { slot: 0, width: 4, topic: "imu/quat", age: false },
+            TopicPort { slot: 4, width: 1, topic: "imu/quat", age: true },
+        ]
+    );
+    // The ports are still named uniforms (OSC and the app address them by name).
+    let t = parse_manifest(m);
+    assert_eq!(t.resolve("q").map(|p| p.slot), Some(0));
+    assert_eq!(t.resolve("speed").map(|p| p.slot), Some(5));
+    let mut none = 0;
+    for_each_topic(b"[]", |_| none += 1);
+    assert_eq!(none, 0);
 }

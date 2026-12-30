@@ -1,0 +1,77 @@
+{
+  "format_version": 1,
+  "schema_version": 0,
+  "layer": "project",
+  "created_at": "2026-11-30T11:02:05Z",
+  "high_water_mark": "2026-11-30T11:02:05Z",
+  "dirty": false,
+  "record_count_total": 1,
+  "record_count_live": 1
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "v0bAg1aBRtG1UoczORf7Uw",
+  "object": {
+    "__type__": "Type:pcb.project.Assembly.Footprint",
+    "designator": "",
+    "board_feature": false,
+    "populated": true,
+    "pads": [
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          },
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_number": "1",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:n2gOoS8SReaM50zDl1mfUw",
+          "@manufacturing:zzPyoZ4CQHa4_cchDKKErA"
+        ]
+      },
+      {
+        "__type__": "Type:pcb.project.SMTPad",
+        "layers": [
+          {
+            "__type__": "Type:pcb.project.PadLayer",
+            "shape": {
+              "__type__": "Type:pcb.project.PadShapeSimple",
+              "kind": "rect"
+            }
+          }
+        ],
+        "pad_number": "2",
+        "electrical_type": "load",
+        "stack_topology": "simple",
+        "locked": false,
+        "free": true,
+        "manufacturing_operations": [
+          "@manufacturing:9rY-71nLQ8SP796Npjy6Bw"
+        ]
+      }
+    ],
+    "geometry": [],
+    "properties": [],
+    "pick_and_place": "@manufacturing:w_p0DXESQe-Uv2JJDStRMA",
+    "models_3d": [],
+    "locked": false,
+    "id": "v0bAg1aBRtG1UoczORf7Uw"
+  }
+}

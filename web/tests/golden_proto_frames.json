@@ -7,7 +7,8 @@
       "decoded": {
         "type": "hello",
         "client": "android-web",
-        "appVersion": "0.1.0"
+        "appVersion": "0.1.0",
+        "wantAddress": false
       }
     },
     {
@@ -395,7 +396,10 @@
         "fwGitDirty": false,
         "fwVersion": "",
         "features": [],
-        "fxbFormat": 0
+        "fxbFormat": 0,
+        "uptimeS": 0,
+        "lastReset": "LAST_RESET_UNKNOWN",
+        "address": 0
       }
     },
     {
@@ -421,7 +425,10 @@
         "fwGitDirty": true,
         "fwVersion": "",
         "features": [],
-        "fxbFormat": 0
+        "fxbFormat": 0,
+        "uptimeS": 0,
+        "lastReset": "LAST_RESET_UNKNOWN",
+        "address": 0
       }
     },
     {

@@ -179,6 +179,28 @@ test("no hash (the installed app's start_url) goes to the fallback, not /onboard
   assert.deepEqual(log, ["fallback"]);
 });
 
+test("a pending route module cannot replace the newer screen", async () => {
+  nav = installHistory("#/maps");
+  const log: string[] = [];
+  let finish!: (value: string) => void;
+  const loaded = new Promise<string>((resolve) => { finish = resolve; });
+  const r = makeRouter(log, (router) => {
+    router.addLazy("/deferred", () => loaded, (name) => stub(name, log));
+  });
+  r.navigate("/deferred");
+  await settle();
+  r.navigate("/effects");
+  await settle();
+  finish("deferred");
+  await settle();
+  assert.deepEqual(log, ["maps", "effects"]);
+
+  r.navigate("/deferred");
+  await settle();
+  assert.deepEqual(log, ["maps", "effects", "deferred"]);
+  assert.equal(r.origin(), "/effects");
+});
+
 test("leave() back to the origin pops the one-shot entry; Forward can't re-enter it", async () => {
   nav = installHistory("#/maps");
   const log: string[] = [];

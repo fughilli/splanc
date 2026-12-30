@@ -9,8 +9,10 @@
 //!
 //! **AP-anchored** (desk #66): fixtures stay on the AP and send mesh frames on its channel;
 //! the channel rule follows the AP on a move or a rejoin (§4.2) and pauses mesh TX while a
-//! background sweep has the radio elsewhere. Mesh-only mode (`kModeMesh`) is the next PR: it
-//! acts on [`ChannelAction::Camp`], which this build only reports.
+//! background sweep has the radio elsewhere. **Mesh-only members** (design §18): an invited
+//! member camps instead — it never associates, its radio sits on the mesh channel, follows
+//! our mesh's adverts to a new one and sweeps for the mesh when it hears nothing
+//! (`MeshStack::camp_step`, read by the transport as `ns_mesh_get(12)`).
 //!
 //! **Membership** (M7, mesh_gw.rs `mesh_admin`): the app provisions a fixture into a closed
 //! mesh (the mesh id, the site secret or none for an approval join, the admin public key);
@@ -51,28 +53,56 @@ use core::fmt::Write;
 
 use splanc_mesh::crypto::{DeviceKey, Entropy, PublicKey};
 use splanc_mesh::membership::{Credentials, MeshState, Mode, Phase, ProvisionSource, STATE_LEN};
-use splanc_mesh::ports::Port;
-use splanc_mesh::meshtime::{ShowEpoch, SyncState};
+use splanc_mesh::ports::{ControlHeader, Port};
+use splanc_mesh::meshtime::{ShowEpoch, SyncReport, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
-use splanc_mesh::timesync::Adjust;
+use splanc_mesh::ble_leg::{BleLeg, LinkMem, WithBle};
 use splanc_mesh::ip_leg::{IpAddr, IpLeg, IpLink, WithIp};
-use splanc_mesh::wallclock::{LocalWall, Zone};
+use splanc_mesh::wallclock::{Decision, LocalWall, Zone};
 use splanc_mesh::wifi_p2p::{self, ChannelAction, ChannelRule, GroupPolicy, P2pConfig, Radio, RxVerdict, TxResult, WifiP2p};
 use splanc_mesh::NodeId;
 use swarm_net::update::Flash;
+use crate::mesh_heap::HeapBox;
 
 pub mod mesh_blob;
+pub mod mesh_disc;
 pub mod mesh_gw;
+pub mod mesh_heap;
+pub mod mesh_topic;
+/// The member records' layout (DEVICE_LOG_MEMBER), shared with the player crate.
+pub mod member_record;
+#[cfg(test)]
+mod mesh_release_files;
 
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
-/// The air backhaul with the IP leg beside it (host members, `splanc_mesh::ip_leg`).
-type Stack = MeshStack<WithIp, P, DevKey, EspRng, 16>;
-/// `MeshStack::tick` scratch (it needs `scratch_len()`, ~0.7 KB; checked at create).
-const SCRATCH: usize = 1024;
+/// The air backhaul with the IP leg beside it (host members, `splanc_mesh::ip_leg`) and the
+/// BLE leg around both (one GATT link to another lamp, `splanc_mesh::ble_leg`). The leg is
+/// held by reference: it lives in a small allocation of its own ([`alloc_leg`]), and the
+/// link's ring only while a link is up ([`lend_link_mem`]), so MESH ON's one big block
+/// (mesh + tick stack) is the size it was without the leg. That block is the allocation
+/// that fails first: a re-form after MESH OFF needs it fresh from a fragmented heap (the
+/// mesh_invite NO_MEMORY of train 1224-336: 172 B short with the leg in the block).
+type Stack = MeshStack<WithBle<WithIp, &'static mut BleLeg>, P, DevKey, EspRng, 16>;
+/// The most `MeshStack::tick` writes into its scratch (`Node::scratch_len`): one outgoing
+/// packet body (`NetOf::<P>::MAX_FRAME`), the link frame around it (unicast header + body),
+/// and the backhaul frame (every leg's MTU is at most Wi-Fi's: `WithBle` and `WithIp` cap
+/// theirs at `wifi_p2p::MTU`). 225 + 240 + 250 = 715 B at P = 200.
+const SCRATCH_NEED: usize = {
+    let body = swarm_net::net::NetOf::<P>::MAX_FRAME;
+    body + (splanc_mesh::link::link_overhead(true, body) + body) + wifi_p2p::MTU
+};
+/// `MeshStack::tick` scratch: its need, to 16 B (was 1 KB: 309 B unused, in MESH ON's block).
+/// Still checked against `scratch_len()` at create.
+const SCRATCH: usize = (SCRATCH_NEED + 15) & !15;
+const _: () = assert!(SCRATCH_NEED == 715 && SCRATCH == 720, "the tick scratch's need moved: see SCRATCH_NEED");
 /// Test traffic: senders tracked per receiver, seqs per sender (bitmap).
 const TEST_PEERS: usize = 6;
 const TEST_SEQS: usize = 1024;
+/// The test receive counters (MESH TESTRX): ~890 B on their own allocation, made by MESH
+/// TESTRESET and freed at MESH OFF, so a lamp that never runs a test stream does not carry them
+/// in MESH ON's block (`BLOCK_MAX`).
+type TestRxs = [Option<TestRx>; TEST_PEERS];
 /// The event log the transport drains after each tick.
 const LOG: usize = 1024;
 /// Test packet magic (first byte).
@@ -113,6 +143,8 @@ extern "C" {
     fn lm_clock_wall_get(unix_us: *mut i64, at_us: *mut i64, err_us: *mut i64, source: *mut u8) -> u32;
     fn lm_clock_zone_get(rule: *mut *const u8, rule_len: *mut u32, name: *mut *const u8, name_len: *mut u32) -> u32;
     fn lm_clock_mesh(wall_minus_local_us: i64, wall_minus_mesh_us: i64, epoch_mesh_us: i64, err_us: i64, gen: u32, origin: u16, own: bool) -> u32;
+    fn lm_clock_user_get(me: u16, out: *mut u32);
+    fn lm_clock_user_mesh(sets: *const u32, time: bool, wall_minus_local_us: i64, err_us: i64);
     fn lm_clock_mesh_zone(rule: *const u8, rule_len: u32, name: *const u8, name_len: u32) -> u32;
     fn lm_clock_mesh_clear();
 }
@@ -139,6 +171,10 @@ const P2P_KEEP_SEQ: u32 = 2;
 
 struct Mac {
     pwr: u8,
+    /// `MESH AIR off` (tests): the mesh neither hears nor sends on the air, so a bench lamp
+    /// is BLE-only (mesh-discovery-invite.md T4/T5). Sends complete at once, unheard.
+    air_cut: bool,
+    cut_done: Option<TxResult>,
 }
 
 impl Radio for Mac {
@@ -146,10 +182,20 @@ impl Radio for Mac {
         unsafe { lm_mesh_tx_idle() != 0 }
     }
     fn arm(&mut self, frame: &mut [u8], rate: u8, ack: bool, retry: bool) -> bool {
+        if self.air_cut {
+            self.cut_done = Some(if ack { TxResult::AckTimeout } else { TxResult::Ok });
+            return true;
+        }
         let flags = if ack { P2P_ACK } else { 0 } | if retry { P2P_KEEP_SEQ } else { 0 };
         unsafe { ns_mac_send_p2p(frame.as_ptr(), frame.len() as u32, QUEUE, rate as u32, self.pwr as u32, flags) != 0 }
     }
+    fn set_power(&mut self, code: u8) {
+        self.pwr = code;
+    }
     fn tx_done(&mut self) -> Option<TxResult> {
+        if let Some(r) = self.cut_done.take() {
+            return Some(r);
+        }
         let mut pmd = 0u32;
         if unsafe { ns_mac_tx_done(QUEUE, &mut pmd) } == 0 {
             return None;
@@ -278,13 +324,20 @@ pub struct Mesh {
     tick_max_us: u32,
     tick_n: u32,
     test: TestJob,
-    test_rx: [Option<TestRx>; TEST_PEERS],
+    /// None until MESH TESTRESET (then counted until MESH OFF): see [`TestRxs`].
+    test_rx: Option<HeapBox<TestRxs>>,
     controls: u32,
     packets: u32,
     counter_writes: u32,
     counter_fail: u32,
     camp_reported: u8,
-    log: [u8; LOG],
+    /// Mesh-only (design §18): the channel the camped radio belongs on (0: not camping);
+    /// the transport tunes there and never associates while it is set.
+    camp_ch: u8,
+    /// The event log, its own allocation (made at create, after MESH ON's block): 1 KB out of
+    /// the block takes the block's allocation one heap class down (54,272 to 53,248 heap
+    /// bytes), so MESH ON needs a 1 KB smaller hole (the 580+580 C6 had 53,236 B).
+    log: HeapBox<[u8; LOG]>,
     log_len: usize,
     /// The transport's own words (the tick stack's mutex), and the staged tick arguments
     /// (the tick runs on a stack in this block via a no-argument function).
@@ -309,6 +362,8 @@ pub struct Mesh {
     tb_align: bool,
     tstat_next_us: i64,
     last_state: SyncState,
+    /// The sync state as last reported (`[mt] sync degraded` / back to synced).
+    last_report: SyncReport,
     // ---- the wall clock (RTC PR-8) ----
     /// The player's clock was handed the mesh's record (cleared when it no longer is), the
     /// record generation last logged / zone adopted, and records sent as last logged.
@@ -346,6 +401,20 @@ pub struct Mesh {
     /// The blob store (heap buffers only while a blob is in use) and the scene work.
     pub(crate) blobs: mesh_blob::Slots,
     pub(crate) bs: mesh_blob::BlobState,
+    // ---- discovery (mesh_disc.rs) ----
+    /// The BLE scan duty (per mille) this pass's duties asked for.
+    disc_scan: u16,
+    /// The BLE scan duty's ceiling (permille; console `MESH SCAN`, diagnostics): u16::MAX none.
+    disc_scan_cap: u16,
+    /// The lamp has a touch sensor bound (mesh_glue.h, from lamp power's toggle trigger): a
+    /// touch confirms a held invite (HELLO_TOUCH).
+    touch: bool,
+    // ---- topics (mesh_topic.rs, docs/design/mesh-messaging.md) ----
+    /// The topic state: its own allocation, made on first use (not in this block).
+    pub(crate) topics: mesh_topic::TopicSlot,
+    /// The node and lamp sets (groups) last told to the player's scenes (scene_ffi.rs), as
+    /// an FNV-1a; 0 = never told.
+    scene_member: u32,
 }
 
 /// Bytes of the provisioner token (D-324).
@@ -362,7 +431,7 @@ pub(crate) fn random_token() -> [u8; OWNER_TOKEN_LEN] {
 
 impl Mesh {
     fn log(&mut self, args: core::fmt::Arguments<'_>) {
-        let mut w = Buf { b: &mut self.log, n: self.log_len };
+        let mut w = Buf { b: &mut self.log[..], n: self.log_len };
         if w.write_fmt(args).is_ok() && w.write_str("\n").is_ok() {
             self.log_len = w.n;
         }
@@ -394,6 +463,161 @@ pub extern "C" fn ns_mesh_size() -> u32 {
     (core::mem::size_of::<Mesh>() + ALIGN) as u32
 }
 
+/// [`ns_mesh_size`] as data in the image, for the boot-heap gate's MESH ON check
+/// (tests/test_boot_heap_budget.py reads it from the ELF: MESH ON's block at 580+580).
+#[no_mangle]
+#[used]
+pub static NS_MESH_SIZE_BYTES: u32 = (core::mem::size_of::<Mesh>() + ALIGN) as u32;
+
+/// The most MESH ON's block may be on the riscv32 players: `ns_mesh_size()` rounded to 16
+/// (mesh_glue.h's block_len), without the tick stack. The block is the allocation a re-form
+/// fails on: after MESH OFF it must come fresh from a fragmented heap. The limit is a policy,
+/// not the current size: block + tick stack must fit the hole MESH ON met in the mesh_invite
+/// failure of train 1224-336 (largest free block 56,308 B) with `BLOCK_MARGIN` to spare, so a
+/// PR that adds a few bytes does not break a train, and one that spends the margin does.
+/// State the mesh does not need all the time is an allocation of its own (mesh_heap.rs
+/// `HeapBox`), as the topic state is (mesh_topic.rs `TopicSlot`).
+/// Ledger of the measured block (record a PR that grows it by 64 B or more here):
+/// - 40,496: main 7b3667ef (#1619) with the topic state (1,968 B) on its own allocation, only
+///   on a lamp that uses topics (ns_mesh_size 40,488). #1543 had put the state in the block
+///   (42,448: 476 B over 1224-336's hole). Room under the limit: 452 B.
+/// - 40,736: the gateway's control resend (#955: one 192 B slot holding the latest awaited
+///   command, stack.rs `RESENDS`). Room under the limit: 212 B.
+/// - 40,752: that slot also keeps the members it seals anew (1225-424: listed before their
+///   session handshake; stack.rs `RESEND_LATE`, their sequence and ids: Option<Resend> 224 to
+///   240 B on riscv32). Room under the limit: 196 B.
+/// - 40,760: main 767501c0 after #1568 (+8 B there, under the 64 B rule, not recorded then).
+///   Room under the limit: 188 B.
+/// - (limit) 40,852: the whole allocation sized to a heap class start, with the tick's mutex in
+///   it (mesh_block_class.h; the 96 B lock was its own allocation). Room under it: 92 B, 76 B
+///   after #1200 (40,776, +16 B, under the 64 B rule).
+/// - 40,504: main 45952ee9 with the tick scratch sized to its need (`SCRATCH_NEED`, 715 B;
+///   720 B, was 1,024 B), -304 B of scratch (ns_mesh_size on the meshdev image). Room under
+///   the limit: 348 B, for mesh-only members (#1217, +32 B), invite retries (~40 B) and member
+///   updates (#1221, ~120 B).
+/// - 40,552: mesh-only members (camp, #1217) on train 1227-501 (main with #1823, #1863's
+///   720 B scratch and #1898), ns_mesh_size on the meshdev image. Camp's state is packed to
+///   32 B (its two Option<i64> as sentinels, a u8 sweep index, u16 counters) rather than the
+///   1 KB event log moving to its own allocation: that took 1,040 B more free heap to listen,
+///   and a 480-LED lamp that resumes never resumed (rig-5, 12-26). Room under the limit: 300 B,
+///   for invite retries (~40 B), member updates (#1221, ~120 B) and the control resend's
+///   second slot (~136 B).
+/// - 40,480: the stack's seven optional deadlines kept as i64 with i64::MIN for none (stack.rs
+///   `OptUs`: 8 B, not 16 B, each) and the catch-up and renewal tuples packed the same way:
+///   -72 B. Room under the limit: 372 B.
+/// - 39,592: the test receive counters (MESH TESTRX, 888 B) on their own allocation, made by
+///   MESH TESTRESET and freed at MESH OFF (`TestRxs`): -888 B. Room under the limit: 1,260 B,
+///   kept as margin (not to be filled on purpose).
+/// - 39,560: when mesh time is confirmed, and which side gives way (`Dissent`, two flags and the
+///   step's size in `MeshTime`; two marks in `WallMesh`): +40 B. Late time beacons over Bluetooth
+///   (the wait for their arrival, the link's interval, three counters): +40 B. Each peer's receive
+///   times without padding and its latency in 32 bits: -112 B. The same heap class.
+/// - 39,608: what the user decided about the time and the zone, here and in the record in force
+///   (`WallMesh`): +48 B. The same heap class.
+/// - 38,588: the 1 KB event log on its own allocation (made at create, freed at MESH OFF):
+///   -1,020 B. The whole allocation (block + tick stack + mutex) drops one heap class, 54,272
+///   to 53,248: MESH ON asks for a 53,236-byte block, not 54,260. Main had failed MESH ON at
+///   580+580 on a C6 (largest block 53,236 after ~2 KB of new statics: #1543, #1571, #1200).
+///   The class saved pays for the log (net +32 B of heap once on, against 1,024 B less hole
+///   needed).
+#[cfg(target_arch = "riscv32")]
+const BLOCK_HOLE: usize = 56_308;
+/// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
+/// heap size class (mesh_block_class.h): the hole serves requests up to 56,308 B (a 56,320-byte
+/// class start less poisoning's 12), and the whole allocation, sized to a class start, may be
+/// one class less: 55,296 heap bytes.
+#[cfg(target_arch = "riscv32")]
+const BLOCK_MARGIN: usize = 1_024;
+/// mesh_glue.h kTickStack on a player (the front end's is 15 KiB, with its own heap).
+#[cfg(target_arch = "riscv32")]
+const TICK_STACK: usize = 14 * 1024;
+/// The tick's mutex in the block (mesh_block_class.h kLockAllowance) and what the heap adds
+/// to an allocation (heap poisoning: 12 B).
+#[cfg(target_arch = "riscv32")]
+const LOCK_AND_HEAP: usize = 96 + 12;
+#[cfg(target_arch = "riscv32")]
+const BLOCK_MAX: usize = BLOCK_HOLE + 12 - BLOCK_MARGIN - LOCK_AND_HEAP - TICK_STACK; // 40,852
+#[cfg(target_arch = "riscv32")]
+const _: () = assert!(
+    (core::mem::size_of::<Mesh>() + ALIGN + 15) & !15 <= BLOCK_MAX,
+    "MESH ON's block + tick stack no longer fits the re-form hole with BLOCK_MARGIN: see BLOCK_MAX"
+);
+
+/// The largest single piece of heap MESH ON may ask for: block + tick stack + mutex, sized to
+/// a heap class start (mesh_glue.h alloc_len). The classes are 1,024 B apart here, so the
+/// first byte past this one costs 1,024 B, and MESH ON needs a hole that much bigger.
+///
+/// The build fails above it. To get back under it, shrink the mesh state, or move a part of it
+/// to an allocation of its own that MESH ON makes too (that shrinks this piece, not the total;
+/// what the mesh needs to work is never first allocated in use). Lower this number when the
+/// piece gets smaller. RAISING IT NEEDS A MEASURED REASON IN THE PR TEXT: the lowest free heap
+/// and the largest free block with the mesh on at 580+580 LEDs, on a C6.
+/// mesh_block_budget_test prints the bytes left and checks the sum against the C++ side.
+#[cfg(any(target_arch = "riscv32", test))]
+const BLOCK_PIECE: usize = 53_236;
+/// The largest `ns_mesh_size()` that fits in a piece of `piece` bytes: the tick stack and the
+/// mutex's allowance off, down to block_len's 16 B.
+#[cfg(any(target_arch = "riscv32", test))]
+const fn state_max(piece: usize) -> usize {
+    (piece - 14 * 1024 - 96) & !15
+}
+/// `over` as text, for the build error (a const panic can't format a number).
+#[cfg(any(target_arch = "riscv32", test))]
+const fn over_text(mut over: usize) -> [u8; 59] {
+    let mut t = *b"the mesh state is 000000 B over its budget: see BLOCK_PIECE";
+    let mut i = 24;
+    while i > 18 {
+        i -= 1;
+        t[i] = b'0' + (over % 10) as u8;
+        over /= 10;
+    }
+    t
+}
+#[cfg(any(target_arch = "riscv32", test))]
+const fn check_state(size: usize) {
+    if size > state_max(BLOCK_PIECE) {
+        let t = over_text(size - state_max(BLOCK_PIECE));
+        match core::str::from_utf8(&t) {
+            Ok(s) => panic!("{}", s),
+            Err(_) => panic!("the mesh state is over its budget: see BLOCK_PIECE"),
+        }
+    }
+}
+#[cfg(target_arch = "riscv32")]
+const _: () = check_state(core::mem::size_of::<Mesh>() + ALIGN);
+
+/// The BLE leg's own allocation (small: any hole serves it), made when the mesh is built.
+unsafe fn alloc_leg() -> Option<&'static mut BleLeg> {
+    let p = heap_caps_aligned_alloc(core::mem::align_of::<BleLeg>(), core::mem::size_of::<BleLeg>(), CAPS_INTERNAL) as *mut BleLeg;
+    if p.is_null() {
+        return None;
+    }
+    p.write(BleLeg::new());
+    Some(&mut *p)
+}
+
+/// A link came up: lend the leg its ring (~1.3 KB, freed when the link goes down). False if
+/// the heap has none: the caller closes the link.
+pub(crate) unsafe fn lend_link_mem(b: &mut BleLeg) -> bool {
+    if b.has_mem() {
+        return true;
+    }
+    let p = heap_caps_aligned_alloc(core::mem::align_of::<LinkMem>(), core::mem::size_of::<LinkMem>(), CAPS_INTERNAL) as *mut LinkMem;
+    if p.is_null() {
+        return false;
+    }
+    p.write(LinkMem::new());
+    b.lend(&mut *p);
+    true
+}
+
+/// The link is down: free its ring.
+pub(crate) unsafe fn free_link_mem(b: &mut BleLeg) {
+    if let Some(m) = b.reclaim() {
+        heap_caps_free(m as *mut LinkMem as *mut u8);
+    }
+}
+
 /// Build the mesh in `block` (`ns_mesh_size()` bytes, any alignment) for this node's `mac`
 /// on channel `channel`; `counter_mark` is the persisted frame-counter mark (0 if none).
 /// Returns the mesh, or null. Built in place, field by field, it needs ~10 KB of stack
@@ -404,6 +628,10 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     if block.is_null() || (len as usize) < core::mem::size_of::<Mesh>() + ALIGN {
         return core::ptr::null_mut();
     }
+    // The event log first (small: any hole serves it); dropped if a later step refuses.
+    let Some(log) = HeapBox::<[u8; LOG]>::zeroed() else {
+        return core::ptr::null_mut();
+    };
     let off = block.align_offset(ALIGN);
     let p = block.add(off) as *mut Mesh;
     let mac = *(mac as *const [u8; 6]);
@@ -417,9 +645,12 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
         core::ptr::drop_in_place(core::ptr::addr_of_mut!((*p).stack));
         return core::ptr::null_mut();
     }
+    if let Some(n) = kept_nonces(me) {
+        (*p).stack.disco.nonces = n;
+    }
     use core::ptr::addr_of_mut as f;
-    put(f!((*p).radio), || Mac { pwr: 0x14 });
-    put(f!((*p).rule), || ChannelRule::default());
+    put(f!((*p).radio), || Mac { pwr: 0x14, air_cut: false, cut_done: None });
+    put(f!((*p).rule), ChannelRule::default);
     f!((*p).scratch).write_bytes(0, 1);
     f!((*p).rxv).write_bytes(0, 1);
     put(f!((*p).block), || block);
@@ -431,16 +662,15 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).last_tick_us), || 0);
     put(f!((*p).tick_max_us), || 0);
     put(f!((*p).tick_n), || 0);
-    put(f!((*p).test), || TestJob::default());
-    for i in 0..TEST_PEERS {
-        put(f!((*p).test_rx[i]), || None);
-    }
+    put(f!((*p).test), TestJob::default);
+    put(f!((*p).test_rx), || None);
     put(f!((*p).controls), || 0);
     put(f!((*p).packets), || 0);
     put(f!((*p).counter_writes), || 0);
     put(f!((*p).counter_fail), || 0);
     put(f!((*p).camp_reported), || 0);
-    f!((*p).log).write_bytes(0, 1);
+    put(f!((*p).camp_ch), || 0);
+    f!((*p).log).write(log);
     put(f!((*p).log_len), || 0);
     put(f!((*p).aux), || [0; 2]);
     put(f!((*p).staged), || (0, 0, 0));
@@ -456,6 +686,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).tb_align), || false);
     put(f!((*p).tstat_next_us), || 0);
     put(f!((*p).last_state), || SyncState::Unsynced);
+    put(f!((*p).last_report), || SyncReport::Unsynced);
     put(f!((*p).wall_linked), || false);
     put(f!((*p).wall_seen), || (0, 0));
     put(f!((*p).wall_sent_seen), || 0);
@@ -473,9 +704,35 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).crypto_us_max), || 0);
     put(f!((*p).crypto_us_last), || 0);
     put(f!((*p).owner_token), || None);
-    put(f!((*p).blobs), || mesh_blob::Slots::new());
-    put(f!((*p).bs), || mesh_blob::BlobState::new());
+    put(f!((*p).blobs), mesh_blob::Slots::new);
+    put(f!((*p).bs), mesh_blob::BlobState::new);
+    put(f!((*p).disc_scan), || 0);
+    put(f!((*p).disc_scan_cap), || u16::MAX);
+    put(f!((*p).touch), || false);
+    put(f!((*p).topics), mesh_topic::TopicSlot::default);
+    put(f!((*p).scene_member), || 0);
+    // The pairing window (design §6.4) runs from power-on: now_us is uptime.
+    (*p).stack.invite_rx.window_until_us = splanc_mesh::invite::PAIRING_WINDOW_US;
     p
+}
+
+extern "C" {
+    // scene_ffi.rs (relay_main.cpp: a no-op): this member's node and lamp sets.
+    fn lm_scene_set_member(node: u16, groups: *const u8, n: usize);
+}
+
+/// Tell the player's scenes (scene_ffi.rs) this member's node and lamp sets when they change:
+/// a scene entry names a member by either.
+#[inline(never)]
+fn scene_member(m: &mut Mesh) {
+    let me = if m.stack.membership.is_member() { m.stack.me() } else { 0 };
+    let g = m.stack.membership.groups();
+    let h = g.as_slice().iter().fold(0x811c_9dc5u32 ^ u32::from(me), |h, &x| (h ^ u32::from(x)).wrapping_mul(0x0100_0193)) | 1;
+    if h != m.scene_member {
+        m.scene_member = h;
+        // SAFETY: the groups slice is valid for its length; loop task.
+        unsafe { lm_scene_set_member(me, g.as_slice().as_ptr(), g.as_slice().len()) };
+    }
 }
 
 /// The stack, built in place at `dst` (`MeshStack::init_in_with`: the backhaul and the
@@ -483,7 +740,14 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
 #[inline(never)]
 unsafe fn build_stack(dst: *mut Stack, me: NodeId, mac: [u8; 6], channel: u8, counter_mark: u64) -> bool {
     let cfg = StackConfig { counter_mark, ..StackConfig::default() };
-    MeshStack::init_in_with(dst, me, mac, |p| put_backhaul(p, mac, channel), |p| put_devkey(p, &mac), EspRng, cfg).is_ok()
+    let Some(leg) = alloc_leg() else { return false };
+    let leg_p: *mut BleLeg = leg;
+    let mut leg = Some(leg);
+    let ok = MeshStack::init_in_with(dst, me, mac, |p| put_backhaul(p, mac, channel, leg.take().unwrap()), |p| put_devkey(p, &mac), EspRng, cfg).is_ok();
+    if !ok {
+        heap_caps_free(leg_p as *mut u8);
+    }
+    ok
 }
 
 /// `f()` into `dst` from a frame of its own (see `splanc_mesh::stack`'s `put`): the stack a
@@ -494,10 +758,12 @@ unsafe fn put<T>(dst: *mut T, f: impl FnOnce() -> T) {
 }
 
 #[inline(never)]
-unsafe fn put_backhaul(p: *mut WithIp, mac: [u8; 6], channel: u8) {
-    // Each half in its own frame (no by-value WithIp on the stack).
-    put(core::ptr::addr_of_mut!((*p).air), || WifiP2p::new(P2pConfig::new(mac), channel));
-    put(core::ptr::addr_of_mut!((*p).ip), IpLeg::new);
+unsafe fn put_backhaul(p: *mut WithBle<WithIp, &'static mut BleLeg>, mac: [u8; 6], channel: u8, leg: &'static mut BleLeg) {
+    // Each part in its own frame (no by-value backhaul on the stack).
+    let ip = core::ptr::addr_of_mut!((*p).inner);
+    put(core::ptr::addr_of_mut!((*ip).air), || WifiP2p::new(P2pConfig::new(mac), channel));
+    put(core::ptr::addr_of_mut!((*ip).ip), IpLeg::new);
+    put(core::ptr::addr_of_mut!((*p).ble), || leg);
 }
 
 /// The netstack's UDP send, for the IP leg's flush.
@@ -671,21 +937,79 @@ pub unsafe extern "C" fn ns_mesh_tick_staged(m: *mut Mesh) {
     ns_mesh_tick(m, t, r, a);
 }
 
+/// The discovery nonces a destroyed mesh block gave out (with its node id), for the next
+/// block to honour: leaving a mesh (`MESH LEAVE`, the app's leave) restarts the block, and
+/// the Nearby lists may still offer the nonce of the lamp's hello from before it joined.
+/// They rotate every minute and the last four are honoured, as within one block; a reboot
+/// (RAM lost) starts afresh.
+/// A few slots, by node id: a device has one; host tests run several meshes at once.
+type KeptNonces = [Option<(splanc_mesh::NodeId, splanc_mesh::discovery::Nonces)>; 4];
+#[cfg(not(test))]
+static mut KEPT_NONCES: KeptNonces = [None; 4];
+
+#[cfg(not(test))]
+unsafe fn with_kept<R>(f: impl FnOnce(&mut KeptNonces) -> R) -> R {
+    f(&mut *core::ptr::addr_of_mut!(KEPT_NONCES))
+}
+
+// Host tests run in parallel: one table per test thread (a shared one raced, and a full
+// one evicted another test's slot between its MESH OFF and MESH ON).
+#[cfg(test)]
+std::thread_local! {
+    static KEPT_NONCES: core::cell::RefCell<KeptNonces> = const { core::cell::RefCell::new([None; 4]) };
+}
+
+#[cfg(test)]
+unsafe fn with_kept<R>(f: impl FnOnce(&mut KeptNonces) -> R) -> R {
+    KEPT_NONCES.with(|k| f(&mut k.borrow_mut()))
+}
+
+unsafe fn keep_nonces(id: splanc_mesh::NodeId, n: splanc_mesh::discovery::Nonces) {
+    with_kept(|k| {
+        let i = k.iter().position(|s| s.is_none_or(|(x, _)| x == id)).unwrap_or(0);
+        k[i] = Some((id, n));
+    })
+}
+
+unsafe fn kept_nonces(id: splanc_mesh::NodeId) -> Option<splanc_mesh::discovery::Nonces> {
+    with_kept(|k| k.iter_mut().find(|s| s.is_some_and(|(x, _)| x == id)).and_then(|s| s.take()).map(|(_, n)| n))
+}
+
 /// The raw block to free after [`ns_mesh_destroy`].
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
     if m.is_null() {
         return core::ptr::null_mut();
     }
+    keep_nonces((*m).stack.me(), (*m).stack.disco.nonces);
     let b = (*m).block;
     if (*m).wall_linked {
         lm_clock_mesh_clear();
     }
+    // No mesh topics any more: their ages read "none" (the uniforms hold their last values).
+    mesh_topic::forget();
     // The transport took back any staged frame first (lm_fx_stage_cancel).
     (*m).blobs.free_all();
     range_enable(&mut *m, false);
+    // The BLE leg's allocations: the link's ring (if a link was up), then the leg.
+    let leg: *mut BleLeg = &mut *(*m).stack.node.backhaul.ble;
+    (*leg).link_down(0);
+    free_link_mem(&mut *leg);
     core::ptr::drop_in_place(m);
+    heap_caps_free(leg as *mut u8);
     b
+}
+
+/// 1 if `mac` is a lamp proven in this mesh on the air (it sealed frames under our key, wifi_p2p
+/// `knows`): the dev console's WIFI SPOOF sends only to these, so never to another test's lamp
+/// or a neighbour's device (HITL ap_drop, #1793).
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_knows_mac(m: *const Mesh, mac: *const u8) -> u32 {
+    if m.is_null() || mac.is_null() {
+        return 0;
+    }
+    let mac = &*(mac as *const [u8; 6]);
+    (*m).stack.node.backhaul.air.knows(mac) as u32
 }
 
 /// The 92-byte buffer the transport reaps RX vectors into while the mesh is on.
@@ -701,6 +1025,9 @@ pub unsafe extern "C" fn ns_mesh_rx(m: *mut Mesh, frame: *const u8, len: u32, ha
     let m = &mut *m;
     let f = core::slice::from_raw_parts(frame, len as usize);
     let rxv = if have_rxv != 0 { Some(&m.rxv[..]) } else { None };
+    if m.radio.air_cut && ledmapper_netstack::p2p::parse(f).is_some_and(|p| p.kind == ledmapper_netstack::p2p::KIND_MESH_V1) {
+        return 1; // `MESH AIR off`: unheard
+    }
     match m.stack.node.backhaul.on_frame(reap_us, f, rxv) {
         RxVerdict::NotSplanc => {
             if have_rxv != 0 {
@@ -748,8 +1075,33 @@ pub unsafe extern "C" fn ns_mesh_set_ap(m: *mut Mesh, bssid: *const u8) {
     (*m).ap_bssid = *(bssid as *const [u8; 6]);
 }
 
+/// Mesh-only (design §18): where the camped radio belongs now, and a new home persisted.
+fn camp_pass(m: &mut Mesh, now_us: i64) {
+    let was = m.camp_ch;
+    let sweeping = m.stack.camp.sweeping();
+    let Some(step) = m.stack.camp_step(now_us) else {
+        if was != 0 {
+            m.camp_ch = 0;
+            m.log(format_args!("[mesh] camp: off"));
+        }
+        return;
+    };
+    m.camp_ch = step.channel;
+    if let Some(h) = step.home {
+        m.dirty = true;
+        let st = m.stack.camp.stats;
+        m.log(format_args!("[mesh] camp: home ch {h} ({}; sweeps={} found={} followed={})", if sweeping { "found by sweep" } else { "followed the mesh" }, st.sweeps, st.found, st.followed));
+    } else if !sweeping && m.stack.camp.sweeping() {
+        m.log(format_args!("[mesh] camp: no frame of the mesh for {} s: sweeping", splanc_mesh::camp::CAMP_LOST_US / 1_000_000));
+    } else if was == 0 {
+        m.log(format_args!("[mesh] camp: on ch {} (mesh-only: no AP)", step.channel));
+    }
+}
+
 /// Read a setting: 5 = the TSF read mode, 6 = mesh time synced (1/0), 7 = the mesh wants
-/// to be turned off (it left, or was ejected; M7), 8 = session crypto is waiting.
+/// to be turned off (it left, or was ejected; M7), 8 = session crypto is waiting; 12..15:
+/// the incident ring's snapshot (role, neighbours, backhaul queue, BUSY refusals); 16 = the
+/// camped radio's channel (mesh-only, §18).
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
     let m = &*m;
@@ -763,6 +1115,33 @@ pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
         10 => m.stack.membership.discovering() as u32,
         // Holds a mesh state (provisioned, restored, or latched onto an open mesh).
         11 => m.stack.membership.state.is_some() as u32,
+        // The incident ring's snapshot (firmware/player_app/incident_ring.h): the role
+        // (1 listening, 2 member, 3 gateway), the neighbours heard, the backhaul frames
+        // waiting, and the BUSY refusals the gateway / a member has answered (cumulative).
+        12 => {
+            if m.stack.gateway.is_some() {
+                3
+            } else if m.stack.membership.state.is_some() {
+                2
+            } else {
+                1
+            }
+        }
+        13 => m.stack.neighbours.iter().flatten().count() as u32,
+        14 => m.stack.node.backhaul.air.tx_pending() as u32,
+        15 => m.gw.stats.busy.wrapping_add(m.gw.stats.ctl_busy),
+        // Mesh-only (§18): the channel the camped radio belongs on, 0 when not camping (the
+        // stored home before the first tick, so a restored member never associates).
+        16 => match m.stack.membership.state {
+            Some(s) if s.camp => (if m.camp_ch != 0 { m.camp_ch } else { s.channel }) as u32,
+            _ => 0,
+        },
+        // Link ranging is on (the transport settles RX-vector stamps then).
+        17 => m.stack.node.backhaul.ranging.on() as u32,
+        // Frames waiting for the radio or on it (lm_mesh::send_now pumps until there are none).
+        18 => (m.stack.node.backhaul.air.tx_pending() + m.stack.node.backhaul.inflight() as usize) as u32,
+        // The app sends this gateway accepted (cumulative): one more = a change is queued.
+        19 => m.gw.stats.sends,
         _ => 0,
     }
 }
@@ -875,6 +1254,27 @@ unsafe fn time_base(m: &mut Mesh, now_us: i64) {
 /// to the stack (a gateway originates the record from it), the record in force back to the
 /// player (members offer it; schedules map through it), and a log line per new record.
 unsafe fn wall_clock(m: &mut Mesh, now_us: i64) {
+    // What the user decided through another lamp comes first: until this lamp's clock has it,
+    // its own time must not go out.
+    let mut u = [0u32; 4];
+    lm_clock_user_get(m.stack.me(), u.as_mut_ptr());
+    let (ut, up) = (Decision::from_parts(u[0] as u8, u[1]), Decision::from_parts(u[2] as u8, u[3]));
+    let (mt, mp, mz) = m.stack.wall.decided();
+    let (time, place) = (mt.after(&ut).is_gt(), mp.after(&up).is_gt());
+    if time || place {
+        let map = m.stack.wall_map(now_us);
+        if time && map.is_none() {
+            return;
+        }
+        // (What isn't newer goes back as it came: it may be a count alone.)
+        let (t, p) = (if time { [mt.by as u32, mt.stamp] } else { [u[0], u[1]] }, if place { [mp.by as u32, mp.stamp] } else { [u[2], u[3]] });
+        let (wml, _, err) = map.unwrap_or_default();
+        lm_clock_user_mesh([t[0], t[1], p[0], p[1]].as_ptr(), time, wml, err);
+        if place {
+            lm_clock_mesh_zone(mz.rule().as_ptr(), mz.rule().len() as u32, mz.name().as_ptr(), mz.name().len() as u32);
+        }
+        m.log(format_args!("[mt] clock set by the user on another lamp time={} zone={}", time as u8, place as u8));
+    }
     let (mut unix, mut at, mut err, mut src) = (0i64, 0i64, 0i64, 0u8);
     let valid = lm_clock_wall_get(&mut unix, &mut at, &mut err, &mut src) != 0;
     let (mut rp, mut rl, mut np, mut nl) = (core::ptr::null(), 0u32, core::ptr::null(), 0u32);
@@ -886,6 +1286,10 @@ unsafe fn wall_clock(m: &mut Mesh, now_us: i64) {
     };
     let local = valid.then_some(LocalWall { unix_us: unix, at_us: at, err_us: err, source: src });
     m.stack.set_local_wall(local, zone.unwrap_or(Zone::UTC));
+    if ut.after(&mt).is_gt() || up.after(&mp).is_gt() {
+        m.stack.wall.load(ut, up, zone.unwrap_or(Zone::UTC));
+    }
+    m.stack.wall_follow_pick(now_us);
     let sent = m.stack.wall.stats.sent;
     if sent != m.wall_sent_seen {
         m.wall_sent_seen = sent;
@@ -929,6 +1333,14 @@ unsafe fn wall_clock(m: &mut Mesh, now_us: i64) {
 fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
     let t = &m.stack.time;
     let (state, steps, epochs) = (t.state, t.stats.steps, t.stats.epochs);
+    let rep = m.stack.time.report(now_us);
+    if rep != m.last_report && state == m.last_state && (rep == SyncReport::Degraded || m.last_report == SyncReport::Degraded) {
+        // Synced <-> degraded (the beacon state is unchanged): its own line for the device log.
+        let q = m.stack.time.quality;
+        m.log(format_args!("[mt] sync {} qerr={} src={}/{}", rep.name(), q.err_us, q.agree, q.sources));
+    }
+    m.last_report = rep;
+    let t = &m.stack.time;
     if state != m.last_state {
         let off = t.clock.offset_us;
         let (j, f) = (t.stats.joined, t.stats.founded);
@@ -936,7 +1348,8 @@ fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
         m.log(format_args!("[mt] state {} off={off} joined={j} founded={f}", state.name()));
     }
     if steps != adj_before.0 {
-        if let Adjust::Step(d) = m.stack.time.last_adjust {
+        // Not `last_adjust`: a second update in the same pass has replaced it.
+        if let Some((_, d)) = m.stack.time.last_step {
             m.log(format_args!("[mt] step {d} us"));
         }
     }
@@ -947,6 +1360,18 @@ fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
     }
     if now_us >= m.tstat_next_us {
         m.tstat_next_us = now_us + TSTAT_EVERY_US;
+        // A frame refused for its addresses since the last pass (wifi_p2p.rs `Refused`): a
+        // new MAC claimed a live neighbour's id. At most one line per pass, with the total and
+        // the RX vector's state bytes as read (#1793).
+        if let Some(r) = m.stack.node.backhaul.last_refused.take() {
+            let (st, mac, nb) = (m.stack.node.backhaul.stats, r.mac, m.stack.node.backhaul.neighbour(r.id).map(|n| n.mac));
+            let have = nb.unwrap_or([0; 6]);
+            m.log(format_args!(
+                "[p2p] refused id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} have={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rx_state={} rxend_state={} rssi={} mac_conflict={}",
+                r.id, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], have[0], have[1], have[2], have[3], have[4], have[5],
+                r.rx_state, r.rxend_state, r.rssi, st.rx_mac_conflict
+            ));
+        }
         let t = &m.stack.time;
         let est = t.last_est;
         let c = m.stack.node.backhaul.clock.stats;
@@ -959,11 +1384,30 @@ fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
         let (slewed, steps) = (t.stats.slewed_us, t.stats.steps);
         let peers = t.peers.iter().flatten().filter(|p| now_us - p.heard_us < 3_000_000).count();
         let (tw, tbz) = (m.tb_writes, m.tb_busy);
+        // Against the peers only (#1424): the sync state as reported (with `degraded`), the
+        // peers' time minus ours, the unfloored error, the peer spread and sources.
+        let q = t.quality;
+        let rep = t.report(now_us).name();
         m.log(format_args!(
-            "[mt] st {name} now={now_us} mesh={mesh} off={off} err={err} agree={agree} conf={conf} slewed={slewed} steps={steps} peers={peers} hw={} floor={} lag={}..{} tsf_off={} drift_ppb={} jumps={} tb_writes={tw} tb_busy={tbz}",
+            "[mt] st {name} now={now_us} mesh={mesh} off={off} err={err} agree={agree} conf={conf} slewed={slewed} steps={steps} peers={peers} hw={} floor={} lag={}..{} tsf_off={} drift_ppb={} jumps={} tb_writes={tw} tb_busy={tbz} rep={rep} qoff={} qerr={} spread={} src={}/{}",
             c.mapped_hw, c.mapped_floor, c.lag_min_us, c.lag_max_us, c.offset_us, c.drift_ppb, c.jumps,
+            q.offset_us, q.err_us, q.spread_us, q.agree, q.sources,
         ));
     }
+}
+
+/// Stage one more pass right now, on the radio and AP channels of the last one, with its
+/// slot due: what an app message just queued goes out in it. 0 (nothing staged) while a
+/// background sweep has the radio elsewhere, or before the first pass.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_stage_now(m: *mut Mesh, now_us: i64) -> u32 {
+    let m = &mut *m;
+    if m.staged.1 == 0 {
+        return 0;
+    }
+    m.staged.0 = now_us;
+    m.stack.node.slot_now();
+    1
 }
 
 /// Collect the in-flight frame's outcome without arming another (the STA path's wait in
@@ -985,6 +1429,9 @@ pub unsafe extern "C" fn ns_mesh_pump(m: *mut Mesh, now_us: i64) -> u32 {
     m.stack.node.backhaul.inflight() as u32
 }
 
+/// Relayed control copied out of the tick (M5): (origin, op, flags, len, body).
+type CtlIn = (NodeId, u32, u8, bool, u8, [u8; P]);
+
 /// One loop pass: channel rule, the stack (RX, timers, beacons, the mesh slot, delivery),
 /// test traffic, the counter mark. `radio_ch`: the channel the radio is on (0: a background
 /// sweep has it elsewhere); `ap_ch`: the AP's channel while associated, else 0.
@@ -1000,6 +1447,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             m.paused_us += now_us - s;
         }
         m.stack.node.backhaul.set_channel(radio_ch);
+        m.stack.disco.channel = radio_ch;
         let heard = m.stack.heard_channel(now_us);
         match m.rule.decide((ap_ch != 0).then_some(ap_ch), radio_ch, heard) {
             ChannelAction::Stay => {}
@@ -1009,7 +1457,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                 m.log(format_args!("[mesh] channel: followed the AP {from} -> {to} (moves={moves})"));
             }
             ChannelAction::Camp { to } => {
-                // kModeMesh (next PR) tunes here; AP-anchored only reports it, once per channel.
+                // A camped member tunes there (camp_step below); an AP-anchored one reports
+                // it, once per channel.
                 if m.camp_reported != to {
                     m.camp_reported = to;
                     m.log(format_args!("[mesh] channel: not associated; mesh adverts announce ch {to} (radio on {radio_ch})"));
@@ -1020,6 +1469,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             m.stack.set_channel(ap_ch);
         }
     }
+    camp_pass(m, now_us);
     // Test traffic (one packet per pass at most, while the mesh can queue it).
     if m.test.active && now_us >= m.test.next_us && m.stack.node.net.mesh.can_send() {
         let j = &mut m.test;
@@ -1052,7 +1502,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let (mut ctl, mut pkt) = (0u32, 0u32);
     let mut rx_log: [Option<(NodeId, u8, u8, u32)>; 4] = [None; 4];
     // Relayed control for this member (M5): copied out of the tick, judged after it.
-    let mut ctl_in: [Option<(NodeId, u32, bool, u8, [u8; P])>; mesh_gw::INBOX] = [None; mesh_gw::INBOX];
+    let mut ctl_in: [Option<CtlIn>; mesh_gw::INBOX] = [None; mesh_gw::INBOX];
     // Membership (M7): what changed, logged and persisted after the tick.
     let mut changed = false;
     let mut ejected = false;
@@ -1066,7 +1516,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let mut discovered: Option<u32> = None;
     let mut lost: Option<u32> = None;
     {
-        let Mesh { stack, scratch, test_rx, blobs, bs, .. } = m;
+        // Topic packets go to `topics.inbox` (mesh_topic.rs), applied after the tick.
+        let Mesh { stack, scratch, test_rx, blobs, bs, gw, topics, .. } = m;
         blobs.now_us = now_us;
         stack.tick_blobs(now_us, &mut NoFlash, blobs, scratch, &mut |e| match e {
             Event::Control { origin, header, inner } => {
@@ -1075,7 +1526,16 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                     let mut b = [0u8; P];
                     let n = inner.len().min(P);
                     b[..n].copy_from_slice(&inner[..n]);
-                    *slot = Some((origin, header.op_id, header.want_reply(), n as u8, b));
+                    let whole = matches!(header.targets, splanc_mesh::ports::Targets::All) && !header.visitor();
+                    *slot = Some((origin, header.op_id, header.flags, whole, n as u8, b));
+                }
+            }
+            Event::Packet { origin, port: Port::Topic, body, .. } => {
+                pkt += 1;
+                // No state yet: dropped, and the state is made after the tick (the next keeps).
+                match topics.get_mut() {
+                    Some(t) => mesh_topic::stash(&mut t.inbox, origin, body),
+                    None => topics.want(),
                 }
             }
             Event::Packet { origin, port, body, .. } => {
@@ -1083,7 +1543,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                 if body.len() >= 10 && body[0] == T_TEST {
                     let tag = body[1];
                     let seq = u32::from_le_bytes([body[2], body[3], body[4], body[5]]);
-                    let fresh = note_test(test_rx, origin, tag, port as u8, seq);
+                    // Not counted before MESH TESTRESET made the counters (logged all the same).
+                    let fresh = test_rx.as_deref_mut().map_or(true, |rx| note_test(rx, origin, tag, port as u8, seq));
                     if fresh && seq < 2 {
                         if let Some(s) = rx_log.iter_mut().find(|s| s.is_none()) {
                             *s = Some((origin, tag, port as u8, seq));
@@ -1112,6 +1573,10 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             Event::SceneFailed { origin, op_id, code } => blob_log = Some((origin, op_id, code)),
             Event::Discovered { mesh_id } => discovered = Some(mesh_id),
             Event::DiscoveryLost { mesh_id } => lost = Some(mesh_id),
+            // Device-log reads (L3): fixed copies for the transport, after the tick.
+            Event::DevLogRequest { origin, req_id, inner } => mesh_gw::on_devlog_request(gw, origin, req_id, inner),
+            Event::DevLogAnswer { read, msg } => mesh_gw::on_devlog_answer(gw, &read, msg),
+            Event::DevLogTimeout { read } => mesh_gw::on_devlog_timeout(gw, &read),
             _ => {}
         });
     }
@@ -1135,6 +1600,13 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         m.log(format_args!("[mesh] ejected by the admin: left the mesh"));
     }
     if let Some(e) = joined {
+        // Invited (design §6): the membership is kept as an app-provisioned one is, or the
+        // lamp boots back into no mesh (camp-r1: an invited member came back on the saved
+        // AP after a restart). Joined: a member admitted it, the state now has its keys.
+        if invited_unsaved(m) {
+            m.persist = true;
+            m.provisioned_us.get_or_insert(now_us);
+        }
         m.log(format_args!("[mesh] joined epoch={e}"));
     }
     if let Some(e) = rekeyed {
@@ -1157,8 +1629,13 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     }
     m.controls += ctl;
     m.packets += pkt;
-    for (origin, op, want, n, b) in ctl_in.into_iter().flatten() {
-        mesh_gw::on_control(m, origin, op, want, &b[..n as usize]);
+    for (origin, op, flags, whole, n, b) in ctl_in.into_iter().flatten() {
+        if whole {
+            let a = splanc_mesh::gateway::client_arm(&b[..n as usize]).map_or(0, |a| a.0);
+            mesh_blob::note_group_control(m, a, now_us);
+        }
+        let (want, visitor) = (flags & ControlHeader::WANT_REPLY != 0, flags & ControlHeader::VISITOR != 0);
+        mesh_gw::on_control(m, origin, op, want, visitor, &b[..n as usize]);
     }
     for (origin, tag, port, seq) in rx_log.into_iter().flatten() {
         m.log(format_args!("[mesh] testrx first from={origin:04x} tag={tag} port={port} seq={seq}"));
@@ -1188,6 +1665,11 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         lm_clock_mesh_clear();
     }
     time_log(m, now_us, adj_before);
+    scene_member(m);
+    // Topics: members' values into the uniform pool, this member's out, the neighbour topics.
+    mesh_topic::drain_inbox(m, now_us);
+    mesh_topic::tx(m, now_us);
+    mesh_topic::neighbours(m, now_us);
     // TX: a few frames per pass (one in flight at a time; the transport spins on
     // `ns_mesh_pump` only when the STA path needs the queue).
     if m.pause_since.is_none() {
@@ -1199,7 +1681,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     m.last_tick_us = now_us;
 }
 
-fn note_test(rx: &mut [Option<TestRx>; TEST_PEERS], origin: NodeId, tag: u8, port: u8, seq: u32) -> bool {
+fn note_test(rx: &mut TestRxs, origin: NodeId, tag: u8, port: u8, seq: u32) -> bool {
     let i = rx
         .iter()
         .position(|r| r.is_some_and(|r| r.origin == origin && r.tag == tag))
@@ -1262,6 +1744,12 @@ pub unsafe extern "C" fn ns_mesh_dev_provision(m: *mut Mesh, mesh_id: u32, secre
     m.persist = false;
 }
 
+/// An invited membership not persisted yet (the forge/dev paths keep `persist` off on
+/// purpose; an invite is a real join and is kept).
+fn invited_unsaved(m: &Mesh) -> bool {
+    !m.persist && m.stack.membership.state.is_some_and(|s| s.source == ProvisionSource::Invited)
+}
+
 /// Leave the mesh from the console (`MESH LEAVE`, physical access: the recovery path when the
 /// app lost the admin secret, design §7.9): the state and its admin key are erased and the
 /// mesh turns off.
@@ -1273,6 +1761,20 @@ pub unsafe extern "C" fn ns_mesh_leave(m: *mut Mesh) {
     m.dirty = true;
     m.want_off = true;
     m.log(format_args!("[mesh] left the mesh (console)"));
+}
+
+/// This member is about to restart (an update hands it to the loader): tell the gateway it
+/// is leaving, so operations through it stop waiting for this fixture at once (ctrldrop
+/// C11). The caller leaves a few hundred ms before the restart for it to go out. 1 if this
+/// fixture is a member.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_leaving(m: *mut Mesh) -> u32 {
+    let m = &mut *m;
+    let ok = m.stack.announce_leaving();
+    if ok {
+        m.log(format_args!("[mesh] leaving: told the gateway"));
+    }
+    ok as u32
 }
 
 /// Dev image only (`MESH FORGE`): what an insider holding the mesh key could put on the air,
@@ -1306,6 +1808,24 @@ pub unsafe extern "C" fn ns_mesh_dev_forge(m: *mut Mesh, kind: u32, data: *const
             log_epoch(m, "forged", e);
             1
         }
+        // 2: an invite frame as if heard over the air (T2 on hardware: a foreign or forged
+        // invite reaches a lamp whatever the deliverer hears).
+        2 => match splanc_mesh::invite::Invite::decode(d) {
+            Some(inv) => {
+                m.stack.on_invite(now_us, &inv);
+                m.log(format_args!("[inv] forged in mesh={:08x} target={:04x}", inv.mesh_id, inv.cmd.target));
+                1
+            }
+            None => 0,
+        },
+        // 3: require a confirmation, and the pairing window's remaining ms (LE u32; 0 closes it).
+        3 if d.len() == 4 => {
+            let ms = u32::from_le_bytes(d.try_into().unwrap_or([0; 4])) as i64;
+            // A lamp under test that requires a confirmation (D-911's opt-in setting).
+            m.stack.invite_rx.require_confirm = true;
+            m.stack.invite_rx.window_until_us = now_us + ms * 1000;
+            1
+        }
         _ => 0,
     }
 }
@@ -1326,7 +1846,16 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         1 if ledmapper_netstack::p2p::rate_kbps(v as u8) != 0 => c.rate_bcast = v as u8,
         2 if ledmapper_netstack::p2p::rate_kbps(v as u8) != 0 => c.rate_ucast = v as u8,
         3 if (1..=8).contains(&v) => c.tries = v as u8,
-        4 if v <= 0x7f => m.radio.pwr = v as u8,
+        // 4: the mesh's top TX power code (adaptive power stays at or under it; with
+        // adaptive off, every frame goes at it). 17: adaptive per-link power (D-906) on/off.
+        // 18: its floor.
+        4 if v <= 0x7f => {
+            m.radio.pwr = v as u8;
+            c.power.max = v as u8;
+        }
+        17 => c.power.adaptive = v != 0,
+        18 if v <= 0x7f => c.power.min = v as u8,
+        19 if v <= 0x7f => c.power.start = v as u8,
         5 if v <= 2 => m.tsf_mode = v as u8,
         // The time beacon period (ms; 0: off).
         6 if v <= 10_000 => m.stack.set_time_beacon_us(v as i64 * 1000),
@@ -1342,6 +1871,58 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         13 => m.stack.node.backhaul.ip.enabled = v != 0,
         // 14: discovery (mesh.md §7.3a): while in no mesh, join the first open mesh heard.
         14 => m.stack.set_discover(v != 0),
+        // Discovery (mesh_disc.rs): the low 16 bits of this lamp's BLE address (its hellos
+        // name it, to pair them with its beacon), and its kind (0 C6, 1 P4 front end, 2 Pi).
+        15 => m.stack.disco.ble_suffix = v as u16,
+        16 if v <= 7 => m.stack.disco.kind = splanc_mesh::discovery::Kind::from_u8(v as u8),
+        // 20: the BLE scan duty's ceiling (permille; >= 1000: none). Diagnostics (T7 A/B).
+        20 => m.disc_scan_cap = if v >= 1000 { u16::MAX } else { v as u16 },
+        // 30: mesh-only on/off (design §18: console `MESH CAMP`, new Wi-Fi credentials).
+        30 => {
+            if !m.stack.membership.set_camp(v != 0) {
+                return 0;
+            }
+            m.dirty = true;
+            m.log(format_args!("[mesh] camp: set {}", if v != 0 { "on" } else { "off" }));
+        }
+        // 31: a camped member's home channel (console `MESH CAMP ch <n>`: the HITL's way to
+        // lose the mesh without touching the AP; the sweep finds it again).
+        31 if (1..=13).contains(&v) => match m.stack.membership.state.as_mut() {
+            Some(s) if s.camp => {
+                s.channel = v as u8;
+                // As if the radio had just come up there: nothing of the mesh heard (a
+                // fresh advert would otherwise lead it straight back, never sweeping).
+                m.stack.neighbours = [None; splanc_mesh::stack::NEIGHBOURS];
+                m.dirty = true;
+                m.log(format_args!("[mesh] camp: home set to ch {v}"));
+            }
+            _ => return 0,
+        },
+        // 21: a touch sensor is bound (a touch confirms a held invite).
+        21 => m.touch = v != 0,
+        // 23: the air cut (`MESH AIR off|on`, tests: a BLE-only lamp on a shared bench).
+        23 => {
+            m.radio.air_cut = v != 0;
+            m.radio.cut_done = None;
+        }
+        // 22: the BLE leg on or off (`MESH BLE on|off`; off closes the link).
+        22 => {
+            let b = &mut m.stack.node.backhaul.ble;
+            b.enabled = v != 0;
+            if !b.enabled {
+                b.close();
+            }
+        }
+        // Topics (mesh_topic.rs), keys 40..: 40 the publication rate (Hz, 0 = never send,
+        // capped at MAX_HZ), 41 synthetic IMU values on/off (the HITL's injection), 42 reset
+        // the RX counters.
+        // A setting makes the topic state if it does not exist yet (refused if no room).
+        40..=43 if !mesh_topic::ensure(m) => return 0,
+        40 => m.topics.get_mut().map_or((), |t| t.pacer.set_hz(v)),
+        41 => m.topics.get_mut().map_or((), |t| t.fake = v != 0),
+        42 => m.topics.get_mut().map_or((), |t| t.reset_rx()),
+        // 43: the scope of this member's topics (0 local: one hop; 1 mesh: flooded).
+        43 => m.topics.get_mut().map_or((), |t| t.scope = if v != 0 { splanc_mesh::topic::Scope::Mesh } else { splanc_mesh::topic::Scope::Local }),
         _ => return 0,
     }
     1
@@ -1387,13 +1968,57 @@ pub unsafe extern "C" fn ns_mesh_test(m: *mut Mesh, dst: u16, port: u8, n: u32, 
     1
 }
 
-/// Clear the test receive counters.
+/// Step this node's mesh time by `delta_us` (console MESH TIMESTEP, the telemetry's HITL
+/// test, #1424 M4). 0: not synced.
 #[no_mangle]
-pub unsafe extern "C" fn ns_mesh_test_reset(m: *mut Mesh) {
-    (*m).test_rx = [None; TEST_PEERS];
+pub unsafe extern "C" fn ns_mesh_time_step(m: *mut Mesh, now_us: i64, delta_us: i64) -> u32 {
+    u32::from((*m).stack.time.inject_step(now_us, delta_us))
+}
+
+/// Clear the test receive counters, making them on the first call (their own allocation,
+/// freed at MESH OFF: [`TestRxs`]). 0: no room for them (test packets are then not counted).
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_test_reset(m: *mut Mesh) -> u32 {
+    unsafe fn empty(p: *mut TestRxs) {
+        for i in 0..TEST_PEERS {
+            core::ptr::addr_of_mut!((*p)[i]).write(None);
+        }
+    }
+    let m = &mut *m;
+    match m.test_rx.as_deref_mut() {
+        Some(rx) => empty(rx),
+        // SAFETY: empty writes every element of the fresh allocation.
+        None => m.test_rx = HeapBox::new_in_place(empty),
+    }
+    if m.test_rx.is_none() {
+        let n = core::mem::size_of::<TestRxs>();
+        m.log(format_args!("[mesh] testreset: no room for the test counters ({n} B)"));
+    }
+    u32::from(m.test_rx.is_some())
 }
 
 /// Re-send the last data frame verbatim `n` times (the envelope's replay check, HITL).
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_replay_hold(m: *mut Mesh, on: u32) -> u64 {
+    // Hold (on) the frame ns_mesh_replay re-sends, or let it follow the last one sent (off).
+    // Held: its sender << 32 | its counter's low 32 bits; 0 = none.
+    let air = &mut (*m).stack.node.backhaul.air;
+    air.hold_last = on != 0;
+    if on == 0 {
+        return 0;
+    }
+    splanc_mesh::envelope::Header::decode(air.last_envelope()).map_or(0, |h| (h.src as u64) << 32 | (h.counter & 0xffff_ffff))
+}
+/// The replay check's receiver: with `set`, watch for copies of `src`'s frame `counter` (0 =
+/// this node never opened it: nothing to watch). Without: rejected << 16 | opened so far.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_watch(m: *mut Mesh, set: u32, src: u32, counter: u32, now_us: i64) -> u32 {
+    let g = &mut (*m).stack.node.guard;
+    if set != 0 {
+        return g.watch_replays(now_us, src as NodeId, counter) as u32;
+    }
+    g.watch.map_or(0, |w| (w.rejected as u32) << 16 | w.opened as u32)
+}
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_replay(m: *mut Mesh, n: u32) -> u32 {
     let m = &mut *m;
@@ -1411,6 +2036,11 @@ pub unsafe extern "C" fn ns_mesh_replay(m: *mut Mesh, n: u32) -> u32 {
 /// and mesh stats, 4 = test receive counters.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_report(m: *mut Mesh, what: u32, idx: u32, out: *mut u8, cap: u32, now_us: i64) -> u32 {
+    if what == 8 && idx == 0 {
+        // `MESH TOPICS` (the console, the agent's list_topics) is a topic user: the topic
+        // state is made, and from now on records the publishers heard.
+        mesh_topic::ensure(&mut *m);
+    }
     let m = &*m;
     if cap == 0 {
         return 0;
@@ -1432,6 +2062,22 @@ fn phase(p: Phase) -> &'static str {
     }
 }
 
+// MESH INFO's lines (group 0), in print order. Consumers (the HITL harness, the P4 relay's
+// console copy) key on each line's tag (`[mesh] ip on=`, `[disc]`, ...), never its index: a
+// console loop prints a group until its first empty line, at most REPORT_MAX_LINES lines.
+const INFO_DEVLOG: u32 = 5;
+const INFO_IP: u32 = 6;
+const INFO_DISC: u32 = 7;
+const INFO_INVITE: u32 = 8;
+const INFO_BLE: u32 = 9;
+const INFO_IP_PEER0: u32 = 10;
+/// The most lines any group prints (mesh_glue.h `report`, relay_main.cpp's MESH INFO copy).
+pub const REPORT_MAX_LINES: u32 = 16;
+const _: () = assert!(INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32 <= REPORT_MAX_LINES);
+
+// One console line of report group `what` (mesh_glue.h's MESH commands), line `idx`. Groups:
+// 0 INFO, 1 NB, 2+3 STATS, 4 TESTRX, 5+6 TIME, 7 RANGE, 8 IMU. Each group's arms must not catch
+// another's (an earlier `(g, i)` arm shadows every later `(g, n)`).
 fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
     let s = &m.stack;
     let b = &s.node.backhaul;
@@ -1476,7 +2122,8 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 bl.fetched, bl.bad_hash, bl.stalled, bl.no_room, bl.chunks_in, bl.chunks_out, st.applied, st.loaded, st.catchups_sent, m.blobs.stats.peak,
             )
         }
-        (0, 5) => {
+        (0, INFO_DEVLOG) => mesh_gw::report_devlog(m, w),
+        (0, INFO_IP) => {
             // The IP leg (host members through this fixture).
             let (ip, st) = (&b.ip, &b.ip.stats);
             write!(
@@ -1487,8 +2134,11 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 st.rx, st.rx_taken, st.rx_off, st.rx_not_splanc, st.rx_other_mesh, st.rx_bad_src, st.rx_no_slot, st.rx_limited, st.rx_full, st.tx, st.tx_full, st.tx_err,
             )
         }
-        (0, i) if (6..6 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
-            let Some(q) = b.ip.peers.iter().flatten().nth((i - 6) as usize) else { return false };
+        (0, INFO_DISC) => return mesh_disc::report(m, now, w),
+        (0, INFO_INVITE) => return mesh_disc::report_invite(m, now, w),
+        (0, INFO_BLE) => return mesh_disc::report_ble(m, now, w),
+        (0, i) if (INFO_IP_PEER0..INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
+            let Some(q) = b.ip.peers.iter().flatten().nth((i - INFO_IP_PEER0) as usize) else { return false };
             let a = q.addr.ip;
             write!(
                 w,
@@ -1502,7 +2152,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             let adv = s.neighbours.iter().flatten().find(|a| a.id == n.id);
             write!(
                 w,
-                "[mesh] nb id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} rssi_avg={} age_ms={} first_ms={} rx={} tx_ok={} tx_fail={} retries={} ch={} advert={} advert_age_ms={} adv_ch={}",
+                "[mesh] nb id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} rssi_avg={} age_ms={} first_ms={} rx={} tx_ok={} tx_fail={} retries={} ch={} advert={} advert_age_ms={} adv_ch={} pwr={} pwr_est={} pwr_windows={} pwr_changes={}",
                 n.id,
                 n.mac[0],
                 n.mac[1],
@@ -1522,10 +2172,15 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 adv.is_some() as u8,
                 adv.map_or(-1, |a| (now - a.last_us) / 1000),
                 adv.map_or(0, |a| a.channel),
+                n.power.level(&b.cfg.power),
+                n.power.estimate(&b.cfg.power, n.power.level(&b.cfg.power)).map_or(-1, |e| e as i32),
+                n.power.windows,
+                n.power.changes,
             )
         }
-        (5, 0) => {
-            // Link ranging (splanc_mesh::ranging): this device's state and counters.
+        (7, 0) => {
+            // Link ranging (splanc_mesh::ranging), MESH RANGE: this device's state and counters.
+            // Its own report group: under 5 (MESH TIME's) it hid the [mt] time / wall lines.
             let r = &b.ranging;
             let (c, t, v) = (&r.cfg, &r.stats, &r.vote);
             write!(
@@ -1557,14 +2212,28 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 t.no_fit,
             )
         }
-        (5, i) => {
+        (7, i) if (i as usize) > b.ranging.peers().iter().flatten().count() => {
+            // Then one per neighbour: the stamps we hold from it (seq:phase:turn raw) and its
+            // drift, the phase vote's evidence in a serial log (mesh_range).
+            let r = &b.ranging;
+            let n = r.peers().iter().flatten().count();
+            let Some(p) = r.peers().iter().flatten().nth(i as usize - 1 - n) else { return false };
+            let mut res = write!(w, "[mesh] range stamps id={:04x} ppb={} st=", p.id, p.ppb.map_or(i64::MIN, |x| x as i64));
+            for (k, (seq, ph, turn)) in p.stamps().enumerate() {
+                if res.is_ok() {
+                    res = write!(w, "{}{}:{}:{}", if k == 0 { "" } else { "," }, seq, ph, turn);
+                }
+            }
+            res
+        }
+        (7, i) => {
             // One line per ranged neighbour: its LinkRange (or none yet).
             let r = &b.ranging;
             let Some(p) = r.peers().iter().flatten().nth(i as usize - 1) else { return false };
             let l = r.link(now, p.id);
             write!(
                 w,
-                "[mesh] range id={:04x} range_mm={} sigma_mm={} n={} age_ms={} phase_self={} phase_peer={} cal={} ppb={}",
+                "[mesh] range id={:04x} range_mm={} sigma_mm={} n={} age_ms={} phase_self={} phase_peer={} cal={} ppb={} oneway_mm={} two_way={}",
                 p.id,
                 l.map_or(i32::MIN, |l| l.range_mm),
                 l.map_or(0, |l| l.sigma_mm),
@@ -1574,14 +2243,16 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 p.phase_peer.ticks(),
                 l.is_some_and(|l| l.calibrated) as u8,
                 p.ppb.map_or(i64::MIN, |x| x as i64),
+                l.map_or(i32::MIN, |l| l.oneway_mm),
+                l.is_some_and(|l| l.two_way) as u8,
             )
         }
         (2, 0) => {
             let t = &b.stats;
             write!(
                 w,
-                "[mesh] link queued={} full={} bcast={} ucast_ok={} ucast_fail={} attempts={} retries={} ack_to={} other={} nocompl={} refused={} fanouts={} fanout_ucasts={} fanout_bcast={} rx={} overheard={} own={} dup_retry={} not_env={} overflow={} other_kind={} trimmed={} slowed={} ch_changes={}",
-                t.tx_queued, t.tx_full, t.tx_bcast, t.tx_ucast_ok, t.tx_ucast_fail, t.attempts, t.retries, t.ack_timeouts, t.tx_other, t.no_completion, t.arm_refused, t.fanouts, t.fanout_ucasts, t.fanout_bcast, t.rx_frames, t.rx_overheard, t.rx_own, t.rx_dup_retry, t.rx_not_envelope, t.rx_overflow, t.rx_other_kind, t.rx_trimmed, t.slowed, t.channel_changes,
+                "[mesh] link queued={} full={} bcast={} ucast_ok={} ucast_fail={} attempts={} retries={} ack_to={} other={} nocompl={} refused={} fanouts={} fanout_ucasts={} fanout_bcast={} rx={} overheard={} own={} dup_retry={} not_env={} overflow={} unreadable={} other_kind={} trimmed={} slowed={} ch_changes={} pwr_moves={}",
+                t.tx_queued, t.tx_full, t.tx_bcast, t.tx_ucast_ok, t.tx_ucast_fail, t.attempts, t.retries, t.ack_timeouts, t.tx_other, t.no_completion, t.arm_refused, t.fanouts, t.fanout_ucasts, t.fanout_bcast, t.rx_frames, t.rx_overheard, t.rx_own, t.rx_dup_retry, t.rx_not_envelope, t.rx_overflow, t.rx_unreadable, t.rx_other_kind, t.rx_trimmed, t.slowed, t.channel_changes, t.power_moves,
             )
         }
         (3, 0) => {
@@ -1654,7 +2325,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 p.theta(now).map_or(i64::MIN, |t| t.0),
                 q.map_or(-1, |q| q.rms),
                 q.map_or(0, |q| q.drift_ppb),
-                p.lat_us.unwrap_or(i64::MIN),
+                p.lat_us.map_or(i64::MIN, i64::from),
                 p.off_us,
                 p.samples,
                 p.outliers,
@@ -1664,9 +2335,14 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             )
         }
         (4, i) => {
-            let Some(r) = m.test_rx.iter().flatten().nth(i as usize) else { return false };
+            let Some(r) = m.test_rx.as_deref().into_iter().flatten().flatten().nth(i as usize) else { return false };
             write!(w, "[mesh] testrx from={:04x} tag={} port={} uniq={} dups={} max_seq={} sent_here={}", r.origin, r.tag, r.port, r.uniq, r.dups, r.max_seq, m.test.sent)
         }
+        // MESH TOPICS (mesh_topic.rs): what this member publishes, its publishers, its topics.
+        (8, i) => match mesh_topic::report(m, i, now, w) {
+            Some(r) => r,
+            None => return false,
+        },
         _ => return false,
     };
     r.is_ok()
@@ -1679,6 +2355,74 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 
 // Host tests link the whole crate: stand-ins for the C side.
+/// The kiosk's answers on the host (tests set them; per test thread).
+#[cfg(test)]
+mod test_air {
+    // Frames handed to the radio, per test thread (stubs::ns_mac_send_p2p).
+    std::thread_local! {
+        pub static SENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_kiosk {
+    extern crate std;
+    use core::cell::Cell;
+    std::thread_local! {
+        pub static GROUP: Cell<i32> = const { Cell::new(-1) };
+        pub static MEMBER_OK: Cell<bool> = const { Cell::new(true) };
+        pub static DISPATCH_VISITOR: Cell<bool> = const { Cell::new(false) };
+    }
+}
+
+/// The persisted deck-A effect as the mesh sees it on the host (tests set it; per test
+/// thread): fx.pb's bytes, whether its write counter is known (a P4's front end: false until
+/// its copy is current) and the counter, the [`mesh_blob::LocalLook`] file, and mesh time.
+#[cfg(test)]
+pub(crate) mod test_fx {
+    extern crate std;
+    use core::cell::{Cell, RefCell};
+    use std::vec::Vec;
+    std::thread_local! {
+        pub static FILE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        pub static KNOWN: Cell<bool> = const { Cell::new(false) };
+        pub static GEN: Cell<u32> = const { Cell::new(0) };
+        pub static LOOK: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        pub static MESH_S: Cell<Option<u32>> = const { Cell::new(None) };
+        /// The scene cued (lm_mesh_scene_cued's frames).
+        pub static CUED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        /// fx.pb is there but lm_mesh_effect_file can't read it (no heap).
+        pub static UNREAD: Cell<bool> = const { Cell::new(false) };
+        /// When this lamp's user last chose deck A / B (esp_timer us).
+        pub static CHOSE: Cell<[i64; 2]> = const { Cell::new([i64::MIN; 2]) };
+        /// The `since_us` lm_mesh_stage was last given.
+        pub static STAGE_SINCE: Cell<Option<i64>> = const { Cell::new(None) };
+        /// lm_mesh_effect_file calls (each one costs the loop when memory is short).
+        pub static READS: Cell<u32> = const { Cell::new(0) };
+    }
+    /// fx.pb is written (the counter moves); `known`: the mesh can read it now.
+    pub fn write(bytes: &[u8], known: bool) {
+        FILE.with(|f| *f.borrow_mut() = bytes.to_vec());
+        GEN.with(|g| g.set(g.get() + 1));
+        KNOWN.with(|k| k.set(known));
+    }
+}
+
+#[cfg(test)]
+mod test_topics {
+    use core::cell::RefCell;
+    use std::string::String;
+    use std::vec::Vec;
+    std::thread_local! {
+        /// What lm_topic_post received: (topic, values, origin).
+        pub static POSTS: RefCell<Vec<(String, Vec<f32>, u16)>> = const { RefCell::new(Vec::new()) };
+        /// What lm_topic_reads answers (the loaded effects' topic reads).
+        pub static READS: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+        /// What lm_topic_pub answers: (generation, hz, mesh scope, prefix).
+        pub static PUB: RefCell<(u32, u32, bool, Vec<u8>)> = const { RefCell::new((0, 0, false, Vec::new())) };
+    }
+}
+
 #[cfg(test)]
 mod stubs {
     // Effect sharing (M6): main.cpp's side, absent on the host.
@@ -1687,12 +2431,34 @@ mod stubs {
         100_000
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_effect_file(_: *mut u8, _: u32) -> u32 {
+    extern "C" fn lm_mesh_effect_unread() -> u32 {
+        crate::test_fx::UNREAD.with(|u| u.get()) as u32
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_effect_file(buf: *mut u8, cap: u32) -> u32 {
+        use crate::test_fx::{FILE, KNOWN, READS, UNREAD};
+        READS.with(|r| r.set(r.get() + 1));
+        if !KNOWN.with(|k| k.get()) || UNREAD.with(|u| u.get()) {
+            return 0;
+        }
+        FILE.with(|f| {
+            let f = f.borrow();
+            if buf.is_null() {
+                return f.len() as u32;
+            }
+            let n = f.len().min(cap as usize);
+            unsafe { core::ptr::copy_nonoverlapping(f.as_ptr(), buf, n) };
+            n as u32
+        })
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, since_us: i64, _: *mut *const u8) -> i32 {
+        crate::test_fx::STAGE_SINCE.with(|c| c.set(Some(since_us)));
         0
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, _: *mut *const u8) -> i32 {
-        0
+    extern "C" fn lm_mesh_user_chose_since(deck: u32, since_us: i64) -> bool {
+        crate::test_fx::CHOSE.with(|c| c.get()[deck as usize]) > since_us
     }
     #[no_mangle]
     extern "C" fn lm_mesh_staged_take(_: *mut *const u8) -> u32 {
@@ -1703,12 +2469,64 @@ mod stubs {
         -1
     }
     #[no_mangle]
+    extern "C" fn lm_mesh_scene_cued(out: *mut u8, cap: u32) -> u32 {
+        crate::test_fx::CUED.with(|c| {
+            let c = c.borrow();
+            assert!(c.len() <= cap as usize);
+            unsafe { core::ptr::copy_nonoverlapping(c.as_ptr(), out, c.len()) };
+            c.len() as u32
+        })
+    }
+    #[no_mangle]
+    extern "C" fn lm_scene_set_member(_: u16, _: *const u8, _: usize) {}
+    #[no_mangle]
     extern "C" fn lm_mesh_deckb_frame(len: *mut u32) -> *const u8 {
         unsafe { *len = 0 };
         core::ptr::null()
     }
     #[no_mangle]
-    extern "C" fn lm_fx_check_effect(_: *const u8, _: usize) -> u32 {
+    extern "C" fn lm_loop_owns(_: *const u8, _: usize) -> bool {
+        false
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_fx_gen(gen: *mut u32) -> u32 {
+        use crate::test_fx::{GEN, KNOWN};
+        if !KNOWN.with(|k| k.get()) {
+            return 0;
+        }
+        unsafe { *gen = GEN.with(|g| g.get()) };
+        1
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_look_load(buf: *mut u8, cap: u32) -> u32 {
+        crate::test_fx::LOOK.with(|l| {
+            let l = l.borrow();
+            let n = l.len().min(cap as usize);
+            unsafe { core::ptr::copy_nonoverlapping(l.as_ptr(), buf, n) };
+            n as u32
+        })
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_look_store(buf: *const u8, len: u32) -> u32 {
+        let b = if buf.is_null() { &[][..] } else { unsafe { core::slice::from_raw_parts(buf, len as usize) } };
+        crate::test_fx::LOOK.with(|l| *l.borrow_mut() = b.to_vec());
+        1
+    }
+    // Kiosk (D-720): kiosk_ffi.rs's side. A member takes a visitor's play; a gateway relays.
+    #[no_mangle]
+    extern "C" fn lm_kiosk_visitor_group() -> i32 {
+        crate::test_kiosk::GROUP.with(|c| c.get())
+    }
+    #[no_mangle]
+    extern "C" fn lm_kiosk_mesh_visitor_ok() -> bool {
+        crate::test_kiosk::MEMBER_OK.with(|c| c.get())
+    }
+    #[no_mangle]
+    extern "C" fn lm_kiosk_set_mesh_visitor(v: bool) {
+        crate::test_kiosk::DISPATCH_VISITOR.with(|c| c.set(v));
+    }
+    #[no_mangle]
+    extern "C" fn lm_fx_check_effect(_: *const u8, _: usize, _: bool) -> u32 {
         // Every program loads (a_lone_gateway_applies_mesh_control_itself shares one).
         0
     }
@@ -1749,13 +2567,55 @@ mod stubs {
         0
     }
     #[no_mangle]
+    extern "C" fn lm_clock_user_get(_: u16, out: *mut u32) {
+        unsafe { core::ptr::write_bytes(out, 0, 4) }
+    }
+    #[no_mangle]
+    extern "C" fn lm_clock_user_mesh(_: *const u32, _: bool, _: i64, _: i64) {}
+    #[no_mangle]
     extern "C" fn lm_clock_mesh_zone(_: *const u8, _: u32, _: *const u8, _: u32) -> u32 {
         0
     }
     #[no_mangle]
     extern "C" fn lm_clock_mesh_clear() {}
+    // uniform_pool.rs: the player's, absent here. Posts are recorded (crate::test_topics).
+    #[no_mangle]
+    extern "C" fn lm_topic_imu_sample(_: *mut f32, _: u32) -> u32 {
+        0
+    }
+    #[no_mangle]
+    unsafe extern "C" fn lm_topic_post(name: *const u8, len: usize, vals: *const f32, n: usize, origin: u16, _: i64) -> bool {
+        let name = std::string::String::from_utf8(core::slice::from_raw_parts(name, len).to_vec()).unwrap();
+        let v = core::slice::from_raw_parts(vals, n).to_vec();
+        crate::test_topics::POSTS.with(|p| p.borrow_mut().push((name, v, origin)));
+        true
+    }
+    #[no_mangle]
+    extern "C" fn lm_topic_forget_mesh() {}
+    #[no_mangle]
+    extern "C" fn lm_topic_local(_: u32, _: *mut u8, _: *mut u8, _: *mut f32, _: *mut u32) -> u32 {
+        0
+    }
+    #[no_mangle]
+    extern "C" fn lm_topic_mb_stats(_: *mut u32, _: *mut u32) {}
+    #[no_mangle]
+    extern "C" fn lm_topic_reads() -> u32 {
+        crate::test_topics::READS.with(|r| r.get())
+    }
+    #[no_mangle]
+    unsafe extern "C" fn lm_topic_pub(hz: *mut u32, mesh: *mut bool, prefix: *mut u8, n: *mut u8) -> u32 {
+        crate::test_topics::PUB.with(|p| {
+            let p = p.borrow();
+            *hz = p.1;
+            *mesh = p.2;
+            core::ptr::copy_nonoverlapping(p.3.as_ptr(), prefix, p.3.len());
+            *n = p.3.len() as u8;
+            p.0
+        })
+    }
     #[no_mangle]
     extern "C" fn ns_mac_send_p2p(_: *const u8, _: u32, _: u32, _: u32, _: u32, _: u32) -> u32 {
+        crate::test_air::SENT.with(|c| c.set(c.get() + 1));
         1
     }
     #[no_mangle]
@@ -1770,10 +2630,18 @@ mod stubs {
     }
     #[no_mangle]
     extern "C" fn heap_caps_aligned_alloc(align: usize, size: usize, _: u32) -> *mut u8 {
+        if crate::tests::heap::take_failure() {
+            return core::ptr::null_mut();
+        }
         unsafe { std::alloc::alloc_zeroed(std::alloc::Layout::from_size_align(size, align).unwrap()) }
     }
     #[no_mangle]
-    extern "C" fn heap_caps_free(_: *mut u8) {} // tests leak it
+    extern "C" fn heap_caps_free(p: *mut u8) {
+        // Leaked (the size isn't known here); counted, per test thread.
+        if !p.is_null() {
+            crate::tests::heap::count_free();
+        }
+    }
     #[no_mangle]
     extern "C" fn lm_mesh_tx_idle() -> u32 {
         1
@@ -1822,7 +2690,133 @@ mod stubs {
 
 #[cfg(test)]
 mod tests {
+    /// The build check: a state exactly at the limit passes, one byte more does not.
+    #[test]
+    fn the_mesh_state_may_fill_its_piece_and_no_more() {
+        let max = super::state_max(super::BLOCK_PIECE);
+        assert_eq!(max % 16, 0);
+        super::check_state(max);
+        let e = std::panic::catch_unwind(|| super::check_state(max + 1)).unwrap_err();
+        assert_eq!(e.downcast_ref::<String>().unwrap(), "the mesh state is 000001 B over its budget: see BLOCK_PIECE");
+        assert_eq!(&super::over_text(1_032)[..], b"the mesh state is 001032 B over its budget: see BLOCK_PIECE");
+    }
+
+    /// The test heap (stubs' heap_caps_*): allocations that fail on purpose, and frees
+    /// counted. Per thread, as the tests run in parallel.
+    pub(crate) mod heap {
+        use std::cell::Cell;
+        std::thread_local! {
+            static FAIL: Cell<u32> = const { Cell::new(0) };
+            static FREES: Cell<u32> = const { Cell::new(0) };
+        }
+        /// The next `n` allocations on this thread fail.
+        pub fn fail_next(n: u32) {
+            FAIL.with(|f| f.set(n));
+        }
+        pub fn take_failure() -> bool {
+            FAIL.with(|f| {
+                let n = f.get();
+                f.set(n.saturating_sub(1));
+                n > 0
+            })
+        }
+        pub fn count_free() {
+            FREES.with(|f| f.set(f.get() + 1));
+        }
+        /// Frees so far on this thread.
+        pub fn frees() -> u32 {
+            FREES.with(|f| f.get())
+        }
+    }
+
     use super::*;
+
+    /// SCRATCH_NEED is what the stack asks for (Node::scratch_len), so the 720 B scratch
+    /// covers every tick.
+    #[test]
+    fn the_tick_scratch_is_sized_to_the_stacks_need() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x76];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        assert!(!m.is_null());
+        unsafe {
+            assert_eq!((*m).stack.scratch_len(), SCRATCH_NEED);
+            ns_mesh_destroy(m);
+        }
+    }
+
+    /// Mesh-only (design §18) over the FFI: `ns_mesh_get(12)` is where the transport camps
+    /// the radio (home, then a sweep when the mesh goes quiet); `ns_mesh_set(30)` turns it
+    /// off and on, and each change is persisted.
+    #[test]
+    fn an_invited_membership_is_kept_and_a_dev_one_is_not() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x72];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        unsafe {
+            ns_mesh_dev_provision(m, 0x5350_4C34, [7u8; 32].as_ptr(), 6, 0);
+            assert!(!invited_unsaved(&*m), "the dev key is never persisted (desk #67)");
+            let c = Credentials { mesh_id: 0x5350_4C35, channel: 6, mode: Mode::Closed, admin_key: Some([3; 65]), ..Default::default() };
+            (*m).stack.leave();
+            (*m).stack.provision(0, &c, ProvisionSource::Invited);
+            assert!(invited_unsaved(&*m), "an invited join is a real one: kept at Joined");
+            (*m).persist = true;
+            assert!(!invited_unsaved(&*m));
+            ns_mesh_destroy(m);
+        }
+    }
+
+    #[test]
+    fn a_camped_member_tells_the_transport_its_channel() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x71];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        assert!(!m.is_null());
+        unsafe {
+            assert_eq!(ns_mesh_get(m, 16), 0, "no mesh: no camp");
+            ns_mesh_dev_provision(m, 0x5350_4C34, [7u8; 32].as_ptr(), 6, 0);
+            assert_eq!(ns_mesh_get(m, 16), 0, "provisioned by the app: joins Wi-Fi");
+            (*m).dirty = false;
+            assert_eq!(ns_mesh_set(m, 30, 1), 1);
+            assert!((*m).dirty, "camp is persisted");
+            assert_eq!(ns_mesh_set(m, 30, 1), 0, "unchanged");
+            assert_eq!(ns_mesh_get(m, 16), 6, "camps on the mesh channel before any tick");
+            let mut t = 0;
+            while t < 3_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 6, 0);
+            }
+            assert_eq!(ns_mesh_get(m, 16), 6);
+            // Nothing of the mesh heard for 8 s: the sweep stays on home two advert periods
+            // more, then starts on 1 (1/6/11 first, home skipped).
+            while t < splanc_mesh::camp::CAMP_LOST_US + 10_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 6, 0);
+            }
+            assert!((*m).stack.camp.sweeping());
+            assert_eq!(ns_mesh_get(m, 16), 6, "sweeping: home first");
+            while t < splanc_mesh::camp::CAMP_LOST_US + splanc_mesh::camp::HOME_DWELL_US + 20_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 6, 0);
+            }
+            assert_eq!(ns_mesh_get(m, 16), 1, "sweeping");
+            assert_eq!(ns_mesh_set(m, 30, 0), 1);
+            ns_mesh_tick(m, t + 5_000, 1, 0);
+            assert_eq!(ns_mesh_get(m, 16), 0, "camp off: the transport joins Wi-Fi again");
+            // The HITL's hook: a new home with nothing heard there sweeps at once.
+            assert_eq!(ns_mesh_set(m, 31, 13), 0, "not camping: no home to move");
+            ns_mesh_set(m, 30, 1);
+            assert_eq!(ns_mesh_set(m, 31, 13), 1);
+            assert_eq!((*m).stack.membership.state.unwrap().channel, 13);
+            // (Camp was just turned back on: its lost clock starts now.)
+            let t2 = t + 10_000 + splanc_mesh::camp::CAMP_LOST_US + splanc_mesh::camp::HOME_DWELL_US + 10_000;
+            while t < t2 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 13, 0);
+            }
+            assert_eq!(ns_mesh_get(m, 16), 1, "lost on 13: sweeping from 1 after the home dwell");
+        }
+    }
 
     /// Create, provision with the dev key, tick to membership, report, destroy: the FFI
     /// surface the transport drives, on the host.
@@ -1848,6 +2842,28 @@ mod tests {
             let line = core::str::from_utf8(&out[..n as usize]).unwrap();
             assert!(line.starts_with("[mesh] info id=3170 phase=member"), "{line}");
             assert_eq!(ns_mesh_report(m, 1, 0, out.as_mut_ptr(), out.len() as u32, t), 0, "no neighbours");
+            // MESH TIME (group 5) and MESH RANGE (group 7) each print their own lines: ranging
+            // once sat in group 5 and its arms hid [mt] time / [mt] wall (since #651).
+            let mut line_of = |what: u32, idx: u32| {
+                let n = ns_mesh_report(m, what, idx, out.as_mut_ptr(), out.len() as u32, t);
+                std::string::String::from_utf8(out[..n as usize].to_vec()).unwrap()
+            };
+            // MESH INFO, printed the way the console does (until the first empty line): every
+            // line is there, found by its tag (consumers never index it).
+            let info: std::vec::Vec<std::string::String> =
+                (0..REPORT_MAX_LINES).map(|i| line_of(0, i)).take_while(|l| !l.is_empty()).collect();
+            for tag in ["[mesh] info ", "[mesh] gw ", "[mesh] ip on=", "[disc] "] {
+                assert!(info.iter().any(|l| l.starts_with(tag)), "MESH INFO has no {tag:?} line: {info:#?}");
+            }
+            assert_eq!(line_of(0, info.len() as u32), "", "MESH INFO ends at its first empty line");
+            let time = line_of(5, 0);
+            assert!(time.starts_with("[mt] time st="), "{time}");
+            let wall = line_of(5, 1);
+            assert!(wall.starts_with("[mt] wall gen="), "{wall}");
+            assert_eq!(line_of(5, 2), "", "MESH TIME has two group-5 lines");
+            let range = line_of(7, 0);
+            assert!(range.starts_with("[mesh] range self on=0 "), "{range}");
+            assert_eq!(line_of(7, 1), "", "no ranged neighbours");
             let mut log = [0u8; LOG];
             let n = ns_mesh_take_log(m, log.as_mut_ptr(), LOG as u32) as usize;
             assert!(core::str::from_utf8(&log[..n]).unwrap().contains("[mesh] member id=3170"));
@@ -1855,7 +2871,258 @@ mod tests {
             assert_eq!(ns_mesh_set(m, 1, 0x55), 0, "not a rate code");
             assert_eq!(ns_mesh_test(m, 0xFFFF, 16, 1, 1000, 20, 0, 1, t), 0, "CONTROL is admin-class");
             assert_eq!(ns_mesh_test(m, 0xFFFF, 18, 3, 1000, 20, 0, 1, t), 1);
+            // Topics (MESH TOPICS): no sensor and no driver here (the stubs), nothing goes out;
+            // synthetic IMU values go at the pacer's 20 Hz, one hop.
+            let tx_line = |m: *mut Mesh, t: i64| {
+                let mut out = [0u8; 600];
+                let n = ns_mesh_report(m, 8, 0, out.as_mut_ptr(), out.len() as u32, t);
+                std::string::String::from_utf8(out[..n as usize].to_vec()).unwrap()
+            };
+            let mut t = t;
+            for _ in 0..200 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!(tx_line(m, t).starts_with("[mesh] topic tx hz=20 scope=local fake=0 tx=0 "), "{}", tx_line(m, t));
+            // The neighbour topics are posted locally every 250 ms while an effect reads them:
+            // none so far; then a reader, no neighbours, no distance.
+            assert!(!crate::test_topics::POSTS.with(|p| p.borrow().iter().any(|p| p.0.starts_with("mesh/"))), "nobody reads them");
+            crate::test_topics::READS.with(|r| r.set(mesh_topic::READS_PEERS | mesh_topic::READS_NEAREST));
+            for _ in 0..60 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            crate::test_topics::READS.with(|r| r.set(0));
+            let posts = crate::test_topics::POSTS.with(|p| p.borrow().clone());
+            let peers = posts.iter().rev().find(|p| p.0 == "mesh/peers").expect("mesh/peers posted");
+            assert_eq!((peers.1.as_slice(), peers.2), (&[0.0f32][..], 0));
+            let near = posts.iter().rev().find(|p| p.0 == "mesh/nearest").expect("mesh/nearest posted");
+            assert_eq!(near.1, std::vec![0.0, 0.0, 0.0, -1.0]);
+            assert_eq!(ns_mesh_set(m, 41, 1), 1);
+            for _ in 0..200 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            let l = tx_line(m, t);
+            let tx: u32 = l.split(" tx=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+            let refused: u32 = l.split("refused=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+            assert!(tx + refused >= 19 && tx + refused <= 21, "1 s at 20 Hz: {l}");
+            assert!(tx > 0, "{l}");
+            let bytes: u32 = l.split("bytes=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+            assert_eq!(bytes, 158 * tx, "the IMU's seven topics per packet: {l}");
+            // The member records' mesh rows (DEVICE_LOG_MEMBER): the publisher row, then the
+            // seven IMU topics it sends, one hop; nothing heard.
+            let row = |m: *mut Mesh, k: u32, t: i64| {
+                let mut r = [0u8; member_record::SIZE];
+                (mesh_gw::ns_mesh_member_row(m, k, t, r.as_mut_ptr()) == 1).then_some(r)
+            };
+            let p = row(m, 0, t).expect("publisher row");
+            assert_eq!(&p[..4], &[member_record::K_PUBLISHER, 2, 20, 0], "20 Hz, one hop, synthetic");
+            let q = row(m, 1, t).expect("imu/quat row");
+            assert_eq!(&q[..4], &[member_record::K_TOPIC, member_record::ROLE_PUBLISHES, 4, 0]);
+            assert_eq!((q[16], &q[17..25]), (8, &b"imu/quat"[..]));
+            assert!(row(m, 7, t).is_some() && row(m, 8, t).is_none(), "seven published, none heard");
+            // set_topic{publish} (the pool's settings, read each tick): 10 Hz, flooded, under
+            // a prefix; a prefix still fits the seven topics in one packet up to 4 bytes.
+            crate::test_topics::PUB.with(|p| *p.borrow_mut() = (1, 10, true, b"r/".to_vec()));
+            for _ in 0..100 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            let p = row(m, 0, t).expect("publisher row");
+            assert_eq!(&p[..4], &[member_record::K_PUBLISHER, 3, 10, 0]);
+            assert_eq!((p[12], &p[13..15]), (2, &b"r/"[..]));
+            let q = row(m, 1, t).expect("r/imu/quat row");
+            assert_eq!((q[3], q[16], &q[17..27]), (1, 10, &b"r/imu/quat"[..]));
+            assert!(tx_line(m, t).starts_with("[mesh] topic tx hz=10 scope=mesh "), "{}", tx_line(m, t));
+            // A longer prefix pushes the IMU's last topics out of the packet: the rows say so.
+            crate::test_topics::PUB.with(|p| *p.borrow_mut() = (2, 10, false, b"rock/".to_vec()));
+            for _ in 0..100 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!(row(m, 6, t).is_some() && row(m, 7, t).is_none(), "six of seven fit with rock/");
+            crate::test_topics::PUB.with(|p| *p.borrow_mut() = (3, 20, false, std::vec::Vec::new()));
+            for _ in 0..10 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert_eq!(ns_mesh_set(m, 40, 0), 1);
+            let n = ns_mesh_report(m, 8, 1, out.as_mut_ptr(), out.len() as u32, t);
+            assert!(core::str::from_utf8(&out[..n as usize]).unwrap().starts_with("[mesh] topic rx k=0 n=0 "));
+            assert_eq!(ns_mesh_set(m, 43, 1), 1, "scope mesh");
+            assert_eq!(ns_mesh_report(m, 8, 1 + 4, out.as_mut_ptr(), out.len() as u32, t), 0, "no topics heard");
             assert_eq!(ns_mesh_destroy(m), raw);
+        }
+    }
+
+    /// The topic state is an allocation of its own, not part of MESH ON's block (the block a
+    /// re-form must find in one piece), and only a lamp that uses topics has one: a mesh with
+    /// no topic users never makes it (no publication, no subscriber, no query; a topic packet
+    /// from another member is dropped). A subscriber makes it when a packet comes; it is freed
+    /// at MESH OFF and made again after the re-form, where topics are published and received
+    /// as before. With no room for it, topics are unavailable (logged, `MESH TOPIC` settings
+    /// refused, `MESH TOPICS` says so) and the mesh goes on.
+    #[test]
+    fn topic_state_only_for_topic_users_and_off_the_block() {
+        use splanc_mesh::topic::{Header, Scope, Writer};
+        let mut block = vec![0u8; ns_mesh_size() as usize + 3];
+        let raw = unsafe { block.as_mut_ptr().add(3) };
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        let line = |m: *mut Mesh, idx: u32, t: i64| -> std::string::String {
+            let mut out = [0u8; 600];
+            let n = unsafe { ns_mesh_report(m, 8, idx, out.as_mut_ptr(), out.len() as u32, t) };
+            std::string::String::from_utf8(out[..n as usize].to_vec()).unwrap()
+        };
+        let tx_count = |l: &str| -> u32 { l.split(" tx=").nth(1).map_or(0, |x| x.split(' ').next().unwrap().parse().unwrap()) };
+        let packet = |seq: u16| {
+            let mut b = [0u8; P];
+            let mut w = Writer::new(&mut b, Header::new(seq, None, Scope::Local, false)).unwrap();
+            assert!(w.push(b"rock/spin", &[1.0, 2.0, 3.0]));
+            let n = w.len();
+            (b, n)
+        };
+        crate::test_topics::READS.with(|r| r.set(0));
+        unsafe {
+            // What MESH OFF frees of its own (the mesh's small allocations: the BLE leg, the
+            // event log), without topic state: the counts below are on top of it.
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            let own = crate::tests::heap::frees() - frees;
+            // 1. No topic users: a member for 30 s, packets from a publisher arriving, and no
+            // topic state ever; no neighbour topics posted either.
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            let posts_before = crate::test_topics::POSTS.with(|p| p.borrow().len());
+            let mut t = 0;
+            while t < 30_000_000 {
+                t += 5_000;
+                if t % 500_000 == 0 {
+                    (*m).topics.want(); // the tick's receive saw a topic packet
+                }
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!((*m).stack.membership.is_member());
+            assert!((*m).topics.get().is_none() && !(*m).topics.failed(), "no topic user, no topic state");
+            assert_eq!(crate::test_topics::POSTS.with(|p| p.borrow().len()), posts_before, "nothing posted");
+            // 2. A loaded effect subscribes: the next packet makes the state (after the tick),
+            // and the one after is received.
+            crate::test_topics::READS.with(|r| r.set(mesh_topic::READS_MESH));
+            (*m).topics.want();
+            mesh_topic::drain_inbox(&mut *m, t);
+            assert!((*m).topics.get().is_some(), "a subscriber makes it");
+            let (b, n) = packet(1);
+            mesh_topic::rx(&mut *m, t, 0x4b1d, &b[..n]);
+            assert!(line(m, 1, t).starts_with("[mesh] topic rx k=0 n=1 from=4b1d "), "{}", line(m, 1, t));
+            crate::test_topics::READS.with(|r| r.set(0));
+            // 3. MESH OFF frees it (one free past the mesh's own); MESH ON again in the same
+            // block.
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            assert_eq!(crate::tests::heap::frees(), frees + own + 1, "the topic state freed with the mesh");
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            assert!((*m).topics.get().is_none(), "the re-formed mesh starts without it");
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            // 4. After the re-form: a setting (synthetic IMU values) makes it; topics go out at
+            // 20 Hz; a query lists what is heard.
+            assert_eq!(ns_mesh_set(m, 41, 1), 1);
+            let mut t = 0;
+            while t < 7_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            let l = line(m, 0, t);
+            assert!(l.starts_with("[mesh] topic tx hz=20 scope=local fake=1 ") && tx_count(&l) > 0, "{l}");
+            let (b, n) = packet(1);
+            mesh_topic::rx(&mut *m, t, 0x4b1d, &b[..n]);
+            let k = 1 + splanc_mesh::topic::ORIGINS as u32;
+            assert!(line(m, k, t).starts_with("[mesh] topic name=rock/spin width=3 from=4b1d"), "{}", line(m, k, t));
+            assert_eq!(ns_mesh_destroy(m), raw);
+            // 5. No room: the mesh forms and ticks; topics say no_memory, settings are refused,
+            // no retry until the next MESH ON.
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            crate::tests::heap::fail_next(1);
+            assert_eq!(ns_mesh_set(m, 41, 1), 0, "no room: refused");
+            assert!((*m).topics.failed());
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!((*m).stack.membership.is_member(), "the mesh does not need topics");
+            assert!(line(m, 0, t).starts_with("[mesh] topic state=no_memory peers=0 nearest_milli=0,0,0,-1000"), "{}", line(m, 0, t));
+            assert_eq!(ns_mesh_set(m, 41, 1), 0);
+            assert!((*m).topics.get().is_none(), "no retry");
+            let mut log = [0u8; LOG];
+            let n = ns_mesh_take_log(m, log.as_mut_ptr(), LOG as u32) as usize;
+            let log = core::str::from_utf8(&log[..n]).unwrap();
+            assert!(log.contains("[mesh] topics: no room for their state"), "{log}");
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            assert_eq!(crate::tests::heap::frees(), frees + own, "no topic state to free");
+        }
+    }
+
+    /// The test receive counters (MESH TESTRX, ~890 B) are not in MESH ON's block: a mesh has
+    /// none until MESH TESTRESET makes them (and reports none), a second reset clears them in
+    /// the same allocation, MESH OFF frees them, and with no room the reset says so (logged)
+    /// and the mesh goes on without them.
+    #[test]
+    fn test_counters_only_after_testreset_and_off_the_block() {
+        let mut block = vec![0u8; ns_mesh_size() as usize + 3];
+        let raw = unsafe { block.as_mut_ptr().add(3) };
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        let line = |m: *mut Mesh, idx: u32| -> std::string::String {
+            let mut out = [0u8; 300];
+            let n = unsafe { ns_mesh_report(m, 4, idx, out.as_mut_ptr(), out.len() as u32, 0) };
+            std::string::String::from_utf8(out[..n as usize].to_vec()).unwrap()
+        };
+        unsafe {
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            let own = crate::tests::heap::frees() - frees;
+            // 1. None at MESH ON: nothing to report.
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            assert!((*m).test_rx.is_none());
+            assert_eq!(line(m, 0), "");
+            // 2. TESTRESET makes them; a packet counts.
+            assert_eq!(ns_mesh_test_reset(m), 1);
+            let at = (*m).test_rx.as_deref().map(|r| r as *const TestRxs);
+            assert!(note_test((*m).test_rx.as_deref_mut().unwrap(), 7, 1, 18, 0));
+            assert!(line(m, 0).starts_with("[mesh] testrx from=0007 tag=1 port=18 uniq=1 dups=0 "), "{}", line(m, 0));
+            // 3. A second reset clears them in place.
+            assert_eq!(ns_mesh_test_reset(m), 1);
+            assert_eq!((*m).test_rx.as_deref().map(|r| r as *const TestRxs), at, "same allocation");
+            assert_eq!(line(m, 0), "", "cleared");
+            // 4. MESH OFF frees them (one free past the mesh's own).
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            assert_eq!(crate::tests::heap::frees(), frees + own + 1, "the counters freed with the mesh");
+            // 5. No room: refused and logged, the mesh goes on; MESH OFF frees only its own.
+            let m = ns_mesh_create(raw, ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, 0);
+            crate::tests::heap::fail_next(1);
+            assert_eq!(ns_mesh_test_reset(m), 0, "no room");
+            assert!((*m).test_rx.is_none());
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!((*m).stack.membership.is_member(), "the mesh does not need them");
+            let mut log = [0u8; LOG];
+            let n = ns_mesh_take_log(m, log.as_mut_ptr(), LOG as u32) as usize;
+            let log = core::str::from_utf8(&log[..n]).unwrap();
+            assert!(log.contains("[mesh] testreset: no room for the test counters"), "{log}");
+            let frees = crate::tests::heap::frees();
+            assert_eq!(ns_mesh_destroy(m), raw);
+            assert_eq!(crate::tests::heap::frees(), frees + own, "nothing more to free");
         }
     }
 
@@ -1892,6 +3159,37 @@ mod tests {
         let admin = AdminSigner::from_secret(b"m7-admin-secret!", MESH);
         let mut block = vec![0u8; ns_mesh_size() as usize];
         let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        // Still waiting to be admitted (no site secret, no key yet): the admin unlocks this
+        // connection all the same and takes the lamp out again.
+        {
+            let mut block = vec![0u8; ns_mesh_size() as usize];
+            let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+            let pk = admin.public();
+            let bare = frame(mesh_gw::op::PROVISION, |p| {
+                p.u(1, MESH.into());
+                p.bytes(3, &pk);
+            });
+            assert_eq!(error(&app(m, 1, &bare)), 0);
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                unsafe { ns_mesh_tick(m, t, 1, 1) };
+            }
+            let (me, dk) = unsafe {
+                assert_eq!((*m).stack.membership.phase(), splanc_mesh::membership::Phase::Joining);
+                ((*m).stack.me(), (*m).stack.dev.public_key())
+            };
+            let leave = frame(mesh_gw::op::LEAVE, |_| {});
+            assert_eq!(error(&app(m, 1, &leave)) as u32, mesh_gw::aerr::LOCKED);
+            let mut gb = [0u8; 200];
+            let gn = splanc_mesh::admin::SessionMsg::Grant(admin.grant(MESH, 7, me, dk, 3_600)).encode(&mut gb).unwrap();
+            assert_eq!(error(&app(m, 1, &frame(mesh_gw::op::UNLOCK, |p| p.bytes(1, &gb[..gn])))), 0);
+            assert_eq!(error(&app(m, 1, &leave)), 0);
+            unsafe {
+                assert!((*m).stack.membership.state.is_none());
+                ns_mesh_destroy(m);
+            }
+        }
         let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
         assert!(!m.is_null());
         let pk = admin.public();
@@ -1946,6 +3244,23 @@ mod tests {
             assert_eq!(ns_mesh_restore(m2, st.as_ptr(), st.len() as u32, 0), 1);
             let s = (*m2).stack.membership.state.unwrap();
             assert_eq!((s.mesh_id, s.admin_key, s.site_secret), (MESH, Some(pk), Some([0x51; 32])));
+            ns_mesh_destroy(m2);
+        }
+    }
+
+    /// A mesh block restarted (a leave) honours the nonces the last one gave out: the
+    /// Nearby lists may still name one (HITL inv-r3/r4: a held invite dropped as stale).
+    #[test]
+    fn a_restarted_block_honours_the_last_ones_nonces() {
+        let mac = [0x02, 0, 0, 0, 0x5e, 0x11];
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        unsafe {
+            let m = ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            let n = (*m).stack.disco.nonces.current(1_000, &mut || 0x1234_5678);
+            assert!((*m).stack.disco.nonces.honours(n));
+            ns_mesh_destroy(m);
+            let m2 = ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            assert!((*m2).stack.disco.nonces.honours(n), "the old block's nonce is honoured");
             ns_mesh_destroy(m2);
         }
     }
@@ -2354,10 +3669,188 @@ mod tests {
             let (n, r, dispatched) = app(m, 1, &send_frame(&effect, 0));
             assert_eq!(n, -3, "submit_effect (delegate={by_delegate}) is loaded on the gateway, not refused: {r:02x?}");
             assert_eq!(dispatched, effect);
+            unsafe { mesh_gw::ns_mesh_gw_local_done(m, 0) };
+            // The caller (want_reply) still gets the mesh's answer, though the session's roster
+            // is empty: at once with nobody listed; with a member listed that never joins the
+            // session, at the timeout, reporting it missing. It used to get none, so an agent's
+            // first command after its unlock failed after 5 s although it had been applied.
+            let mut t = 6_000_000i64;
+            let mut unanswered = vec![];
             unsafe {
-                mesh_gw::ns_mesh_gw_local_done(m, 0);
+                // The answers to the commands above.
+                let (mut out, mut conn) = ([0u8; 1024], 0u32);
+                while mesh_gw::ns_mesh_take_result(m, out.as_mut_ptr(), out.len() as u32, &mut conn) > 0 {}
+            }
+            // 0x0cec_3000: apps and agents number their commands from the clock (28 bits), so any
+            // top byte below 0x10 comes up. The gateway kept such a result to itself.
+            for (op, listed) in [(0x0123_4567u32, false), (0x0cec_3000, false), (0x0123_4568, true), (0x0cec_3001, true)] {
+                if listed {
+                    unsafe { (*m).stack.fanout.on_status(t, 0x0203, Default::default()) };
+                }
+                let mut b = [0u8; 200];
+                let len = {
+                    let mut w = mesh_gw::Pb::new(&mut b);
+                    w.msg(99, |s| {
+                        s.u(1, op.into());
+                        s.bytes(3, &brightness);
+                        s.u(4, 1);
+                    });
+                    assert!(w.ok);
+                    w.n
+                };
+                let mut out = [0u8; 1024];
+                let (mut ip, mut il) = (core::ptr::null(), 0u32);
+                let start = t;
+                let answer = unsafe {
+                    let n = mesh_gw::ns_mesh_app(m, 1, b.as_ptr(), len as u32, t, out.as_mut_ptr(), out.len() as u32, &mut ip, &mut il);
+                    assert_eq!(n, -3, "applied on the gateway");
+                    mesh_gw::ns_mesh_gw_local_done(m, 0);
+                    loop {
+                        let mut conn = 0u32;
+                        let n = mesh_gw::ns_mesh_take_result(m, out.as_mut_ptr(), out.len() as u32, &mut conn);
+                        if n > 0 {
+                            assert_eq!(conn, 1);
+                            break Some(out[..n as usize].to_vec());
+                        }
+                        if t - start > 5_000_000 {
+                            break None;
+                        }
+                        t += 5_000;
+                        ns_mesh_tick(m, t, 1, 1);
+                    }
+                };
+                if answer.is_none() {
+                    unanswered.push((op, listed));
+                    continue;
+                }
+                assert_eq!(t - start > 1_000_000, listed, "waits for a listed member only");
+                let last = unsafe { (*m).stack.fanout.last.unwrap() };
+                assert_eq!((last.op_id, last.n, last.complete), (op, listed as usize, !listed));
+            }
+            assert!(unanswered.is_empty(), "delegate={by_delegate}: applied, but no answer within 5 s to (op, a member listed): {unanswered:x?}");
+            unsafe {
                 ns_mesh_destroy(m);
             }
+        }
+    }
+
+    /// Kiosk visitors play the whole group (D-720): the gateway relays a visitor's mesh_send
+    /// on the VISITOR port without any gateway session (the kiosk checked the guest pass),
+    /// only the visitor scope, to the kiosk's group; and dispatches it here too. A member
+    /// takes a visitor's control only into a kiosk that allows it, flagged for the gate.
+    #[test]
+    fn a_kiosk_visitor_plays_the_group() {
+        use crate::test_kiosk::{DISPATCH_VISITOR, GROUP, MEMBER_OK};
+        use splanc_mesh::gateway::{arm, client_arm};
+        use splanc_mesh::host_keys::AdminSigner;
+        fn pb(arm: u32, body: impl FnOnce(&mut mesh_gw::Pb<'_>)) -> std::vec::Vec<u8> {
+            let mut b = [0u8; 1200];
+            let n = {
+                let mut w = mesh_gw::Pb::new(&mut b);
+                w.msg(arm, body);
+                assert!(w.ok);
+                w.n
+            };
+            b[..n].to_vec()
+        }
+        fn app(m: *mut Mesh, conn: u32, f: &[u8]) -> (i32, std::vec::Vec<u8>, std::vec::Vec<u8>) {
+            let mut out = [0u8; 1024];
+            let (mut ip, mut il) = (core::ptr::null(), 0u32);
+            let n = unsafe { mesh_gw::ns_mesh_app(m, conn, f.as_ptr(), f.len() as u32, 0, out.as_mut_ptr(), out.len() as u32, &mut ip, &mut il) };
+            let inner = if n == -3 { unsafe { core::slice::from_raw_parts(ip, il as usize) }.to_vec() } else { vec![] };
+            (n, out[..n.max(0) as usize].to_vec(), inner)
+        }
+        const MESH: u32 = 0x5350_4c3a;
+        let owner = AdminSigner::from_secret(b"kiosk-visitor-ad", MESH);
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x71];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+        let pk = owner.public();
+        let prov = pb(101, |a| {
+            a.msg(mesh_gw::op::PROVISION, |p| {
+                p.u(1, MESH.into());
+                p.bytes(2, &[0x54; 32]);
+                p.bytes(3, &pk);
+            })
+        });
+        // Provisioned over the owner's connection (1); the visitor is on BLE (2), no grant.
+        assert!(app(m, 1, &prov).0 > 0);
+        unsafe {
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!((*m).stack.membership.is_member());
+        }
+        let send = |inner: &[u8]| pb(99, |s| s.bytes(3, inner));
+        let brightness = pb(arm::SET_BRIGHTNESS, |b| b.u(3, 1));
+        let rename = pb(arm::SET_DEVICE_NAME, |n| n.bytes(1, b"x"));
+        let effect = pb(arm::SUBMIT_EFFECT, |e| {
+            e.bytes(1, b"mine");
+            e.bytes(2, &[0x46u8; 300]);
+            e.u(3, 1);
+        });
+        let stored = pb(arm::SUBMIT_EFFECT, |e| {
+            e.bytes(1, b"mine");
+            e.bytes(2, &[0x46u8; 300]);
+            e.u(5, 1);
+        });
+        // Not a visitor's (the kiosk says -1): the admin path, which needs a grant here.
+        let (n, r, _) = app(m, 2, &send(&brightness));
+        assert!(n > 0 && r.windows(2).any(|w| w == [0x10, mesh_gw::err::LOCKED as u8]), "locked: {r:02x?}");
+        GROUP.with(|g| g.set(3));
+        let out0 = unsafe { (*m).stack.visitor_out };
+        // In scope: relayed on the VISITOR port and dispatched here; no session opened.
+        for (what, inner) in [("set_brightness", &brightness), ("submit_effect", &effect)] {
+            let (n, r, dispatched) = app(m, 2, &send(inner));
+            assert_eq!(n, -3, "{what}: {r:02x?}");
+            assert_eq!(client_arm(&dispatched).map(|a| a.0), client_arm(inner).map(|a| a.0), "{what}");
+            unsafe { mesh_gw::ns_mesh_gw_local_done(m, 0) };
+        }
+        unsafe {
+            assert_eq!((*m).stack.visitor_out, out0 + 2);
+            assert!(!(*m).stack.gate.is_unlocked(2), "a visitor never holds a gateway session");
+        }
+        // Out of scope: refused, nothing relayed or dispatched.
+        for (what, inner) in [("set_device_name", &rename), ("submit_effect{store}", &stored)] {
+            let (n, r, _) = app(m, 2, &send(inner));
+            assert!(n > 0 && r.windows(2).any(|w| w == [0x10, mesh_gw::err::NOT_ALLOWED as u8]), "{what}: {r:02x?}");
+        }
+        unsafe { assert_eq!((*m).stack.visitor_out, out0 + 2) };
+        GROUP.with(|g| g.set(-1));
+
+        // A member: a visitor's control is queued only into a kiosk that takes it, and its
+        // dispatch is flagged for the gate; an admin relay's is not.
+        let mut x = [0u8; 600];
+        let mut op = 0u32;
+        unsafe {
+            let m = &mut *m;
+            MEMBER_OK.with(|c| c.set(false));
+            let refused = m.gw.stats.ctl_refused;
+            mesh_gw::on_control(m, 0x0042, 7, false, true, &brightness);
+            assert_eq!(m.gw.stats.ctl_refused, refused + 1);
+            MEMBER_OK.with(|c| c.set(true));
+            mesh_gw::on_control(m, 0x0042, 8, false, true, &rename);
+            assert_eq!(m.gw.stats.ctl_refused, refused + 2, "the visitor scope on the member too");
+            mesh_gw::on_control(m, 0x0042, 9, false, true, &brightness);
+            let n = mesh_gw::ns_mesh_take_control(m, x.as_mut_ptr(), x.len() as u32, &mut op);
+            assert_eq!((op, &x[..n as usize]), (9, &brightness[..]));
+            assert!(DISPATCH_VISITOR.with(|c| c.get()));
+            mesh_gw::ns_mesh_control_done(m, 0, 0);
+            mesh_gw::on_control(m, 0x0042, 10, false, false, &brightness);
+            mesh_gw::ns_mesh_take_control(m, x.as_mut_ptr(), x.len() as u32, &mut op);
+            assert!(!DISPATCH_VISITOR.with(|c| c.get()));
+            mesh_gw::ns_mesh_control_done(m, 0, 0);
+            // A relayed submit_map (or topology, or groups) is refused on the member: what was
+            // built on this fixture's map stays whatever a gateway relays (#1453).
+            let refused = m.gw.stats.ctl_refused;
+            for inner in [&[0x6a, 0][..], &[0x82, 0x01, 0][..], &[0xfa, 0x08, 0][..]] {
+                mesh_gw::on_control(m, 0x0042, 11, false, false, inner);
+            }
+            assert_eq!(m.gw.stats.ctl_refused, refused + 3);
+            assert_eq!(mesh_gw::ns_mesh_take_control(m, x.as_mut_ptr(), x.len() as u32, &mut op), 0);
+            ns_mesh_destroy(m);
         }
     }
 

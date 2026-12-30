@@ -40,4 +40,17 @@ void net_output_submit(const uint8_t *rgb, uint32_t net_base,
 // Frames sent (one per frame with at least one target reached) and send errors.
 void net_output_counters(uint32_t *frames, uint32_t *errors);
 
+// A planned restart (restart_quiesce.h): ask the sender to park after its current frame, then
+// poll net_output_parked() (true at once when there is no sender).
+void net_output_quiesce_ask(void);
+bool net_output_parked(void);
+
+// Ethernet's bring-up runs on the sender's task (eth_p4_hosted_bring_up): it has nothing to
+// send while Ethernet changes, and its stack is already paid for. False without the task.
+bool net_output_host_eth(void);
+
+// DDP datagrams / bytes received on UDP 4048 since boot: counted and dropped, never rendered
+// (so one player can prove another's DDP output arrives).
+void net_output_ddp_rx_counters(uint32_t *frames, uint64_t *bytes);
+
 #endif  // FIRMWARE_PLAYER_APP_NET_OUTPUT_H_

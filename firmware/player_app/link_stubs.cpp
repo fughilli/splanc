@@ -12,6 +12,7 @@
 void improv_ble_begin(const char *, uint8_t) {}
 void improv_ble_poll() {}
 void improv_ble_set_name(const char *) {}
+void improv_ble_set_kiosk(uint8_t) {}
 bool improv_ble_take_credentials(char *, size_t, char *, size_t) { return false; }
 bool improv_ble_take_identify() { return false; }
 bool improv_ble_central_connected() { return false; }
@@ -23,7 +24,12 @@ extern "C" uint32_t ns_ble_state() { return 0; }
 extern "C" uint32_t ns_ble_last_disc_reason() { return 0; }
 extern "C" uint32_t ns_ble_supervision_10ms() { return 0; }
 uint32_t improv_ble_last_acl_ms() { return 0; }
+int64_t improv_ble_last_acl_us() { return 0; }
+bool player_ble_notify_hold(uint32_t, uint32_t) { return false; }
+bool improv_ble_player_used() { return false; }
+bool improv_ble_phone_used() { return false; }
 uint32_t improv_ble_conn_interval() { return 0; }
+bool improv_ble_rx_pending() { return false; }
 void improv_ble_set_state(uint8_t) {}
 void improv_ble_set_error(uint8_t) {}
 void improv_ble_set_join_error(uint8_t) {}
@@ -63,3 +69,5 @@ extern "C" int32_t lm_mesh_app(uint32_t, const uint8_t *, size_t, uint8_t *, siz
 extern "C" void lm_mesh_app_done(uint32_t) {}
 extern "C" void lm_mesh_note_time_base(uint32_t) {}
 extern "C" void lm_mesh_sessions(uint32_t, uint32_t) {}
+extern "C" int64_t lm_mesh_visitor_return(uint32_t, uint32_t) { return -1; }
+extern "C" bool lm_mesh_on() { return false; }

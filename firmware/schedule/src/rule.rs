@@ -11,7 +11,10 @@
 //!   oneof action { 10 power: { 1 on: bool, 2 duration_ms: uint32 }
 //!                  11 brightness: { 1 level: float, 2 ramp_ms: uint32 }
 //!                  12 effect: { 1 effect_id: string, 2 crossfade_ms: uint32 }
-//!                  13 trigger: { 1 name: string } } }
+//!                  13 trigger: { 1 name: string }
+//!                  14 loop: { 1 loop_id: uint32, 2 stop: bool, 3 power: bool,
+//!                             4 then_effect_id: string } },
+//!   8 block: uint32 (app metadata: rules of one app "time block") }
 //! ```
 
 /// Bytes of a label.
@@ -118,6 +121,10 @@ pub enum ActionKind {
     Brightness,
     Effect,
     Trigger,
+    /// Start / stop a loop run (loop mode).
+    Loop,
+    /// Cue a stored scene (this member's own entry of it).
+    Scene,
 }
 
 impl ActionKind {
@@ -126,7 +133,7 @@ impl ActionKind {
     pub const fn is_state(self) -> bool {
         matches!(
             self,
-            ActionKind::Power | ActionKind::Brightness | ActionKind::Effect
+            ActionKind::Power | ActionKind::Brightness | ActionKind::Effect | ActionKind::Loop | ActionKind::Scene
         )
     }
 }
@@ -149,6 +156,18 @@ pub enum Action {
     /// Bump the pool trigger `name` (an effect's `uniform trigger name;` /
     /// counter fires). Momentary: never replayed.
     Trigger { name: Str<MAX_NAME> },
+    /// Start loop `loop_id` (anchored at the fire instant), or stop the run
+    /// (`stop`; `loop_id` 0 = whatever runs). `power`: turn the lamp on at the start /
+    /// off at the stop. A stop without power fades to `then_effect_id` ("" = stay).
+    Loop {
+        loop_id: u8,
+        stop: bool,
+        power: bool,
+        then_effect_id: Str<MAX_NAME>,
+    },
+    /// Cue the stored scene `scene_id` (docs/design/mesh-messaging.md §4): this member's
+    /// own entry of it, crossfading over the entry's transition.
+    Scene { scene_id: Str<MAX_NAME> },
 }
 
 impl Action {
@@ -159,6 +178,8 @@ impl Action {
             Action::Brightness { .. } => ActionKind::Brightness,
             Action::Effect { .. } => ActionKind::Effect,
             Action::Trigger { .. } => ActionKind::Trigger,
+            Action::Loop { .. } => ActionKind::Loop,
+            Action::Scene { .. } => ActionKind::Scene,
         }
     }
 }
@@ -172,6 +193,8 @@ pub struct Rule {
     pub label: Str<MAX_LABEL>,
     pub when: When,
     pub action: Action,
+    /// App metadata (ScheduleRule.block): kept and echoed, never interpreted.
+    pub block: u32,
 }
 
 /// Why a rule was refused.
@@ -190,12 +213,12 @@ pub enum RuleError {
 
 // -- protobuf wire helpers ----------------------------------------------------------
 
-const WT_VARINT: u8 = 0;
-const WT_I64: u8 = 1;
-const WT_LEN: u8 = 2;
-const WT_I32: u8 = 5;
+pub const WT_VARINT: u8 = 0;
+pub const WT_I64: u8 = 1;
+pub const WT_LEN: u8 = 2;
+pub const WT_I32: u8 = 5;
 
-fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
+pub(crate) fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
     let mut v = 0u64;
     for shift in (0..64).step_by(7) {
         let byte = *b.get(*i)?;
@@ -209,7 +232,7 @@ fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
 }
 
 /// One field: (number, wire type, varint value or fixed bits, payload for LEN).
-pub(crate) struct Field<'a> {
+pub struct Field<'a> {
     pub number: u32,
     pub wt: u8,
     pub value: u64,
@@ -218,7 +241,7 @@ pub(crate) struct Field<'a> {
 
 /// Iterates the fields of a message; None from `next` ends it, and `bad`
 /// says whether it ended on malformed input.
-pub(crate) struct Fields<'a> {
+pub struct Fields<'a> {
     b: &'a [u8],
     i: usize,
     pub bad: bool,
@@ -285,6 +308,8 @@ pub struct Writer<'a> {
     pub full: bool,
     /// Only count the bytes (sizing a nested message).
     count: bool,
+    /// FNV-1a of the bytes, instead of storing them ([`Rule::sum`]).
+    sum: Option<u32>,
 }
 
 impl<'a> Writer<'a> {
@@ -294,6 +319,7 @@ impl<'a> Writer<'a> {
             n: 0,
             full: false,
             count: false,
+            sum: None,
         }
     }
 
@@ -304,11 +330,14 @@ impl<'a> Writer<'a> {
             n: 0,
             full: false,
             count: true,
+            sum: None,
         }
     }
 
     fn byte(&mut self, b: u8) {
-        if self.count {
+        if let Some(h) = self.sum.as_mut() {
+            *h = (*h ^ b as u32).wrapping_mul(0x0100_0193);
+        } else if self.count {
             self.n += 1;
         } else if self.n < self.buf.len() {
             self.buf[self.n] = b;
@@ -395,6 +424,7 @@ impl Rule {
         let mut offset = 0i64;
         let mut days = 0u64;
         let mut action = Action::None;
+        let mut block = 0u64;
         let mut fs = Fields::new(b);
         for f in fs.by_ref() {
             match (f.number, f.wt) {
@@ -405,8 +435,9 @@ impl Rule {
                 (5, WT_VARINT) => minute = f.value,
                 (6, WT_VARINT) => offset = zigzag_dec(f.value),
                 (7, WT_VARINT) => days = f.value,
-                (10..=13, WT_LEN) => action = decode_action(f.number, f.bytes)?,
-                (1..=13, _) => return Err(RuleError::Malformed),
+                (8, WT_VARINT) => block = f.value,
+                (10..=15, WT_LEN) => action = decode_action(f.number, f.bytes)?,
+                (1..=15, _) => return Err(RuleError::Malformed),
                 _ => {} // unknown fields: forward compatible
             }
         }
@@ -439,10 +470,20 @@ impl Rule {
                 days_mask: (days & 0x7f) as u8,
             },
             action,
+            block: u32::try_from(block).map_err(|_| RuleError::Malformed)?,
         })
     }
 
     /// Writes the `ScheduleRule` message body.
+    /// A fingerprint of the whole rule (its message's FNV-1a), to tell whether two lamps
+    /// hold the same version of it.
+    pub fn sum(&self) -> u32 {
+        let mut w = Writer::counter();
+        w.sum = Some(0x811c_9dc5);
+        self.encode(&mut w);
+        w.sum.unwrap_or(0)
+    }
+
     pub fn encode(&self, w: &mut Writer) {
         w.uint(1, self.id as u64);
         w.uint(2, (!self.enabled) as u64);
@@ -458,6 +499,7 @@ impl Rule {
         w.uint(5, self.when.minute_of_day as u64);
         w.sint(6, self.when.offset_min as i64);
         w.uint(7, self.when.days_mask as u64);
+        w.uint(8, self.block as u64);
         match &self.action {
             Action::None => {}
             Action::Power { on, duration_ms } => w.message(10, |w| {
@@ -476,6 +518,18 @@ impl Rule {
                 w.uint(2, *crossfade_ms as u64);
             }),
             Action::Trigger { name } => w.message(13, |w| w.bytes(1, name.as_bytes())),
+            Action::Loop {
+                loop_id,
+                stop,
+                power,
+                then_effect_id,
+            } => w.message(14, |w| {
+                w.uint(1, *loop_id as u64);
+                w.uint(2, *stop as u64);
+                w.uint(3, *power as u64);
+                w.bytes(4, then_effect_id.as_bytes());
+            }),
+            Action::Scene { scene_id } => w.message(15, |w| w.bytes(1, scene_id.as_bytes())),
         }
     }
 }
@@ -485,12 +539,18 @@ fn decode_action(which: u32, b: &[u8]) -> Result<Action, RuleError> {
     let mut ms = 0u64;
     let mut level = 0f32;
     let mut name: Str<MAX_NAME> = Str::EMPTY;
+    let (mut loop_id, mut stop) = (0u64, false);
     let mut fs = Fields::new(b);
     for f in fs.by_ref() {
         match (which, f.number, f.wt) {
+            (14, 1, WT_VARINT) => loop_id = f.value,
+            (14, 2, WT_VARINT) => stop = f.value != 0,
+            (14, 3, WT_VARINT) => on = f.value != 0,
+            (14, 4, WT_LEN) => name = Str::from_bytes(f.bytes).ok_or(RuleError::BadAction)?,
+            (14, 1..=4, _) => return Err(RuleError::Malformed),
             (10, 1, WT_VARINT) => on = f.value != 0,
             (11, 1, WT_I32) => level = f32::from_bits(f.value as u32),
-            (12 | 13, 1, WT_LEN) => name = Str::from_bytes(f.bytes).ok_or(RuleError::BadAction)?,
+            (12 | 13 | 15, 1, WT_LEN) => name = Str::from_bytes(f.bytes).ok_or(RuleError::BadAction)?,
             (10..=12, 2, WT_VARINT) => ms = f.value,
             (_, 1 | 2, _) => return Err(RuleError::Malformed),
             _ => {}
@@ -514,6 +574,14 @@ fn decode_action(which: u32, b: &[u8]) -> Result<Action, RuleError> {
             crossfade_ms: ms32,
         },
         13 if !name.is_empty() => Action::Trigger { name },
+        15 if !name.is_empty() && name.as_bytes().len() <= crate::scenes::MAX_ID => Action::Scene { scene_id: name },
+        // Start needs a loop (1..255); a stop takes 0 (any) or the one it stops.
+        14 if loop_id <= 255 && (stop || loop_id > 0) && (stop || name.is_empty()) => Action::Loop {
+            loop_id: loop_id as u8,
+            stop,
+            power: on,
+            then_effect_id: name,
+        },
         _ => return Err(RuleError::BadAction),
     })
 }

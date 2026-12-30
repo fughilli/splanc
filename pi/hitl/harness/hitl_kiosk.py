@@ -10,8 +10,9 @@
 5. visitor: a different effect + brightness are allowed, the idle countdown starts;
 6. reboot (hitl-monitor --reset): the device boots into the ATTRACT show (the
    visitor effect was never persisted) at the attract brightness;
-7. revert: a visitor effect again, then no activity for idle_timeout_s -> a
-   kiosk_status push (KIOSK_EVENT_REVERTED) and the attract show is back;
+7. revert: a visitor effect again, the visitor leaves, then no activity for
+   idle_timeout_s -> a kiosk_status push (KIOSK_EVENT_REVERTED) to a watching
+   connection and the attract show is back (crossfaded in, possibly on deck B);
 8. ble: over the BLE player transport (rig bleak driver): refusals, a visitor effect +
    brightness, the ACTIVITY push to the BLE central; Improv provisioning refused;
 9. unlock: a wrong secret is refused (kiosk_bad_secret), the right one unlocks
@@ -43,8 +44,10 @@ import tempfile
 import time
 from typing import Callable
 
+import dut_console
 import hitl_ws
 import kiosk_core as core
+from ble_lock_core import PROVISION_LOCK_WAIT_S
 
 SECRET = "hitl-boo"
 TIMEOUT_S = 15
@@ -66,9 +69,12 @@ vec3 shade(Led led) { return vec3(0.0, pulse, 0.2); }
 ADV_SCAN = """
 import asyncio, json, sys
 from bleak import BleakScanner
-from hitl_improv import SVC, _adapter_kwargs
+from hitl_improv import SVC, _adapter_kwargs, _adapter_lock
 want = sys.argv[sys.argv.index("--address") + 1].lower()
 async def main():
+    # The rig's adapter lock, as provisioning takes it: BlueZ refuses a second discovery on
+    # the adapter (org.bluez.Error.InProgress), so an unlocked scan fails another run's
+    # Improv provisioning on the same rig.
     for _ in range(3):
         found = await BleakScanner.discover(timeout=6, return_adv=True, **_adapter_kwargs())
         for addr, (dev, a) in found.items():
@@ -76,7 +82,11 @@ async def main():
                 u = [x.lower() for x in (a.service_uuids or [])]
                 return {"ok": True, "seen": True, "improv": SVC.lower() in u, "uuids": u, "name": dev.name}
     return {"ok": False, "seen": False, "error": "DUT not seen in 3 scans"}
-print(json.dumps(asyncio.run(main())))
+try:
+    with _adapter_lock(timeout=float(sys.argv[sys.argv.index("--lock-wait") + 1])):
+        print(json.dumps(asyncio.run(main())))
+except Exception as e:
+    print(json.dumps({"ok": False, "seen": False, "error": f"transport: {type(e).__name__}: {e}"}))
 """
 
 
@@ -177,9 +187,11 @@ def _b64(b: bytes) -> str:
 
 
 async def show(c: Conn) -> tuple[str, float | None, float | None]:
-    """(deck-A effect id, its gain slot, the output brightness)."""
-    u = await c.call({"type": "get_effect_uniforms"}, "effect_uniforms")
+    """(the showing deck's effect id, its gain slot, the output brightness). The return to
+    the show crossfades onto the hidden deck, so the show may be on deck B."""
     w = await c.call({"type": "hello", "client": "kiosk", "app_version": "1"}, "welcome")
+    deck = 1 if float(w.get("crossfade") or 0.0) >= 0.5 else 0
+    u = await c.call({"type": "get_effect_uniforms", "deck": deck}, "effect_uniforms")
     eid = u.get("effectId") or u.get("effect_id") or ""
     return eid, core.uniform(u, GAIN_SLOT), w.get("brightness")
 
@@ -334,10 +346,19 @@ async def phase_main(
             {"type": "set_uniforms", "values": [{"slot": 0, "value": [0.2]}]}, "playback_state"
         )
         await c.call({"type": "set_brightness", "brightness": 0.8}, "welcome")
-        c.pushes.clear()
+        # The visitor leaves (kiosk v2: a connected visitor holds the show back); a
+        # read-only connection watches for the return.
+        await c.close()
         t0 = time.monotonic()
+        try:
+            c = await connect(url, hitl_ws.RECONNECT_SETTLE)
+        except Exception as e:  # noqa: BLE001
+            run.skip(P, f"no observer reconnect ({type(e).__name__})")
+            return fw
+        await c.call({"type": "hello", "client": "kiosk-watch", "app_version": "1"}, "welcome")
         push = await c.wait_push("KIOSK_EVENT_REVERTED", TIMEOUT_S + 15)
         dt = time.monotonic() - t0
+        await asyncio.sleep(2.5)  # the 2 s crossfade back
         run.check(
             P, "revert_push", push is not None and dt >= TIMEOUT_S - 2, f"dt={dt:.1f}s push={push}"
         )
@@ -423,7 +444,10 @@ async def phase_main(
             if improv is not None:
                 ir = await asyncio.to_thread(improv)
                 err = str(ir.get("error") or "")
-                if "no " in err and "found" in err or "transport" in err:
+                if ir.get("rig_side"):
+                    # The rig's BLE never reached the DUT: not a refusal, and not a pass.
+                    run.check(P, "improv_graded", False, err[:300])
+                elif "no " in err and "found" in err or "transport" in err:
                     run.skip(P, f"improv transport ({err[:80]})")
                 else:
                     run.check(P, "improv_refused", not ir.get("ok"), str(ir)[:300])
@@ -554,9 +578,15 @@ def run(args) -> int:
         rt = r.tmp
 
         def _rig_json(cmd: str, timeout: float) -> dict:
+            """Run a rig-side BLE script (`timeout`: its own run). It first waits for the rig's
+            BLE adapter as long as a provisioning does: another test may hold it for minutes."""
             if "mac" not in dut:
                 return {"ok": False, "error": "transport: no DUT BLE MAC from the boot log"}
-            p = r.ssh(f"{cmd} --address {dut['mac']}", capture=True, timeout=timeout)
+            p = r.ssh(
+                f"{cmd} --address {dut['mac']} --lock-wait {PROVISION_LOCK_WAIT_S:g}",
+                capture=True,
+                timeout=timeout + PROVISION_LOCK_WAIT_S,
+            )
             out = (p.stdout or "").strip()
             _log(f"[kiosk] rig: {(p.stderr or '')[-600:]}")
             try:
@@ -576,18 +606,33 @@ def run(args) -> int:
             return _rig_json(f"PYTHONPATH={rt} python3 -c " + shlex.quote(ADV_SCAN), 120)
 
         def improv() -> dict:
-            return _rig_json(
-                f"PYTHONPATH={rt} python3 {rt}/hitl_improv.py provision --ssid {shlex.quote(ssid)} "
-                f"--pass {shlex.quote(pw or '')} --timeout 30",
-                200,
-            )
+            # --deadline under the ssh limit: the provisioner answers (a rig-side stall
+            # included) instead of being killed with its rig locks still held.
+            try:
+                ir = _rig_json(
+                    f"PYTHONPATH={rt} python3 {rt}/hitl_improv.py provision "
+                    f"--ssid {shlex.quote(ssid)} --pass {shlex.quote(pw or '')} --timeout 30 "
+                    "--deadline 170",
+                    200,
+                )
+            except subprocess.TimeoutExpired as e:
+                tail = (
+                    e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else e.stderr
+                )
+                ir = {
+                    "ok": False,
+                    "rig_side": True,
+                    "error": f"rig BLE stalled: the rig's Improv provisioner gave no answer in "
+                    f"{e.timeout:.0f}s ({(tail or '')[-300:]!r})",
+                }
+            if ir.get("rig_side"):
+                # Said BEFORE the check fails, so the CI verdict reads it as the rig's
+                # failure (RIG_DOWN naming the rig), not the DUT's.
+                _log(f"[kiosk] {ir.get('error')} (rig {r.server})")
+            return ir
 
         def console(line: str) -> str:
-            cmd = (
-                "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-                "timeout 6 cat /dev/ttyACM0 & sleep 2; "
-                f"printf '%s\\n' {shlex.quote(line)} > /dev/ttyACM0; wait"
-            )
+            cmd = dut_console.window_cmd(6, line, lead=2)
             p = r.ssh_serialized(cmd, capture=True, timeout=60)
             out = (p.stdout or "") + (p.stderr or "")
             _log("[kiosk] console:\n" + out[-800:])

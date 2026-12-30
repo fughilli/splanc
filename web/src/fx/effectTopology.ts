@@ -24,6 +24,7 @@ const GRAPH_INTRINSICS = [
   "term",
   "flood_from",
 ];
+const GRAPH_CALL = new RegExp("\\b(?:" + GRAPH_INTRINSICS.join("|") + ")\\s*\\(");
 
 /** Strip line and block comments so text in them can't trip detection. */
 function stripComments(src: string): string {
@@ -36,6 +37,22 @@ export function isTopologyAware(source: string): boolean {
   // so led.s does not match led.seg and neither matches led.pos/uv/idx/count).
   if (/\bled\s*\.\s*(seg|s|dist|branch)\b/.test(code)) return true;
   // Any graph intrinsic call.
-  const intr = new RegExp("\\b(?:" + GRAPH_INTRINSICS.join("|") + ")\\s*\\(");
-  return intr.test(code);
+  return GRAPH_CALL.test(code);
+}
+
+/** Effects driven by LED order or position along a segment can use one strand. */
+export function isStripEffect(source: string): boolean {
+  const code = stripComments(source);
+  return /\bled\s*\.\s*(idx|s)\b/.test(code) &&
+    !/\bled\s*\.\s*(pos|uv|seg|dist|branch)\b/.test(code) && !GRAPH_CALL.test(code);
+}
+
+/** A shader can wait before moving if it reads the clock or carries state. */
+export function mayAnimate(source: string): boolean {
+  return /\b(?:time|dt|frame|update|state|buffer)\b/.test(stripComments(source));
+}
+
+/** shade() can write persistent buffers or textures even when its color is discarded. */
+export function usesPersistentPixels(source: string): boolean {
+  return /\b(?:buffer|texture)\b/.test(stripComments(source));
 }

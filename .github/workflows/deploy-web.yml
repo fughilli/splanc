@@ -1,6 +1,8 @@
 # Publish a successful main-branch Test artifact without cutting an iOS/firmware
 # release. App source and compiler/VM come from one successful build. A relay-only
 # update may replace the independent Worker after strict diff and runtime gates.
+# A docs-only run replaces /docs/ on GitHub Pages and nothing else: the released app,
+# the compiler/VM and the relay stay as they are.
 name: Deploy tested web app
 on:
   workflow_dispatch:
@@ -14,19 +16,35 @@ on:
         required: false
         type: boolean
         default: false
+      docs_only:
+        description: Update only the developer docs (/docs/ on GitHub Pages); the app and the relay stay as released
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: write
-  actions: read
+  actions: write # read the Test run, start the Pages publisher
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: Deploy environment
+    # gh-pages-next writers each have a group the others can't evict (a group keeps only
+    # ONE pending job; a newer job cancels the waiting one: app-v1.21.0's webapp was
+    # cancelled that way behind Traceability runs). The two site-root deploys
+    # (this and release.yaml's webapp) share gh-pages-root: both rewrite the root (clean: true), so
+    # they must not overlap. Traceability (traceability/) and PR previews
+    # (pr-preview/pr-N/) write disjoint paths and push with rebase-and-retry.
     concurrency:
-      group: gh-pages-deploy
+      group: gh-pages-root
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+      - name: Refuse two exclusive modes
+        if: inputs.docs_only && inputs.worker_only
+        run: |
+          echo "::error::choose docs_only or worker_only, not both"
+          exit 1
       - name: Verify tested main artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,6 +89,7 @@ jobs:
       # Whatever path built it, the Worker about to ship must start in the Workers
       # runtime (2026-10-31: a bare string export passed node but not workerd).
       - name: Validate the Worker in the Workers runtime
+        if: ${{ !inputs.docs_only }}
         run: |
           set -euo pipefail
           if [ ! -d "$RUNNER_TEMP/relay-runtime/node_modules/miniflare" ]; then
@@ -79,7 +98,9 @@ jobs:
           MINIFLARE_MODULE="$RUNNER_TEMP/relay-runtime/node_modules/miniflare/dist/src/index.js" \
             DEMO_WORKER="$PWD/_site/_worker.js" node web/tests/demoAiWorker.runtime.mjs
       - uses: pnpm/action-setup@v4
+        if: ${{ !inputs.docs_only }}
       - name: Deploy to Cloudflare Pages
+        if: ${{ !inputs.docs_only }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -89,13 +110,43 @@ jobs:
           for project in ledmapper splanc; do
             pnpm dlx wrangler@4 pages deploy _site --project-name "$project" --branch main --commit-dirty=true
           done
-      - name: Deploy to GitHub Pages
-        if: ${{ !inputs.worker_only }}
+      # Only the docs/ folder of the site: `clean` works inside target-folder.
+      - name: Check the docs in the artifact
+        if: inputs.docs_only
+        run: |
+          test -f _site/docs/index.html
+          test -f _site/docs/docs/user-guide.html
+      - name: Deploy the docs to GitHub Pages
+        if: inputs.docs_only
         uses: JamesIves/github-pages-deploy-action@v4
         with:
+          force: false # see below
+          attempt-limit: 10
+          folder: _site/docs
+          target-folder: docs
+          branch: gh-pages-next
+          clean: true
+      - name: Deploy to GitHub Pages
+        if: ${{ !inputs.worker_only && !inputs.docs_only }}
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          # Never force-push gh-pages-next: PR previews (tools/ci/gh_pages_preview.py) write it in
+          # parallel. On a rejected push the action fetches, rebases this deploy onto the
+          # new tip (paths are disjoint, so no conflicts) and retries, immediately, up to
+          # attempt-limit times: 10, not 3, so a burst of previews can't exhaust it.
+          force: false
+          attempt-limit: 10
           folder: _site
-          branch: gh-pages
+          branch: gh-pages-next
           clean: true
           clean-exclude: |
             pr-preview/
             traceability/
+      # Publishes it with whatever else has collected, one Pages build at a time (#2066).
+      - name: Start the GitHub Pages publisher
+        if: ${{ !inputs.worker_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run gh-pages-publish.yaml --ref main -R "$GITHUB_REPOSITORY" ||
+          echo "::warning::could not start the publisher; the next one publishes this"

@@ -15,6 +15,8 @@ import WebSocket from "ws";
 
 import type { SocketFactory, SocketLike } from "../../web/src/net/client";
 
+import { SendPacer } from "./sendPacer";
+
 export interface TlsPolicy {
   /** Expected SHA-256 of the server certificate (DER), hex, any case/colons. */
   pinSha256?: string;
@@ -51,13 +53,32 @@ export function nodeSocketFactory(
   const { onPeer, onError, onRx } = hooks;
   return (url: string): SocketLike => {
     const ws = new WebSocket(url, { rejectUnauthorized: false, handshakeTimeout: 15000 });
+    // Never let enough pile up behind the socket to become a TLS record the player
+    // can't take (sendPacer.ts). Each write's callback releases the next messages.
+    const pacer = new SendPacer();
+    const pump = (): void => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      pacer.pump(
+        () => ws.bufferedAmount,
+        (d) => ws.send(d, () => pump()),
+      );
+    };
     const adapter: SocketLike = {
       get readyState() {
         return ws.readyState;
       },
+      // What the live-control pacing (LedMapperClient) reads, as a browser's would.
+      get bufferedAmount() {
+        return ws.bufferedAmount + pacer.queuedBytes;
+      },
       binaryType: "arraybuffer",
       send(data: string | Uint8Array) {
-        ws.send(data);
+        if (ws.readyState !== WebSocket.OPEN) {
+          ws.send(data); // not open: ws reports it, as before
+          return;
+        }
+        pacer.push(data);
+        pump();
       },
       close() {
         ws.close();
@@ -88,7 +109,10 @@ export function nodeSocketFactory(
     });
     ws.on("open", () => adapter.onopen?.());
     // Pass the close code on: 4001 = the player handed this session to another client (#444).
-    ws.on("close", (code: number, reason: Buffer) => adapter.onclose?.({ code, reason: reason?.toString() ?? "" }));
+    ws.on("close", (code: number, reason: Buffer) => {
+      pacer.clear();
+      adapter.onclose?.({ code, reason: reason?.toString() ?? "" });
+    });
     ws.on("error", (e) => {
       onError?.(new Error(errorText(e)));
       adapter.onerror?.(e);

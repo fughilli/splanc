@@ -28,6 +28,8 @@ export const SHOW_ACTIONS: readonly ShowAction[] = [
   { id: "list.prev", label: "Effect list — previous", kind: "trigger" },
   { id: "list.next", label: "Effect list — next", kind: "trigger" },
   { id: "list.scroll", label: "Effect list — scroll (encoder)", kind: "encoder" },
+  { id: "folder.prev", label: "Previous folder", kind: "trigger" },
+  { id: "folder.next", label: "Next folder", kind: "trigger" },
   { id: "deckA.browse", label: "Deck A browse (encoder)", kind: "encoder" },
   { id: "deckA.load", label: "Deck A load highlighted (encoder push)", kind: "trigger" },
   { id: "deckB.browse", label: "Deck B browse (encoder)", kind: "encoder" },
@@ -44,6 +46,10 @@ export const SHOW_ACTIONS: readonly ShowAction[] = [
   { id: "deckB.kpPrev", label: "Deck B previous keypoint", kind: "trigger" },
   { id: "deckA.kpSave", label: "Deck A save keypoint", kind: "trigger" },
   { id: "deckB.kpSave", label: "Deck B save keypoint", kind: "trigger" },
+  // Scenes (desk D-956): a cue is a scene; step the scene list and cue the highlighted one.
+  { id: "scene.prev", label: "Scene list — previous", kind: "trigger" },
+  { id: "scene.next", label: "Scene list — next", kind: "trigger" },
+  { id: "scene.cue", label: "Cue the highlighted scene", kind: "trigger" },
 ];
 
 /** The kind of a Show action id (defaults to `trigger` for an unknown id). */

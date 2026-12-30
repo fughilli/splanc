@@ -1,5 +1,5 @@
 // Rotating rainbow with a vertical wobble — the fixed-point pattern for cheap
-// per-LED maths: phases are `state fixed` in TURNS (1.0 = one revolution),
+// per-LED maths: phases are `shared state fixed` in TURNS (1.0 = one revolution),
 // advanced once per frame in update(); shade() reads the LED as fixed and uses
 // the integer sin and hsv2rgb. About 20 ops per LED; a float version of the same
 // look costs ~1.5x as much.
@@ -7,14 +7,15 @@ uniform float speed : 0.0 .. 4.0 = 1.0;
 uniform float waves : 0.5 .. 8.0 = 3.0;
 uniform float sat   : 0.0 .. 1.0 = 0.9;
 
-state fixed ph1;
-state fixed ph2;
+// Shared: every fixture running this holds the same phases.
+shared state fixed ph1;
+shared state fixed ph2;
 state fixed k;
 state fixed s;
 
 void update() {
-  ph1 = fract(ph1 + fixed(dt * speed * 0.25));
-  ph2 = fract(ph2 + fixed(dt * speed * 0.17));
+  phase_sync(ph1, speed * 0.25);
+  phase_sync(ph2, speed * 0.17);
   k = fixed(waves);
   s = fixed(sat);
 }

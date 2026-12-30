@@ -33,12 +33,11 @@ import {
   type LiveClientOptions,
   type LiveState,
 } from "../../net/bridgeLive";
+import { DEFAULT_RELAY, defaultName, loadCreds, newClientId, saveCreds } from "../../net/bridgeHub";
 import type { LivePlayer, PerPlayer } from "../../net/liveProtocol";
 import type { Router, Screen } from "../app/router";
 import { installBridgeLiveStyles } from "./bridgeLive.css";
 import { ColorSwatch } from "../kit/hsvPicker";
-
-const STORE_KEY = "splanc.bridge.v1";
 
 /** Demo/capture seam (demo/bridgeLiveDemo.ts): options for the screen's client, e.g.
  * a scripted socket. Unset in every normal load. */
@@ -46,7 +45,6 @@ let clientOptions: LiveClientOptions | undefined;
 export function setBridgeLiveClientOptions(o: LiveClientOptions | undefined): void {
   clientOptions = o;
 }
-export const DEFAULT_RELAY = "https://splanc.pages.dev";
 
 interface UniformDesc {
   name: string;
@@ -62,37 +60,6 @@ interface EffectInfo {
   effect_id: string | null;
   uniforms: UniformDesc[];
   keypoints: { name: string }[] | null;
-}
-
-export function loadCreds(): BridgeCreds | null {
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    const c = raw ? (JSON.parse(raw) as BridgeCreds) : null;
-    return c && c.token && c.relay ? c : null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveCreds(c: BridgeCreds | null): void {
-  try {
-    if (c) localStorage.setItem(STORE_KEY, JSON.stringify(c));
-    else localStorage.removeItem(STORE_KEY);
-  } catch {
-    /* private mode: this session only */
-  }
-}
-
-export function newClientId(): string {
-  const b = new Uint8Array(12);
-  crypto.getRandomValues(b);
-  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-}
-
-export function defaultName(): string {
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  const dev = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : "browser";
-  return `Splanc app (${dev})`;
 }
 
 export function BridgeLiveScreen(router: Router): Screen {
@@ -179,7 +146,9 @@ export function BridgeLiveScreen(router: Router): Screen {
       onClick: () => router.navigate("/bridge/setup"),
     });
     setup.classList.add("bridge-setup-link");
-    el.replaceChildren(Card(intro, code.el, name.el, adv, go, setup));
+    const pairing = Card(intro, code.el, name.el, adv, go, setup);
+    pairing.classList.add("bridge-pairing");
+    el.replaceChildren(pairing);
   }
 
   // -- live --------------------------------------------------------------------------
@@ -295,15 +264,22 @@ export function BridgeLiveScreen(router: Router): Screen {
   const fixturesEl = document.createElement("div");
   fixturesEl.className = "bridge-fixtures";
   const controlsEl = document.createElement("div");
+  controlsEl.className = "bridge-controls";
   const uniformsEl = document.createElement("div");
   uniformsEl.className = "bridge-uniforms";
+  const liveControls = document.createElement("div");
+  liveControls.className = "bridge-live-controls";
+  liveControls.append(controlsEl, uniformsEl);
+  const workspace = document.createElement("div");
+  workspace.className = "bridge-live-workspace";
+  workspace.append(fixturesEl, liveControls);
   const footer = document.createElement("div");
   footer.className = "bridge-footer";
 
   function renderShell(): void {
     head.replaceChildren(pill.el, issuesChip);
     updateIssuesChip();
-    el.replaceChildren(head, lanNote, fixturesEl, controlsEl, uniformsEl, footer);
+    el.replaceChildren(head, lanNote, workspace, footer);
     renderControls();
     renderFooter();
     render();

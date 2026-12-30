@@ -346,6 +346,19 @@ pub enum Step {
     Ignored,
 }
 
+/// A group key and the key id (0..=3) the AP sends group frames under. `id` is
+/// [`GroupKey::NONE`] while the slot is empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupKey {
+    pub key: [u8; 16],
+    pub id: u8,
+}
+
+impl GroupKey {
+    pub const NONE: u8 = 0xff;
+    const EMPTY: GroupKey = GroupKey { key: [0; 16], id: GroupKey::NONE };
+}
+
 /// WPA2-PSK supplicant instance (one association).
 pub struct Supplicant {
     pub state: HsState,
@@ -354,8 +367,11 @@ pub struct Supplicant {
     sa: [u8; 6],
     snonce: Nonce,
     ptk: Ptk,
-    gtk: [u8; 32],
-    gtk_len: usize,
+    // The group keys: [0] the newest, [1] the one before it. An AP that changes its group
+    // key installs the new one under the other key id and may keep sending under the old
+    // one until every station has the new one (or switch at once, before we have it), so
+    // both stay usable until the next change.
+    groups: [GroupKey; 2],
     replay: [u8; 8], // last received replay counter, echoed in our reply
 }
 
@@ -368,8 +384,7 @@ impl Supplicant {
             sa: sta,
             snonce,
             ptk: Ptk::default(),
-            gtk: [0; 32],
-            gtk_len: 0,
+            groups: [GroupKey::EMPTY; 2],
             replay: [0; 8],
         }
     }
@@ -377,8 +392,38 @@ impl Supplicant {
     pub fn ptk(&self) -> &Ptk {
         &self.ptk
     }
+    /// The newest group key (empty before the handshake gave one).
     pub fn gtk(&self) -> &[u8] {
-        &self.gtk[..self.gtk_len]
+        if self.groups[0].id == GroupKey::NONE {
+            &[]
+        } else {
+            &self.groups[0].key
+        }
+    }
+
+    /// The group key the AP sends under key id `id`, if we hold it.
+    pub fn group_key(&self, id: u8) -> Option<&[u8; 16]> {
+        self.groups.iter().find(|g| g.id == id).map(|g| &g.key)
+    }
+
+    /// Install the group key `key` for key id `id` (message 3 and the group key handshake).
+    /// A new id moves the newest key to the second slot (the AP may still send under it);
+    /// a new key under the newest id replaces it; the same key again changes nothing. A
+    /// key shorter than CCMP's 16 bytes is refused.
+    pub(crate) fn set_gtk(&mut self, id: u8, key: &[u8]) {
+        if key.len() < 16 {
+            return;
+        }
+        let mut k = [0u8; 16];
+        k.copy_from_slice(&key[..16]);
+        let g = GroupKey { key: k, id: id & 0x03 };
+        if self.groups[0] == g {
+            return;
+        }
+        if self.groups[0].id != g.id {
+            self.groups[1] = self.groups[0];
+        }
+        self.groups[0] = g;
     }
 
     /// Feed a received EAPOL-Key frame. On M1 derives the PTK and emits M2; on M3
@@ -424,9 +469,8 @@ impl Supplicant {
             // the GTK KDE (OUI 00-0f-ac, data type 1) rather than assuming a lone KDE.
             let mut kd_buf = [0u8; 128];
             if let Ok(n) = unwrap.aes_unwrap(&self.ptk.kek, k.key_data, &mut kd_buf) {
-                if let Some(gtk) = find_gtk_kde(&kd_buf[..n]) {
-                    self.gtk_len = core::cmp::min(gtk.len(), 32);
-                    self.gtk[..self.gtk_len].copy_from_slice(&gtk[..self.gtk_len]);
+                if let Some((id, gtk)) = find_gtk_kde(&kd_buf[..n]) {
+                    self.set_gtk(id, gtk);
                 }
             }
             let empty = [0u8; 32]; // M4 carries no nonce and no key data
@@ -465,9 +509,8 @@ impl Supplicant {
             }
             let mut kd_buf = [0u8; 128];
             if let Ok(n) = unwrap.aes_unwrap(&self.ptk.kek, k.key_data, &mut kd_buf) {
-                if let Some(gtk) = find_gtk_kde(&kd_buf[..n]) {
-                    self.gtk_len = core::cmp::min(gtk.len(), 32);
-                    self.gtk[..self.gtk_len].copy_from_slice(&gtk[..self.gtk_len]);
+                if let Some((id, gtk)) = find_gtk_kde(&kd_buf[..n]) {
+                    self.set_gtk(id, gtk);
                 }
             }
             let empty = [0u8; 32]; // group M2 carries no nonce and no key data
@@ -477,6 +520,29 @@ impl Supplicant {
             };
         }
         Step::Ignored
+    }
+
+    /// The authenticator repeats message 3 when it didn't get our message 4, in clear: it
+    /// installs the keys only then. Answer it again (message 4 with this frame's replay
+    /// counter), or it ends the session with reason 15, "4-way handshake timeout", 3 s later.
+    /// Keys and packet numbers stay as they are: installing them again on a repeated message
+    /// 3 is the KRACK attack. The frame arrives unprotected on a link that is up, so nothing
+    /// but a message 3 with a valid MIC and a newer replay counter changes anything.
+    pub fn on_m3_again(&mut self, frame: &[u8], out: &mut Buf<128>) -> Option<usize> {
+        const M3: u16 = KEY_INFO_MIC | KEY_INFO_ACK | KEY_INFO_INSTALL | KEY_INFO_KEY_TYPE;
+        let k = EapolKey::parse(frame)?;
+        let replay = &frame[EAPOL_HDR + 5..EAPOL_HDR + 13]; // big-endian: compares as bytes
+        if self.state != HsState::Done
+            || k.key_info & M3 != M3
+            || replay <= &self.replay[..]
+            || !self.verify_mic(frame)
+        {
+            return None;
+        }
+        self.replay.copy_from_slice(replay);
+        let ver = k.key_info & 0x0007;
+        self.build_reply(KEY_INFO_KEY_TYPE | KEY_INFO_MIC | KEY_INFO_SECURE | ver, &[0u8; 32], &[], out)
+            .ok()
     }
 
     /// Diagnostic: report, without mutating state, how this frame parses under the
@@ -560,7 +626,7 @@ pub fn build_eapol_key<const N: usize>(
 /// Walk the KDE list in M3's decrypted key data and return the GTK bytes from the
 /// GTK KDE (0xdd, OUI 00-0f-ac, data type 1). Skips the IGTK KDE and 0xdd/0x00
 /// padding. KDE layout: dd | len | OUI(3) | type(1) | [keyid(1) rsv(1) GTK..].
-fn find_gtk_kde(kd: &[u8]) -> Option<&[u8]> {
+fn find_gtk_kde(kd: &[u8]) -> Option<(u8, &[u8])> {
     // The (decrypted) M3 key data is a sequence of elements, NOT just KDEs: a real
     // authenticator prepends its RSN IE (EID 0x30) and may append an IGTK KDE and
     // AES-key-wrap padding, e.g.  [30 .. RSN IE][dd .. GTK KDE][dd .. IGTK KDE][dd 00..].
@@ -581,7 +647,7 @@ fn find_gtk_kde(kd: &[u8]) -> Option<&[u8]> {
         if id == 0xdd && l >= 4 {
             let body = &kd[i + 2..i + 2 + l];
             if body[0..3] == [0x00, 0x0f, 0xac] && body[3] == 0x01 && body.len() > 6 {
-                return Some(&body[6..]); // OUI(3) type(1) keyid(1) rsv(1) then GTK
+                return Some((body[4] & 0x03, &body[6..])); // OUI(3) type(1) keyid(1) rsv(1) then GTK
             }
         }
         i += 2 + l; // skip this element (RSN IE, IGTK KDE, or other) and continue
@@ -643,7 +709,7 @@ mod tests {
         kd.extend_from_slice(&[0xdd, 0x1c, 0x00, 0x0f, 0xac, 0x09, 0x00, 0x00]); // IGTK KDE (skip it)
         kd.extend_from_slice(&[0u8; 24]);
         kd.extend_from_slice(&[0xdd, 0x00]); // key-wrap padding
-        assert_eq!(find_gtk_kde(&kd), Some(&gtk[..]));
+        assert_eq!(find_gtk_kde(&kd), Some((1, &gtk[..])));
     }
 
     #[test]
@@ -652,7 +718,7 @@ mod tests {
         let mut kd = vec![0xdd, 0x16, 0x00, 0x0f, 0xac, 0x01, 0x02, 0x00];
         let gtk = [0x11u8; 16];
         kd.extend_from_slice(&gtk);
-        assert_eq!(find_gtk_kde(&kd), Some(&gtk[..]));
+        assert_eq!(find_gtk_kde(&kd), Some((2, &gtk[..])));
     }
 
     #[test]
@@ -750,5 +816,76 @@ mod tests {
         let step = sup.on_eapol(&m3, &NoUnwrap, &mut out2);
         assert!(matches!(step, Step::Installed));
         assert_eq!(sup.state, HsState::Done);
+    }
+
+    /// A supplicant that finished the 4-way with message 3 at replay counter `n`.
+    fn connected(n: u8) -> Supplicant {
+        let mut sup = Supplicant::new([0x11u8; 32], [0xa0; 6], [0xb0; 6], [0xc0u8; 32]);
+        let mut out: Buf<128> = Buf::new();
+        let m1 = eapol(KEY_INFO_ACK, &[0xe0u8; 32], None);
+        assert!(matches!(sup.on_eapol(&m1, &NoUnwrap, &mut out), Step::Send(_)));
+        let mut out: Buf<128> = Buf::new();
+        assert!(matches!(sup.on_eapol(&m3(&sup, n), &NoUnwrap, &mut out), Step::Installed));
+        sup
+    }
+
+    /// Message 3 with replay counter `n` and a MIC valid under `sup`'s KCK.
+    fn m3(sup: &Supplicant, n: u8) -> [u8; 99] {
+        let info = KEY_INFO_MIC | KEY_INFO_ACK | KEY_INFO_INSTALL | KEY_INFO_KEY_TYPE | KEY_INFO_SECURE | 2;
+        signed(sup, info, n)
+    }
+
+    fn signed(sup: &Supplicant, info: u16, n: u8) -> [u8; 99] {
+        let mut f = eapol(info, &[0xe0u8; 32], None);
+        f[EAPOL_HDR + 12] = n; // the replay counter's last byte
+        let mut mic = [0u8; 20];
+        hmac_sha1(&sup.ptk().kck, &[&f[..]], &mut mic);
+        f[4 + 77..4 + 93].copy_from_slice(&mic[..16]);
+        f
+    }
+
+    #[test]
+    fn a_repeated_m3_gets_m4_again_and_no_key_changes() {
+        let mut sup = connected(2);
+        let (tk, kck, gtk) = (sup.ptk().tk, sup.ptk().kck, sup.gtk().to_vec());
+        for n in [3u8, 4, 5] {
+            let mut out: Buf<128> = Buf::new();
+            let again = m3(&sup, n);
+            assert!(sup.on_m3_again(&again, &mut out).is_some());
+            let m4 = out.as_slice();
+            assert_eq!(m4[EAPOL_HDR + 12], n, "message 4 echoes the repeat's replay counter");
+            assert!(verify_eapol_mic(&kck, m4));
+            let info = u16::from_be_bytes([m4[5], m4[6]]);
+            assert_eq!(info & (KEY_INFO_ACK | KEY_INFO_INSTALL), 0);
+        }
+        assert_eq!((sup.ptk().tk, sup.ptk().kck, sup.gtk().to_vec()), (tk, kck, gtk));
+        assert_eq!(sup.state, HsState::Done);
+    }
+
+    #[test]
+    fn nothing_else_in_clear_changes_a_link_that_is_up() {
+        let mut sup = connected(2);
+        let tk = sup.ptk().tk;
+        let old = m3(&sup, 2);
+        let mut forged = m3(&sup, 9);
+        forged[4 + 80] ^= 1; // the MIC
+        let m1 = eapol(KEY_INFO_ACK, &[0x55u8; 32], None); // would derive another PTK
+        let group = signed(&sup, KEY_INFO_MIC | KEY_INFO_ACK | KEY_INFO_SECURE | 2, 9);
+        for f in [&old[..], &forged[..], &m1[..], &group[..], &old[..40]] {
+            let mut out: Buf<128> = Buf::new();
+            assert_eq!(sup.on_m3_again(f, &mut out), None);
+        }
+        assert_eq!((sup.ptk().tk, sup.state), (tk, HsState::Done));
+        let mut out: Buf<128> = Buf::new();
+        let next = m3(&sup, 3); // a forgery's counter must not shut out the real repeat
+        assert!(sup.on_m3_again(&next, &mut out).is_some());
+    }
+
+    #[test]
+    fn a_repeated_m3_before_the_first_is_not_answered() {
+        let mut sup = Supplicant::new([0x11u8; 32], [0xa0; 6], [0xb0; 6], [0xc0u8; 32]);
+        let mut out: Buf<128> = Buf::new();
+        let f = m3(&sup, 1);
+        assert_eq!(sup.on_m3_again(&f, &mut out), None);
     }
 }

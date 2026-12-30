@@ -32,12 +32,15 @@
 //! frames and the two ramps.
 
 use core::ptr::{addr_of, addr_of_mut};
+use core::sync::atomic::{compiler_fence, AtomicU32, Ordering};
 
-use ledmapper_schedule::{rule_bodies, ActionKind, Engine, Fire, Location, Rule, Writer, CAPACITY};
+use ledmapper_schedule::{
+    rule_bodies, scenes, ActionKind, Engine, Fire, Location, Rule, Writer, CAPACITY, PART_POWER, PART_SHOW,
+};
 
 use super::{
-    client_arm, clock_ffi, deck, effect_store, note_xf_toward, player, power_ffi,
-    sched_apply_frame, submit_effect_view, uniform_pool, write_arm, CArm, PbOut, DECK_A_IDX,
+    client_arm, clock_ffi, deck, effect_store, loop_ffi, note_xf_toward, player, power_ffi,
+    scene_ffi, sched_apply_frame, submit_effect_view, uniform_pool, write_arm, CArm, PbOut, DECK_A_IDX,
     DECK_B_IDX, SCHED,
 };
 
@@ -51,10 +54,15 @@ const SRV_SCHEDULE_STATE: u32 = 62;
 /// The first byte of an internal scheduled frame (never a ClientMessage: field
 /// 31 with wire type 7 is invalid protobuf).
 pub const INTERNAL: u8 = 0xff;
+/// A frame that does nothing any more (a replaced cue).
+const K_NONE: u8 = 0;
 const K_POWER: u8 = 1;
 const K_BRIGHT: u8 = 2;
 const K_XFADE: u8 = 3;
 const K_TRIGGER: u8 = 4;
+/// A loop boundary (loop_ffi.rs): the glide to the staged deck, with its curve, colour
+/// mode and the entry's brightness.
+const K_LOOP: u8 = 5;
 
 /// The largest rules file: 24 rules of at most ~120 bytes.
 pub const FILE_CAP: usize = 3072;
@@ -81,6 +89,9 @@ pub const RES_NOT_FOUND: u8 = 4;
 pub const SKIP_LIVE: u8 = 1;
 pub const SKIP_NO_EFFECT: u8 = 2;
 pub const SKIP_BUSY: u8 = 3;
+/// A scene cue the user overtook with a later choice of what shows: only in the log
+/// ("[sched] skip id=0 why=4"), not a ScheduleSkip (no rule was skipped).
+const SKIP_OVERTAKEN: u8 = 4;
 
 /// lm_sched_tick bits.
 pub const TICK_NEED_FILE: u32 = 1;
@@ -116,6 +127,55 @@ const PEND_N: usize = 4;
 static mut PEND: [Option<Pending>; PEND_N] = [None; PEND_N];
 /// The effect being staged: its due, crossfade and target deck (main.cpp loads it).
 static mut STAGE: Option<(Pending, u8)> = None;
+
+/// The rule id a scene entry's staging carries (rule ids are 1..255): its log lines and
+/// skips read "scene", and its load is persisted as the boot effect on either deck.
+pub const SCENE_ID: u8 = 0;
+/// A scene entry waiting for its effect's record (scene_ffi.rs): the stored effect id, its
+/// due (device ms), transition and brightness (<= 0: leave it).
+#[derive(Clone, Copy)]
+struct ScenePend {
+    id: [u8; scenes::MAX_ID],
+    il: u8,
+    due_ms: i64,
+    fade_ms: u32,
+    level: f32,
+}
+static mut SCENE_PEND: Option<ScenePend> = None;
+/// When the cue staged last reached this lamp (raw mono us).
+static mut CUE_SINCE_US: i64 = i64::MAX;
+
+/// Whether the user chose what shows after the cue staged last arrived: a cue that still waits
+/// for its anchor then neither loads nor glides. Scene cues only ([`SCENE_ID`]): a schedule
+/// rule, also one that cues a scene, and a loop's step are automatic and come at their time.
+unsafe fn cue_overtaken() -> bool {
+    let t = CUE_SINCE_US;
+    super::lm_fx_user_chose_since(DECK_A_IDX as u32, t) || super::lm_fx_user_chose_since(DECK_B_IDX as u32, t)
+}
+
+/// Stage a scene entry (scene_ffi.rs): stored effect `id` onto the hidden deck, glided to
+/// from `due_ms` over `fade_ms`, the output ramped to `level` (> 0) with it. The record is
+/// read by main.cpp on its next schedule pass ([`lm_sched_tick`] asks for it). Replaces a
+/// scene entry still waiting.
+pub(crate) unsafe fn stage_scene(id: &[u8], due_ms: i64, fade_ms: u32, level: f32) {
+    // A cue is the user's choice of what shows (it glides from one deck to the other), from
+    // when it reached this lamp: an older mesh share doesn't replace it.
+    let at = clock_ffi::raw_mono_us();
+    // This cue replaces one still waiting: its queued glide would bring this one's effect in
+    // at the earlier cue's time (#2287).
+    (*addr_of_mut!(super::SCHED)).each_mut(|f| {
+        if f[0] == INTERNAL && matches!(f[1], K_XFADE | K_BRIGHT) && f[2] == SCENE_ID {
+            f[1] = K_NONE;
+        }
+    });
+    CUE_SINCE_US = at;
+    super::note_user_load_at(DECK_A_IDX, true, at);
+    super::note_user_load_at(DECK_B_IDX, true, at);
+    let mut b = [0u8; scenes::MAX_ID];
+    let n = id.len().min(scenes::MAX_ID);
+    b[..n].copy_from_slice(&id[..n]);
+    SCENE_PEND = Some(ScenePend { id: b, il: n as u8, due_ms, fade_ms, level });
+}
 
 /// What render applied (rule id, device ms of the frame, its due) for the loop's log.
 const APPLIED_N: usize = 4;
@@ -158,6 +218,7 @@ pub(crate) unsafe fn start_xf_ramp(to: f64, mode: u32, ms: u32, curve: u32, star
     // The mode now (the glide keeps it), and `last` the value it holds.
     player().set_crossfade(from as f64, mode);
     let from = player().crossfade();
+    XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
     RAMP_XF = Some(Ramp {
         from,
         to,
@@ -167,11 +228,36 @@ pub(crate) unsafe fn start_xf_ramp(to: f64, mode: u32, ms: u32, curve: u32, star
         curve: if curve <= u32::from(CURVE_EASE_OUT) { curve as u8 } else { CURVE_LINEAR },
     });
 }
+/// Start a brightness glide to `to` over `ms` from where it is now, at device ms `start`
+/// (the kiosk's return to the show). A client's brightness change ends it.
+pub(crate) unsafe fn start_bright_ramp(to: f32, ms: u32, start: i64) {
+    let from = player().output_brightness();
+    RAMP_BRIGHT = Some(Ramp { from, to: to.clamp(0.0, 1.0), start, ms: ms.max(1), last: from, curve: CURVE_LINEAR });
+}
 static mut RAMP_BRIGHT: Option<Ramp> = None;
 static mut RAMP_XF: Option<Ramp> = None;
+/// The frame (device ms, low 32 bits) the last crossfade glide reached its end on, written
+/// by render as it drops the glide; [`XF_UNENDED`] while one runs, or once a glide was
+/// replaced or cut short. The loop task reports a glide's length from it ([`xf_ended_ms`]):
+/// when it notices the end is its own business (a TLS handshake can hold a pass 180 ms).
+static XF_ENDED_MS: AtomicU32 = AtomicU32::new(XF_UNENDED);
+const XF_UNENDED: u32 = u32::MAX;
 
 unsafe fn engine() -> &'static mut Engine {
     &mut *addr_of_mut!(ENGINE)
+}
+
+/// Row `i` of the member records' RULES (member_record.rs); past them, None and `i` counts on
+/// after them. Loop task.
+pub unsafe fn member_rules(i: &mut usize) -> Option<[u8; super::member_record::SIZE]> {
+    use super::member_record as mr;
+    let s = engine().slots();
+    let rows = s.len().div_ceil(mr::RULES).max(1);
+    if *i >= rows {
+        *i -= rows;
+        return None;
+    }
+    Some(mr::rules(s.len(), s.iter().skip(*i * mr::RULES).map(|s| (s.id, s.sum))))
 }
 
 // -- location -------------------------------------------------------------------
@@ -207,7 +293,7 @@ pub(crate) unsafe fn note_live() {
     LIVE_LAST_US = clock_ffi::raw_mono_us();
 }
 
-unsafe fn live_now() -> bool {
+pub(crate) unsafe fn live_now() -> bool {
     let now = clock_ffi::raw_mono_us();
     let recent =
         LIVE_LAST_US != i64::MIN && (0..LIVE_HOLD_US).contains(&now.saturating_sub(LIVE_LAST_US));
@@ -482,6 +568,27 @@ unsafe fn skip(id: u8, why: u8) {
     note(id, NOTE_SKIP, why as i64);
 }
 
+/// A scene cue mapped onto the mesh show grid: logged as "[sched] mesh id=0 k=<frame>", the
+/// same frame on every member (HITL compares them).
+/// A scene entry's staging (a cue's or a scene rule's): the output ramp to `level` (> 0)
+/// over the crossfade, then the stored effect onto the hidden deck. Out of line: both
+/// callers sit in lm_sched_resolve, and the C6 image is flash-limited.
+#[inline(never)]
+unsafe fn stage_entry(p: Pending, effect: &[u8], level: f32, id_out: *mut u8, id_cap: usize) -> Option<i32> {
+    if level > 0.0 {
+        let mut b = [0u8; HDR + 8];
+        b[..HDR].copy_from_slice(&header(K_BRIGHT, p.id, p.due_ms));
+        b[HDR..HDR + 4].copy_from_slice(&level.min(1.0).to_le_bytes());
+        b[HDR + 4..HDR + 8].copy_from_slice(&p.crossfade_ms.to_le_bytes());
+        push_internal(p.due_ms, &b);
+    }
+    stage_effect(p, effect, id_out, id_cap)
+}
+
+pub(crate) unsafe fn note_scene_frame(k: i64) {
+    note(SCENE_ID, NOTE_MESH, k);
+}
+
 unsafe fn note(id: u8, what: u8, v: i64) {
     if let Some(slot) = (*addr_of_mut!(NOTES)).iter_mut().find(|n| n.is_none()) {
         *slot = Some((id, what, v));
@@ -536,7 +643,31 @@ unsafe fn on_fire(f: Fire, now_ms: i64, utc_ms: i64) -> u32 {
             b[HDR + 4..HDR + 8].copy_from_slice(&ms.to_le_bytes());
             push_internal(due, &b[..HDR + 8]);
         }
-        ActionKind::Effect | ActionKind::Trigger => {
+        ActionKind::Loop => {
+            // Its power part: on at a start, off at a stop (through the power transition).
+            if f.parts & PART_POWER != 0 {
+                b[..HDR].copy_from_slice(&header(K_POWER, s.id, due));
+                b[HDR] = !s.stop as u8;
+                b[HDR + 1..HDR + 5].copy_from_slice(&0u32.to_le_bytes());
+                push_internal(due, &b[..HDR + 5]);
+            }
+            if f.parts & PART_SHOW == 0 {
+                return TICK_LOG;
+            }
+            if s.stop {
+                loop_ffi::stop();
+                // A fade-to effect is resolved with the file, like an effect rule.
+                if !pend(Pending { id: s.id, due_ms: due, crossfade_ms: 0 }) {
+                    skip(s.id, SKIP_BUSY);
+                }
+                return TICK_NEED_FILE | TICK_LOG;
+            }
+            // The run's anchor is the rule's instant (mesh time on a mesh): every lamp,
+            // and this one after a reboot, computes the same position.
+            loop_ffi::request_play(s.loop_id, f.at_s * 1000, loop_ffi::SOURCE_SCHEDULE);
+            return TICK_LOG;
+        }
+        ActionKind::Effect | ActionKind::Trigger | ActionKind::Scene => {
             if !pend(Pending {
                 id: s.id,
                 due_ms: due,
@@ -569,6 +700,9 @@ pub unsafe extern "C" fn lm_sched_tick(now_ms: i64) -> u32 {
         || (*addr_of!(NOTES)).iter().any(|n| n.is_some())
     {
         bits |= TICK_LOG;
+    }
+    if (*addr_of!(SCENE_PEND)).is_some() {
+        bits |= TICK_NEED_FILE;
     }
     // Polled even with no rules: the first valid poll is the boot reconcile (D-566), and
     // rules added later must not count as "missed" (no surprise catch-up on an edit).
@@ -620,6 +754,12 @@ pub unsafe extern "C" fn lm_sched_resolve(
     } else {
         core::slice::from_raw_parts(file, len)
     };
+    if let Some(sp) = (*addr_of_mut!(SCENE_PEND)).take() {
+        let p = Pending { id: SCENE_ID, due_ms: sp.due_ms, crossfade_ms: sp.fade_ms };
+        if let Some(n) = stage_entry(p, &sp.id[..sp.il as usize], sp.level, id_out, id_cap) {
+            return n;
+        }
+    }
     while let Some(i) = (*addr_of!(PEND)).iter().position(|p| p.is_some()) {
         let p = (*addr_of_mut!(PEND))[i].take().unwrap();
         let rule = rule_bodies(file)
@@ -636,41 +776,67 @@ pub unsafe extern "C" fn lm_sched_resolve(
                 b[HDR..HDR + nm.len()].copy_from_slice(nm);
                 push_internal(p.due_ms, &b[..HDR + nm.len()]);
             }
-            Some(ledmapper_schedule::Action::Effect { effect_id, .. }) => {
-                // Load onto the deck that is not showing, then crossfade to it.
-                let target = if player().crossfade() >= 0.5 {
-                    DECK_A_IDX
-                } else {
-                    DECK_B_IDX
-                };
-                let showing = if target == DECK_A_IDX {
-                    DECK_B_IDX
-                } else {
-                    DECK_A_IDX
-                };
-                let same = deck(showing).is_some_and(|d| {
-                    (*d).renders() && (*d).effect_id().as_bytes() == effect_id.as_bytes()
-                });
-                if same {
-                    continue; // already showing it (a reconcile after a soft reset)
+            Some(ledmapper_schedule::Action::Loop { then_effect_id, .. }) if !then_effect_id.is_empty() => {
+                let p = Pending { crossfade_ms: ledmapper_schedule::loops::DEFAULT_FADE_MS, ..p };
+                if let Some(n) = stage_effect(p, then_effect_id.as_bytes(), id_out, id_cap) {
+                    return n;
                 }
-                if target == DECK_B_IDX && power_ffi::owns_deck_b() {
-                    skip(p.id, SKIP_BUSY);
-                    continue;
-                }
-                let id = effect_id.as_bytes();
-                if id.len() > id_cap || effect_store::find(id).is_none() {
+            }
+            Some(ledmapper_schedule::Action::Loop { .. }) => {}
+            Some(ledmapper_schedule::Action::Scene { scene_id }) => {
+                // A scene rule ends a loop run too; this member shows its own entry.
+                loop_ffi::stop();
+                let Some(own) = scene_ffi::own(scene_id.as_bytes(), p.due_ms) else {
                     skip(p.id, SKIP_NO_EFFECT);
                     continue;
+                };
+                let p = Pending { crossfade_ms: own.fade_ms, ..p };
+                if let Some(n) = stage_entry(p, own.effect(), own.level, id_out, id_cap) {
+                    return n;
                 }
-                core::slice::from_raw_parts_mut(id_out, id.len()).copy_from_slice(id);
-                STAGE = Some((p, target as u8));
-                return id.len() as i32;
+            }
+            Some(ledmapper_schedule::Action::Effect { effect_id, .. }) => {
+                // An effect rule ends a loop run (what shows is the effect's now).
+                loop_ffi::stop();
+                if let Some(n) = stage_effect(p, effect_id.as_bytes(), id_out, id_cap) {
+                    return n;
+                }
             }
             _ => skip(p.id, SKIP_NO_EFFECT),
         }
     }
     0
+}
+
+/// Stage stored effect `id` for rule `p` onto the hidden deck: its id into `id_out`
+/// (Some(length)); None when it shows already or is skipped.
+unsafe fn stage_effect(p: Pending, id: &[u8], id_out: *mut u8, id_cap: usize) -> Option<i32> {
+    // Load onto the deck that is not showing, then crossfade to it.
+    let target = if player().crossfade() >= 0.5 {
+        DECK_A_IDX
+    } else {
+        DECK_B_IDX
+    };
+    let showing = if target == DECK_A_IDX {
+        DECK_B_IDX
+    } else {
+        DECK_A_IDX
+    };
+    let same = deck(showing).is_some_and(|d| (*d).renders() && (*d).effect_id().as_bytes() == id);
+    if same {
+        return None; // already showing it (a reconcile after a soft reset)
+    }
+    if target == DECK_B_IDX && power_ffi::owns_deck_b() {
+        skip(p.id, SKIP_BUSY);
+        return None;
+    }
+    if id.len() > id_cap || effect_store::find(id).is_none() {
+        skip(p.id, SKIP_NO_EFFECT);
+        return None;
+    }
+    core::slice::from_raw_parts_mut(id_out, id.len()).copy_from_slice(id);
+    STAGE = Some((p, target as u8));
+    Some(id.len() as i32)
 }
 
 /// The effect store slot of the effect [`lm_sched_resolve`] asked for, or -1.
@@ -702,6 +868,10 @@ pub unsafe extern "C" fn lm_sched_load(
     let Some((p, target)) = (*addr_of_mut!(STAGE)).take() else {
         return false;
     };
+    if p.id == SCENE_ID && cue_overtaken() {
+        note(SCENE_ID, NOTE_SKIP, SKIP_OVERTAKEN as i64);
+        return false;
+    }
     if rec.is_null() {
         skip(p.id, SKIP_NO_EFFECT);
         return false;
@@ -727,7 +897,9 @@ pub unsafe extern "C" fn lm_sched_load(
         skip(p.id, SKIP_NO_EFFECT);
         return false;
     }
-    if d == DECK_A_IDX {
+    // A deck-A load is the boot effect; so is a scene entry's on either deck (its frame
+    // loads onto deck A at boot): each member keeps its own entry across a restart.
+    if d == DECK_A_IDX || p.id == SCENE_ID {
         *persist_off = off;
         *persist_len = flen;
     }
@@ -737,6 +909,32 @@ pub unsafe extern "C" fn lm_sched_load(
     b[HDR + 1..].copy_from_slice(&p.crossfade_ms.to_le_bytes());
     push_internal(p.due_ms, &b);
     true
+}
+
+/// Queue a loop boundary (loop_ffi.rs): on the frame at `due_ms`, glide to deck `to_b`
+/// over `fade_ms` on `curve` / colour `mode`, ramping the output to `level` (<0: leave it).
+pub(crate) unsafe fn queue_loop_step(
+    loop_id: u8,
+    entry: u8,
+    due_ms: i64,
+    to_b: bool,
+    fade_ms: u32,
+    curve: u8,
+    mode: u8,
+    level: f32,
+) {
+    let mut b = [0u8; HDR + 12];
+    b[..HDR].copy_from_slice(&header(K_LOOP, loop_id, due_ms));
+    b[HDR] = to_b as u8;
+    b[HDR + 1..HDR + 5].copy_from_slice(&fade_ms.to_le_bytes());
+    b[HDR + 5] = curve;
+    b[HDR + 6] = mode;
+    b[HDR + 7] = entry;
+    b[HDR + 8..HDR + 12].copy_from_slice(&level.to_bits().to_le_bytes());
+    if fade_ms > 0 {
+        super::XF_GLIDE_DUE = super::XF_GLIDE_DUE.min(due_ms);
+    }
+    push_internal(due_ms, &b);
 }
 
 // -- applying (render task) -------------------------------------------------------
@@ -764,6 +962,10 @@ pub(crate) unsafe fn apply_internal(f: &[u8]) -> u32 {
         f.get(HDR + i..HDR + i + 4)
             .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
+    if id == SCENE_ID && matches!(f[1], K_XFADE | K_BRIGHT) && cue_overtaken() {
+        note(SCENE_ID, NOTE_SKIP, SKIP_OVERTAKEN as i64);
+        return 0;
+    }
     let p0 = f.get(HDR).copied();
     let mut bits = super::SCHED_APPLIED;
     match f[1] {
@@ -793,9 +995,11 @@ pub(crate) unsafe fn apply_internal(f: &[u8]) -> u32 {
             let from = player().crossfade();
             note_xf_toward(to as f64);
             if ms == 0 {
+                XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
                 RAMP_XF = None;
                 player().set_crossfade(to as f64, player().crossfade_mode());
             } else {
+                XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
                 RAMP_XF = Some(Ramp {
                     from,
                     to,
@@ -805,6 +1009,35 @@ pub(crate) unsafe fn apply_internal(f: &[u8]) -> u32 {
                     curve: CURVE_LINEAR,
                 });
             }
+        }
+        K_LOOP => {
+            // [to deck B, fade ms (4), curve, colour mode, entry, brightness f32 (4; <0 none)]
+            let to = if p0 == Some(1) { 1.0 } else { 0.0 };
+            let ms = u32_at(1);
+            let b = |i: usize| f.get(HDR + i).copied().unwrap_or(0);
+            let (curve, mode, entry) = (b(5), b(6), b(7));
+            super::XF_GLIDE_DUE = i64::MAX;
+            if ms == 0 {
+                XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
+                RAMP_XF = None;
+                note_xf_toward(to);
+                player().set_crossfade(to, u32::from(mode));
+            } else {
+                start_xf_ramp(to, u32::from(mode), ms, u32::from(curve), now);
+            }
+            let level = f32::from_bits(u32_at(8));
+            if level >= 0.0 && level.is_finite() {
+                let from = player().output_brightness();
+                if ms == 0 {
+                    RAMP_BRIGHT = None;
+                    player().set_output_brightness(f64::from(level.min(1.0)));
+                    bits |= super::SCHED_BRIGHTNESS;
+                } else {
+                    RAMP_BRIGHT = Some(Ramp { from, to: level.min(1.0), start: now, ms, last: from, curve: CURVE_LINEAR });
+                }
+            }
+            loop_ffi::on_applied(id, entry, now, due_ms);
+            return bits;
         }
         K_TRIGGER => {
             let name = &f[HDR..];
@@ -843,11 +1076,17 @@ pub(crate) unsafe fn ramps_frame(now_ms: i64) -> u32 {
     }
     if let Some(mut r) = *addr_of!(RAMP_XF) {
         if player().crossfade() != r.last {
+            XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
             RAMP_XF = None;
         } else {
             let (v, done) = ramp_value(&r, now_ms);
             player().set_crossfade(v as f64, player().crossfade_mode());
             r.last = player().crossfade();
+            if done {
+                // The frame it ended on, before the loop task can see it gone.
+                XF_ENDED_MS.store(now_ms as u32, Ordering::Relaxed);
+                compiler_fence(Ordering::SeqCst);
+            }
             RAMP_XF = if done { None } else { Some(r) };
         }
     }
@@ -886,11 +1125,18 @@ pub(crate) unsafe fn xf_ramping() -> bool {
     (*addr_of!(RAMP_XF)).is_some()
 }
 
+/// The frame the last glide reached its end on (device ms, low 32 bits); None while one
+/// runs, or when the last one was replaced or cut short.
+pub(crate) fn xf_ended_ms() -> Option<u32> {
+    compiler_fence(Ordering::SeqCst);
+    Some(XF_ENDED_MS.load(Ordering::Relaxed)).filter(|&v| v != XF_UNENDED)
+}
+
 // -- status (loop task) ------------------------------------------------------------
 
-struct Line<'a> {
-    buf: &'a mut [u8],
-    n: usize,
+pub(crate) struct Line<'a> {
+    pub(crate) buf: &'a mut [u8],
+    pub(crate) n: usize,
 }
 
 impl core::fmt::Write for Line<'_> {
@@ -971,6 +1217,7 @@ pub unsafe extern "C" fn lm_sched_test_reset() {
     APPLIED = [None; APPLIED_N];
     NOTES = [None; NOTE_N];
     RAMP_BRIGHT = None;
+    XF_ENDED_MS.store(XF_UNENDED, Ordering::Relaxed);
     RAMP_XF = None;
     FIRED = 0;
     SKIPPED = 0;

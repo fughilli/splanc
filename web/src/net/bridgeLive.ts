@@ -16,12 +16,14 @@
  * Pure TS, no DOM: the socket is injectable (tests drive it with `ws` in Node).
  */
 
+import type { BridgeSocket, FrameLink } from "./bridgeSocket";
 import {
   LIVE_BEARER_PREFIX,
   LIVE_SUBPROTOCOL,
   LIVE_VERSION,
   TICK_LAN_MS,
   TICK_RELAY_MS,
+  type AppFrame,
   type BridgeMsg,
   type ControlMsg,
   type FpsMsg,
@@ -52,6 +54,13 @@ export interface LiveSocket {
  * merging (latest wins) and goes out once the socket drains. */
 const MAX_BUFFERED = 8 * 1024;
 
+/** A path is changed only when no lamp has said anything for this long. */
+const QUIET_MS = 120;
+/** (An answer that hasn't come for this long won't.) */
+const SILENT_MS = 3000;
+/** ...and not at all if that doesn't happen in this time (tried again later). */
+const QUIET_WAIT_MS = 15_000;
+
 export type LiveSocketFactory = (url: string, protocols: string[]) => LiveSocket;
 
 /** What pairing leaves behind (persisted by the screen). */
@@ -64,6 +73,8 @@ export interface BridgeCreds {
   clientId: string;
   /** Shown to other performers ("Kevin's iPhone"). */
   name: string;
+  /** The user's name for the bridge ("Home bridge"), in this app only. */
+  title?: string;
   /** Direct LAN endpoint + ticket, learned over the relay. */
   lan?: LanInfo;
   lanToken?: string;
@@ -127,7 +138,7 @@ interface PendingCtl {
   kb?: ControlPatch["kb"];
 }
 
-export class BridgeLiveClient {
+export class BridgeLiveClient implements FrameLink {
   state: LiveState = "idle";
   via: "relay" | "lan" | null = null;
   welcome: WelcomeMsg | null = null;
@@ -144,6 +155,10 @@ export class BridgeLiveClient {
   private seq = 0;
   private readonly waiters = new Map<number, Waiter>();
   private readonly pending = new Map<string, PendingCtl>();
+  /** The lamps' sockets over this connection (bridgeSocket.ts), and their frames to send. */
+  private readonly lamps = new Map<number, BridgeSocket>();
+  private frames: AppFrame[] = [];
+  private frameChars = 0;
   private lastFlush = -Infinity;
   private flushArmed = false;
   private backoffIdx = 0;
@@ -193,6 +208,7 @@ export class BridgeLiveClient {
     this.stopPinger();
     this.sock?.close(1000, "bye");
     this.sock = null;
+    this.dropLamps("closed");
     this.failWaiters(new Error("closed"));
     this.setState("idle");
   }
@@ -225,21 +241,35 @@ export class BridgeLiveClient {
         if (!m) return;
         if (m.t === "welcome" && !welcomed) {
           welcomed = true;
-          // This socket is now the one: retire the other path.
-          const old = this.sock;
-          this.sock = s;
-          this.via = via;
-          if (old && old !== s) {
-            old.onclose = null;
-            old.close(1000, "switched path");
+          if (this.sock && this.lamps.size > 0) {
+            // Lamps are in use over the other path: change over between two exchanges.
+            void this.quiet().then((ok) => {
+              if (ok && s.readyState === OPEN && !this.closed) adopt(m);
+              else {
+                s.close(1000, "not needed");
+                reject(new Error("busy"));
+              }
+            });
+            return;
           }
-          this.backoffIdx = 0;
-          this.onWelcome(m);
-          this.startPinger();
-          resolve(m);
+          adopt(m);
           return;
         }
         if (s === this.sock) this.onMessage(m);
+      };
+      const adopt = (m: WelcomeMsg): void => {
+        // This socket is now the one: retire the other path.
+        const old = this.sock;
+        this.sock = s;
+        this.via = via;
+        if (old && old !== s) {
+          old.onclose = null;
+          old.close(1000, "switched path");
+        }
+        this.backoffIdx = 0;
+        this.onWelcome(m, old !== null && old !== s);
+        this.startPinger();
+        resolve(m);
       };
       s.onclose = (ev) => {
         if (!welcomed) {
@@ -248,6 +278,7 @@ export class BridgeLiveClient {
         }
         if (s !== this.sock) return;
         this.sock = null;
+        this.dropLamps("the connection to the bridge dropped");
         this.stopPinger();
         this.failWaiters(new Error("connection lost"));
         if (ev.code === 4003) {
@@ -293,7 +324,79 @@ export class BridgeLiveClient {
     }
   }
 
-  private onWelcome(w: WelcomeMsg): void {
+  // -- lamp sockets (bridgeSocket.ts) --------------------------------------------------
+
+  /** The bridge passes lamp frames on. False once connected: it needs its update. */
+  get passesFrames(): boolean {
+    return (this.welcome?.frames ?? 0) >= 1;
+  }
+
+  get framesReady(): boolean {
+    return this.connected && this.passesFrames;
+  }
+
+  get frameBacklog(): number {
+    return this.frameChars + (this.sock?.bufferedAmount ?? 0);
+  }
+
+  attachSocket(s: BridgeSocket): void {
+    this.lamps.set(s.channel, s);
+    if (this.framesReady) this.openLamp(s);
+    else if (this.connected) {
+      this.lamps.delete(s.channel);
+      s.lost(1011, "the bridge needs its update");
+    } else if (this.state !== "connecting") {
+      this.lamps.delete(s.channel);
+      s.lost(1006, "not connected to the bridge");
+    }
+  }
+
+  detachSocket(s: BridgeSocket): void {
+    if (!this.lamps.delete(s.channel)) return;
+    this.frames = this.frames.filter((f) => f.c !== s.channel);
+    if (this.sock) this.sendOn(this.sock, { t: "shut", ch: s.channel });
+  }
+
+  queueFrame(f: AppFrame): void {
+    this.frames.push(f);
+    this.frameChars += f.d.length;
+    this.kick();
+  }
+
+  private openLamp(s: BridgeSocket): void {
+    if (this.sock) this.sendOn(this.sock, { t: "open", ch: s.channel, to: s.playerId });
+    s.opened();
+  }
+
+  private dropLamps(why: string): void {
+    const all = [...this.lamps.values()];
+    this.lamps.clear();
+    this.frames = [];
+    this.frameChars = 0;
+    for (const s of all) s.lost(1006, why);
+  }
+
+  /** Resolves true once no lamp waits for an answer, false if that doesn't happen. */
+  private async quiet(): Promise<boolean> {
+    const until = Date.now() + QUIET_WAIT_MS;
+    while (Date.now() < until) {
+      const now = Date.now();
+      if (this.frames.length === 0 && [...this.lamps.values()].every((s) => now - s.lastActive > (s.awaiting === 0 ? QUIET_MS : SILENT_MS))) return true;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return false;
+  }
+
+  /** `moved`: the same bridge over another path, so its lamps' sockets carry on. */
+  private onWelcome(w: WelcomeMsg, moved = false): void {
+    if (!moved && this.welcome) {
+      // The bridge came back: it knows nothing of the sockets that were already open.
+      for (const s of [...this.lamps.values()]) {
+        if (s.readyState !== OPEN) continue;
+        this.lamps.delete(s.channel);
+        s.lost(1012, "the bridge reconnected");
+      }
+    }
     this.welcome = w;
     this.players = w.players;
     this.rooms = w.rooms;
@@ -303,6 +406,13 @@ export class BridgeLiveClient {
       this.events.onLan?.(w.lan, w.lan_token);
     }
     this.setState("live");
+    for (const s of [...this.lamps.values()]) {
+      if (this.passesFrames) this.openLamp(s);
+      else {
+        this.lamps.delete(s.channel);
+        s.lost(1011, "the bridge needs its update");
+      }
+    }
     this.events.onWelcome?.(w);
     this.events.onPlayers?.(w.players, w.rooms);
   }
@@ -318,6 +428,15 @@ export class BridgeLiveClient {
         this.rooms = m.rooms;
         this.events.onPlayers?.(m.players, m.rooms);
         return;
+      case "f":
+        for (const f of m.f) this.lamps.get(f.c)?.receive(f.d);
+        return;
+      case "shut": {
+        const s = this.lamps.get(m.ch);
+        this.lamps.delete(m.ch);
+        s?.lost(m.code ?? 1006, m.reason ?? "");
+        return;
+      }
       case "r": {
         const w = this.waiters.get(m.id);
         if (w) {
@@ -341,6 +460,7 @@ export class BridgeLiveClient {
         this.events.onFps?.(m);
         return;
       case "relay":
+        if (m.bridge === "offline") this.dropLamps("the bridge is offline");
         if (m.bridge === "offline") this.setState("bridge-offline", "The bridge is offline (the relay is waiting for it).");
         else if (m.bridge === "online" && this.sock) {
           // The bridge reconnected to the relay: introduce ourselves again.
@@ -400,7 +520,7 @@ export class BridgeLiveClient {
 
   /** Send everything pending now (also: a slider's release, so the final value isn't held a tick). */
   flush(): void {
-    if (this.pending.size === 0) return;
+    if (this.pending.size === 0 && this.frames.length === 0) return;
     const s = this.sock;
     if (!s || s.readyState !== OPEN) return; // kept: sent once connected
     if ((s.bufferedAmount ?? 0) > MAX_BUFFERED) {
@@ -422,6 +542,11 @@ export class BridgeLiveClient {
       this.sendOn(s, msg);
     }
     this.pending.clear();
+    if (this.frames.length) {
+      this.sendOn(s, { t: "f", f: this.frames });
+      this.frames = [];
+      this.frameChars = 0;
+    }
     this.lastFlush = this.now();
   }
 

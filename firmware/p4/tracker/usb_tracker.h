@@ -16,7 +16,12 @@ struct TrackerReport {
 
 // Installs the USB host and starts its tasks (priority `prio`, core 0); reports go to
 // `reports` (a queue of TrackerReport), stamped when their transfer completes.
-void tracker_usb_start(QueueHandle_t reports, int prio);
+// False when a task or the semaphore couldn't be made (no memory).
+// The two tasks' stacks (kUsbTaskStack, internal RAM): the caller's, or taken here.
+constexpr uint32_t kUsbTaskStack = 4096;
+bool tracker_usb_start(QueueHandle_t reports, int prio, void* host_stack = nullptr, void* client_stack = nullptr);
+// The USB host library didn't start for want of memory (it is asked again every 5 s).
+bool tracker_usb_host_failed();
 // Opens a newly attached device and claims its HID interfaces. True when a
 // device was opened (vid/pid filled in).
 bool tracker_usb_open(uint16_t* vid, uint16_t* pid);

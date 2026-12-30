@@ -16,12 +16,12 @@ uniform vec3  day_col     : color = 1.0, 0.95, 0.85;
 uniform vec3  edge_col    : color = 1.0, 0.45, 0.1;
 uniform vec3  night_col   : color = 0.02, 0.03, 0.12;
 
-state float ph;
+shared state float ph;   // the same on every fixture running this
 state vec3 col;
 
 void update() {
   // Integrate the rate knob (never time * shimmer: moving it would jump).
-  ph = fract(ph + dt * shimmer * 0.1);
+  phase_sync(ph, shimmer * 0.1);
   // Once per frame, not per LED: 0 at night, 1 in full day, ~1 h ramps.
   float up = smoothstep(dawn - 0.02, dawn + 0.04, clock_day);
   float down = 1.0 - smoothstep(dusk - 0.04, dusk + 0.02, clock_day);
@@ -34,5 +34,5 @@ void update() {
 }
 
 vec3 shade(Led led) {
-  return col * (0.9 + 0.1 * sin((led.pos.y + ph) * 6.2832));
+  return col * (0.9 + 0.1 * sin((led.room.y + ph) * 6.2832));
 }

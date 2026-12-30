@@ -267,6 +267,9 @@ pub struct FpsController {
     held_from: u32,
     /// The compute the rung is restored for when the hold ends (0 = the rung as it was).
     release_cpu_us: u32,
+    /// Resets since boot (an effect loaded, (de)activated): each one puts the rung back to
+    /// [`DEFAULT_FPS`], which is why a member that just reloaded reads 30 fps (#1424).
+    resets: u32,
 }
 
 /// `reserved_from` while no reserve is in effect.
@@ -300,6 +303,7 @@ impl FpsController {
             hold_cpu_us: 0,
             held_from: NO_RUNG,
             release_cpu_us: 0,
+            resets: 0,
         }
     }
 
@@ -307,6 +311,7 @@ impl FpsController {
     /// is preserved — the app's chosen rate should survive an effect reload —
     /// but the window and the lag state clear so the new program starts clean.
     pub fn reset(&mut self) {
+        self.resets = self.resets.wrapping_add(1);
         self.last_overrun_ms = 0;
         self.reserved_from = NO_RUNG;
         self.last_cpu_us = 0;
@@ -327,6 +332,11 @@ impl FpsController {
         self.win_max_cost_us = 0;
         self.win_max_cpu_us = 0;
         self.win_interval_us = 0;
+    }
+
+    /// Resets since boot ([`FpsController::reset`]: effect reloads and (de)activations).
+    pub fn resets(&self) -> u32 {
+        self.resets
     }
 
     /// The ladder rung the controller targets now (the cadence it paces to).
@@ -854,6 +864,18 @@ fn headroom_budget_us(period_us: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1424: every reset is counted (the telemetry's effect reloads); the pin survives it.
+    #[test]
+    fn resets_are_counted() {
+        let mut c = FpsController::new();
+        assert_eq!(c.resets(), 0);
+        c.set_target(60);
+        c.reset();
+        c.reset();
+        assert_eq!(c.resets(), 2);
+        assert_eq!(c.rung_fps(), 60, "a pin survives a reset");
+    }
 
     // Cost (µs) that lands exactly at the headroom budget for `fps` (the
     // largest cost that is NOT a miss), and one microsecond over it (a miss).

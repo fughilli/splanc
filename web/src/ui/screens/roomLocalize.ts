@@ -17,6 +17,7 @@
  */
 
 import type { CodeParams, DetectionRecord } from "@ledmapper/protocol";
+import { isPartialMap } from "../../geom/mapComplete";
 import { appBuildInfo } from "../../buildInfo";
 import { CvPipeline } from "../../cv/pipeline";
 import { DetectorGL } from "../../cv/detect";
@@ -56,7 +57,7 @@ import { appState } from "../app/state";
 import type { Router, Screen } from "../app/router";
 import { Button, Card, Chip, toast } from "../kit";
 import { FIXTURE_COLORS, RoomView, type RoomViewFixture } from "../roomView";
-import { loadCreds } from "./bridgeLive";
+import { loadCreds } from "../../net/bridgeHub";
 import { installRoomLocalizeStyles } from "./roomLocalize.css";
 
 const LIVE_SOLVE_MS = 2500;
@@ -215,7 +216,7 @@ export function RoomLocalizeScreen(router: Router): Screen {
           ? "no stored map — map it first"
           : !m.features.includes("group_capture")
             ? "firmware too old for group capture — update it"
-            : `${m.map.leds.length} LEDs mapped${m.profile ? " · capture profile" : ""}${m.pose ? " · posed" : ""}`;
+            : `${m.map.leds.length} LEDs mapped${isPartialMap(m.map) ? " · part of its map couldn't be loaded" : ""}${m.profile ? " · capture profile" : ""}${m.pose ? " · posed" : ""}`;
       if (m.error || !m.map || !m.features.includes("group_capture")) blocking++;
       row.append(dot, h("span", "room-pick-name", m.name + (i === reference ? " (origin)" : "")), h("span", "room-dim", why));
       card.append(row);

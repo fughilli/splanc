@@ -2,26 +2,23 @@
 
 These are the answers to enter in **App Store Connect ▸ Splanc ▸ App Privacy**
 for the iOS app (`dev.splanc.app`). They match [the privacy notice](../privacy.md)
-and replace the device-feedback-only table in `docs/store-privacy-labels.md`
-(#574 branch).
+as of 2026-12-30. A feature that isn't live has no row: sign in with Apple or Google
+and device feedback get theirs when they ship.
 
 **Ship gate.** Enter a row only once the build that collects it is in review:
 
 | Row tag     | Ships with                                                  |
 | ----------- | ----------------------------------------------------------- |
-| **credits** | Splanc AI credits on iOS (In-App Purchase, `agent/ios-iap`) |
+| **credits** | A Splanc AI account in the iOS app: buying, or restoring one bought on the web |
 | **email**   | Optional recovery email (#557)                              |
-| **sign-in** | Sign in with Apple and Google (#583)                        |
-| **metrics** | "Send feedback to Fug Studio" (#574)                        |
+| **bridge**  | Remote control through the cloud relay: already shipped |
 | **reports** | AI problem reports (#539): already shipped                  |
 | **bugs**    | Bug reports via `POST /bugs`: already shipped               |
 
 ## Page 1: data collection
 
 - **Do you or your third-party partners collect data from this app?** **Yes.**
-- **Privacy Policy URL:** the published privacy notice
-  (`https://github.com/fughilli/splanc/blob/main/docs/privacy.md` today; see
-  the owner decision on publishing it at `https://splanc.io/privacy`).
+- **Privacy Policy URL:** `https://splanc.io/privacy`.
 
 ## Page 2: data types
 
@@ -35,23 +32,18 @@ cross-app tracking, so the app never shows the App Tracking Transparency prompt.
 | Data type                               | Linked to the user | Tracking | Purposes                     | What it is (source)                                                                                                                                                                                                                                                                    | Row tag          |
 | --------------------------------------- | ------------------ | -------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
 | Contact Info ▸ **Email Address**        | **Yes**            | No       | App Functionality            | Optional recovery email. We keep a keyed hash and a masked hint (`k•••@gmail.com`), not the address; Resend delivers the code (`agent/relay/src/billing/email.ts`, #557). Apple counts a hash of an email as email data.                                                               | email            |
-| Identifiers ▸ **User ID**               | **Yes**            | No       | App Functionality            | The Splanc AI credits account id (`acct_…`) and its session token; Apple's / Google's opaque user id (`sub`) for each linked sign-in, with the client id and link time; for Apple, an encrypted refresh token kept only to revoke it (`billing/account.ts`, `billing/signin.ts`, #583) | credits, sign-in |
-| Identifiers ▸ **Device ID**             | No                 | No       | Analytics, App Functionality | The random, 30-day rotating install and player codes of device feedback (#574 `device-metrics.md`)                                                                                                                                                                                     | metrics          |
+| Identifiers ▸ **User ID**               | **Yes**            | No       | App Functionality            | The Splanc AI credits account id (`acct_…`) and its session token (`billing/account.ts`) | credits |
 | Purchases ▸ **Purchase History**        | **Yes**            | No       | App Functionality            | Transaction id, pack and channel per purchase, refunds; on the user's opt-in, the consumption answer to Apple's refund request (`billing/purchases.ts`, `ledger.ts`, `ai-billing.md` › Apple refund requests)                                                                          | credits          |
-| Usage Data ▸ **Product Interaction**    | **Yes**            | No       | App Functionality, Analytics | Linked: the credits ledger's per-request entries (model, token counts, time), for billing. Not linked: device feedback's usage category (app opens, screens, effects-sent counts)                                                                                                      | credits, metrics |
-| User Content ▸ **Other User Content**   | **Yes**            | No       | App Functionality            | Prompts and effect code sent to Anthropic through the relay for Splanc AI credits; Anthropic keeps them up to 30 days with the opaque account id (`billing/proxy.ts`, `ai-billing.md` › Privacy)                                                                                       | credits          |
+| Usage Data ▸ **Product Interaction**    | **Yes**            | No       | App Functionality | The credits ledger's per-request entries (model, token counts, time), for billing                                                                                                      | credits |
+| User Content ▸ **Other User Content**   | **Yes**            | No       | App Functionality            | Prompts and effect code sent to Anthropic through the relay for Splanc AI credits; Anthropic keeps them up to 30 days with the opaque account id (`billing/proxy.ts`, `ai-billing.md` › Privacy). With a cloud bridge: the effects library the relay keeps for it (`agent/relay/src/library.ts`)                                                                                       | credits, bridge          |
 | User Content ▸ **Customer Support**     | No                 | No       | App Functionality            | AI problem reports: reasons, note, and (opt-in) conversation and effect code; bug reports the user confirms (`agent-feedback.md`, `agent-bug-reports.md`)                                                                                                                              | reports, bugs    |
-| Diagnostics ▸ **Crash Data**            | No                 | No       | App Functionality, Analytics | Device feedback: restart reasons, crash, watchdog and brownout counts                                                                                                                                                                                                                  | metrics          |
-| Diagnostics ▸ **Performance Data**      | No                 | No       | App Functionality, Analytics | Device feedback: frame rates, memory headroom, Wi-Fi signal, link drops, mesh delivery                                                                                                                                                                                                 | metrics          |
-| Diagnostics ▸ **Other Diagnostic Data** | No                 | No       | App Functionality, Analytics | Device feedback: uptime, versions, board, LED count. AI problem reports: the tool trace, app log, device board and firmware                                                                                                                                                            | metrics, reports |
+| Diagnostics ▸ **Other Diagnostic Data** | No                 | No       | App Functionality | Reports the user sends: the tool trace, app log, board, firmware, memory figures and recent connection events. Compile-error reports, off by default                                                                                                                                                            | reports |
 
 Notes on the choices:
 
 - **"App Functionality"** in Apple's definition includes preventing fraud,
   security, customer support and fixing crashes and performance, which covers
-  the 18+ gate, caps and abuse suspension, problem reports and device feedback.
-- **Analytics** is chosen for device feedback because it measures how the app
-  and players behave across installs.
+  the 18+ gate, caps and abuse suspension, and problem reports.
 - **Business monitoring (#559) adds no row.** Its events have no identifiers
   and no user content (`agent/relay/src/ops.ts`, `OPS_SCHEMA`), so they are
   aggregate counts derived from the rows above.
@@ -71,31 +63,26 @@ Answer **not collected** for:
 - **User Content** ▸ Emails or Text Messages, Photos or Videos, Audio Data,
   Gameplay Content. Camera frames for mapping are processed on the device.
   Voice in Acid Mode is recognised by Apple's speech framework; Splanc only
-  receives the text, as part of a prompt (see the owner decision on audio).
+  receives the text, as part of a prompt.
 - **Usage Data** ▸ Advertising Data, Other Usage Data.
 - **Other Data.**
 
 ## Data not counted as collected
-
-- **Sign-in name and email.** The app asks Apple for no name or email scope, and
-  Google only for `openid`. Google's ID token still carries email, name and
-  picture claims; the relay verifies the token and drops it without reading or
-  keeping them (#583 `signin.ts`), so **Email Address and Name are not added
-  for sign-in**. Email Address stays declared for the recovery email only.
 
 - **The Free AI option and your own key** send prompts straight from the device
   to OpenRouter or the user's chosen provider, under the user's own account.
   Neither we nor a partner of ours receive them.
 - **Rate-limit IP counters** (deleted within a day) and transient request
   handling are not used to locate or identify the user.
-- **The cloud relay** passes bridge commands through without storing them.
+- **Bridge commands** pass through the cloud relay without being stored. The
+  effects library it keeps is in the table (Other User Content).
 
 ## App Review notes
 
 - **5.1.2(i), third-party AI:** credits requests go to Anthropic. The model
   setup sheet says so ("Requests go through Splanc's server to Anthropic
-  (Claude)"); see the owner decision on an explicit consent step.
+  (Claude)"). From app
+  1.24.0 on, the app also asks once before the first credits request (#2357).
 - **5.1.1(v), account deletion:** Settings ▸ AI ▸ Delete account, with the
   forfeit warning.
-- **Privacy policy link in the app:** Settings ▸ Privacy (#574); see the owner
-  decision on adding it to the credits flow and About.
+- **Privacy policy link in the app:** not built yet (#2348). Apple requires one.

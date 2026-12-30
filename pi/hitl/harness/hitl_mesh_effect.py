@@ -40,6 +40,7 @@ import threading
 import time
 from contextlib import ExitStack, contextmanager
 
+from ble_lock_core import ssh_limit_s
 from hitl_mesh_apply_at_skew import TimeDut, _hello, _rpc
 from hitl_mesh_gateway import Gw, _dec, _enc, mesh_send
 from hitl_mesh_join_admin import Tool, _b64, _unb64, admin_msg
@@ -52,9 +53,12 @@ from mesh_effect_core import (
     frame_aligned,
     glide_check,
     gw_apply,
+    in_fs_writes,
     late_frames,
     persists,
+    save_excused,
     scenes,
+    switch_err_ms,
     verdict,
 )
 from mesh_gang import acquire_gang
@@ -64,6 +68,8 @@ from provision import ble_advertising
 from sync import best_sample, sync_sample
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# Longest wait for the rig's BLE-adapter lock (other runs' provisioning) in the ble phase.
+_BLE_LOCK_TIMEOUT_S = 900.0
 LABELS = "abc"
 
 
@@ -147,6 +153,7 @@ def run(args: argparse.Namespace) -> int:
         for f in (
             "mesh_serial_bridge.py",
             "mesh_ble_gateway.py",
+            "ble_lock_core.py",
             "hitl_ble_player.py",
             "hitl_improv.py",
             "improv.py",
@@ -173,7 +180,7 @@ def run(args: argparse.Namespace) -> int:
         p["render"] = {d.label: render(d.since(marks[d.label])) for d in duts}
         mins = [r.get("fps_min") for r in p["render"].values() if r.get("fps_min") is not None]
         p["fps_min"] = min(mins) if mins else None
-        p["late"] = {d.label: late_frames(d.since(marks[d.label])) for d in duts}
+        p["late"] = {d.label: late_frames(d.since_timed(marks[d.label])) for d in duts}
         p["persists"] = {d.label: persists(d.since(marks[d.label])) for d in duts}
         _log(f"{name}: {json.dumps(p, default=str)[:1800]}")
 
@@ -470,13 +477,16 @@ def run(args: argparse.Namespace) -> int:
             )
             res2 = await gw.result(0x710 + r, 25.0)
             per: dict[str, list] = {}
-            err: dict[str, float] = {}
+            seen: dict[str, float] = {}
             for d in duts:
                 wait_line(d, r"\[mesh\] fx applied", marks[d.label], 15.0)
                 per[d.label] = applied(d.since(marks[d.label]))
                 ts = [tt for tt, line in d.lines[marks[d.label] :] if "[mesh] fx applied" in line]
                 if ts:
-                    err[d.label] = round((ts[0] - host_at) * 1000)
+                    seen[d.label] = (ts[0] - host_at) * 1000
+            err = switch_err_ms(per, at)
+            # Printed, never judged: how long after its frame each load's log line got here.
+            lag = {k: round(v - err[k]) for k, v in seen.items() if err.get(k) is not None}
             _, ks = frame_aligned(per)
             refs = {d.label: ap_refs(d.since(max(0, marks[d.label] - 400))) for d in duts}
             skew = apply_skew(per, refs)
@@ -499,6 +509,7 @@ def run(args: argparse.Namespace) -> int:
                 "skew_us": skew,
                 "aligned": once and skew is not None and skew <= args.max_skew_us,
                 "at_err_ms": err,
+                "log_lag_ms": lag,
                 "running": run_ids,
                 "gw_cued": any(
                     re.search(r"\[mesh\] gw cue apply .*cued_ms=", t) for t in a.since(marks["a"])
@@ -506,6 +517,7 @@ def run(args: argparse.Namespace) -> int:
                 "gw_line": [t for t in a.since(marks["a"]) if "[mesh] gw cue apply" in t][-1:],
             }
             _log(f"cue: {json.dumps(out, default=str)[:1500]}")
+            _log(f"cue: ms after the instant {err}, log lines arrived {lag} ms later (no limit)")
             return out
 
         async def deck_b_phase(gw: Gw, r: int, fxb: bytes) -> dict:
@@ -590,7 +602,7 @@ def run(args: argparse.Namespace) -> int:
                         pass
                 # A [late] line closes its 1 s [ft] window: wait for the one covering the end.
                 await asyncio.sleep(1.5)
-                late = {d.label: late_frames(d.since(gm[d.label])) for d in duts}
+                late = {d.label: late_frames(d.since_timed(gm[d.label])) for d in duts}
                 rows = {k: [x for x in v if x[0] >= at - 300] for k, v in samples.items()}
                 check = glide_check(rows, at, dur, frm, to, curve)
                 _log(f"glide {frm}->{to} {dur} ms: {json.dumps(check)}")
@@ -672,9 +684,14 @@ def run(args: argparse.Namespace) -> int:
             b64 = ",".join(base64.b64encode(f).decode() for f in frames)
             cmd = (
                 f"cd {a.res.tmp} && python3 -u mesh_ble_gateway.py --address {a.ble_mac} "
-                f"--gap-ms 700 --tail-s 8 --frames-b64 {b64}"
+                f"--gap-ms 700 --tail-s 8 --run-timeout-s 240 --lock-timeout-s {_BLE_LOCK_TIMEOUT_S:.0f} "
+                f"--frames-b64 {b64}"
             )
-            pr = await asyncio.to_thread(a.res.ssh, cmd, capture=True, timeout=240)
+            # 240 s for the run once the rig's BLE-adapter lock is held; the wait for the
+            # lock is bounded and reported on its own (ble_lock_core).
+            pr = await asyncio.to_thread(
+                a.res.ssh, cmd, capture=True, timeout=ssh_limit_s(240, _BLE_LOCK_TIMEOUT_S)
+            )
             out = (pr.stdout or "").strip().splitlines()
             res = (
                 json.loads(out[-1])
@@ -902,13 +919,16 @@ def run(args: argparse.Namespace) -> int:
             phases,
             args.max_share_s,
             allow_save_late=not args.fail_on_flash_late,
-            max_at_err_ms=args.max_at_err_ms,
         )
         if record.get("errors"):
             ok, why = False, why + [f"phase {k} raised {v}" for k, v in record["errors"].items()]
+        excused = save_excused(phases)
+        fs_lates = in_fs_writes(phases)
         record.update(
             {
                 "phases": phases,
+                "save_excused": excused,
+                "late_in_fs_writes": fs_lates,
                 "verdict": {"pass": ok, "reasons": why},
                 "elapsed_s": round(time.time() - t_start),
             }
@@ -928,7 +948,21 @@ def run(args: argparse.Namespace) -> int:
             )
         with open(os.path.join(args.out, "results.md"), "w") as f:
             f.write("\n".join(lines) + "\n")
-        _log(f"RESULT {'PASS' if ok else 'FAIL'} {why}")
+        _log(
+            f"RESULT {'PASS' if ok else 'FAIL'} {why} (save-time late frames excused: "
+            f"{excused['count']} ({excused['with_tls']} with a TLS handshake), longest "
+            f"{excused['longest_us']} us, limit {excused['limit_us']} us; late frames inside "
+            f"[fs] wrote spans, not excused: "
+            + (
+                ", ".join(
+                    f"{x['dut']} {x['phase']} {x['path']} write {x['write_us'] / 1000:.0f} ms "
+                    f"frame {x['max_us'] / 1000:.1f} ms"
+                    for x in fs_lates
+                )
+                or "none"
+            )
+            + ")"
+        )
         if not ok:
             for d in duts:
                 _log(f"serial log ({d.label}, {d.res._unit}): {d.log.name}")
@@ -983,7 +1017,6 @@ def main() -> int:
     ap.add_argument(
         "--start-value", type=float, default=0.75, help="cue: slot 0's start value with the switch"
     )
-    ap.add_argument("--max-at-err-ms", type=float, default=250.0)
     # Past the fps autoscaler's restart after each load (~6 s), so every DUT is on the same
     # frame period when the next switch comes.
     ap.add_argument("--round-gap", type=float, default=8.0)

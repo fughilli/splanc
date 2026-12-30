@@ -1,6 +1,6 @@
 """Layout-guard scenarios: the connect flow (D-72) and its way forward (D-219).
 
-The welcome screen and the device drawer, connected and not, with fixtures
+The welcome screen and Devices library, connected and offline, with fixtures
 heard on the network and a known one that isn't (docs/ux/oobe-review.md,
 requests for #577). Everything runs on the app's `?demo=` seams (a fake
 connected "Living Room", `discovered` mDNS adverts, a `stale` known fixture),
@@ -11,12 +11,20 @@ from __future__ import annotations
 
 from layout_guard import Scenario
 
-# Open the device drawer from the Device tab.
-DRAWER = [
-    ("wait_for", ".tab[data-tab=device]", 15000),
-    ("click", ".tab[data-tab=device]"),
-    ("wait", 600),
+DEVICES = [
+    # The first route's chrome is applied (set on every tab view, phone or wide).
+    # Before that the shell shows its default phone tab bar even at desktop width,
+    # and a click resolved to that tab then waits on it after the rail takes over.
+    ("wait_for", ".shell--desktop-nav", 15000),
+    ("click", '.tab[data-tab=device]:visible, .desktop-rail a[href="#/devices"]:visible'),
+    ("wait_for", ".screen--devices-lib"),
 ]
+DEVICE_SUMMARY = [
+    *DEVICES,
+    ("click", '.device-library-card:has-text("Living Room")'),
+]
+DEVICE_DETAILS = [*DEVICE_SUMMARY, ("click", 'button:has-text("Open device details")')]
+INACTIVE = ("click", ".device-inactive .device-collapse-head")
 
 SCENARIOS = [
     # Fresh install, nothing connected: Connect a fixture leads.
@@ -29,32 +37,32 @@ SCENARIOS = [
         steps=[("wait_for", ".onboard-cta button", 15000)],
         expect=".onboard-cta .k-btn",
     ),
-    # The drawer: a connected fixture (Choose an effect), a known one at a new
+    # The library: a connected fixture, a known one at a new
     # address, and two new ones on the network.
     Scenario(
         "connect-2-drawer",
         "#/maps",
         search="?demo=device,discovered",
-        steps=DRAWER,
-        root=".k-sheet",
-        expect=".device-next",
+        steps=DEVICES,
+        root=".screen--devices-lib",
+        expect=".device-library-card",
     ),
     # ...plus a known fixture that isn't on this network: what to do about it.
     Scenario(
         "connect-3-drawer-stale",
-        "#/maps",
+        "#/devices",
         search="?demo=device,discovered,stale",
-        steps=DRAWER,
-        root=".k-sheet",
+        steps=[INACTIVE],
+        root=".screen--devices-lib",
         expect=".device-stale",
     ),
-    # Nothing connected: the drawer with only heard + stale fixtures.
+    # Nothing connected: the library shows discovered and saved fixtures.
     Scenario(
         "connect-4-drawer-offline",
-        "#/maps",
+        "#/devices",
         search="?demo=discovered,stale",
-        steps=DRAWER,
-        root=".k-sheet",
+        steps=[INACTIVE],
+        root=".screen--devices-lib",
         expect=".device-stale",
     ),
     # The picker itself.
@@ -68,5 +76,81 @@ SCENARIOS = [
         ],
         root=".k-sheet",
         expect=".connect-modes",
+    ),
+]
+
+# How full the lamp's storage is (D-731, feature "storage"): one plain fact line in Device
+# information, and a note only when saving is about to stop working.
+STORAGE_FACT = '.device-detail details:has-text("Storage")'
+STORAGE_NOTE = '.device-detail .mesh-listen-note:has-text("Storage")'
+SCENARIOS += [
+    Scenario(
+        "connect-40-storage-ok",
+        "#/maps",
+        search="?demo=device,storage-ok",
+        steps=[
+            *DEVICE_DETAILS,
+            ("click", '.device-detail summary:has-text("Device information")'),
+            ("wait_for", STORAGE_FACT, 15000),
+        ],
+        root=".device-detail",
+        expect=STORAGE_FACT,
+    ),
+    Scenario(
+        "connect-41-storage-low",
+        "#/maps",
+        search="?demo=device,storage-low",
+        steps=[*DEVICE_DETAILS, ("wait_for", STORAGE_NOTE, 15000)],
+        root=".device-detail",
+        expect=STORAGE_NOTE,
+    ),
+    Scenario(
+        "connect-42-storage-full",
+        "#/maps",
+        search="?demo=device,storage-full",
+        steps=[*DEVICE_DETAILS, ("wait_for", STORAGE_NOTE, 15000)],
+        root=".device-detail",
+        expect=STORAGE_NOTE,
+    ),
+]
+
+# A lamp that couldn't start with its saved settings (`safestart`, Welcome.safe_start): the
+# device list and its page say so, with the way to the setting.
+SAFE_START = ".safe-start-card"
+SCENARIOS += [
+    Scenario(
+        "connect-50-safe-start-list",
+        "#/devices",
+        search="?demo=device,safestart",
+        steps=[("wait_for", SAFE_START, 15000)],
+        expect=SAFE_START,
+    ),
+    Scenario(
+        "connect-51-safe-start-lamp",
+        "#/maps",
+        search="?demo=device,safestart",
+        steps=[*DEVICE_DETAILS, ("wait_for", ".device-detail " + SAFE_START, 15000)],
+        root=".device-detail",
+        expect=".device-detail " + SAFE_START,
+    ),
+]
+
+# A P4 lamp that left its tracker off (`trackeroff`, feature "tracker_off"): the same two places.
+TRACKER_OFF = ".tracker-off-card"
+SCENARIOS += [
+    Scenario(
+        "connect-52-tracker-off-list",
+        "#/devices",
+        search="?demo=device,trackeroff",
+        steps=[("wait_for", TRACKER_OFF, 15000)],
+        expect=TRACKER_OFF,
+    ),
+    Scenario(
+        "connect-53-tracker-off-lamp",
+        "#/maps",
+        search="?demo=device,trackeroff",
+        steps=[*DEVICE_DETAILS, ("wait_for", ".device-detail " + TRACKER_OFF, 15000)],
+        root=".device-detail",
+        expect=".device-detail " + TRACKER_OFF,
     ),
 ]

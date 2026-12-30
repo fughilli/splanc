@@ -1,5 +1,7 @@
 # Wall-clock schedules
 
+> Background for developers. To use this feature, start with [Time sync](https://fughilli.github.io/splanc/docs/network/time.html).
+
 Status: PR-6, PR-7 and PR-8 of the real-time effects plan (desk D-559). PR-6: the firmware
 engine, the protocol and a HITL lane. PR-7: the app's schedule screen, the MCP tools and the
 bridge's live-show hold. PR-8: the mesh, wall time on mesh time and group schedules ("On a

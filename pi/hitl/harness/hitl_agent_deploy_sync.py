@@ -41,6 +41,7 @@ from contextlib import ExitStack
 
 import hitl_agent_crossfade as xf
 import hitl_fx_keypoints as kp
+import la_timing
 from deploy_sync_core import deploy_summary, not_ok, verdict
 from hitl_led_capture import _linear_map
 from hitl_time_base_skew import _broker
@@ -71,15 +72,14 @@ def _capture(server: str, unit: str, pins: list, ms: int, out: dict, save: str |
     try:
         res = _broker(
             server,
-            {
-                "op": "timing",
-                "unit": unit,
-                "channels": pins,
-                "duration_ms": ms,
-                "include_frames": True,
-                "include_pixels": True,
-                "max_pixel_frames": 4000,
-            },
+            la_timing.timing_request(
+                unit,
+                ms,
+                channels=pins,
+                include_frames=True,
+                include_pixels=True,
+                max_pixel_frames=4000,
+            ),
             timeout=120 + ms / 1000.0,
         )
         if save:

@@ -13,6 +13,33 @@ pub type NodeId = u16;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct BackhaulId(pub u8);
 
+/// Which sealed frames this node can open (its guard's key, [`crate::security`]): a backhaul
+/// with a bounded receive queue leaves the others out of it, so frames of meshes the node
+/// holds no key for cannot crowd out the plain frames it waits for (an invite, an advert).
+/// Plain frames ([`crate::envelope::EPOCH_PLAIN`]) are always taken.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Readable {
+    /// Every frame (no guard state given yet; tests that drive a backhaul alone).
+    #[default]
+    Any,
+    /// Plain frames only: no key.
+    Plain,
+    /// Plain frames, and sealed frames of this mesh.
+    Mesh(u32),
+}
+
+impl Readable {
+    /// Whether a frame with this envelope header is worth queueing.
+    pub fn takes(self, h: &crate::envelope::Header) -> bool {
+        match self {
+            Readable::Any => true,
+            _ if h.epoch == crate::envelope::EPOCH_PLAIN => true,
+            Readable::Plain => false,
+            Readable::Mesh(id) => h.mesh_id == id,
+        }
+    }
+}
+
 /// What a frame is for, so a backhaul can pick how to carry it (M3, design §4.1/§4.3): on
 /// 802.11, discovery (beacons, adverts, joins) always goes out as one broadcast, where a lost
 /// frame costs nothing (the next one comes within a second); data can go as unicasts with
@@ -40,7 +67,24 @@ pub enum TxClass {
 pub struct TxStamp {
     pub armed_us: i64,
     pub done_us: i64,
-    pub err_us: i64,
+    pub err_us: i32,
+    /// The frame's time on air, if receivers stamp its start ([`RxMeta::air_us`]); else 0.
+    pub air_us: u16,
+}
+
+/// Which mesh packet a frame carries, for a leg that must send each packet once
+/// ([`crate::ble_leg`]): `key` names the copy (`origin`, `id`, `attempt`), `prio` is the
+/// swarm's relay class (`swarm_net::mesh::PRIO_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flood {
+    pub key: u64,
+    pub prio: usize,
+}
+
+impl Flood {
+    pub fn of(h: &swarm_net::mesh::Header, prio: usize) -> Flood {
+        Flood { key: (h.origin as u64) << 24 | (h.id as u64) << 8 | h.attempt as u64, prio }
+    }
 }
 
 /// Back-pressure: the backhaul cannot queue the frame now.
@@ -55,6 +99,9 @@ pub struct RxMeta {
     pub rssi_dbm: i8,
     /// Hardware RX timestamp, on this node's clock (µs).
     pub rx_us: i64,
+    /// The frame's time on air if `rx_us` marks its start (the 802.11 RX vector does), so
+    /// that `rx_us + air_us` is its end, which is what the sender stamps; else 0.
+    pub air_us: u16,
     /// Link address of the sender, for unicast replies (backhauls without MACs make one up).
     pub src_mac: [u8; 6],
     pub backhaul: BackhaulId,
@@ -76,6 +123,12 @@ pub trait Backhaul {
     fn send_class(&mut self, frame: &[u8], dst: Option<NodeId>, class: TxClass) -> Result<(), Busy> {
         let _ = class;
         self.send(frame, dst)
+    }
+    /// [`Backhaul::send_class`] of a frame that carries a mesh packet. Backhauls that send
+    /// every copy keep this default.
+    fn send_flood(&mut self, frame: &[u8], dst: Option<NodeId>, class: TxClass, flood: Flood) -> Result<(), Busy> {
+        let _ = flood;
+        self.send_class(frame, dst, class)
     }
     /// The completion of the last [`TxClass::Time`] frame (taken once), for the two-step
     /// stamp. Backhauls that cannot tell when a frame went out keep the default.
@@ -105,9 +158,41 @@ pub trait Backhaul {
         let _ = (now_us, node);
         None
     }
+    /// Neighbour `node` said it is leaving (ctrldrop C11): stop spending airtime on it (no
+    /// more unicasts to it) until it is heard again. Backhauls with no per-peer sends keep
+    /// the default.
+    /// The guard opened a frame this backhaul delivered (`meta`), sealed by `src`: the sender
+    /// is a member of this mesh. Only such a neighbour counts in [`Backhaul::links`] (a frame
+    /// that merely names this mesh's id in its clear header proves nothing). Backhauls that
+    /// list no links keep the default.
+    fn opened(&mut self, now_us: i64, meta: &RxMeta, src: NodeId) {
+        let _ = (now_us, meta, src);
+    }
+    fn peer_away(&mut self, now_us: i64, node: NodeId) {
+        let _ = (now_us, node);
+    }
     /// Next received frame, copied into `buf` (at least `mtu()` bytes), with its metadata.
     fn recv(&mut self, buf: &mut [u8]) -> Option<RxMeta>;
+    /// The sealed frames this node can open now (the stack says so every tick). Backhauls
+    /// that queue every frame keep the default.
+    fn set_readable(&mut self, _r: Readable) {}
     /// Whether this node may transmit now (its TDMA slot on UWB; on 802.11 whenever the TX
     /// queue has room).
     fn may_send(&self, now_us: i64) -> bool;
+    /// Whether a unicast to `node` reaches it without the BLE leg (it is heard on the air or
+    /// over IP). Backhauls that cannot tell keep the default.
+    fn reaches_directly(&self, node: NodeId, now_us: i64) -> bool {
+        let _ = (node, now_us);
+        false
+    }
+    /// Whether a bulk frame this node originates would be carried now (the BLE leg paces
+    /// bulk to its link). Backhauls that take bulk whenever they take frames keep the default.
+    fn bulk_room(&self) -> bool {
+        true
+    }
+    /// The BLE leg beside this backhaul ([`crate::ble_leg::WithBle`]), for the stack's link
+    /// planning. Backhauls without one keep the default.
+    fn ble_leg(&mut self) -> Option<&mut crate::ble_leg::BleLeg> {
+        None
+    }
 }

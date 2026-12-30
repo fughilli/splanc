@@ -1,0 +1,42 @@
+# The Splanc MAX image's NixOS VM tests (pi/provisioning/nix). They boot the image's
+# own settings in QEMU: the MAX hardware tests run against whatever system is already
+# on the rig's Pi, so they never see a change to the image. Runs on pull requests that
+# touch the image, and on main.
+name: Pi provisioning
+
+on:
+  pull_request:
+    paths:
+      - 'pi/provisioning/nix/**'
+      - '.github/workflows/pi-provisioning.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'pi/provisioning/nix/**'
+      - '.github/workflows/pi-provisioning.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pi-provisioning-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vm-test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+        with:
+          # No /dev/kvm on these runners: the test's QEMU falls back to TCG.
+          extra-conf: |
+            experimental-features = nix-command flakes
+            system-features = kvm big-parallel nixos-test benchmark
+      - name: Ethernet and Wi-Fi on one network (MAX image firewall, QEMU)
+        env:
+          SBC_BOARD: raspberry-pi-3 # the MAX's board; read with --impure
+        run: nix build --impure ./pi/provisioning/nix#checks.aarch64-linux.dual-homed -L --no-link

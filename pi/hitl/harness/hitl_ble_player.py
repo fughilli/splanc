@@ -41,7 +41,7 @@ from bleak.exc import BleakError  # noqa: E402 — after the D-Bus env is set
 
 # Reuse the Improv scan filter + deflaked connect + adapter helpers so this test
 # finds and links the SAME device the onboarding flow does.
-from hitl_improv import _adapter_kwargs, _connect, find  # noqa: E402,F401
+from hitl_improv import _adapter_kwargs, _adapter_lock, _connect, find  # noqa: E402,F401
 
 # Player-transport GATT UUIDs — must match improv_ble.cpp / bleTransport.ts.
 PLAYER_SVC = "9f5b0000-8a2e-4c1d-9b3a-1f0e2d3c4b5a"
@@ -152,6 +152,21 @@ def adapter_identity() -> dict:
     return out
 
 
+async def find_by(address, name_filter, scan_seconds: float, find_seconds: float):
+    """`find`, scan after scan, until the DUT is seen or `find_seconds` of scanning passed.
+
+    The rig's containers share one adapter, and it hears no adverts while it connects for
+    another test: one 8 s scan missed a DUT that was advertising throughout (ble_player_e2e,
+    train 1226-443: improv_fresh_join held the adapter for 6 of those 8 s)."""
+    t0 = time.monotonic()
+    while True:
+        dev, nm = await find(address, name_filter, scan_seconds)
+        waited = time.monotonic() - t0
+        if dev is not None or waited >= find_seconds:
+            return dev, nm
+        log(f"[ble-player] not seen in {waited:.0f} s of scanning; scanning again")
+
+
 async def exchange(
     frames,
     address,
@@ -163,6 +178,7 @@ async def exchange(
     gap_ms=0.0,
     max_link_losses=0,
     upload_start=None,
+    find_seconds=40.0,
 ):
     """Send each (already protobuf-encoded) frame in order, awaiting one reply per
     frame — the player protocol is strictly request/reply, so a multi-frame
@@ -174,9 +190,12 @@ async def exchange(
     Each loss is recorded in the result's `link_losses` (frame, error, seconds into
     the exchange), so the gate reports them. A request the device refuses or never
     answers on a live link is NOT a link loss and still fails at once."""
-    dev, nm = await find(address, name_filter, scan_seconds)
+    dev, nm = await find_by(address, name_filter, scan_seconds, find_seconds)
     if dev is None:
-        return {"ok": False, "error": "no player device found in scan"}
+        return {
+            "ok": False,
+            "error": f"no player device found in scan ({find_seconds:g} s of scanning)",
+        }
     device = {"name": nm, "address": dev.address}
     adapter = adapter_identity()
     log(f"[ble-player] using {nm} ({dev.address}) via central {adapter}")
@@ -188,7 +207,9 @@ async def exchange(
     state: dict = {}
 
     def base(ok: bool, **kw) -> dict:
-        return {"ok": ok, "device": device, "adapter": adapter, "link_losses": losses, **kw}
+        # replies_b64 on a failure too: how far the sequence got.
+        out = {"ok": ok, "device": device, "adapter": adapter, "link_losses": losses}
+        return {**out, "replies_b64": replies, **kw}
 
     async def open_link():
         """Connect + subscribe; returns (client, reply queue, link-lost event)."""
@@ -322,7 +343,13 @@ def main() -> int:
     )
     ex.add_argument("--address", help="target this BLE address (else scan for the Improv service)")
     ex.add_argument("--name", default="", help="only match devices whose name contains this")
-    ex.add_argument("--scan-seconds", type=float, default=8.0)
+    ex.add_argument("--scan-seconds", type=float, default=8.0, help="one scan")
+    ex.add_argument(
+        "--find-seconds",
+        type=float,
+        default=40.0,
+        help="keep scanning this long before the device counts as absent",
+    )
     ex.add_argument("--timeout", type=float, default=30.0)
     ex.add_argument("--connect-tries", type=int, default=5)
     ex.add_argument("--connect-timeout", type=float, default=12.0)
@@ -339,23 +366,34 @@ def main() -> int:
         default=None,
         help="0-based index of the first sharded-upload window (a loss in the upload restarts it)",
     )
+    ex.add_argument(
+        "--lock-wait",
+        type=float,
+        required=True,
+        help="s to wait for the rig's BLE-adapter lock (ble_lock_core.PROVISION_LOCK_WAIT_S)",
+    )
     a = ap.parse_args()
     try:
         frames = [base64.b64decode(f) for f in a.frames_b64.split(",") if f]
-        result = asyncio.run(
-            exchange(
-                frames,
-                a.address,
-                a.name,
-                a.scan_seconds,
-                a.timeout,
-                a.connect_tries,
-                a.connect_timeout,
-                a.gap_ms,
-                a.max_link_losses,
-                a.upload_start,
+        # The rig's adapter lock for the scan and the link, as Improv provisioning takes it:
+        # BlueZ refuses a second discovery on the adapter (org.bluez.Error.InProgress), so
+        # an unlocked exchange failed other runs' provisioning on the same rig.
+        with _adapter_lock(timeout=a.lock_wait):
+            result = asyncio.run(
+                exchange(
+                    frames,
+                    a.address,
+                    a.name,
+                    a.scan_seconds,
+                    a.timeout,
+                    a.connect_tries,
+                    a.connect_timeout,
+                    a.gap_ms,
+                    a.max_link_losses,
+                    a.upload_start,
+                    a.find_seconds,
+                )
             )
-        )
     except Exception as e:  # noqa: BLE001 — report to the harness as a failed result
         result = {"ok": False, "error": f"{type(e).__name__}: {e}"}
     print(json.dumps(result), flush=True)

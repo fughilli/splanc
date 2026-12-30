@@ -15,11 +15,15 @@
 // The C6 forwards the OTA arms here (relay_main.cpp, the front end). The decisions (offer
 // checks, session bookkeeping, key epochs, the health verdict, the wire) are the
 // host-tested Rust core (firmware/ota) the C6 loader uses; this file is the glue.
+#include <esp_attr.h>
+#include "miniz.h"  // the ROM's tinfl (esp_rom)
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_flash.h>
 #include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
+#include <esp_timer.h>
 #include <esp_system.h>
 #include <hal/rwdt_ll.h>
 #include <mbedtls/ecdsa.h>
@@ -29,6 +33,8 @@
 #include <string.h>
 
 #include "firmware/loader/ota_kat.h"
+#include "carried_bundle.h"
+#include "firmware/p4/frontend_area/frontend_area.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/ota/ota_key.h"
 #include "firmware/player_app/build_info.h"
@@ -36,8 +42,16 @@
 #include "firmware/player_app/serial_log.h"
 #include "netstack_transport.h"
 
-// link_transport.cpp: the link is up to a C6 running the front-end image this P4 carries.
-bool link_c6_current();
+#include "firmware/player_app/planned_restart.h"
+#include "p4_health.h"
+#if defined(LM_FLASH_SUSPEND)
+#include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
+#endif
+
+// link_transport.cpp: the link to the C6 front end (p4_health.h), and its image vs the one
+// this P4 carries (the first 4 bytes of each ELF SHA-256).
+p4h::LinkView link_c6_view();
+void link_c6_images(uint8_t running[4], uint8_t carried[4]);
 
 // Arduino's initArduino() marks a pending app valid at boot unless this says the app
 // will decide later. It will: ota_app_poll, once healthy.
@@ -60,6 +74,11 @@ uint32_t g_restart_at = 0;                // a reply is in flight; restart then 
 uint32_t g_app_version = 0;               // manifest version of the running image (0 unknown)
 bool g_version_checked = false;
 char g_last[24] = "";
+// Why the last install rolled back (p4_health.h codes: render, c6_link, c6_quiet, panic,
+// task_wdt, int_wdt, watchdog, brownout, reset), reported in ota_status.loader_reason
+// while last_result is "rolled_back". NVS "rbwhy" is what a failing image leaves for the
+// boot after it; "rbinfo" this, kept until the next install.
+char g_rb_why[16] = "";
 const char *g_error = nullptr;  // the last refusal, reported until the next request
 OtaKeyStateC g_keys = {};
 int g_crypto_ok = -1;  // known-answer self-test: -1 not run yet
@@ -215,6 +234,72 @@ bool slot_sha256(const esp_partition_t *p, uint32_t size, uint8_t out[32]) {
   return ok;
 }
 
+// -- the payload's split between the slot and its area (frontend_area.h) ----------------
+//
+// The payload is the app image, padded to 4 KB, then the C6 front-end bundle. The image
+// goes into the slot; what follows it goes into the slot's area, found by following the
+// image's headers as they stream in (fe_area::ImageEnd). An older image (1.19.x: the
+// bundle inside the image) has nothing after it, so all of it goes into the slot.
+struct Route {
+  fe_area::ImageEnd end;
+  uint32_t fed = 0;          // payload bytes `end` has seen
+  uint32_t bundle_at = 0;    // where the bundle starts in the payload; 0 until known
+  uint32_t area = 0;         // the flash address of g_next's area
+  uint32_t area_erased = 0;  // the area's bytes erased in this session, from its start
+} g_route;
+
+void route_feed(uint32_t offset, const uint8_t *d, size_t n) {
+  // No area (frontend_areas_usable): the whole payload goes into the slot, as 1.19.x wrote it.
+  if (!g_route.area || g_route.bundle_at || g_route.end.bad() || offset != g_route.fed) return;
+  g_route.end.feed(d, n);
+  g_route.fed += n;
+  if (const uint32_t len = g_route.end.length()) g_route.bundle_at = fe_area::bundle_offset(len);
+}
+
+// A new session, or one resumed at `offset`: the image bytes already in the slot tell
+// where the bundle starts.
+void route_begin(uint32_t offset) {
+  g_route = Route{};
+  g_route.area = g_next && frontend_areas_usable() ? fe_area::area_for_slot(g_next->address) : 0;
+  uint8_t buf[256];
+  const uint32_t upto = offset < g_next->size ? offset : g_next->size;
+  for (uint32_t o = 0; o < upto && !g_route.bundle_at && !g_route.end.bad(); o += sizeof buf) {
+    const uint32_t n = upto - o < sizeof buf ? upto - o : sizeof buf;
+    if (esp_partition_read(g_next, o, buf, n) != ESP_OK) break;
+    route_feed(o, buf, n);
+  }
+  // Resumed inside the area: what is written there stays. Erase from the next sector on:
+  // the bytes resent into the sector holding `offset` are the same as those already there
+  // (or still 0xFF), so writing them again without an erase changes nothing.
+  if (g_route.bundle_at && offset > g_route.bundle_at)
+    g_route.area_erased = fe_area::align_up(offset - g_route.bundle_at);
+}
+
+// Where the slot's part of the payload ends: the bundle's start once known, else the slot.
+uint32_t slot_part_end() { return g_route.bundle_at ? g_route.bundle_at : g_next->size; }
+
+// SHA-256 of the payload as written: `size` bytes, the slot's part then the area's.
+bool payload_sha256(uint32_t size, uint8_t out[32]) {
+  const uint32_t in_slot = size < slot_part_end() ? size : slot_part_end();
+  constexpr uint32_t kChunk = 4096;
+  uint8_t *buf = static_cast<uint8_t *>(malloc(kChunk));
+  if (!buf) return false;
+  mbedtls_sha256_context h;
+  mbedtls_sha256_init(&h);
+  bool ok = mbedtls_sha256_starts(&h, 0) == 0;
+  for (uint32_t off = 0; ok && off < size; off += kChunk) {
+    uint32_t n = size - off < kChunk ? size - off : kChunk;
+    if (off < in_slot && off + n > in_slot) n = in_slot - off;  // never straddle: in_slot is 4 KB aligned
+    ok = (off < in_slot ? esp_partition_read(g_next, off, buf, n)
+                        : esp_flash_read(nullptr, buf, g_route.area + (off - in_slot), n)) == ESP_OK &&
+         mbedtls_sha256_update(&h, buf, n) == 0;
+  }
+  ok = ok && mbedtls_sha256_finish(&h, out) == 0;
+  mbedtls_sha256_free(&h);
+  free(buf);
+  return ok;
+}
+
 // The running image's manifest version: what the receiver recorded for this slot, if the
 // slot still holds that image. Checked once, lazily (hashing 3 MB takes a moment).
 uint32_t app_version() {
@@ -269,9 +354,13 @@ int reply_status(uint8_t state, uint8_t *out, size_t cap) {
   s.error = g_error;
   s.app_version = app_version();
   s.app_fw_version = LM_VERSION;
-  s.loader_reason = "";
+  // There is no loader on the P4: loader_reason says why the last install rolled back, or
+  // "c6_stale" while the C6 runs another front end than this image carries (the link works;
+  // the reflash is retried at every boot).
+  const p4h::LinkView link = link_c6_view();
+  s.loader_reason = strcmp(g_last, "rolled_back") == 0 ? g_rb_why : link.up && !link.current ? "c6_stale" : "";
   s.last_result = g_last;
-  s.max_chunk = OTA_MAX_CHUNK;
+  s.max_chunk = OTA_MAX_CHUNK;  // 4 KB: see MAX_CHUNK_P4 (firmware/ota/src/session.rs)
   s.slot_size = g_next ? g_next->size : 0;
   s.key_epoch = g_keys.epoch;
   s.revoked_keys = g_keys.revoked;
@@ -287,6 +376,68 @@ int refuse(const char *code, uint8_t *out, size_t cap) {
 
 // -- the arms ---------------------------------------------------------------------------
 
+// Each erase of the update, 64 KB at most (#1925): with flash auto-suspend on, an erase gives
+// way to every cache miss, and a render that misses all the time could starve it. If one
+// erase takes longer than this (about 5x a GD25Q128E's typical 64 KB erase, past its 1.2 s
+// datasheet maximum), the rest of this update's flash operations run with the cache off
+// again: one late frame per erase instead of an erase that never ends. Set before the
+// first P4 run with auto-suspend, not tuned to it.
+constexpr int64_t kStarvedEraseUs = 1500000;
+struct EraseStats {
+  uint32_t blocks;
+  int64_t longest_us;
+  uint32_t suspends_at_begin;
+  bool held;
+};
+static EraseStats g_es = {};
+
+uint32_t suspends_now() {
+#if defined(LM_FLASH_SUSPEND)
+  return lm_flash_suspends();
+#else
+  return 0;
+#endif
+}
+
+void erase_hold_release() {
+#if defined(LM_FLASH_SUSPEND)
+  lm_flash_auto_suspend_hold(0);
+#endif
+  g_es.held = false;
+}
+
+// Erases [at, at + len) in pieces that never cross a 64 KB boundary (one block erase each),
+// timing every piece (`[ota] erase` lines, set against the render's `[late]` intervals).
+// `erase(a, n)` erases one piece.
+template <class F>
+esp_err_t erase_timed(uint32_t at, uint32_t len, F erase) {
+  while (len > 0) {
+    uint32_t n = 0x10000 - (at & 0xFFFF);
+    if (n > len) n = len;
+    const uint32_t s0 = suspends_now();
+    const int64_t t0 = esp_timer_get_time();
+    const esp_err_t e = erase(at, n);
+    const int64_t us = esp_timer_get_time() - t0;
+    const uint32_t sus = suspends_now() - s0;
+    g_es.blocks++;
+    if (us > g_es.longest_us) g_es.longest_us = us;
+    log_line("erase at %lu %lu B us=%lld suspends=%lu%s", (unsigned long)at, (unsigned long)n, (long long)us,
+             (unsigned long)sus, g_es.held ? " held" : "");
+    if (e != ESP_OK) return e;
+#if defined(LM_FLASH_SUSPEND)
+    if (us > kStarvedEraseUs && lm_flash_auto_suspend_on() && !g_es.held) {
+      lm_flash_auto_suspend_hold(1);
+      g_es.held = true;
+      log_line("erase took %lld ms (> %lld): the rest of this update runs with the cache off", (long long)(us / 1000),
+               (long long)(kStarvedEraseUs / 1000));
+    }
+#endif
+    at += n;
+    len -= n;
+  }
+  return ESP_OK;
+}
+
 int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t cap) {
   if (!g_nvs || !g_next) return refuse("legacy_layout", out, cap);  // the one-time USB migration
   if (g_pending) return refuse("busy", out, cap);  // this image hasn't proved itself yet
@@ -300,7 +451,10 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
   uint8_t rec[OTA_RESUME_LEN];
   const bool resume = load_job(rec);
   // The chip id picks the board the core accepts: P4 player images only (board 16).
-  const char *err = ota_session_begin(mf, m.manifest_len, key_err == nullptr, g_next->size, OTA_CHIP_ESP32P4,
+  // Room for the payload: the slot for the image, the slot's area for the front end after it.
+  const uint32_t room =
+      g_next->size + (frontend_areas_usable() && fe_area::area_for_slot(g_next->address) ? fe_area::kAreaSize : 0);
+  const char *err = ota_session_begin(mf, m.manifest_len, key_err == nullptr, room, OTA_CHIP_ESP32P4,
                                       app_version(), m.allow_downgrade, resume ? rec : nullptr,
                                       resume ? sizeof rec : 0);
   if (err != nullptr) return refuse(err, out, cap);
@@ -310,24 +464,177 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
     ota_session_reset();
     return refuse("flash_error", out, cap);
   }
+  route_begin(ota_session_offset());
+  erase_hold_release();
+  g_es = {};
+  g_es.suspends_at_begin = suspends_now();
   g_error = nullptr;
+  // A new install: the last one's rollback reason no longer applies.
+  g_rb_why[0] = 0;
+  g_ota.remove("rbwhy");
+  g_ota.remove("rbinfo");
   log_line("begin version=%lu size=%lu into %s at offset %lu", (unsigned long)ota_session_version(),
            (unsigned long)ota_session_size(), g_next->label, (unsigned long)ota_session_offset());
   return reply_status(OTA_STATE_RECEIVING, out, cap);
 }
 
+// Compressed chunks ("ota_deflate", ota_chunk.inflated_len): raw deflate of up to 16 KB
+// of the image, inflated by the ROM's tinfl into a PSRAM buffer, then planned and written
+// exactly like a plain chunk. The whole slice fits the output buffer, so no 32 KB
+// dictionary.
+//
+// The working memory is taken with a transfer's first chunk and given back once it is idle:
+// as statics its 31 KB came out of the internal heap the C6 link and Ethernet live on, for
+// good. (g_inflated had EXT_RAM_BSS_ATTR, which this SDK ignores.) Internal RAM where it
+// matters, if there is enough: the decompressor (~11 KB: its Huffman tables, read at random
+// per symbol; in PSRAM a compressed update was slower than a plain one, 73 s vs 47 s) and
+// the flash bounce buffer.
+constexpr size_t kInflatedCap = 16384, kBounce = 4096;
+constexpr size_t kKeepFree = 16 * 1024;  // of the internal DMA heap, for the rest of the player
+struct Work {
+  uint8_t *inflated = nullptr;  // PSRAM
+  tinfl_decompressor *tinfl = nullptr;
+  uint8_t *bounce = nullptr;  // internal, or null: written straight from PSRAM (slower)
+  uint32_t used_ms = 0;
+} g_work;
+
+void *take_internal(size_t n) {
+  if (heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) < n + kKeepFree) return nullptr;
+  return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+void work_take() {
+  g_work.used_ms = millis();
+  if (!g_work.bounce) g_work.bounce = static_cast<uint8_t *>(take_internal(kBounce));
+}
+
+bool work_take_inflate() {
+  if (!g_work.tinfl) g_work.tinfl = static_cast<tinfl_decompressor *>(take_internal(sizeof(tinfl_decompressor)));
+  if (!g_work.tinfl)
+    g_work.tinfl =
+        static_cast<tinfl_decompressor *>(heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!g_work.inflated)
+    g_work.inflated = static_cast<uint8_t *>(heap_caps_malloc(kInflatedCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  return g_work.tinfl && g_work.inflated;
+}
+
+// ota_app_poll: no chunk for a while (finished, aborted, the client gone; a resume takes it
+// again).
+void work_release_idle() {
+  if (!g_work.used_ms || millis() - g_work.used_ms < 10000) return;
+  erase_hold_release();  // an update that stopped (a dropped link) doesn't keep the hold
+  free(g_work.inflated);
+  free(g_work.tinfl);
+  free(g_work.bounce);
+  g_work = Work{};
+}
+// Where a transfer's time goes on this side (logged at ota_finish): chunks, the image
+// bytes they carried, and the µs spent inflating, erasing, writing and in everything
+// else between one chunk's arrival and the next (the link, the front end, the network).
+struct ChunkTimes {
+  uint32_t chunks, bytes;
+  int64_t inflate_us, erase_us, write_us, first_us, last_us;
+};
+static ChunkTimes g_ct = {};
+
+
+// esp_flash_write takes a source outside internal RAM (the link's message buffer and
+// g_work.inflated are PSRAM) through a 32-byte stack buffer: a bus acquire + cache disable /
+// enable per 32 bytes, 128 per 4 KB. It was 37% of a P4 update (24.6 s of 66.7 s for
+// 3 MB). From internal RAM it writes the 4 KB in one go: so copy each 4 KB here first.
+// `to_area`: `at` is in the slot's area (a flash address there), else in the slot.
+esp_err_t write_via_internal(bool to_area, uint32_t at, const uint8_t *src, size_t len) {
+  auto put = [&](uint32_t a, const uint8_t *p, size_t n) {
+    return to_area ? esp_flash_write(nullptr, p, a, n) : esp_partition_write(g_next, a, p, n);
+  };
+  if (!g_work.bounce) return put(at, src, len);
+  for (size_t o = 0; o < len; o += kBounce) {
+    const size_t n = len - o < kBounce ? len - o : kBounce;
+    memcpy(g_work.bounce, src + o, n);
+    if (const esp_err_t e = put(at + o, g_work.bounce, n); e != ESP_OK) return e;
+  }
+  return ESP_OK;
+}
+
+// Writes payload bytes [at, at + len): the slot's part into the slot, the rest into the
+// slot's area (erased ahead in 64 KB blocks). ESP_ERR_INVALID_SIZE: the image is bigger
+// than the slot, or the bundle than the area.
+esp_err_t write_payload(uint32_t at, const uint8_t *src, size_t len) {
+  const uint32_t split = slot_part_end();
+  if (at < split) {
+    const size_t n = len < split - at ? len : split - at;
+    if (at + n > g_next->size) return ESP_ERR_INVALID_SIZE;  // an image bigger than the slot
+    if (const esp_err_t e = write_via_internal(false, at, src, n); e != ESP_OK) return e;
+    at += n;
+    src += n;
+    len -= n;
+  }
+  if (len == 0) return ESP_OK;
+  if (!g_route.bundle_at || !g_route.area) return ESP_ERR_INVALID_SIZE;
+  const uint32_t off = at - g_route.bundle_at;
+  if (off + len > fe_area::kAreaSize) return ESP_ERR_INVALID_SIZE;
+  while (g_route.area_erased < off + len) {
+    const uint32_t n = fe_area::kAreaSize - g_route.area_erased < 0x10000 ? fe_area::kAreaSize - g_route.area_erased
+                                                                          : 0x10000;
+    if (const esp_err_t e = erase_timed(g_route.area + g_route.area_erased, n,
+                                        [](uint32_t a, uint32_t k) { return esp_flash_erase_region(nullptr, a, k); });
+        e != ESP_OK)
+      return e;
+    g_route.area_erased += n;
+  }
+  return write_via_internal(true, g_route.area + off, src, len);
+}
+
+// Inflates m's data into g_work.inflated: its length, or 0 if it isn't exactly inflated_len
+// bytes of valid raw deflate (or there is no memory for it).
+size_t inflate_chunk(const uint8_t *frame, const OtaClientMsg &m) {
+  if (m.inflated_len == 0 || m.inflated_len > kInflatedCap || !work_take_inflate()) return 0;
+  tinfl_init(g_work.tinfl);
+  size_t in_len = m.data_len, out_len = m.inflated_len;
+  const tinfl_status st = tinfl_decompress(g_work.tinfl, frame + m.data_off, &in_len, g_work.inflated,
+                                           g_work.inflated, &out_len, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+  return st == TINFL_STATUS_DONE && out_len == m.inflated_len ? out_len : 0;
+}
+
 int on_chunk(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t cap) {
   OtaPlanC p;
-  const char *err = ota_session_plan(m.offset, frame + m.data_off, m.data_len, OTA_CHIP_ESP32P4, &p);
+  const uint8_t *data = frame + m.data_off;
+  size_t len = m.data_len;
+  const int64_t t0 = esp_timer_get_time();
+  if (g_ct.chunks == 0) g_ct.first_us = t0;
+  work_take();
+  if (m.inflated_len != 0) {
+    len = inflate_chunk(frame, m);
+    if (len == 0) return refuse("bad_chunk", out, cap);
+    data = g_work.inflated;
+  }
+  const int64_t t1 = esp_timer_get_time();
+  g_ct.inflate_us += t1 - t0;
+  const char *err = ota_session_plan(m.offset, data, len, OTA_CHIP_ESP32P4, &p);
   if (err != nullptr) {
     // out_of_order keeps the session: ota_status.offset says where to resume.
     if (strcmp(err, "bad_image") == 0 || strcmp(err, "wrong_chip") == 0) ota_session_reset();
     return refuse(err, out, cap);
   }
-  if (p.erase_len > 0 && esp_partition_erase_range(g_next, p.erase_off, p.erase_len) != ESP_OK)
+  route_feed(p.write_at, data, p.len);
+  // The plan's erase is in payload offsets: only the slot's part of it is the slot's (the
+  // area is erased as it is written, write_payload).
+  const uint32_t erase_end = p.erase_off + p.erase_len < slot_part_end() ? p.erase_off + p.erase_len : slot_part_end();
+  if (p.erase_len > 0 && erase_end > p.erase_off &&
+      erase_timed(p.erase_off, erase_end - p.erase_off,
+                  [](uint32_t a, uint32_t k) { return esp_partition_erase_range(g_next, a, k); }) != ESP_OK)
     return refuse("flash_error", out, cap);
-  if (esp_partition_write(g_next, p.write_at, frame + m.data_off, p.len) != ESP_OK)
-    return refuse("flash_error", out, cap);
+  const int64_t t2 = esp_timer_get_time();
+  if (const esp_err_t e = write_payload(p.write_at, data, p.len); e != ESP_OK) {
+    if (e == ESP_ERR_INVALID_SIZE) ota_session_reset();
+    return refuse(e == ESP_ERR_INVALID_SIZE ? "too_large" : "flash_error", out, cap);
+  }
+  const int64_t t3 = esp_timer_get_time();
+  g_ct.erase_us += t2 - t1;
+  g_ct.write_us += t3 - t2;
+  g_ct.chunks++;
+  g_ct.bytes += p.len;
+  g_ct.last_us = t3;
   if (ota_session_commit(&p)) save_job();
   g_error = nullptr;
   return reply_status(OTA_STATE_RECEIVING, out, cap);
@@ -335,13 +642,36 @@ int on_chunk(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
 
 int on_finish(uint8_t *out, size_t cap) {
   if (const char *err = ota_session_finish_ready()) return refuse(err, out, cap);
+  if (g_ct.chunks) {
+    const int64_t span = g_ct.last_us - g_ct.first_us;
+    log_line("transfer: %lu chunks, %lu B in %lld ms: inflate %lld ms, erase %lld ms, write %lld ms, the rest %lld ms",
+             (unsigned long)g_ct.chunks, (unsigned long)g_ct.bytes, (long long)(span / 1000),
+             (long long)(g_ct.inflate_us / 1000), (long long)(g_ct.erase_us / 1000), (long long)(g_ct.write_us / 1000),
+             (long long)((span - g_ct.inflate_us - g_ct.erase_us - g_ct.write_us) / 1000));
+    log_line("erases: %lu, longest %lld ms, suspends %lu, auto-suspend %s%s", (unsigned long)g_es.blocks,
+             (long long)(g_es.longest_us / 1000), (unsigned long)(suspends_now() - g_es.suspends_at_begin),
+#if defined(LM_FLASH_SUSPEND)
+             lm_flash_auto_suspend_on() ? "on" : "off",
+#else
+             "off",
+#endif
+             g_es.held ? " (held after a starved erase)" : "");
+    g_ct = {};
+  }
+  erase_hold_release();
   uint8_t want[32], got[32];
   ota_session_sha256(want);
   const uint32_t size = ota_session_size(), v = ota_session_version(), t0 = millis();
-  const bool hash_ok = slot_sha256(g_next, size, got) && memcmp(got, want, 32) == 0;
+  const bool hash_ok = payload_sha256(size, got) && memcmp(got, want, 32) == 0;
+  // What the slot itself holds of it (the image; all of an older payload): the record the
+  // image checks at boot (app_version) is of those bytes.
+  const uint32_t in_slot = size < slot_part_end() ? size : slot_part_end();
+  uint8_t slot_digest[32];
+  const bool slot_ok = hash_ok && (in_slot == size ? (memcpy(slot_digest, got, 32), true)
+                                                   : slot_sha256(g_next, in_slot, slot_digest));
   esp_partition_pos_t pos = {g_next->address, g_next->size};
   esp_image_metadata_t md = {};
-  const bool image_ok = hash_ok && esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &md) == ESP_OK;
+  const bool image_ok = slot_ok && esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &md) == ESP_OK;
   log_line("verify %s: sha256=%s image=%s (%lu ms)", g_next->label, hash_ok ? "ok" : "MISMATCH",
            image_ok ? "ok" : "BAD", (unsigned long)(millis() - t0));
   if (!image_ok) {
@@ -364,8 +694,11 @@ int on_finish(uint8_t *out, size_t cap) {
   slot_key(kn, sizeof kn, 'n', g_next);
   slot_key(ks, sizeof ks, 's', g_next);
   g_ota.putUInt(kv, v);
-  g_ota.putUInt(kn, size);
-  g_ota.putBytes(ks, want, sizeof want);
+  g_ota.putUInt(kn, in_slot);
+  g_ota.putBytes(ks, slot_digest, sizeof slot_digest);
+  if (in_slot < size)
+    log_line("front end: %lu B into %s's area at 0x%lx", (unsigned long)(size - in_slot), g_next->label,
+             (unsigned long)g_route.area);
   if (esp_ota_set_boot_partition(g_next) != ESP_OK) {
     ota_session_reset();
     return refuse("flash_error", out, cap);
@@ -392,6 +725,7 @@ void ota_app_boot() {
   g_nvs = g_ota.begin(kOtaNs, false);
   if (g_nvs) {
     g_ota.getString("last", g_last, sizeof g_last);
+    g_ota.getString("rbinfo", g_rb_why, sizeof g_rb_why);
     g_keys.epoch = g_ota.getUInt("kepoch", 0);
     g_keys.revoked = g_ota.getUInt("krevoked", 0);
     g_keys.security_floor = g_ota.getUChar("sfloor", 0);
@@ -405,7 +739,25 @@ void ota_app_boot() {
     g_ota.getString("pending", pending, sizeof pending);
     if (pending[0] && g_running && strcmp(pending, g_running->label) != 0) {
       set_last("rolled_back");
-      log_line("the update in %s didn't prove healthy: rolled back to %s", pending, g_running->label);
+      // Why: what the failed image left (it rolled itself back), else the reset that ended
+      // its boot (a crash, a hang, the supply).
+      char stored[16] = "";
+      g_ota.getString("rbwhy", stored, sizeof stored);
+      const esp_reset_reason_t rr = esp_reset_reason();
+      const p4h::Reset r = rr == ESP_RST_PANIC      ? p4h::Reset::kPanic
+                           : rr == ESP_RST_TASK_WDT ? p4h::Reset::kTaskWdt
+                           : rr == ESP_RST_INT_WDT  ? p4h::Reset::kIntWdt
+                           : rr == ESP_RST_WDT      ? p4h::Reset::kWdt
+                           : rr == ESP_RST_BROWNOUT ? p4h::Reset::kBrownout
+                           : rr == ESP_RST_SW       ? p4h::Reset::kSw
+                           : rr == ESP_RST_POWERON  ? p4h::Reset::kPowerOn
+                                                    : p4h::Reset::kOther;
+      strncpy(g_rb_why, p4h::why_rolled_back(stored, r), sizeof g_rb_why - 1);
+      g_rb_why[sizeof g_rb_why - 1] = 0;
+      g_ota.putString("rbinfo", g_rb_why);
+      g_ota.remove("rbwhy");
+      log_line("the update in %s didn't prove healthy (%s: %s): rolled back to %s", pending, g_rb_why,
+               p4h::rollback_text(g_rb_why), g_running->label);
     }
     if (pending[0]) g_ota.remove("pending");
   }
@@ -415,18 +767,21 @@ void ota_app_boot() {
 
 bool ota_app_pending() { return g_pending; }
 
-void ota_app_poll(bool render_alive, bool, bool) {
+void ota_app_poll(bool render_alive, bool, bool, bool) {
+  work_release_idle();
   const uint32_t now = millis();
   if (g_restart_at != 0 && (int32_t)(now - g_restart_at) >= 0) {
     g_restart_at = 0;
     delay(50);
-    esp_restart();
+    lm_planned_restart();
   }
   if (!g_pending) return;
-  // Healthy = it renders, and the link is up to a C6 running the front-end image this P4
-  // carries: the pair it ships with is in place and can take the next update. A pair
-  // that can't get there in time goes back to the previous one.
-  OtaHealthC h = {now, render_alive, link_c6_current(), true, netstack_leased()};
+  // Healthy = it renders, and the link is up to a front end that speaks this link protocol
+  // (p4_health.h). Not necessarily the front-end image this P4 carries: a C6 that didn't
+  // take the reflash still carries the lamp, and the reflash is retried at every boot.
+  const p4h::LinkView link = link_c6_view();
+  const p4h::Inputs in = p4h::inputs(render_alive, link);
+  OtaHealthC h = {now, in.render_alive, in.tls_ready, in.network_required, in.leased};
   const char *why = nullptr;
   const uint8_t v = ota_health(&h, &why);
   if (v == 1) {
@@ -435,15 +790,30 @@ void ota_app_poll(bool render_alive, bool, bool) {
     disarm_health_deadline();
     if (g_nvs) g_ota.remove("pending");
     set_last("ok");
-    log_line("healthy after %lu ms: marked valid", (unsigned long)now);
+    if (link.current) {
+      log_line("healthy after %lu ms: marked valid", (unsigned long)now);
+    } else {
+      uint8_t run[4], want[4];
+      link_c6_images(run, want);
+      log_line("healthy after %lu ms: marked valid, but the C6 runs front end %02x%02x%02x%02x, not this "
+               "image's %02x%02x%02x%02x (c6_stale): the reflash is retried at the next boot",
+               (unsigned long)now, run[0], run[1], run[2], run[3], want[0], want[1], want[2], want[3]);
+    }
   } else if (v == 2) {
-    const char *what = why == nullptr                ? "?"
-                       : strcmp(why, "tls") == 0     ? "the C6 isn't running this image's front end"
-                       : strcmp(why, "network") == 0 ? "no link to the C6"
-                                                     : why;
-    log_line("not healthy by the deadline (%s): rolling back", what);
+    const char *code = p4h::rollback_code(why);
+    log_line("not healthy by the deadline (%s: %s): rolling back", code, p4h::rollback_text(code));
+    // For the boot after the rollback, which reports it (loader_reason).
+    if (g_nvs) g_ota.putString("rbwhy", code);
     delay(100);
-    esp_ota_mark_app_invalid_rollback_and_reboot();
+    lm_planned_restart_prepare();
+    const esp_err_t e = esp_ota_mark_app_invalid_rollback_and_reboot();
+    // It returns only when it refuses: "no suitable app" when the previous image was
+    // USB-flashed (blank otadata: no entry for its slot). 1.19.0 then retried it every
+    // loop until the RTC watchdog reset the chip ~60 s later (rig-5). A reset is enough:
+    // the bootloader aborts a pending image that restarts and boots the other slot.
+    log_line("rollback refused (%s): restarting, the bootloader brings back the other slot", esp_err_to_name(e));
+    delay(100);
+    esp_restart();
   }
 }
 

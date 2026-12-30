@@ -12,7 +12,8 @@
     { "click": ".map-row >> nth=0", "wait": 1300 },
     { "click": ".k-sheet button[title='Close']", "wait": 400 },
     { "click": ".tab[data-tab='device']", "wait": 600 },
-    { "click": ".device-row:has-text('Living Room') button[title='Options']", "wait": 700 },
+    { "click": "button.device-row:has-text('Living Room')", "wait": 700 },
+    { "click": ".k-sheet-footer button", "wait": 500 },
     { "scroll": ".k-sheet:has(.mesh-section)", "by": 4000, "duration": 1000, "wait": 1200 }
   ],
   "tail_ms": 1000

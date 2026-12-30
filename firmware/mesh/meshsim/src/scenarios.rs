@@ -376,6 +376,28 @@ fn closed_join_with_and_without_the_secret() {
     eprintln!("closed join: with the secret in {ms} ms; without, admitted {ams} ms after the admin's tap");
 }
 
+/// A member that missed a rotation (alone at epoch 1 when the others come up at epoch 2) follows
+/// the mesh: it waits for a second advert at the newer epoch (#1793: one damaged advert must not
+/// demote a member), then joins with the site secret. Prints how long it took.
+#[test]
+fn a_member_that_missed_a_rotation_follows_it() {
+    let mut w = room(5, 7);
+    let c = creds(&w);
+    w.power_on(4, Some((&c, ProvisionSource::Factory)));
+    w.run_until(12_000, |w| is_member(w, 4)).expect("a member at epoch 1, alone");
+    assert_eq!(w.nodes[4].stack.membership.state.unwrap().epoch, 1);
+    let rotated = Credentials { mesh_key: Some((2, [0x22; 16])), ..c };
+    for i in 0..4 {
+        w.power_on(i, Some((&rotated, ProvisionSource::App)));
+    }
+    let ms = w
+        .run_until(20_000, |w| is_member(w, 4) && w.nodes[4].stack.membership.state.unwrap().epoch == 2)
+        .expect("follows the rotation");
+    assert_eq!(w.nodes[4].stack.membership.state.unwrap().mesh_key, [0x22; 16]);
+    assert!(w.nodes[4].stack.membership.stats.newer_once >= 1);
+    eprintln!("missed rotation: a member at epoch 2 {ms} ms after the others came up");
+}
+
 /// The gateway alone in the mesh (every other member off) admits the fixture waiting to
 /// join: the admit has no roster to reach, but it is the gateway's own command (D-519 bench:
 /// refused with NoRecipients, MESH_ADMIN_NO_MEMBERS in the app).
@@ -756,6 +778,200 @@ fn mesh_time_and_apply_at_skew() {
     assert!(after < 200, "after the reboot {after} µs");
 }
 
+/// Every further neighbour makes the time beacon 80 µs longer, a show epoch 112 µs. That is time on
+/// air, not a late packet: with 1 to 8 neighbours, with an epoch and without, lamps trust each
+/// other's time and stay together (#2221: from three lamps on they ran almost free).
+#[test]
+fn clocks_stay_together_with_any_number_of_neighbours() {
+    use splanc_mesh::meshtime::SyncState;
+    let mut bad = Vec::new();
+    for n in 2..=9usize {
+        for epoch in [false, true] {
+            let mut w = room(n, 90 + n as u64);
+            as_on_boards(&w);
+            let all: Vec<usize> = (0..n).collect();
+            let c = creds(&w);
+            form(&mut w, &all, &c, 150, 30_000);
+            w.run_ms(20_000);
+            if epoch {
+                w.unlock_and_sync(0, SESSION, &all, 30_000).expect("session");
+                let at = w.nodes[0].stack.time.mesh_us(w.local(0)) + 2_000_000;
+                w.nodes[0].stack.originate_epoch(splanc_mesh::stack::EpochSource::Console, Some(at)).expect("epoch");
+                w.run_ms(15_000);
+            }
+            let (mut apart, mut err, mut delay) = (0, 0, 0);
+            for k in 0..240 {
+                w.run_ms(500);
+                if k == 80 && n > 2 {
+                    w.reboot(n - 1); // it comes back on a crystal up to 64 ppm from the others'
+                }
+                if (80..140).contains(&k) {
+                    continue;
+                }
+                let m: Vec<i64> = all.iter().map(|&i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+                apart = apart.max(m.iter().max().unwrap() - m.iter().min().unwrap());
+                for &i in &all {
+                    let t = &w.nodes[i].stack.time;
+                    assert_eq!(t.state, SyncState::Synced, "{n} lamps, lamp {i}");
+                    err = err.max(t.quality.err_us);
+                    delay = delay.max(t.peers.iter().flatten().filter_map(|p| p.lat_us).map(i32::abs).max().unwrap_or(0));
+                }
+            }
+            println!("{n} lamps, epoch {epoch}: at most {apart} µs apart, measured error at most {err} µs, link delay at most {delay} µs");
+            if apart >= 200 || err >= 500 || delay >= 200 {
+                bad.push((n, epoch, apart, err, delay));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "(lamps, epoch, µs apart, µs measured error, µs delay): {bad:?}");
+}
+
+/// The lamps' beacons over Wi-Fi: sent at 1 Mb/s, and stamped 0.11 ms into the frame, so that a
+/// link's delay with the time on air in it is what boards measured (0.93 ms with one neighbour).
+fn as_on_boards(w: &World) {
+    w.air.0.borrow_mut().m.rate = Rate::Dsss1;
+    for n in &w.nodes {
+        w.air.stamps_late(n.index, 110);
+    }
+}
+
+/// Two lamps away from the others for a minute come back on their own time and are soon with them
+/// again, however many there are. On boards with the fault of #2221 they were not: with one
+/// neighbour a lamp is sure of its time (+-40 us), with three it counted each of them as +-1 ms and
+/// still itself as +-40 us, so it followed nobody and ended up 0.3 to 0.7 ms off.
+#[test]
+fn two_lamps_back_from_a_split_are_soon_in_time() {
+    let mut bad = Vec::new();
+    for n in [3usize, 4, 6, 9] {
+        for ppm in [-10.0, 10.0] {
+            let mut w = room(n, 60 + n as u64);
+            as_on_boards(&w);
+            for i in 0..n {
+                let at = w.nodes[i].index;
+                w.air.0.borrow_mut().st[at].place.clock_ppm = if i >= n - 2 { ppm } else { i as f64 * 0.5 };
+            }
+            let all: Vec<usize> = (0..n).collect();
+            let c = creds(&w);
+            form(&mut w, &all, &c, 150, 30_000);
+            w.run_ms(30_000);
+            let link = |w: &World, l| (0..n - 2).for_each(|i| (n - 2..n).for_each(|j| w.air.link(i, j, l)));
+            link(&w, None);
+            w.run_ms(60_000);
+            let away = skew_us(&w, n - 1);
+            link(&w, Some(0.0));
+            w.run_ms(15_000);
+            let mut apart = 0;
+            for _ in 0..120 {
+                w.run_ms(500);
+                let m: Vec<i64> = all.iter().map(|&i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+                apart = apart.max(m.iter().max().unwrap() - m.iter().min().unwrap());
+            }
+            println!("{n} lamps, {ppm} ppm: {away} us off after the minute, then at most {apart} us apart");
+            if apart >= 150 {
+                bad.push((n, ppm, away, apart));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "(lamps, ppm, us off after the split, us apart later): {bad:?}");
+}
+
+/// One direction that is really late is still no measure of time, over Wi-Fi too: the lamps with
+/// clean links between them keep together, count the late one's time as that uncertain, and the
+/// late one states at least how far off it is.
+#[test]
+fn a_late_direction_over_wifi_is_not_trusted() {
+    for late_us in [3_000i64, 12_000, 30_000] {
+        let mut w = room(4, 77);
+        w.air.0.borrow_mut().m.rate = Rate::Dsss1;
+        let all: Vec<usize> = (0..4).collect();
+        w.air.stamps_late(w.nodes[3].index, late_us);
+        let c = creds(&w);
+        form(&mut w, &all, &c, 150, 30_000);
+        w.run_ms(30_000);
+        let (mut apart, mut off) = (0, 0);
+        for _ in 0..120 {
+            w.run_ms(500);
+            let m: Vec<i64> = (0..3).map(|i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+            apart = apart.max(m.iter().max().unwrap() - m.iter().min().unwrap());
+            let o = skew_us(&w, 3).abs();
+            off = off.max(o);
+            let says = w.nodes[3].stack.time.report_err_us();
+            assert!(o <= says, "{late_us} µs late: {o} µs off, states {says}");
+        }
+        let seen = w.nodes[0].stack.time.peers.iter().flatten().find(|p| p.id == id(3)).unwrap();
+        let (_, err) = seen.theta(w.local(0)).unwrap();
+        println!("{late_us} µs late: the others {apart} µs apart, the late one {off} µs off, its samples count as +-{err} µs");
+        assert!(err >= late_us / 2 - 200, "{late_us} µs late: its samples count as +-{err} µs");
+        assert!(apart < 200, "{late_us} µs late: the others are {apart} µs apart");
+    }
+}
+
+/// #1424 M1: the error a member reports (`StatusMsg.time_err_us`, the app's `timeErrUs`)
+/// tracks how far its mesh time really is from its peers', instead of reading the 40 µs
+/// floor forever. Six members synced; one is pushed off by a skew each second for 8 s (more
+/// than the 500 ppm slew pulls back), then left to recover. At every sample its reported
+/// error covers its true distance from the others' mean (simulator ground truth), and the
+/// gateway's copy of its status (the app's view) says the same after a status broadcast.
+#[test]
+fn reported_time_error_tracks_an_injected_skew() {
+    use splanc_mesh::gateway::StatusMsg;
+    use splanc_mesh::meshtime::SyncReport;
+    let mut w = room(6, 43);
+    let all: Vec<usize> = (0..6).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 150, 20_000);
+    w.run_ms(15_000);
+    // Each member's status, as the firmware fills it (mesh_gw.rs ns_mesh_status).
+    let status = |w: &mut World| {
+        for n in w.nodes.iter_mut() {
+            let t = &n.stack.time;
+            let st = StatusMsg { firmware: 9, fps: 80, sync: t.report_last() as u8, time_err_us: t.report_err_us().clamp(0, 65_535) as u16, ..StatusMsg::default() };
+            n.stack.set_status(st);
+        }
+    };
+    // Member 3's true distance from the mean of the others (µs).
+    let truth = |w: &World| -> i64 {
+        let m: Vec<i64> = (0..6).map(|i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+        let others = (m.iter().sum::<i64>() - m[3]) / 5;
+        (m[3] - others).abs()
+    };
+    let steady: Vec<u32> = (0..6).map(|i| w.nodes[i].stack.time.quality.err_us).collect();
+    assert!(steady.iter().all(|&e| e < 200), "steady-state errors {steady:?}");
+    assert!((0..6).all(|i| w.nodes[i].stack.time.report_last() == SyncReport::Synced));
+    let mut rows = Vec::new();
+    // 8 s of skew (~8 ms), then ~16 s to slew back at 500 ppm, and some to spare.
+    for k in 0..28 {
+        if k < 8 {
+            w.nodes[3].stack.time.clock.offset_us += 1_500;
+        }
+        w.run_ms(1_000);
+        let (tr, q) = (truth(&w), w.nodes[3].stack.time.quality);
+        rows.push((k, tr, q.err_us, q.offset_us));
+        // The reported error was measured at the member's last update (<= one beacon
+        // period ago): it covers the truth then, give or take a beacon's slew (250 µs).
+        assert!(i64::from(q.err_us) + 300 >= tr, "k {k}: reported {} < true {tr} ({q:?})", q.err_us);
+    }
+    let worst = rows.iter().map(|r| r.1).max().unwrap();
+    assert!(worst > 5_000, "the skew really was injected: {rows:?}");
+    // The app's view: the gateway's copy of member 3's status at the worst point.
+    let mut w2 = room(6, 43);
+    form(&mut w2, &all, &c, 150, 20_000);
+    w2.run_ms(15_000);
+    for _ in 0..6 {
+        w2.nodes[3].stack.time.clock.offset_us += 1_500;
+        w2.run_ms(1_000);
+    }
+    status(&mut w2);
+    let sent = w2.nodes[3].stack.time.report_err_us();
+    w2.run_until(15_000, |w| w.nodes[GW].stack.fanout.members.iter().flatten().any(|m| m.node == id(3) && m.status.is_some_and(|s| s.time_err_us > 1_000))).expect("member 3's status reaches the gateway");
+    let seen = w2.nodes[GW].stack.fanout.members.iter().flatten().find(|m| m.node == id(3)).and_then(|m| m.status).unwrap();
+    println!("reported time error, member 3 skewed 1.5 ms/s for 8 s: (s, true µs, reported µs, offset µs) {rows:?}; gateway sees {} µs (sent {sent})", seen.time_err_us);
+    assert!(rows.iter().all(|r| i64::from(r.2) <= r.1 + 1_000), "the report does not overstate either: {rows:?}");
+    assert!(i64::from(seen.time_err_us) >= sent / 2, "{seen:?} vs {sent}");
+    // Recovered: back under 300 µs.
+    assert!(rows.last().unwrap().2 < 300, "{rows:?}");
+}
+
 /// Mesh M5 (§8.2) on a dev closed mesh (no admin key, desk #67): the gateway opens its session
 /// on the envelope, fans control out, members answer per the relay allow-list, the gateway
 /// aggregates; member status reaches the gateway; only the gateway's session starts epochs.
@@ -783,6 +999,14 @@ fn gateway_fan_out_on_envelope_trust() {
     w.run_ms(3_000);
     let listed: Vec<NodeId> = w.nodes[GW].stack.fanout.members.iter().flatten().filter(|m| m.status.is_some()).map(|m| m.node).collect();
     assert!(listed.contains(&id(1)) && listed.contains(&id(2)), "{listed:?}");
+    // ... and so does what each member can hold (CapsMsg: a P4 member 16 KiB, a C6 4 KiB).
+    for (i, n) in w.nodes.iter_mut().enumerate() {
+        n.stack.set_caps(gateway::CapsMsg { fx_max: if i == 2 { 16_384 } else { 4_096 }, ipv4: [0; 4] });
+    }
+    w.run_ms(3_000);
+    let t = w.local(GW);
+    let caps = |w: &World, i: usize| w.nodes[GW].stack.fanout.member(t, id(i)).and_then(|m| m.caps).map(|c| c.fx_max);
+    assert_eq!((caps(&w, 1), caps(&w, 2)), (Some(4_096), Some(16_384)));
 
     // Members answer every control they get, as the firmware does (mesh_ffi).
     let answer = |w: &mut World, seen: &mut std::collections::BTreeSet<(usize, u32)>| {
@@ -1069,6 +1293,11 @@ fn effect_share_and_late_joiner() {
     let rb = w.run_until(25_000, |w| w.nodes[1].applied.len() > before).expect("rebooted member caught up");
     let a = w.nodes[1].applied.last().unwrap();
     assert_eq!(a.skipped, 1, "the effect it already shows is not reloaded");
+    // One catch-up for the one reboot, and the gateway's control queue is free right after it
+    // (a repeated catch-up of the same op waits out its 20 s unanswered, holding the queue and
+    // every device-log read behind it: #1424 M4).
+    let idle = w.run_until(3_000, |w| w.nodes[GW].stack.control_queue_idle());
+    assert!(idle.is_some(), "the gateway's control queue frees after the catch-up");
     assert_eq!(w.nodes[GW].stack.scenes_failed + w.nodes[1].stack.scenes_failed + w.nodes[3].stack.scenes_failed, 0);
     eprintln!("effect_share: {}; late joiner caught up {ms} ms after joining; rebooted member {rb} ms after its reboot (effect kept)", summary.join("; "));
 }
@@ -1156,7 +1385,11 @@ fn core_once_modules_unicast() {
     // the data): never a second copy of the batched module, never the core per member.
     let dup: u32 = (1..5).map(|i| w.nodes[i].stack.blobs.stats.chunks_dup).sum();
     let st: Vec<_> = (0..5).map(|i| w.nodes[i].stack.blobs.stats).collect();
-    assert_eq!(chunks_out - dup, want, "relayed: the core + each distinct module, once: {st:?}");
+    // A re-request that crossed the data can be served again after its requester finished
+    // (the server rotates through missing chunks): such a resend is not counted as a
+    // duplicate by anyone. Never more than a couple, never a second copy.
+    let extra = chunks_out - dup - want;
+    assert!(chunks_out - dup >= want && extra <= 2, "relayed: the core + each distinct module, once (+{extra} crossings): {st:?}");
     assert!(dup < chunks(m_bc.len()), "retransmissions only, not a second copy: {dup}");
     eprintln!("core_once_modules_unicast: 3 module sends, {chunks_out} blob chunks (core {} + modules {}, {dup} retransmitted)", chunks(core.len()), want - chunks(core.len()));
 }
@@ -1316,6 +1549,141 @@ fn wall_clock_on_mesh_time() {
     }
     let r = done.expect("a result");
     assert!(r.status[..r.n].iter().all(|s| *s == Status::Ok), "{r:?}");
+}
+
+/// Loop mode on a mesh (docs/design/loop-mode.md): every member plans the group's loop from
+/// one anchor on its own wall clock (the mesh's `CLOCK` record), as loop_ffi does, and maps
+/// each boundary onto the show epoch's grid, as the boundary's internal frame does through
+/// `mesh_due_ms`. Every boundary lands on the same grid frame on every member; a member
+/// rebooted mid-run rejoins on the entry in force and the next boundary is on the shared
+/// frame again; a member missing one entry's effect (it keeps the previous one) is on the
+/// shared frame for the next. Then the loop arms over the relay allow-list (a dev mesh).
+#[test]
+fn loop_on_mesh_time() {
+    use ledmapper_schedule::loops::{position, LoopInfo, Run, Timing};
+    use splanc_mesh::gateway::{self, ReplyMsg, Status};
+    use splanc_mesh::stack::EpochSource;
+    use std::collections::BTreeMap;
+    const UTC0: i64 = 1_795_600_000_000_000;
+    const PERIOD: i64 = 16_667;
+    const HORIZON: i64 = 2_000_000;
+    const MISSING: (usize, u8) = (3, 1);
+    const REBOOTED: usize = 2;
+    let mut w = room(6, 51);
+    let all: Vec<usize> = (0..6).collect();
+    let members: Vec<usize> = (1..6).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 150, 20_000);
+    w.run_ms(15_000);
+    w.unlock_and_sync(GW, SESSION, &all, 15_000).expect("session");
+    let epoch_mesh = w.nodes[GW].stack.time.mesh_us(w.local(GW)) + 1_000_000;
+    w.nodes[GW].stack.originate_epoch(EpochSource::Console, Some(epoch_mesh)).expect("epoch");
+    for _ in 0..50 {
+        feed_wall(&mut w, GW, &members, UTC0);
+        w.run_ms(200);
+    }
+    // The group's loop: three 20 s entries, a 3 s fade each; one anchor for every member
+    // (loop_control{play, anchor_unix_ms}: the app's now + 1 s).
+    let mut info = LoopInfo { id: 1, n: 3, ..LoopInfo::EMPTY };
+    for t in &mut info.timings[..3] {
+        *t = Timing { duration_s: 20, fade_ms: 3_000 };
+    }
+    let anchor = UTC0 + w.now() + 1_000_000;
+    let mut runs: Vec<Run> = all.iter().map(|_| Run::new(info, anchor)).collect();
+    // (cycle, slot) -> each member's grid frame for that boundary.
+    let mut frames: BTreeMap<(u64, u8), BTreeMap<usize, i64>> = BTreeMap::new();
+    let mut rejoined = None;
+    let mut rebooted_at = 0;
+    let mut skipped = 0;
+    let wall = |w: &World, i: usize| w.nodes[i].stack.wall_map(w.local(i)).map(|m| w.local(i) + m.0);
+    // Four cycles at the firmware's 4 Hz poll; member 2 reboots 70 s in.
+    let polls = 4 * 60 * 4;
+    for p in 0..polls {
+        feed_wall(&mut w, GW, &members, UTC0);
+        w.run_ms(250);
+        if p == 70 * 4 {
+            w.reboot(REBOOTED);
+            rebooted_at = w.now();
+            // The run record survives the reboot: the same anchor, nothing handed out.
+            runs[REBOOTED] = Run::new(info, anchor);
+        }
+        for &i in &all {
+            let Some(now) = wall(&w, i) else { continue };
+            let n = &w.nodes[i].stack;
+            let (Some(rec), Some(e)) = (n.wall.rec, n.time.epoch.and_then(|e| e.epoch_mesh_us)) else { continue };
+            let Some(step) = runs[i].plan(now, HORIZON) else { continue };
+            if step.catch_up {
+                if i == REBOOTED && p > 70 * 4 {
+                    // Back in step: the entry the gateway's time says.
+                    let g = position(&info, anchor, wall(&w, GW).unwrap()).unwrap();
+                    rejoined = Some(((w.now() - rebooted_at) / 1000, step.pos.entry, g.entry));
+                }
+                continue;
+            }
+            if (i, step.pos.entry) == MISSING {
+                // The effect is not in this member's store: the entry is skipped (the
+                // previous one keeps showing) and nothing is queued.
+                skipped += 1;
+                continue;
+            }
+            let rel = rec.mesh_at(step.at_us) - e;
+            let k = rel.div_euclid(PERIOD) + i64::from(rel.rem_euclid(PERIOD) != 0);
+            frames.entry((step.pos.cycle, step.pos.slot)).or_default().insert(i, k);
+        }
+    }
+    let mut worst = 0usize;
+    for ((cy, sl), ks) in &frames {
+        let v: Vec<i64> = ks.values().copied().collect();
+        assert!(v.windows(2).all(|p| p[0] == p[1]), "boundary cycle {cy} slot {sl}: {ks:?}");
+        worst = worst.max(ks.len());
+    }
+    let after_reboot = frames.iter().filter(|(k, ks)| k.0 >= 1 && ks.contains_key(&REBOOTED)).count();
+    let missing_next = frames.get(&(1, 2)).map_or(0, |ks| ks.len());
+    let (rej_ms, rej_entry, gw_entry) = rejoined.expect("the rebooted member rejoined");
+    println!(
+        "loop on mesh time (6 nodes, ±20 ppm): {} boundaries, each on one grid frame on up to {worst} members; rebooted member back on entry {rej_entry} (gateway {gw_entry}) {rej_ms} ms after its reboot (its wall clock back over the mesh), then {after_reboot} boundaries on the shared frame; {skipped} skips of the missing effect, next boundary on {missing_next} members",
+        frames.len()
+    );
+    assert!(frames.len() >= 11, "boundaries {}", frames.len());
+    assert_eq!(rej_entry, gw_entry, "rejoined on the entry in force");
+    assert!(after_reboot >= 4, "the rebooted member's boundaries after it rejoined: {after_reboot}");
+    assert!(skipped >= 3, "one skip per cycle on the member missing an effect: {skipped}");
+    assert_eq!(missing_next, all.len(), "the member missing an effect is on the next boundary's frame");
+
+    // -- the loop arms over the relay allow-list (a dev mesh): set_loop and loop_control
+    // reach every member; get_loops (bulk state) is refused at the gateway.
+    let mut w = room(3, 52);
+    let all: Vec<usize> = (0..3).collect();
+    let c = Credentials { mesh_id: w.mesh_id, site_secret: Some(SITE), ..Credentials::default() };
+    form(&mut w, &all, &c, 300, 15_000);
+    w.run_ms(15_000);
+    w.nodes[GW].stack.open_gateway(CONN).expect("envelope trust");
+    w.run_ms(2_000);
+    assert_eq!(gateway::relay_arm(&[0xc2, 0x09, 0]), Err(gateway::Refuse::NotAllowed(152)));
+    for (op, inner, arm) in [(91u32, &[0xb2u8, 0x09, 0][..], 150u8), (92, &[0xca, 0x09, 0][..], 153)] {
+        let t = w.local(GW);
+        w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, inner, arm, 2_000_000).expect("send");
+        let mut done = None;
+        let mut answered = [false; 3];
+        for _ in 0..300 {
+            w.run_ms(10);
+            for i in 1..3 {
+                for (_, origin, o, inner) in w.nodes[i].controls() {
+                    if o == op && !answered[i] {
+                        answered[i] = true;
+                        let status = if gateway::relay_arm(&inner).is_ok() { Status::Ok } else { Status::Refused };
+                        w.nodes[i].stack.reply(origin, &ReplyMsg { op_id: o, status, arm, code: 0 }).expect("reply");
+                    }
+                }
+            }
+            if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+                done = Some(r);
+                break;
+            }
+        }
+        let r = done.expect("a result");
+        assert!(r.n == 2 && r.status[..r.n].iter().all(|s| *s == Status::Ok), "arm {arm}: {r:?}");
+    }
 }
 
 // ---- Open mode: "open = full member" and discovery (design §7.3a) ----
@@ -1485,4 +1853,3657 @@ fn a_device_in_a_mesh_does_not_discover() {
     assert_eq!(w.nodes[2].stack.membership.stats.discovered, 0);
     let asked: u32 = (0..2).map(|i| w.nodes[i].stack.membership.stats.join_requests_heard).sum();
     assert_eq!(asked, 0, "it never asked the open mesh");
+}
+
+// ---- Device log over the mesh (L3, docs/design/device-log.md) ----
+
+/// What a drag through the gateway did (device-log scenarios).
+#[derive(Debug, Default, PartialEq)]
+struct LogDrag {
+    /// send_control results: Ok count, and every refusal (its op and error).
+    ok: usize,
+    refused: Vec<(u32, SendError)>,
+    /// Per (member, op): the global µs it was delivered.
+    delivered: Vec<(usize, u32, i64)>,
+}
+
+/// A 3-fixture dev mesh with the gateway open and every member listed (statuses heard).
+fn devlog_mesh(seed: u64) -> World {
+    use splanc_mesh::gateway::StatusMsg;
+    let mut w = room(3, seed);
+    let all: Vec<usize> = (0..3).collect();
+    let c = Credentials { mesh_id: w.mesh_id, site_secret: Some(SITE), ..Credentials::default() };
+    form(&mut w, &all, &c, 300, 15_000);
+    w.nodes[GW].stack.open_gateway(CONN).expect("envelope trust");
+    for n in w.nodes.iter_mut() {
+        n.stack.set_status(StatusMsg { firmware: 9, fps: 80, sync: 2, ..StatusMsg::default() });
+    }
+    w.run_ms(3_000);
+    w
+}
+
+/// TEXT from member `node`, up to 1024 bytes asked (the gateway clamps to one frame).
+fn text_ask(node: NodeId) -> splanc_mesh::devlog::Ask {
+    splanc_mesh::devlog::Ask { part: 0, offset: 0, max_bytes: 1024, source: 0, node: u32::from(node) }
+}
+
+/// The app's whole-mesh slider drag (web/src/net/liveControl.ts through mesh_send): one
+/// set_uniforms control every 1/60 s for `ms`, op ids from `op0`; and, every `log_every_ms`
+/// (if any), the app asking for member 1's log. Returns the drag and the reads' outcomes.
+fn log_drag(w: &mut World, op0: u32, ms: i64, log_every_ms: Option<i64>) -> (LogDrag, Vec<Result<u16, Result<splanc_mesh::devlog::Refusal, SendError>>>) {
+    let mut d = LogDrag::default();
+    let mut reads = Vec::new();
+    let t0 = w.now();
+    let mut op = op0;
+    let mut next_ctl = t0;
+    let mut next_log = t0 + 5_000;
+    while w.now() - t0 < ms * 1_000 {
+        if w.now() >= next_ctl {
+            let t = w.local(GW);
+            let inner = [0xba, 0x01, 4, 0x08, 0, 0x10, (op & 0x7f) as u8];
+            match w.nodes[GW].stack.send_control(t, CONN, op, Targets::All, &inner) {
+                Ok(_) => d.ok += 1,
+                Err(e) => d.refused.push((op, e)),
+            }
+            op += 1;
+            next_ctl += 16_667;
+        }
+        if let Some(every) = log_every_ms {
+            if w.now() >= next_log {
+                let t = w.local(GW);
+                reads.push(w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))));
+                next_log += every * 1_000;
+            }
+        }
+        w.run_ms(1);
+    }
+    w.run_ms(300);
+    for i in 1..3 {
+        for (t, _, o, _) in w.nodes[i].controls() {
+            if o >= op0 && o < op {
+                d.delivered.push((i, o, t));
+            }
+        }
+    }
+    (d, reads)
+}
+
+/// The gateway's answers so far: (read, the app's reply bytes) and timeouts.
+fn log_answers(w: &World) -> (Vec<(splanc_mesh::devlog::InFlight, Vec<u8>)>, usize) {
+    let mut a = Vec::new();
+    let mut timeouts = 0;
+    for (_, e) in &w.nodes[GW].events {
+        match e {
+            Ev::DevLogAnswer { read, msg } => a.push((*read, msg.clone())),
+            Ev::DevLogTimeout { .. } => timeouts += 1,
+            _ => {}
+        }
+    }
+    (a, timeouts)
+}
+
+/// Device log over the mesh (docs/design/device-log.md, L3), the owner rule: log traffic
+/// never competes with control. While a 60 Hz drag runs, every read is refused `busy` (a
+/// control went out within 500 ms), nothing of it goes on the air, and the drag is
+/// bit-for-bit the drag without the reads: the same controls refused (if any), each delivered
+/// to each member at the same µs. Once the drag stops for 500 ms, a read goes through and the
+/// member's one-frame answer comes back with its node.
+#[test]
+fn device_log_reads_never_compete_with_a_drag() {
+    use splanc_mesh::devlog::{self, Refusal};
+    let seconds = 6;
+    let mut base = devlog_mesh(41);
+    let (drag_base, _) = log_drag(&mut base, 1_000, seconds * 1_000, None);
+    let mut w = devlog_mesh(41);
+    let air0 = w.air.stats();
+    let (drag_log, reads) = log_drag(&mut w, 1_000, seconds * 1_000, Some(100));
+    assert_eq!(drag_log, drag_base, "a drag with reads attempted is the drag without them");
+    assert!(reads.len() >= 55);
+    assert!(reads.iter().all(|r| *r == Err(Ok(Refusal::ControlActive))), "{reads:?}");
+    assert_eq!(w.nodes[GW].stack.devlog.stats.sent, 0);
+    assert_eq!(w.air.stats().frames - air0.frames, base.air.stats().frames - air0.frames, "no frame of a read on the air");
+    let controls = drag_log.ok + drag_log.refused.len();
+    let full = drag_log.delivered.len();
+    println!("devlog drag: {controls} controls, {} refused (as without reads), {full} deliveries; {} reads refused busy", drag_log.refused.len(), reads.len());
+    assert!(full >= 2 * controls * 95 / 100, "the drag reached the members: {full}/{}", 2 * controls);
+
+    // 500 ms after the last control (the 300 ms drain above, then 200 more), a read goes.
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))), Err(Ok(Refusal::ControlActive)));
+    w.run_ms(201);
+    let t = w.local(GW);
+    let req = w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))).expect("a quiet mesh serves a read");
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(2))), Err(Ok(Refusal::InFlight)), "one at a time");
+    let sent = w.now();
+    w.run_until(1_000, |w| !log_answers(w).0.is_empty()).expect("the member's answer");
+    let (answers, timeouts) = log_answers(&w);
+    let (read, msg) = &answers[0];
+    assert_eq!((read.node, read.req_id, read.conn, timeouts), (id(1), req, CONN as u8, 0));
+    let cap = w.nodes[1].stack.log_answer_cap();
+    assert!(msg.len() <= cap && msg.len() > 80, "one frame of log: {} of {cap}", msg.len());
+    let mut app = [0u8; 256];
+    let k = devlog::with_node(msg, id(1), &mut app).expect("device_log");
+    assert_eq!(&app[k - 3..k], &[0x18, 0x82, 0x20], "node = 0x1002 for the app");
+    println!("devlog read: {} B answer (frame cap {cap}) in {:.1} ms", msg.len(), (w.now() - sent) as f64 / 1e3);
+    // The rate cap, then a read of a member that is not listed.
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(2))), Err(Ok(Refusal::RateLimited)));
+    w.run_ms(260);
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(0x7777)), Err(Err(SendError::NoRecipients)));
+}
+
+/// A read already on its way when a drag starts: no control is refused or lost for it (the
+/// read and its answer are the lowest outbox and relay class, unACKed), and the next read is
+/// refused while the drag runs. The delay a control can see is the air one log frame takes.
+#[test]
+fn a_read_in_flight_never_costs_a_control() {
+    use splanc_mesh::devlog::Refusal;
+    let mut base = devlog_mesh(43);
+    let (drag_base, _) = log_drag(&mut base, 2_000, 3_000, None);
+    let mut w = devlog_mesh(43);
+    let t = w.local(GW);
+    w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))).expect("read");
+    let (d, reads) = log_drag(&mut w, 2_000, 3_000, Some(250));
+    assert!(reads.iter().all(|r| matches!(r, Err(Ok(Refusal::ControlActive | Refusal::InFlight)))), "{reads:?}");
+    assert_eq!(d.refused, drag_base.refused, "no control refused for the read");
+    assert_eq!(d.delivered.len(), drag_base.delivered.len(), "every control delivered as without it");
+    let at = |dd: &LogDrag| dd.delivered.iter().map(|&(i, o, t)| ((i, o), t)).collect::<std::collections::BTreeMap<_, _>>();
+    let (a, b) = (at(&d), at(&drag_base));
+    let worst = a.iter().filter_map(|(k, t)| b.get(k).map(|tb| t - tb)).max().unwrap_or(0);
+    let (answers, timeouts) = log_answers(&w);
+    println!("devlog read in flight at drag start: answered {} timed out {timeouts}; worst control delay vs no read {worst} µs", answers.len());
+    assert!(worst <= 2_000, "a control waited {worst} µs (more than one log frame's air)");
+}
+
+/// The gateway's outbox goes class first, then oldest first (L3 on top of C9's oldest-first
+/// fix): a device-log read queued while the mesh was quiet, then a live move (staged by
+/// `relay_control`, flushed at once) and the commit after it. Every member gets the live
+/// move before the commit (a member refuses a control whose seq is not above the last), and
+/// member 1 gets the log request only after both, although it was queued first.
+#[test]
+fn the_outbox_sends_controls_before_a_log_frame_and_oldest_first() {
+    let mut w = devlog_mesh(47);
+    let t = w.local(GW);
+    w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))).expect("a quiet mesh admits a read");
+    let live = set_uniforms_msg(&[(1, 0.25)], false, 7);
+    let t = w.local(GW);
+    let staged = w.nodes[GW].stack.relay_control(t, CONN, 6_001, Targets::All, &live).expect("live move");
+    assert!(staged.is_some(), "a live move is staged");
+    assert_eq!(w.nodes[GW].stack.live_pending(), 0, "and flushed into the outbox at once");
+    let commit = set_uniforms_msg(&[(1, 0.5)], true, 0);
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, 6_002, Targets::All, &commit, 23, 2_000_000).expect("commit");
+    // All three wait in the outbox together; nothing has gone on the air yet.
+    assert!(w.nodes[GW].stack.node.net.mesh.outbox_used() >= 3);
+    w.run_until(1_000, |w| w.nodes[1].events.iter().any(|(_, e)| matches!(e, Ev::DevLogRequest { .. }))).expect("the read reaches member 1");
+    w.run_ms(200);
+    let log_at = w.nodes[1].events.iter().find_map(|(t, e)| matches!(e, Ev::DevLogRequest { .. }).then_some(*t)).unwrap();
+    for m in 1..3 {
+        let got: Vec<(i64, u32)> = w.nodes[m].controls().iter().filter(|c| c.2 >= 6_001).map(|c| (c.0, c.2)).collect();
+        let ops: Vec<u32> = got.iter().map(|c| c.1).collect();
+        assert_eq!(ops, vec![6_001, 6_002], "member {m}: the live move, then the commit (oldest first)");
+        if m == 1 {
+            assert!(got.iter().all(|&(t, _)| t < log_at), "member 1: both controls before the log request ({got:?}, log at {log_at})");
+        }
+    }
+}
+
+// ---- #1424 M2: member telemetry over the device-log path ----
+
+/// A mesh of `n` fixtures (one gateway) with the gateway open and every member listed.
+fn telemetry_mesh(n: usize, seed: u64) -> World {
+    use splanc_mesh::gateway::StatusMsg;
+    let mut w = room(n, seed);
+    let all: Vec<usize> = (0..n).collect();
+    let c = Credentials { mesh_id: w.mesh_id, site_secret: Some(SITE), ..Credentials::default() };
+    form(&mut w, &all, &c, 300, 30_000);
+    w.nodes[GW].stack.open_gateway(CONN).expect("envelope trust");
+    for node in w.nodes.iter_mut() {
+        node.stack.set_status(StatusMsg { firmware: 9, fps: 80, sync: 2, ..StatusMsg::default() });
+    }
+    w.run_ms(3_000);
+    w
+}
+
+fn telemetry_ask(node: NodeId) -> splanc_mesh::devlog::Ask {
+    splanc_mesh::devlog::Ask { part: 3, offset: 0, max_bytes: 0, source: 0, node: u32::from(node) }
+}
+
+/// What a telemetry session saw: when each read was admitted (global µs, member), when each
+/// control went out (op, global µs), and each control's delivery (member, op, global µs).
+#[derive(Default)]
+struct TmRun {
+    reads: Vec<(i64, NodeId)>,
+    controls: Vec<(u32, i64)>,
+    delivered: Vec<(usize, u32, i64)>,
+    airtime_us: i64,
+}
+
+/// `ms` of a show: a committed control to every member every `ctl_every_ms` (a scene button,
+/// a slider release), and, with `subscribe`, the app's telemetry subscription
+/// (web/src/net/mesh.ts subscribeMeshTelemetry): one member after the other, a read as soon
+/// as the gateway admits one (its device-log gate: one in flight, 250 ms apart, none within
+/// 500 ms of a control).
+fn telemetry_show(w: &mut World, op0: u32, ms: i64, ctl_every_ms: i64, subscribe: bool) -> TmRun {
+    let n = w.nodes.len();
+    let mut r = TmRun::default();
+    let air0 = w.air.stats().airtime_us;
+    let t0 = w.now();
+    let mut op = op0;
+    let mut next_ctl = t0 + 700_000;
+    let mut next_member = 1;
+    while w.now() - t0 < ms * 1_000 {
+        if w.now() >= next_ctl {
+            let t = w.local(GW);
+            let inner = [0xba, 0x01, 4, 0x08, 0, 0x10, (op & 0x7f) as u8];
+            if w.nodes[GW].stack.send_control(t, CONN, op, Targets::All, &inner).is_ok() {
+                r.controls.push((op, w.now()));
+            }
+            op += 1;
+            next_ctl += ctl_every_ms * 1_000;
+        }
+        if subscribe {
+            let t = w.local(GW);
+            let node = id(next_member);
+            if w.nodes[GW].stack.request_log(t, CONN as u8, &telemetry_ask(node)).is_ok() {
+                r.reads.push((w.now(), node));
+                next_member = next_member % (n - 1) + 1;
+            }
+        }
+        w.run_ms(1);
+    }
+    w.run_ms(500);
+    r.airtime_us = w.air.stats().airtime_us - air0;
+    for i in 1..n {
+        for (t, _, o, _) in w.nodes[i].controls() {
+            if o >= op0 && o < op {
+                r.delivered.push((i, o, t));
+            }
+        }
+    }
+    r
+}
+
+/// Per (member, control): the delivery latency from the control's send, µs, sorted.
+fn control_latencies(r: &TmRun) -> Vec<i64> {
+    let sent: std::collections::BTreeMap<u32, i64> = r.controls.iter().copied().collect();
+    let mut l: Vec<i64> = r.delivered.iter().filter_map(|&(_, o, t)| sent.get(&o).map(|s| t - s)).collect();
+    l.sort_unstable();
+    l
+}
+
+fn p99(sorted: &[i64]) -> i64 {
+    sorted[(sorted.len() * 99 / 100).min(sorted.len() - 1)]
+}
+
+/// #1424 M2 gate: telemetry reads go through the device-log gate, so none is admitted within
+/// 500 ms of a control, and every member answers with one record.
+#[test]
+fn telemetry_reads_never_follow_a_control_within_500_ms() {
+    let mut w = telemetry_mesh(5, 51);
+    let r = telemetry_show(&mut w, 7_000, 12_000, 1_300, true);
+    assert!(r.controls.len() >= 8 && r.reads.len() >= 10, "{} controls, {} reads", r.controls.len(), r.reads.len());
+    for &(at, node) in &r.reads {
+        let last = r.controls.iter().map(|c| c.1).filter(|&c| c <= at).max();
+        if let Some(c) = last {
+            assert!(at - c >= splanc_mesh::devlog::QUIET_US, "read of {node:#x} {} µs after a control", at - c);
+        }
+    }
+    let (answers, timeouts) = log_answers(&w);
+    assert_eq!(timeouts, 0);
+    assert!(answers.len() + 1 >= r.reads.len(), "{} answers for {} reads", answers.len(), r.reads.len());
+    for (_, msg) in &answers {
+        assert!(msg.len() >= 116, "a record per answer: {} B", msg.len());
+    }
+    let members: std::collections::BTreeSet<NodeId> = answers.iter().map(|(a, _)| a.node).collect();
+    assert_eq!(members.len(), 4, "every member read in turn");
+}
+
+/// #1424 M2 gate: a 16-member mesh with the app subscribed to every member's telemetry. Its
+/// airtime stays within 2 % of the air, and the controls a show sends meanwhile reach the
+/// members as fast as without it (p99 within 1 ms).
+#[test]
+fn a_telemetry_subscription_costs_little_air_and_no_control_latency() {
+    let seconds = 20;
+    let mut base = telemetry_mesh(16, 53);
+    let b = telemetry_show(&mut base, 8_000, seconds * 1_000, 2_000, false);
+    let mut w = telemetry_mesh(16, 53);
+    let s = telemetry_show(&mut w, 8_000, seconds * 1_000, 2_000, true);
+    let (answers, timeouts) = log_answers(&w);
+    let extra = s.airtime_us - b.airtime_us;
+    let share = extra as f64 / (seconds as f64 * 1e6);
+    let (lb, ls) = (control_latencies(&b), control_latencies(&s));
+    println!(
+        "telemetry x16: {} reads, {} answers, {timeouts} timeouts; airtime +{extra} µs = {:.2} % of {seconds} s; control p99 {} -> {} µs ({} / {} deliveries)",
+        s.reads.len(),
+        answers.len(),
+        share * 100.0,
+        p99(&lb),
+        p99(&ls),
+        lb.len(),
+        ls.len()
+    );
+    assert!(s.reads.len() >= 15 * seconds as usize / 10, "the subscription ran: {} reads", s.reads.len());
+    assert!(share <= 0.02, "telemetry airtime {:.2} %", share * 100.0);
+    assert_eq!(ls.len(), lb.len(), "every control delivered as without the subscription");
+    assert!(p99(&ls) - p99(&lb) <= 1_000, "control p99 {} -> {} µs", p99(&lb), p99(&ls));
+}
+
+// ---- ctrldrop C9: a whole-mesh slider drag through a slow gateway radio ----
+
+/// `ClientMessage{set_uniforms{values: [{slot, [v]}], commit, seq}}` as protobuf-es writes it.
+fn set_uniforms_msg(values: &[(u32, f32)], commit: bool, seq: u32) -> Vec<u8> {
+    fn varint(mut v: u64, b: &mut Vec<u8>) {
+        loop {
+            let x = (v & 0x7f) as u8;
+            v >>= 7;
+            b.push(if v == 0 { x } else { x | 0x80 });
+            if v == 0 {
+                return;
+            }
+        }
+    }
+    let mut body = vec![];
+    for &(slot, v) in values {
+        let mut uv = vec![0x08];
+        varint(slot.into(), &mut uv);
+        uv.extend_from_slice(&[0x12, 4]);
+        uv.extend_from_slice(&v.to_le_bytes());
+        body.push(0x0a);
+        varint(uv.len() as u64, &mut body);
+        body.extend_from_slice(&uv);
+    }
+    body.extend_from_slice(&[0x10, commit as u8]);
+    if seq != 0 {
+        body.push(0x20);
+        varint(seq.into(), &mut body);
+    }
+    let mut m = vec![0xba, 0x01];
+    varint(body.len() as u64, &mut m);
+    m.extend_from_slice(&body);
+    m
+}
+
+/// The (slot, value) pairs and commit flag of a `set_uniforms` inner.
+fn set_uniforms_values(inner: &[u8]) -> (Vec<(u32, f32)>, bool) {
+    fn varint(b: &[u8], o: &mut usize) -> u64 {
+        let mut v = 0u64;
+        for s in (0..64).step_by(7) {
+            let x = b[*o];
+            *o += 1;
+            v |= u64::from(x & 0x7f) << s;
+            if x & 0x80 == 0 {
+                break;
+            }
+        }
+        v
+    }
+    let (arm, r) = splanc_mesh::gateway::client_arm(inner).expect("a ClientMessage");
+    assert_eq!(arm, 23, "set_uniforms");
+    let b = &inner[r];
+    let (mut o, mut out, mut commit) = (0, vec![], true);
+    while o < b.len() {
+        let key = varint(b, &mut o);
+        match (key >> 3, key & 7) {
+            (1, 2) => {
+                let n = varint(b, &mut o) as usize;
+                let uv = &b[o..o + n];
+                o += n;
+                let (mut p, mut slot, mut val) = (0, 0u32, f32::NAN);
+                while p < uv.len() {
+                    let k = varint(uv, &mut p);
+                    match (k >> 3, k & 7) {
+                        (1, 0) => slot = varint(uv, &mut p) as u32,
+                        (2, 2) => {
+                            let l = varint(uv, &mut p) as usize;
+                            val = f32::from_le_bytes(uv[p..p + 4].try_into().unwrap());
+                            p += l;
+                        }
+                        _ => panic!("unexpected UniformValue field {k}"),
+                    }
+                }
+                out.push((slot, val));
+            }
+            (2, 0) => commit = varint(b, &mut o) != 0,
+            (_, 0) => {
+                varint(b, &mut o);
+            }
+            (_, 2) => {
+                let n = varint(b, &mut o) as usize;
+                o += n;
+            }
+            k => panic!("unexpected field {k:?}"),
+        }
+    }
+    (out, commit)
+}
+
+struct Drag {
+    batches: u32,
+    busy: u32,
+    commits: Vec<u32>,
+    /// The last value the app sent per slot.
+    last: [f32; 2],
+}
+
+/// Drag two whole-mesh sliders (slots 1 and 2, alternating batches, as the app's live channel
+/// sends a batch per changed slot set) at `hz` for `secs` from gateway 0's connection, with
+/// the app's commit (`commit: true`, awaited) every 2 s. `coalesce`: the gateway's relay path
+/// (`relay_control`); else main's (`send_control` per batch).
+fn drag(w: &mut World, hz: u32, secs: u32, coalesce: bool) -> Drag {
+    let mut d = Drag { batches: 0, busy: 0, commits: vec![], last: [0.0; 2] };
+    let period_us = 1_000_000 / hz as i64;
+    let n = hz * secs;
+    let mut next = w.now();
+    for i in 0..n {
+        let slot = 1 + (i % 2);
+        let v = (i as f32) / (n as f32) + slot as f32;
+        d.last[(slot - 1) as usize] = v;
+        let inner = set_uniforms_msg(&[(slot, v)], false, i + 1);
+        let op = 5_000 + i;
+        let t = w.local(GW);
+        let r = if coalesce {
+            w.nodes[GW].stack.relay_control(t, CONN, op, Targets::All, &inner).map(|_| ())
+        } else {
+            w.nodes[GW].stack.send_control(t, CONN, op, Targets::All, &inner).map(|_| ())
+        };
+        d.batches += 1;
+        match r {
+            Ok(()) => {}
+            Err(SendError::QueueFull | SendError::Counter) => d.busy += 1,
+            Err(e) => panic!("batch {i}: {e:?}"),
+        }
+        if i > 0 && i % (2 * hz) == 0 {
+            // The commit: every slot touched, its latest value, awaited.
+            let op = 9_000 + i;
+            let c = set_uniforms_msg(&[(1, d.last[0]), (2, d.last[1])], true, 0);
+            let t = w.local(GW);
+            match w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &c, 23, 2_000_000) {
+                Ok(_) => d.commits.push(op),
+                Err(SendError::QueueFull | SendError::Counter) => d.busy += 1,
+                Err(e) => panic!("commit {i}: {e:?}"),
+            }
+        }
+        next += period_us;
+        let wait = (next - w.now()) / 1_000;
+        w.run_ms(wait.max(1));
+    }
+    // Let the radio drain.
+    w.run_ms(2_000);
+    d
+}
+
+/// Member `i`'s uniform state after applying every set_uniforms it got, in arrival order.
+fn member_values(w: &World, i: usize) -> [f32; 2] {
+    let mut s = [f32::NAN; 2];
+    for (_, _, _, inner) in w.nodes[i].controls() {
+        for (slot, v) in set_uniforms_values(&inner).0 {
+            if (1..=2).contains(&slot) {
+                s[slot as usize - 1] = v;
+            }
+        }
+    }
+    s
+}
+
+/// A gateway whose radio sends at most 30 frames/s (a C6 sharing its airtime with the AP)
+/// and queues 2, and two members.
+fn slow_gateway_mesh(seed: u64) -> World {
+    let model = RadioModel { queue: 2, ..RadioModel::default() };
+    let mut w = World::new(model, seed);
+    for i in 0..3 {
+        let mut p = Placement::at(i as f64 * 3.0, 0.0);
+        if i == GW {
+            p.max_fps = 30;
+        }
+        w.add(id(i), p);
+    }
+    let all: Vec<usize> = (0..3).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &all, 10_000).expect("synced");
+    w
+}
+
+/// ctrldrop C9: a 60 Hz drag of two sliders for 6 s through a gateway whose radio sends
+/// 30 frames/s. Main relayed each batch as its own control into the 4-slot outbox and refused
+/// the overflow BUSY (each refusal a ~0.5 s app stall). With latest-wins coalescing: no BUSY,
+/// every member ends on both sliders' final values, and every commit reaches every member.
+#[test]
+fn a_60hz_drag_through_a_slow_radio_is_never_refused() {
+    // Main's path: the same drag is refused.
+    let mut w = slow_gateway_mesh(41);
+    let before = drag(&mut w, 60, 6, false);
+    let refused: u32 = (1..3).map(|m| w.nodes[m].stack.router.stats.refused).sum();
+    eprintln!("drag via send_control (main): {} batches, {} BUSY, {refused} refused by members (out of order)", before.batches, before.busy);
+    assert!(before.busy > 0, "the scenario must overrun the outbox on main's path");
+
+    let mut w = slow_gateway_mesh(41);
+    let d = drag(&mut w, 60, 6, true);
+    let s = &w.nodes[GW].stack;
+    eprintln!(
+        "drag via relay_control: {} batches, {} BUSY, {} sent, {} coalesced, {} dropped, {} commits",
+        d.batches, d.busy, s.live_sent, s.live_coalesced, s.live_dropped(), d.commits.len()
+    );
+    assert_eq!(d.busy, 0, "no batch or commit refused");
+    assert_eq!(s.live_pending(), 0, "everything pending went out");
+    assert!(s.live_coalesced > 0 && s.live_sent > 0);
+    for m in 1..3 {
+        assert_eq!(member_values(&w, m), d.last, "member {m} ends on the final values");
+        let got: Vec<u32> = w.nodes[m].controls().iter().map(|c| c.2).collect();
+        for op in &d.commits {
+            assert!(got.contains(op), "member {m} missed commit {op}");
+        }
+        // Commits arrive as sent (committed, untouched).
+        for (_, _, op, inner) in w.nodes[m].controls() {
+            let (_, commit) = set_uniforms_values(&inner);
+            assert_eq!(commit, d.commits.contains(&op), "op {op}");
+        }
+    }
+}
+
+/// Discovery (docs/design/mesh-discovery-invite.md §5.2): a lamp in no mesh says hello on its
+/// channel every ~5 s; members hear it without sending anything; a lamp in a mesh never
+/// says hello, even with hellos on.
+#[test]
+fn presence_hellos_are_heard_on_channel() {
+    use splanc_mesh::discovery::Kind;
+    let mut w = room(3, 21);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    for i in 0..3 {
+        w.nodes[i].stack.disco.hello = true;
+        w.nodes[i].stack.disco.channel = 6;
+    }
+    w.nodes[2].stack.disco.kind = Kind::P4;
+    w.power_on(2, None);
+    w.run_ms(16_000);
+    let fresh = &w.nodes[2].stack.disco.stats;
+    assert!((3..=5).contains(&fresh.hellos_sent), "every 5 s ±20 %: {} {:?}", fresh.hellos_sent, w.nodes[2].stack.node.stats);
+    for i in 0..2 {
+        let s = &w.nodes[i].stack.disco;
+        assert_eq!(s.stats.hellos_sent, 0, "member {i} says no hello");
+        assert!(s.stats.hellos_heard >= 3, "member {i} hears them: {:?}", s.stats);
+        assert_eq!(s.last_hello.map(|h| h.0), Some(id(2)));
+    }
+    // The beacon a member advertises names its mesh by tag; the fresh lamp's names none.
+    let m = w.nodes[1].stack.beacon(false, false, false, true);
+    assert_eq!((m.mesh_tag, m.node), (splanc_mesh::discovery::mesh_tag(w.mesh_id), id(1)));
+    let f = w.nodes[2].stack.beacon(false, true, false, true);
+    assert_eq!((f.role, f.mesh_tag, f.kind), (splanc_mesh::discovery::Role::None, 0, Kind::P4));
+}
+
+/// Nearby reports (design §5.6): a lamp in no mesh that only a member hears shows up in the
+/// watching gateway's list, heard by that member. Unasked, a member reports news at most once
+/// per 10 minutes, and a gateway nobody watches keeps no list.
+#[test]
+fn nearby_lamp_heard_only_by_a_member_reaches_the_gateway() {
+    let mut w = room(3, 23);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.air.link(GW, 2, None); // the gateway cannot hear the new lamp; b can
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    w.run_ms(12_000);
+    assert!(w.nodes[1].stack.nearby.get(id(2)).is_some(), "b hears c's hellos");
+    assert!(w.nodes[GW].stack.nearby.get(id(2)).is_none(), "the gateway does not");
+    assert_eq!(w.nodes[1].stack.reporter.sent, 1, "unasked: one report of news, then quiet for 10 min");
+    let quiet = w.nodes[GW].stack.gw_nearby.iter(w.local(GW)).count();
+    assert_eq!(quiet, 0, "nobody watches: no list");
+    // The app opens Nearby on the gateway: it asks, b answers within the jitter.
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    let ms = w.run_until(5_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some()).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    assert_eq!(l.heard_by, id(1));
+    assert!(l.e.has_key, "the hello's key hash travels: {:?}", l.e);
+    assert_eq!(l.e.key_hash, w.nodes[2].stack.key_hash());
+    assert!(w.nodes[1].stack.nearby_asked(w.local(1)), "b is asked (boosted scan)");
+    assert!(ms <= 3_000, "answered within the jitter: {ms} ms");
+}
+
+/// Other meshes in range are known (design §5.4): their adverts name the exact mesh id,
+/// channel and mode; the own mesh is never listed.
+#[test]
+fn other_meshes_in_range_are_listed() {
+    let mut w = room(3, 25);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    // c forms its own one-lamp mesh on the same channel (mesh id + 3: same derived channel).
+    let other = Credentials { mesh_id: w.mesh_id + 3, site_secret: Some([0x5a; 32]), admin_key: None, ..Credentials::default() };
+    w.power_on(2, Some((&other, ProvisionSource::Factory)));
+    w.run_ms(15_000);
+    let t = w.local(GW);
+    let seen: Vec<_> = w.nodes[GW].stack.nearby_meshes.iter(t).map(|m| (m.mesh_id, m.channel)).collect();
+    assert_eq!(seen, vec![(Some(w.mesh_id + 3), splanc_mesh::membership::derived_channel(w.mesh_id))]);
+    assert!(w.nodes[2].stack.nearby_meshes.iter(w.local(2)).any(|m| m.mesh_id == Some(w.mesh_id)), "and it sees ours");
+}
+
+/// The app's side of an invite (design §6.1): sign the command for `x`, as listed by the
+/// gateway's Nearby list (its key hash and a nonce it gave out).
+fn sign_invite(w: &World, admin: &splanc_mesh::host_keys::AdminSigner, x: NodeId, key_hash: splanc_mesh::crypto::KeyHash, nonce: u32) -> splanc_mesh::invite::InviteCmd {
+    use splanc_mesh::invite::{signed, InviteCmd, DOMAIN};
+    let s = w.nodes[GW].stack.membership.state.unwrap();
+    let mut cmd = InviteCmd { target: x, key_hash, nonce, not_after: 0, sig: [0; 64] };
+    let mut msg = DOMAIN.to_vec();
+    msg.extend_from_slice(&signed(s.mesh_id, s.channel, s.mode, &cmd));
+    cmd.sig = admin.sign(&msg);
+    cmd
+}
+
+/// Invite via a member (design §6, HITL T1/T6's path): a fresh lamp only a member hears is
+/// listed by the watching gateway, invited with the admin's signature, delivered by that
+/// member, verifies it and joins through JoinRequest/JoinAccept, never touched by the app.
+#[test]
+fn invite_delivered_by_a_member_joins_a_fresh_lamp() {
+    let mut w = room(3, 27);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.air.link(GW, 2, None);
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    let t = w.local(2);
+    w.nodes[2].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    let ms = w.run_until(20_000, |w| is_member(w, 2)).expect("joined");
+    let x = &w.nodes[2].stack;
+    assert_eq!(x.membership.state.unwrap().source, ProvisionSource::Invited);
+    assert_eq!(x.membership.admin_key(), Some(&w.admin.public()));
+    assert_eq!(x.invite_rx.stats.accepted, 1);
+    assert!(w.nodes[1].stack.invite_rx.stats.delivered >= 1, "b delivered it");
+    assert_eq!(w.nodes[GW].stack.invite_rx.stats.delivered, 0, "the gateway cannot hear c");
+    assert!(ms < 10_000, "joined in {ms} ms");
+    // It is a member like any other: it syncs to the admin session.
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+}
+
+/// An invited lamp that hears the mesh on Wi-Fi joins over Wi-Fi without scanning BLE for
+/// a parent meanwhile (HITL touch-r1: the joining lamp, holding no key yet so opening no
+/// frame, counted as an orphan and its parent scan took the radio and the BLE controller's
+/// heap from the join). It is in BLE range of a member all along.
+#[test]
+fn a_lamp_joining_over_wifi_does_not_scan_ble_for_a_parent() {
+    use splanc_mesh::ble_leg::Why;
+    let mut w = room(3, 29);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.ble.session = vec![true, false, false];
+    w.ble_range(1, 2, -60);
+    w.air.link(GW, 2, None);
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    // Past the orphan age (no frame opened since boot) before the invite.
+    w.run_ms(splanc_mesh::ble_leg::ORPHAN_US / 1_000 + 1_000);
+    let t = w.local(2);
+    w.nodes[2].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    let mut scanned_ms = 0;
+    for _ in 0..200 {
+        w.run_ms(100);
+        if w.nodes[2].stack.membership.state.is_some() && !is_member(&w, 2) && w.ble.wants_parent[2] {
+            scanned_ms += 100;
+        }
+        if is_member(&w, 2) {
+            break;
+        }
+    }
+    assert!(is_member(&w, 2), "joined over Wi-Fi: phase {:?}", w.nodes[2].stack.membership.phase());
+    assert_eq!(scanned_ms, 0, "c asked for a BLE parent for {scanned_ms} ms while joining over Wi-Fi");
+    let leg = &w.nodes[2].stack.node.backhaul.ble;
+    assert!(leg.link.is_none_or(|l| l.why != Why::Parent), "no parent link: {:?}", leg.link);
+    // A member hearing the mesh on Wi-Fi is no orphan either.
+    w.run_ms(5_000);
+    assert!(!w.ble.wants_parent[2], "a member on Wi-Fi wants no parent");
+}
+
+/// A member that leaves comes back with fresh nonces (its mesh block restarts): the Nearby
+/// list must not offer the nonce it said hello with before it joined (HITL inv-r3: the
+/// held invite named that nonce, and the lamp dropped it as stale). Members and the
+/// gateway forget a lamp once it is heard as a member (its status), so the list shows it
+/// again only from a hello of its new life.
+#[test]
+fn a_lamp_that_left_is_listed_with_a_nonce_it_honours() {
+    let mut w = room(3, 31);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    let t = w.local(2);
+    w.nodes[2].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(20_000, |w| is_member(w, 2)).expect("joined");
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+    w.run_ms(5_000);
+    // c leaves: its state is erased and its mesh block restarts (new nonces).
+    w.nodes[2].stack.leave();
+    w.reboot(2);
+    w.nodes[2].stack.disco.hello = true;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    for _ in 0..40 {
+        w.run_ms(250);
+        if let Some(l) = w.nodes[GW].stack.gw_nearby.get(id(2)).filter(|l| l.e.has_key) {
+            let honours = w.nodes[2].stack.disco.nonces.honours(l.e.nonce);
+            assert!(honours, "listed with nonce {} c does not honour (heard by {})", l.e.nonce, l.heard_by);
+        }
+    }
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed again");
+}
+
+/// A fresh lamp takes its first valid invite at any time (owner decision D-911), long after
+/// power-on; one set to require a confirmation holds it outside its pairing window.
+#[test]
+fn a_fresh_lamp_takes_its_first_invite_any_time() {
+    let mut w = room(3, 33);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None); // window closed (0): outside the pairing window
+    assert!(!w.nodes[2].stack.invite_rx.require_confirm, "D-911: no confirmation by default");
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(10_000, |w| is_member(w, 2)).expect("joined without a confirmation");
+    assert_eq!(w.nodes[2].stack.invite_rx.stats.held, 0);
+}
+
+/// A mesh of two (gateway and member b) with a fresh lamp c in the gateway's Nearby list; only
+/// b reaches c when `via_b`. Returns c's signed invite.
+fn listed_fresh_lamp(seed: u64, via_b: bool) -> (World, splanc_mesh::invite::InviteCmd) {
+    let mut w = room(3, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    if via_b {
+        w.air.link(GW, 2, None);
+    }
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    (w, cmd)
+}
+
+fn invite_state(w: &World, x: usize) -> Option<splanc_mesh::invite::InviteState> {
+    w.nodes[GW].stack.invites().find(|i| i.target == id(x)).map(|i| i.state)
+}
+
+/// Run 51744291154: the member that reaches the lamp never got the invite command. The gateway
+/// sends it again, so the lamp still joins, and says so.
+#[test]
+fn an_invite_command_a_member_missed_is_sent_again() {
+    use splanc_mesh::invite::InviteState;
+    let (mut w, cmd) = listed_fresh_lamp(51, true);
+    w.air.link_loss(GW, 1, 1.0);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(200);
+    w.air.link_loss(GW, 1, 0.0);
+    assert_eq!(w.nodes[1].stack.invite_rx.stats.carried, 0, "b missed it");
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Asking));
+    let ms = w.run_until(10_000, |w| is_member(w, 2)).expect("joined");
+    assert!(ms < 6_000, "joined {ms} ms after the first copy was lost");
+    // The gateway knows within a status, and stops.
+    w.run_until(12_000, |w| invite_state(w, 2) == Some(InviteState::Joined)).expect("the gateway knows");
+    let n = w.nodes[GW].stack.invite_rx.stats.repeated;
+    w.run_ms(30_000);
+    assert_eq!(w.nodes[GW].stack.invite_rx.stats.repeated, n, "no more once it joined");
+    assert_eq!(w.nodes[2].stack.invite_rx.stats.accepted, 1);
+}
+
+/// The other half of that run: the lamp missed every copy of the member's first three tries.
+/// The repeats earn it more.
+#[test]
+fn a_lamp_that_missed_the_first_tries_still_joins() {
+    let (mut w, cmd) = listed_fresh_lamp(52, true);
+    w.air.link_loss(1, 2, 1.0);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(5_000);
+    assert!(w.nodes[1].stack.invite_rx.stats.delivered >= 3 && !is_member(&w, 2));
+    w.air.link_loss(1, 2, 0.0);
+    let ms = w.run_until(20_000, |w| is_member(w, 2)).expect("joined");
+    assert!(ms < 12_000, "joined {ms} ms after it could hear again");
+    // Half of the frames lost both ways (a bad spot): it joins too.
+    let (mut w, cmd) = listed_fresh_lamp(53, true);
+    w.air.link_loss(1, 2, 0.5);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(60_000, |w| is_member(w, 2)).expect("joined at 50 % loss");
+}
+
+/// A lamp that never answers (switched off): the gateway gives up after INVITE_FOR_US, having
+/// spent little air, and a later invite starts afresh. One in another mesh ignores them all.
+#[test]
+fn inviting_ends_and_costs_little() {
+    use splanc_mesh::invite::{InviteState, INVITE_FOR_US};
+    let (mut w, cmd) = listed_fresh_lamp(54, false);
+    w.air.link_loss(GW, 2, 1.0);
+    w.air.link_loss(1, 2, 1.0);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(INVITE_FOR_US / 1_000 - 1_000);
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Asking));
+    w.run_ms(2_000);
+    assert_eq!(invite_state(&w, 2), Some(InviteState::GaveUp));
+    let n = w.nodes[GW].stack.invite_rx.stats.repeated;
+    assert!((8..=14).contains(&n), "{n} repeats in 90 s");
+    let sent = w.nodes[1].stack.invite_rx.stats.delivered;
+    assert!(sent <= 30, "b sent {sent} invite frames in 90 s");
+    w.run_ms(20_000);
+    assert_eq!(w.nodes[GW].stack.invite_rx.stats.repeated, n, "quiet after giving up");
+    w.air.link_loss(GW, 2, 0.0);
+    w.air.link_loss(1, 2, 0.0);
+    w.run_ms(12_000);
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(10_000, |w| is_member(w, 2)).expect("joined on the second try");
+}
+
+/// Issue #1814: an invite signed with a nonce captured minutes ago (the phone was in a pocket).
+/// The lamp would drop it and tell nobody, so the gateway refuses it with its own error, has
+/// the members listen for the lamp at once, and the invite with the nonce of now joins.
+#[test]
+fn an_invite_with_an_old_nonce_is_refused_and_the_next_one_joins() {
+    use splanc_mesh::invite::InviteState;
+    use splanc_mesh::stack::SendError;
+    let (mut w, old) = listed_fresh_lamp(56, false);
+    // Nobody looks at the Nearby list meanwhile; the lamp's nonce changes every minute.
+    w.run_ms(5 * 60_000);
+    // The app is back and opened the list again a second ago: the next ask is not due for long.
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_ms(1_000);
+    let gen = w.nodes[GW].stack.gw_nearby.gen;
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.invite(t, CONN, old), Err(SendError::StaleNonce));
+    assert_eq!(invite_state(&w, 2), None, "nothing goes out");
+    // The members are asked right away, not at the next turn of an open list.
+    w.run_ms(200);
+    assert_ne!(w.nodes[GW].stack.gw_nearby.gen, gen, "asked at once");
+    w.run_until(10_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.invitable_key(w.local(GW)) && l.e.nonce != old.nonce)).expect("listed again");
+    assert_eq!(w.nodes[2].stack.invite_rx.stats.stale, 0);
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Asking));
+    w.run_until(10_000, |w| is_member(w, 2)).expect("joined");
+}
+
+/// A lamp the gateway does not list is still invited: it may have dropped off the list (or the
+/// gateway restarted) while a member still hears it, and the gateway can't judge its nonce.
+#[test]
+fn an_invite_for_a_lamp_not_on_the_list_still_goes_out() {
+    use splanc_mesh::invite::InviteState;
+    let (mut w, listed) = listed_fresh_lamp(58, false);
+    assert!(w.nodes[GW].stack.gw_nearby.get(id(9)).is_none());
+    let cmd = sign_invite(&w, &w.admin, id(9), [9; 8], 1);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    assert_eq!(invite_state(&w, 9), Some(InviteState::Asking));
+    // And it does not get in the way of one for a lamp that is listed.
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, listed).expect("sent");
+    w.run_until(20_000, |w| is_member(w, 2)).expect("joined");
+}
+
+/// An invite that was fine when it went out, but whose nonce gets too old before its lamp can
+/// be reached: the gateway says so instead of asking on.
+#[test]
+fn an_invite_whose_nonce_gets_too_old_meanwhile_expires() {
+    use splanc_mesh::invite::InviteState;
+    let (mut w, cmd) = listed_fresh_lamp(57, false);
+    w.air.link_loss(GW, 2, 1.0);
+    w.air.link_loss(1, 2, 1.0);
+    w.run_ms(120_000);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(20_000);
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Asking));
+    w.run_until(15_000, |w| invite_state(w, 2) == Some(InviteState::Expired)).expect("expired");
+}
+
+/// Removed, then invited again at once: its neighbours still remember it as a member.
+#[test]
+fn a_lamp_removed_a_moment_ago_can_be_invited_again() {
+    use splanc_mesh::invite::InviteState;
+    let (mut w, cmd) = listed_fresh_lamp(55, false);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(20_000, |w| invite_state(w, 2) == Some(InviteState::Joined)).expect("joined");
+    let kh = w.nodes[2].stack.key_hash();
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+    let t = w.local(GW);
+    w.nodes[GW].stack.eject(t, CONN, id(2), kh).expect("eject");
+    w.run_until(3_000, |w| w.nodes[2].stack.membership.state.is_none()).expect("ejected");
+    w.nodes[2].stack.disco.hello = true;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    let old = cmd.nonce;
+    w.run_until(60_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key && l.e.nonce != old)).expect("listed again");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(50);
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Asking), "not taken for a member");
+    w.run_until(10_000, |w| is_member(w, 2)).expect("joined again");
+}
+
+/// A lamp that requires a confirmation holds an invite outside its pairing window; a lamp in
+/// a mesh never takes another mesh's invite; a forged or altered invite is refused (§6.4).
+#[test]
+fn invite_trust_rules() {
+    use splanc_mesh::invite::{Invite, CONFIRM_US};
+    let mut w = room(3, 29);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None); // window closed (0): outside the pairing window
+    w.nodes[2].stack.invite_rx.require_confirm = true;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(5_000);
+    assert!(!is_member(&w, 2), "held, not joined");
+    assert!(w.nodes[2].stack.invite_rx.stats.held >= 1);
+    // The confirmation (touch, button, MESH CONFIRM) within 60 s releases it.
+    let t = w.local(2);
+    assert!(w.nodes[2].stack.confirm_invite(t));
+    w.run_until(15_000, |w| is_member(w, 2)).expect("joined after the confirmation");
+    assert!(CONFIRM_US > 5_000_000);
+
+    // A member of mesh A is offered mesh F's invite (F's own admin, a valid signature): refused.
+    let f = splanc_mesh::host_keys::AdminSigner::from_secret(&[0x77; 16], w.mesh_id + 3);
+    let me = w.nodes[1].stack.me();
+    let kh = w.nodes[1].stack.key_hash();
+    let mut fcmd = splanc_mesh::invite::InviteCmd { target: me, key_hash: kh, nonce: 1, not_after: 0, sig: [0; 64] };
+    let mut msg = splanc_mesh::invite::DOMAIN.to_vec();
+    msg.extend_from_slice(&splanc_mesh::invite::signed(w.mesh_id + 3, 6, Mode::Open, &fcmd));
+    fcmd.sig = f.sign(&msg);
+    let finv = Invite { mesh_id: w.mesh_id + 3, channel: 6, mode: Mode::Open, admin_key: f.public(), cmd: fcmd };
+    assert!(finv.verify());
+    let t = w.local(1);
+    w.nodes[1].stack.on_invite(t, &finv);
+    w.run_ms(2_000);
+    assert_eq!(w.nodes[1].stack.invite_rx.stats.foreign, 1);
+    assert_eq!(w.nodes[1].stack.membership.mesh_id(), Some(w.mesh_id), "stays in A");
+
+    // A fresh lamp in its window, given an invite whose signature a deliverer altered.
+    w.add(id(3), Placement::at(0.5, 0.5));
+    w.nodes[3].stack.disco.hello = true;
+    w.power_on(3, None);
+    let t = w.local(3);
+    w.nodes[3].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    w.run_ms(6_000);
+    let x = &mut w.nodes[3].stack;
+    let nonce = x.disco.nonces.current(t, &mut || 1);
+    let kh = x.key_hash();
+    let s = w.nodes[GW].stack.membership.state.unwrap();
+    let good = Invite { mesh_id: s.mesh_id, channel: s.channel, mode: s.mode, admin_key: w.admin.public(), cmd: sign_invite(&w, &w.admin, id(3), kh, nonce) };
+    let forged = Invite { cmd: splanc_mesh::invite::InviteCmd { sig: [0x11; 64], ..good.cmd }, ..good };
+    let t = w.local(3);
+    w.nodes[3].stack.on_invite(t, &forged);
+    w.run_ms(1_000);
+    assert_eq!(w.nodes[3].stack.invite_rx.stats.bad_sig, 1);
+    assert!(w.nodes[3].stack.membership.state.is_none(), "not provisioned by a forgery");
+}
+
+// ---- ctrldrop C11: a member goes away (an update, a power cut) while the app drives the mesh ----
+
+/// Every member that is on the air answers the awaited controls (op ids >= 9000, the commits)
+/// it received since the last call, as the player does; `upto` remembers where each stopped.
+fn answer_commits(w: &mut World, upto: &mut [usize], muted: u8) {
+    use splanc_mesh::gateway::{ReplyMsg, Status};
+    for i in 1..w.nodes.len() {
+        if !w.air.0.borrow().st[i].online || muted & (1 << i) != 0 {
+            continue;
+        }
+        let cs = w.nodes[i].controls();
+        for (_, origin, op, _) in &cs[upto[i]..] {
+            if *op >= 9_000 {
+                let _ = w.nodes[i].stack.reply(*origin, &ReplyMsg { op_id: *op, status: Status::Ok, arm: 23, code: 0 });
+            }
+        }
+        upto[i] = cs.len();
+    }
+}
+
+/// Members report their status (as the firmware does every 10 s), so the gateway lists them.
+fn report_status(w: &mut World, i: usize) {
+    use splanc_mesh::gateway::StatusMsg;
+    w.nodes[i].stack.set_status(StatusMsg { firmware: 9, fps: 60, heap_free: 50_000, sync: 2, ..StatusMsg::default() });
+}
+
+/// The slow-radio mesh of [`slow_gateway_mesh`], every member listed at the gateway.
+fn listed_mesh(seed: u64) -> World {
+    let mut w = slow_gateway_mesh(seed);
+    for i in 1..3 {
+        report_status(&mut w, i);
+    }
+    w.run_until(5_000, |w| (1..3).all(|i| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(i)))).expect("listed");
+    w
+}
+
+/// One finished awaited control: sent and finished (global µs), complete, per-member status.
+#[derive(Debug)]
+struct Done {
+    op: u32,
+    sent: i64,
+    took_ms: i64,
+    complete: bool,
+    status: Vec<(NodeId, splanc_mesh::gateway::Status)>,
+}
+
+#[derive(Default)]
+struct Run {
+    batches: u32,
+    busy: u32,
+    done: Vec<Done>,
+    sent: Vec<(u32, i64)>,
+}
+
+/// Drive the gateway as the app does: two sliders dragged at `hz` through the gateway's relay
+/// path (live moves) and a committed value (awaited, 2 s timeout) every `commit_ms`, for
+/// `secs`, members answering the commits (but those in the `muted` bitmask); `at(w, ms)` runs
+/// once per batch (the test's events: a member leaving, losing power, coming back).
+fn drive(w: &mut World, hz: u32, secs: u32, commit_ms: i64, upto: &mut [usize], muted: &std::cell::Cell<u8>, at: impl FnMut(&mut World, i64)) -> Run {
+    drive_via(w, hz, secs, commit_ms, upto, muted, true, at)
+}
+
+/// [`drive`]; `relay` false: main's relay path before ctrldrop C9 (each batch its own control).
+#[allow(clippy::too_many_arguments)]
+fn drive_via(w: &mut World, hz: u32, secs: u32, commit_ms: i64, upto: &mut [usize], muted: &std::cell::Cell<u8>, relay: bool, mut at: impl FnMut(&mut World, i64)) -> Run {
+    // `Done::sent` and `at`'s ms are from here.
+    let start = w.now();
+    let mut r = Run::default();
+    let period_us = 1_000_000 / hz as i64;
+    let mut next = start;
+    let mut next_commit = start + commit_ms * 1_000;
+    let mut op = 9_000u32;
+    for i in 0..hz * secs {
+        at(w, (w.now() - start) / 1_000);
+        let slot = 1 + (i % 2);
+        let inner = set_uniforms_msg(&[(slot, i as f32 / 100.0)], false, i + 1);
+        let t = w.local(GW);
+        r.batches += 1;
+        let sent = if relay {
+            w.nodes[GW].stack.relay_control(t, CONN, 5_000 + i, Targets::All, &inner).map(|_| ())
+        } else {
+            w.nodes[GW].stack.send_control(t, CONN, 5_000 + i, Targets::All, &inner).map(|_| ())
+        };
+        match sent {
+            Ok(()) | Err(SendError::NoRecipients) => {}
+            Err(SendError::QueueFull | SendError::Counter) => r.busy += 1,
+            Err(e) => panic!("batch {i}: {e:?}"),
+        }
+        if w.now() >= next_commit {
+            next_commit += commit_ms * 1_000;
+            op += 1;
+            let c = set_uniforms_msg(&[(1, 0.25), (2, 0.75)], true, 0);
+            let t = w.local(GW);
+            r.batches += 1;
+            match w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &c, 23, 2_000_000) {
+                Ok(_) => r.sent.push((op, w.now() - start)),
+                Err(SendError::QueueFull | SendError::Counter) => r.busy += 1,
+                Err(e) => panic!("commit {op}: {e:?}"),
+            }
+        }
+        next += period_us;
+        let wait = ((next - w.now()) / 1_000).max(1);
+        for _ in 0..wait {
+            w.run_ms(1);
+            answer_commits(w, upto, muted.get());
+            while let Some(d) = w.nodes[GW].stack.fanout.take_done() {
+                let sent = r.sent.iter().find(|s| s.0 == d.op_id).map_or(0, |s| s.1);
+                r.done.push(Done {
+                    op: d.op_id,
+                    sent,
+                    took_ms: (w.now() - start - sent) / 1_000,
+                    complete: d.complete,
+                    status: (0..d.n).map(|k| (d.nodes[k], d.status[k])).collect(),
+                });
+            }
+        }
+    }
+    r
+}
+
+fn status_of(d: &Done, node: NodeId) -> Option<splanc_mesh::gateway::Status> {
+    d.status.iter().find(|s| s.0 == node).map(|s| s.1)
+}
+
+/// ctrldrop C11 (the owner's field report, seed 4018): a member goes silent without a word (a
+/// power cut) while the app drags two sliders at 60 Hz through the gateway and commits every
+/// second. No batch is ever refused BUSY; every commit's result tells the truth (the silent
+/// member missed it); and after SILENT_MISSES timeouts the gateway stops holding an operation
+/// slot for the silent member for the whole 2 s timeout: commits finish on the others' answers.
+#[test]
+fn a_60hz_drag_while_a_member_goes_silent_is_never_refused() {
+    use splanc_mesh::gateway::{Status, SILENT_MISSES};
+    const CUT_US: i64 = 3_000_000;
+    let cut = |w: &mut World, ms: i64| {
+        if ms >= CUT_US / 1_000 && w.air.0.borrow().st[2].online {
+            w.power_off(2);
+        }
+    };
+    let muted = std::cell::Cell::new(0);
+    // Main's relay path (before C9): the same drag is refused.
+    let mut w = listed_mesh(43);
+    let mut upto = vec![0usize; 3];
+    let main = drive_via(&mut w, 60, 12, 1_000, &mut upto, &muted, false, cut);
+    eprintln!("silent member, main's relay path: {} batches, {} BUSY", main.batches, main.busy);
+    assert!(main.busy > 0, "the scenario must overrun the outbox on main's path");
+
+    let mut w = listed_mesh(43);
+    let mut upto = vec![0usize; 3];
+    let r = drive(&mut w, 60, 12, 1_000, &mut upto, &muted, cut);
+    let gw = &w.nodes[GW].stack;
+    for d in &r.done {
+        eprintln!("commit {} sent +{} ms took {} ms complete={} {:?}", d.op, d.sent / 1_000, d.took_ms, d.complete, d.status);
+    }
+    eprintln!(
+        "silent member: {} batches, {} BUSY, {} commits finished, evicted={} timed_out={} silent={} settled_away={}",
+        r.batches,
+        r.busy,
+        r.done.len(),
+        gw.fanout.stats.evicted,
+        gw.fanout.stats.timed_out,
+        gw.fanout.stats.silent,
+        gw.fanout.stats.settled_away
+    );
+    assert_eq!(r.busy, 0, "no batch or commit refused BUSY");
+    assert!(gw.fanout.is_away(id(2)), "the silent member is counted away");
+    assert_eq!(gw.fanout.stats.evicted, 0, "no operation finished early for want of a slot");
+    // Before the cut: complete. After: never claimed complete, the silent member reported missing.
+    for d in r.done.iter().filter(|d| d.sent + 100_000 < CUT_US) {
+        assert!(d.complete, "{d:?}");
+    }
+    let after: Vec<&Done> = r.done.iter().filter(|d| d.sent > CUT_US).collect();
+    assert!(after.len() >= 6, "{} commits after the cut", after.len());
+    for d in &after {
+        assert!(!d.complete, "{d:?}");
+        assert_eq!(status_of(d, id(2)), Some(Status::Missing), "{d:?}");
+        assert_eq!(status_of(d, id(1)), Some(Status::Ok), "{d:?}");
+    }
+    // Exactly SILENT_MISSES commits waited out the timeout (the bounded detection); the one in
+    // flight then finished as the member was counted away; every later one on member 1's answer.
+    let slow = after.iter().filter(|d| d.took_ms >= 1_900).count();
+    assert_eq!(slow, SILENT_MISSES as usize, "commits that waited the full timeout");
+    let fast = after.iter().filter(|d| d.took_ms < 300).count();
+    assert!(fast + 1 >= after.len() - slow && fast >= 4, "{fast} of {} commits settled at once", after.len());
+}
+
+/// ctrldrop C11: a member that is about to update says so first (the OTA handoff): the
+/// gateway stops waiting for it at once, including the commit already waiting for it; the
+/// commits that follow report it missing at once (not complete), the drag is never refused.
+#[test]
+fn an_announced_leave_is_excluded_at_once() {
+    use splanc_mesh::gateway::Status;
+    let mut w = listed_mesh(44);
+    let mut upto = vec![0usize; 3];
+    let muted = std::cell::Cell::new(0u8);
+    let mut left_at = 0;
+    let r = drive(&mut w, 60, 6, 1_000, &mut upto, &muted, |w, ms| {
+        // Member 2 stops answering (its update is starting: the app's ota_begin), says it is
+        // leaving 300 ms later, and is gone 400 ms after that (the handoff's restart).
+        if ms >= 2_100 {
+            muted.set(1 << 2);
+        }
+        if ms >= 2_400 && left_at == 0 {
+            assert!(w.nodes[2].stack.announce_leaving());
+            left_at = ms * 1_000;
+        }
+        if ms >= 2_800 && w.air.0.borrow().st[2].online {
+            w.power_off(2);
+        }
+    });
+    let gw = &w.nodes[GW].stack;
+    for d in &r.done {
+        eprintln!("commit {} sent +{} ms took {} ms complete={} {:?}", d.op, d.sent / 1_000, d.took_ms, d.complete, d.status);
+    }
+    eprintln!("announced leave: {} batches, {} BUSY, leaving={} settled_away={} timed_out={}", r.batches, r.busy, gw.fanout.stats.leaving, gw.fanout.stats.settled_away, gw.fanout.stats.timed_out);
+    assert_eq!(r.busy, 0);
+    assert_eq!(gw.fanout.stats.leaving, 1);
+    assert_eq!(gw.fanout.stats.timed_out, 0, "nothing waited out its timeout");
+    // The commit sent at ~2.0 s (member 2 not answering) finished when the note arrived.
+    let pending = r.done.iter().find(|d| d.sent < left_at && d.sent + 2_000_000 > left_at && status_of(d, id(2)) == Some(Status::Missing)).expect("the commit waiting for member 2");
+    assert!(!pending.complete);
+    assert!(pending.sent + pending.took_ms * 1_000 - left_at < 200_000, "settled {} ms after the note", (pending.sent + pending.took_ms * 1_000 - left_at) / 1_000);
+    for d in r.done.iter().filter(|d| d.sent > left_at) {
+        assert!(!d.complete && d.took_ms < 300, "{d:?}");
+        assert_eq!((status_of(d, id(1)), status_of(d, id(2))), (Some(Status::Ok), Some(Status::Missing)), "{d:?}");
+    }
+}
+
+/// ctrldrop C11: a member back from its update (rebooted with its saved membership, heard
+/// again) is waited for again: commits are complete again, its answer included.
+#[test]
+fn a_member_back_from_its_update_is_waited_for_again() {
+    use splanc_mesh::gateway::Status;
+    let mut w = listed_mesh(45);
+    let mut upto = vec![0usize; 3];
+    assert!(w.nodes[2].stack.announce_leaving());
+    w.run_ms(300);
+    w.power_off(2);
+    w.run_ms(500);
+    assert!(w.nodes[GW].stack.fanout.is_away(id(2)));
+    let muted = std::cell::Cell::new(0u8);
+    let r = drive(&mut w, 30, 3, 1_000, &mut upto, &muted, |_, _| {});
+    assert!(!r.done.is_empty());
+    assert!(r.done.iter().all(|d| !d.complete && status_of(d, id(2)) == Some(Status::Missing)));
+    // Back: it reboots into the mesh it saved, re-syncs the session and reports its status.
+    w.reboot(2);
+    report_status(&mut w, 2);
+    w.run_until(20_000, |w| w.nodes[2].synced(SESSION) && !w.nodes[GW].stack.fanout.is_away(id(2))).expect("back and heard");
+    upto[2] = w.nodes[2].controls().len();
+    let r = drive(&mut w, 30, 4, 1_000, &mut upto, &muted, |_, _| {});
+    for d in &r.done {
+        eprintln!("back: commit {} took {} ms complete={} {:?}", d.op, d.took_ms, d.complete, d.status);
+    }
+    assert!(r.done.len() >= 3);
+    for d in &r.done {
+        assert!(d.complete, "{d:?}");
+        assert_eq!(status_of(d, id(2)), Some(Status::Ok));
+    }
+    assert_eq!(r.busy, 0);
+}
+
+/// What a member's player holds after applying its relayed set_uniforms in arrival order:
+/// (each slot's current value, each slot's value in the last commit that carried it).
+fn member_state(w: &World, i: usize) -> (std::collections::BTreeMap<u32, f32>, std::collections::BTreeMap<u32, f32>) {
+    let (mut cur, mut committed) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
+    for (_, _, _, inner) in w.nodes[i].controls() {
+        let (vals, commit) = set_uniforms_values(&inner);
+        for (slot, v) in vals {
+            cur.insert(slot, v);
+            if commit {
+                committed.insert(slot, v);
+            }
+        }
+    }
+    (cur, committed)
+}
+
+/// Gateway 0, member 1 (b: next to it, a slow relay) and member 2 (c: the weak link). c hears
+/// the gateway direct, and b's rebroadcast of everything ~30 ms later.
+fn weak_member_mesh(seed: u64) -> World {
+    let mut w = World::new(RadioModel::default(), seed);
+    for i in 0..3 {
+        let mut p = Placement::at(i as f64 * 3.0, 0.0);
+        if i == 1 {
+            p.tx_latency_us = 30_000;
+        }
+        w.add(id(i), p);
+    }
+    let all: Vec<usize> = (0..3).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &all, 10_000).expect("synced");
+    // A session in use: every member has applied a control.
+    gw_send(&mut w, 1, &set_uniforms_msg(&[(9, 1.0)], true, 0));
+    w.run_ms(500);
+    for m in 1..3 {
+        assert_eq!(w.nodes[m].controls().len(), 1, "member {m} got the first control");
+    }
+    w
+}
+
+/// Send `inner` from the gateway: a commit awaited (as the app sends it), anything else
+/// through the relay path (a live move is staged and goes at once on an idle radio).
+fn gw_send(w: &mut World, op: u32, inner: &[u8]) {
+    let t = w.local(GW);
+    if set_uniforms_values(inner).1 {
+        w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, inner, 23, 2_000_000).expect("commit sent");
+    } else {
+        w.nodes[GW].stack.relay_control(t, CONN, op, Targets::All, inner).expect("move sent");
+    }
+}
+
+/// One out-of-order delivery: the gateway's `x` misses c direct (b gets it), `y` follows and
+/// reaches c direct, then c gets `x` from b's rebroadcast. Returns c's (current, committed).
+fn late_x_after_y(seed: u64, x: &[u8], y: &[u8], then: Option<&[u8]>) -> (World, (std::collections::BTreeMap<u32, f32>, std::collections::BTreeMap<u32, f32>)) {
+    let mut w = weak_member_mesh(seed);
+    let c = 2;
+    let had = w.nodes[c].controls().len();
+    w.air.link_loss_oneway(GW, c, 1.0);
+    gw_send(&mut w, 100, x);
+    w.run_until(200, |w| w.nodes[1].controls().iter().any(|e| e.2 == 100)).expect("b got x");
+    w.air.link_loss_oneway(GW, c, 0.0);
+    gw_send(&mut w, 101, y);
+    w.run_until(200, |w| w.nodes[c].controls().iter().any(|e| e.2 == 101)).expect("c got y direct");
+    assert!(!w.nodes[c].controls().iter().any(|e| e.2 == 100), "the scenario needs x to reach c after y");
+    w.run_ms(500);
+    if let Some(z) = then {
+        gw_send(&mut w, 102, z);
+        w.run_ms(500);
+    }
+    assert!(w.nodes[c].controls().len() > had);
+    let s = member_state(&w, c);
+    (w, s)
+}
+
+/// ctrldrop C12: relayed controls are unacked broadcasts that members rebroadcast. A member
+/// that missed commit X direct, then got the newer Y direct, refused X from the other
+/// member's rebroadcast as stale (seq <= last): the commit was lost on that member. Now a
+/// late, unseen command within the window is applied to what nothing newer superseded.
+#[test]
+fn a_commit_overtaken_by_a_newer_control_is_not_lost() {
+    let s = |slot: u32, v: f32, commit: bool, seq: u32| set_uniforms_msg(&[(slot, v)], commit, seq);
+    // A commit, then a live move of another slider.
+    let (w, (cur, com)) = late_x_after_y(51, &s(3, 0.25, true, 0), &s(1, 0.5, false, 7), None);
+    let st = &w.nodes[2].stack.sessions.stats;
+    eprintln!("commit then live move elsewhere: c current {cur:?} committed {com:?}, accepted {} late {} stale {}", st.accepted, st.late, st.stale);
+    assert_eq!(com.get(&3), Some(&0.25), "c keeps the commit");
+    assert_eq!((cur.get(&3), cur.get(&1)), (Some(&0.25), Some(&0.5)));
+    // A commit, then a commit of another slider.
+    let (_, (cur, com)) = late_x_after_y(52, &s(3, 0.25, true, 0), &s(4, 0.75, true, 0), None);
+    assert_eq!((com.get(&3), com.get(&4)), (Some(&0.25), Some(&0.75)), "both commits kept: {cur:?}");
+    // A commit, then a new drag of the same slider, closed by its own commit (the app commits
+    // every drag on release): the commit is kept, the drag's values end on top.
+    let (_, (cur, com)) = late_x_after_y(53, &s(3, 0.25, true, 0), &s(3, 0.5, false, 8), Some(&s(3, 0.6, true, 0)));
+    assert_eq!((cur.get(&3), com.get(&3)), (Some(&0.6), Some(&0.6)));
+    // Ordering: a late commit never overwrites a newer commit of the same slot.
+    let (w, (cur, com)) = late_x_after_y(54, &s(3, 0.25, true, 0), &s(3, 0.75, true, 0), None);
+    eprintln!("commit then a newer commit of the same slot: c current {cur:?} committed {com:?}, late refused {}", w.nodes[2].stack.late_refused());
+    assert_eq!((cur.get(&3), com.get(&3)), (Some(&0.75), Some(&0.75)), "the newer commit stands");
+    // Two slots, one superseded: only the other is applied.
+    let x = set_uniforms_msg(&[(3, 0.25), (5, 0.125)], true, 0);
+    let (_, (cur, com)) = late_x_after_y(55, &x, &s(3, 0.75, true, 0), None);
+    assert_eq!((cur.get(&3), cur.get(&5), com.get(&5)), (Some(&0.75), Some(&0.125), Some(&0.125)));
+    // A late live move is still refused (latest wins; its drag's commit follows).
+    let (w, (cur, _)) = late_x_after_y(56, &s(1, 0.25, false, 9), &s(1, 0.5, false, 10), None);
+    assert_eq!(cur.get(&1), Some(&0.5));
+    assert!(w.nodes[2].stack.sessions.stats.stale > 0 || w.nodes[2].stack.late_refused() > 0);
+}
+
+/// ctrldrop C12 under load: a 60 Hz drag of slider 1 with a commit of another slider (2..=5,
+/// in turn) every 150 ms, over a 30 % lossy link to member c whose missed packets come from
+/// member b's (slower) rebroadcast. Every member must end on the gateway's last commit of
+/// each slider and the drag's final value.
+#[test]
+fn a_drag_with_interleaved_commits_over_a_lossy_link_loses_no_commit() {
+    let mut w = weak_member_mesh(61);
+    w.air.link_loss_oneway(GW, 2, 0.3);
+    let mut last_commit = std::collections::BTreeMap::new();
+    let (hz, secs) = (60u32, 8u32);
+    let n = hz * secs;
+    let mut next = w.now();
+    let mut last_move = 0.0f32;
+    for i in 0..n {
+        last_move = i as f32 / n as f32;
+        gw_send(&mut w, 5_000 + i, &set_uniforms_msg(&[(1, last_move)], false, i + 1));
+        if i % 9 == 4 {
+            let slot = 2 + (i / 9) % 4;
+            let v = 10.0 + i as f32;
+            last_commit.insert(slot, v);
+            gw_send(&mut w, 50_000 + i, &set_uniforms_msg(&[(slot, v)], true, 0));
+        }
+        next += 1_000_000 / hz as i64;
+        let wait = (next - w.now()) / 1_000;
+        w.run_ms(wait.max(1));
+    }
+    // The release: slider 1's commit.
+    last_commit.insert(1, last_move);
+    gw_send(&mut w, 99_999, &set_uniforms_msg(&[(1, last_move)], true, 0));
+    w.run_ms(2_000);
+    let gs = &w.nodes[GW].stack;
+    eprintln!("drag + {} commits: live sent {} coalesced {} dropped {}", last_commit.len(), gs.live_sent, gs.live_coalesced, gs.live_dropped());
+    for m in 1..3 {
+        let (cur, com) = member_state(&w, m);
+        let st = &w.nodes[m].stack.sessions.stats;
+        eprintln!("member {m}: accepted {} late {} stale {} late refused {}", st.accepted, st.late, st.stale, w.nodes[m].stack.late_refused());
+        for (slot, v) in &last_commit {
+            assert_eq!(com.get(slot), Some(v), "member {m} slot {slot}: committed {com:?}");
+            assert_eq!(cur.get(slot), Some(v), "member {m} slot {slot}: current {cur:?}");
+        }
+    }
+    assert!(w.nodes[2].stack.sessions.stats.late > 0, "the scenario must deliver some controls late");
+}
+
+// ---- BLE legs (docs/design/mesh-discovery-invite.md §4, §7) ----
+
+/// A mesh of three on Wi-Fi (the gateway with the app's session), and a fresh lamp that no
+/// member hears on Wi-Fi (another channel), in BLE range of b (strong) and a (weak).
+fn ble_world(seed: u64) -> World {
+    ble_world_of(4, seed)
+}
+
+/// [`ble_world`] in a room of `n` (the devices after the fourth stay off).
+fn ble_world_of(n: usize, seed: u64) -> World {
+    let mut w = room(n, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("members sync");
+    for i in 0..3 {
+        w.air.link(i, 3, None);
+    }
+    // Members report status, as the firmware does: the gateway's roster (who a share waits
+    // for) holds members it hears only through others, the BLE one too.
+    for (i, n) in w.nodes.iter_mut().enumerate() {
+        n.stack.set_status(splanc_mesh::gateway::StatusMsg { firmware: 9, fps: 80, heap_free: 50_000 + i as u32, sync: 2, ..splanc_mesh::gateway::StatusMsg::default() });
+    }
+    w.ble.session = vec![true, false, false, false];
+    w.ble_range(2, 3, -58);
+    w.ble_range(1, 3, -76);
+    w.nodes[3].stack.disco.hello = true;
+    w.power_on(3, None);
+    let t = w.local(3);
+    w.nodes[3].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    w
+}
+
+/// The Bluetooth link of a lamp that just joined goes down 3 s after its first estimate of
+/// mesh time (HITL, 2026-12-27: 32 ms off for a minute and "synced" to its neighbours). The
+/// first packets left later than their stamps say. While the link is away the lamp claims no
+/// more than it knows; back on a link it steps in at once instead of slewing for a minute.
+#[test]
+fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
+    use splanc_mesh::meshtime::SyncState;
+    let mut coarse = 0;
+    for seed in 61..125 {
+        let mut w = ble_world(seed);
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+        let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+        w.ble.late = 0.7;
+        let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+        let t = w.local(GW);
+        w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+        w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+        w.run_until(20_000, |w| w.nodes[3].stack.time.peers.iter().flatten().any(|p| p.fit.len() >= 3)).expect("a first estimate");
+        w.run_ms(3_000);
+        w.ble_drop(3);
+        w.ble.range.retain(|&r, _| r != (2, 3) && r != (1, 3));
+        w.ble.late = 0.0;
+        w.run_ms(1_000);
+        for s in 0..45 {
+            w.run_ms(1_000);
+            let time = &w.nodes[3].stack.time;
+            let off = skew_us(&w, 3).abs();
+            assert!(off <= time.report_err_us(), "seed {seed}, {s} s without a link: {off} us off, claims {} us", time.report_err_us());
+            if off > 5_000 {
+                assert_ne!(time.state, SyncState::Synced, "seed {seed}, {s} s without a link: synced, {off} us off");
+            }
+        }
+        let off = skew_us(&w, 3).abs();
+        coarse += (off > 5_000) as u32;
+        w.ble_range(2, 3, -58);
+        w.run_until(20_000, |w| w.ble_linked(2, 3)).expect("a link again");
+        w.run_ms(10_000);
+        let after = skew_us(&w, 3).abs();
+        eprintln!("seed {seed}: {off} us off without a link, {after} us 10 s after the next");
+        assert!(after < 5_000, "seed {seed}: {after} us off 10 s after the link is back");
+        w.run_until(20_000, |w| w.nodes[3].stack.time.state == SyncState::Synced).expect("synced, confirmed");
+        assert!(skew_us(&w, 3).abs() < 5_000);
+    }
+    assert!(coarse >= 8, "the scenario must leave some first estimates coarse: {coarse} of 64");
+}
+
+/// However many connection events in a row a packet misses, and at a longer interval too, what a
+/// lamp states once it has heard another holds: while its link is up and after.
+#[test]
+fn what_a_lamp_states_holds_however_late_the_packets_are() {
+    use splanc_mesh::meshtime::SyncReport;
+    // Each setting: the first 24 seeds and those that once failed in it. MESHSIM_SEEDS: more, by
+    // hand.
+    let more = std::env::var("MESHSIM_SEEDS").map_or(24, |v| v.parse().unwrap());
+    let mut bad = Vec::new();
+    let settings: [(i64, _, _, &[u64]); 6] = [
+        (50_000, 1, 0.5, &[41, 160, 364, 819]),
+        (50_000, 2, 0.5, &[95]),
+        (50_000, 4, 0.5, &[213]),
+        (50_000, 8, 0.7, &[407, 689]),
+        (100_000, 1, 0.5, &[419]),
+        (100_000, 4, 0.3, &[40, 63]),
+    ];
+    for (interval_us, most, late, failed) in settings {
+        let (mut worst, mut kept, mut dropped) = (0, 0, 0);
+        for seed in (0..more).chain(failed.iter().copied().filter(|&s| s >= more)) {
+            let mut w = ble_world(seed);
+            (w.ble.interval_us, w.ble.late_most) = (interval_us, most);
+            let t = w.local(GW);
+            w.nodes[GW].stack.watch_nearby(t, true);
+            w.run_until(30_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+            let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+            w.ble.late = late;
+            let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+            let t = w.local(GW);
+            w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+            w.run_until(60_000, |w| is_member(w, 3)).expect("joined");
+            let mut heard = false;
+            for k in 0..500 {
+                if k == 150 {
+                    w.ble_drop(3);
+                    w.ble.range.retain(|&r, _| r != (2, 3) && r != (1, 3));
+                }
+                w.run_ms(100);
+                let time = &w.nodes[3].stack.time;
+                heard |= time.peers.iter().any(|p| p.is_some());
+                if !heard {
+                    continue;
+                }
+                let (off, says) = (skew_us(&w, 3).abs(), time.report_err_us());
+                worst = worst.max(off);
+                let synced = time.report_last() == SyncReport::Synced;
+                if off > says || synced && off >= 5_000 {
+                    bad.push((interval_us / 1000, most, seed, k, off, says, synced));
+                    break;
+                }
+            }
+            for n in &w.nodes {
+                let c = n.stack.node.backhaul.ble.stats.confirmed;
+                (kept, dropped) = (kept + c[0] + c[1], dropped + c[2]);
+            }
+        }
+        eprintln!("{} ms, up to {most} events missed: at most {worst} us off, {kept} beacons confirmed within an interval, {dropped} later", interval_us / 1000);
+    }
+    assert!(bad.is_empty(), "{} runs (interval ms, events, seed, tenth, off, states, synced): {:?}", bad.len(), &bad[..bad.len().min(12)]);
+}
+
+/// A synced lamp that is off and slewing back loses all its neighbours: it still says how far off
+/// it is, instead of the small error it had among them.
+#[test]
+fn a_lamp_that_is_off_says_so_when_it_loses_the_others() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    for off_us in [45_000i64, -45_000, 20_000] {
+        let mut w = clock_room(97, UTC0);
+        let t = w.local(3);
+        assert!(w.nodes[3].stack.time.inject_step(t, off_us));
+        w.run_ms(3_000);
+        for i in 0..3 {
+            w.air.link(i, 3, None);
+        }
+        for s in 0..60 {
+            w.run_ms(1_000);
+            let off = skew_us(&w, 3).abs();
+            let says = w.nodes[3].stack.time.report_err_us();
+            assert!(off > 10_000, "still off: {off} us");
+            assert!(off <= says && says < 100_000, "{s} s alone: {off} us off, says {says} us");
+        }
+    }
+}
+
+/// Two halves of one mesh ran apart for so long that their times differ by seconds, and meet:
+/// all lamps end up on one time, those that move do so once, and nobody's clock on the wall
+/// (what schedules run by) moves along, not even until the gateway's next record.
+#[test]
+fn halves_that_meet_share_one_time_and_no_wall_clock_jumps() {
+    use splanc_mesh::stack::EpochSource;
+    const UTC0: i64 = 1_795_600_000_000_000;
+    const N: usize = 4;
+    for ahead_s in [20i64, -20] {
+        let mut w = room(N, 91);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2, 3], &c, 150, 20_000);
+        w.run_ms(15_000);
+        w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 15_000).expect("session");
+        let epoch = w.nodes[GW].stack.time.mesh_us(w.local(GW)) + 1_000_000;
+        w.nodes[GW].stack.originate_epoch(EpochSource::Console, Some(epoch)).expect("epoch");
+        for _ in 0..50 {
+            feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+            w.run_ms(200);
+        }
+        let across = [(0, 2), (0, 3), (1, 2), (1, 3)];
+        for (i, j) in across {
+            w.air.link(i, j, None);
+        }
+        w.run_ms(5_000); // past PEER_STALE_US
+        for i in [2, 3] {
+            let t = w.local(i);
+            assert!(w.nodes[i].stack.time.inject_step(t, ahead_s * 1_000_000));
+        }
+        w.run_ms(20_000);
+        assert!((skew_us(&w, 2) - ahead_s * 1_000_000).abs() < 5_000, "two times: {}", skew_us(&w, 2));
+        for (i, j) in across {
+            w.air.link(i, j, Some(0.0));
+        }
+        let steps: Vec<u32> = (0..N).map(|i| w.nodes[i].stack.time.stats.steps).collect();
+        let mut worst = 0;
+        for _ in 0..600 {
+            feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+            w.run_ms(50);
+            for i in 0..N {
+                let t = w.local(i);
+                let wall = t + w.nodes[i].stack.wall_map(t).expect("a record").0;
+                worst = worst.max((wall - (UTC0 + w.now() + 3_000)).abs());
+            }
+        }
+        let moved: Vec<u32> = (0..N).map(|i| w.nodes[i].stack.time.stats.steps - steps[i]).collect();
+        eprintln!("halves {ahead_s} s apart: steps {moved:?}, wall clocks at most {worst} us off");
+        for i in 1..N {
+            assert!(skew_us(&w, i).abs() < 1_000, "{i}: {} us", skew_us(&w, i));
+        }
+        assert_eq!(moved, if ahead_s > 0 { [1, 1, 0, 0] } else { [0, 0, 1, 1] });
+        assert!(worst < 20_000, "a wall clock went along: {worst} us");
+    }
+}
+
+/// Four lamps, an admin's session on [`GW`], a show epoch, and a clock all of them have.
+fn clock_room(seed: u64, utc0: i64) -> World {
+    use splanc_mesh::stack::EpochSource;
+    let mut w = room(4, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2, 3], &c, 150, 20_000);
+    w.run_ms(15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 15_000).expect("session");
+    let epoch = w.nodes[GW].stack.time.mesh_us(w.local(GW)) + 1_000_000;
+    w.nodes[GW].stack.originate_epoch(EpochSource::Console, Some(epoch)).expect("epoch");
+    for _ in 0..50 {
+        feed_wall(&mut w, GW, &[1, 2, 3], utc0);
+        w.run_ms(200);
+    }
+    w
+}
+
+/// The user sets the clock `set_us` on and another time zone, on the gateway's app. Every lamp
+/// has both within 3 s ([`splanc_mesh::wallclock::MIN_GAP_US`] and the way there), and keeps them
+/// for the next `ms`; at no moment does one show a time that is neither the old nor the new one.
+/// Returns the slowest lamp's, ms.
+fn set_clock_reaches_all(w: &mut World, utc0: i64, set_us: i64, ms: i64) -> i64 {
+    use splanc_mesh::wallclock::{LocalWall, Zone};
+    let zone = Zone::new(b"JST-9", b"Asia/Tokyo").unwrap();
+    let t0 = w.now();
+    let mut slowest = 0;
+    while w.now() - t0 < ms * 1_000 {
+        feed_wall(w, GW, &[1, 2, 3], utc0 + set_us);
+        let t = w.local(GW);
+        let unix = utc0 + set_us + w.now() + 3_000;
+        w.nodes[GW].stack.set_local_wall(Some(LocalWall { unix_us: unix, at_us: t, err_us: 5_000, source: 3 }), zone);
+        w.run_ms(20);
+        let since = (w.now() - t0) / 1_000;
+        for i in 0..4 {
+            let t = w.local(i);
+            let off = t + w.nodes[i].stack.wall_map(t).expect("a record").0 - (utc0 + w.now() + 3_000);
+            let (new, old) = ((off - set_us).abs() < 60_000, off.abs() < 60_000);
+            assert!(new || old, "{i}, {since} ms on: {off} us, neither the old clock nor the new one");
+            if !new || w.nodes[i].stack.wall.rec.unwrap().zone != zone {
+                assert!(since < 3_000, "{i}: {since} ms on not the clock or the zone that was set ({off} us)");
+                slowest = slowest.max(since);
+            }
+        }
+    }
+    slowest
+}
+
+/// One lamp is 45 ms off and slews back, which takes a minute and a half. A clock and a zone the
+/// user sets meanwhile reach every lamp all the same (on boards the members kept the old ones
+/// for 70 s).
+#[test]
+fn a_clock_set_while_one_lamp_is_off_reaches_all() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    for set_us in [400_000, 3_600_000_000, -7_200_000_000] {
+        let mut w = clock_room(92, UTC0);
+        let t = w.local(3);
+        assert!(w.nodes[3].stack.time.inject_step(t, 45_000));
+        w.run_ms(3_000);
+        let ms = set_clock_reaches_all(&mut w, UTC0, set_us, 10_000);
+        assert!(skew_us(&w, 3) > 20_000, "still slewing: {} us", skew_us(&w, 3));
+        assert!(w.nodes[1].stack.time.gap_us() > 20_000, "and the others see it");
+        eprintln!("clock set by {set_us} us with one lamp 45 ms off: {ms} ms");
+    }
+}
+
+/// The same while two halves whose times are 20 s apart meet: before a lamp of the other half is
+/// heard at all, before it is settled who gives way, and after.
+#[test]
+fn a_clock_set_while_two_groups_meet_reaches_all() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    let across = [(0, 2), (0, 3), (1, 2), (1, 3)];
+    for (k, ahead_s) in [20i64, -20].into_iter().enumerate() {
+        for (n, wait_ms) in [0i64, 300, 1_000, 3_000, 7_000, 12_000].into_iter().enumerate() {
+            let mut w = clock_room(120 + (10 * k + n) as u64, UTC0);
+            for (i, j) in across {
+                w.air.link(i, j, None);
+            }
+            w.run_ms(5_000);
+            for i in [2, 3] {
+                let t = w.local(i);
+                assert!(w.nodes[i].stack.time.inject_step(t, ahead_s * 1_000_000));
+            }
+            for _ in 0..50 {
+                feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+                w.run_ms(200);
+            }
+            for (i, j) in across {
+                w.air.link(i, j, Some(0.0));
+            }
+            for _ in 0..wait_ms / 20 {
+                feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+                w.run_ms(20);
+            }
+            let set_us = if n % 2 == 0 { 3_600_000_000 } else { -600_000_000 };
+            let ms = set_clock_reaches_all(&mut w, UTC0, set_us, 25_000);
+            eprintln!("clock set {wait_ms} ms after halves {ahead_s} s apart met: {ms} ms");
+            for i in 1..4 {
+                assert!(skew_us(&w, i).abs() < 1_000, "{i}: {} us", skew_us(&w, i));
+            }
+        }
+    }
+}
+
+/// Lamps with firmware up to 1.19 among new ones, on either end of the clock record: the time
+/// and the zone the user sets reach all of them, and the longest record still fits a packet.
+#[test]
+fn a_clock_set_reaches_old_and_new_firmware() {
+    use splanc_mesh::{admin, wallclock::RECORD_MAX};
+    const UTC0: i64 = 1_795_600_000_000_000;
+    for old in [&[0usize][..], &[1, 3], &[1, 2, 3], &[0, 2]] {
+        let mut w = clock_room(140, UTC0);
+        assert!(admin::recipients_per_packet(w.nodes[GW].stack.node.max_payload(), RECORD_MAX) >= 1);
+        for &i in old {
+            w.nodes[i].stack.wall.v1 = true;
+        }
+        w.run_ms(2_000);
+        for (k, set_us) in [3_600_000_000i64, -86_400_000_000].into_iter().enumerate() {
+            let ms = set_clock_reaches_all(&mut w, UTC0, set_us, 10_000);
+            eprintln!("1.19 on {old:?}, set {k}: {ms} ms");
+            for _ in 0..40 {
+                feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+                w.run_ms(200);
+            }
+        }
+    }
+}
+
+/// The user opens the app and sets the clock at once, while the lamps are still coming into its
+/// session: each has it within 3 s of that, not with the refresh half a minute later.
+#[test]
+fn a_clock_set_right_after_opening_the_app_reaches_all() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    let mut w = clock_room(141, UTC0);
+    w.nodes[GW].stack.connection_changed(0);
+    for i in 0..4 {
+        w.nodes[i].stack.wall.clear();
+    }
+    w.run_ms(5_000);
+    let g = w.grant(GW, SESSION + 1);
+    let t = w.local(GW);
+    w.nodes[GW].stack.unlock(t, 0, &g, None).expect("grant");
+    let mut since = [None; 4];
+    let mut slowest = 0;
+    for _ in 0..1_000 {
+        feed_wall(&mut w, GW, &[1, 2, 3], UTC0);
+        w.run_ms(20);
+        for i in 1..4 {
+            if since[i].is_none() && w.nodes[i].synced(SESSION + 1) {
+                since[i] = Some(w.now());
+            }
+            if let (Some(t), None) = (since[i], w.nodes[i].stack.wall.rec) {
+                let ms = (w.now() - t) / 1_000;
+                assert!(ms < 3_000, "{i}: in the session for {ms} ms without a clock");
+                slowest = slowest.max(ms);
+            }
+        }
+    }
+    assert!((1..4).all(|i| w.nodes[i].stack.wall.rec.is_some()));
+    eprintln!("the clock came at most {slowest} ms after a lamp joined the session");
+}
+
+/// The longest zone a lamp takes, 64 bytes and a 64-byte name, reaches every lamp in one packet:
+/// over Wi-Fi, over the Bluetooth link between two lamps, and with 1.19 lamps on Wi-Fi (they have
+/// no such link; their frames, 250 bytes, and what a packet carries, 192, are ours).
+#[test]
+fn the_longest_zone_reaches_all_over_both_paths() {
+    use splanc_mesh::wallclock::{LocalWall, Zone, RECORD_MAX};
+    use splanc_mesh::{admin, wallclock};
+    let zone = Zone::new(b"<ABCDEF>-11:59:59<GHIJKL>-12:59:59,M10.1.0/02:59:59,M4.1.0/03:59", &[b'N'; 64]).unwrap();
+    for old in [false, true] {
+        let mut w = ble_world(142);
+        let c = creds(&w);
+        w.ble.range.clear();
+        let t = w.local(3);
+        w.nodes[3].stack.provision(t, &c, ProvisionSource::Invited);
+        w.ble_range(2, 3, -58);
+        w.run_until(30_000, |w| w.ble_linked(2, 3)).expect("a link");
+        w.nodes[1].stack.wall.v1 = old;
+        w.run_until(30_000, |w| w.nodes[3].synced(SESSION)).expect("lamp 3 in the session");
+        let room = w.nodes[GW].stack.node.max_payload();
+        assert_eq!(room, 192, "as in 1.19.5 and 1.19.6: their framing is the same");
+        assert!(admin::COMMAND_HEADER + admin::ENTRY_LEN + RECORD_MAX <= room && RECORD_MAX - wallclock::LATER == 150);
+        for _ in 0..250 {
+            let t = w.local(GW);
+            let unix = 1_795_600_000_000_000 + w.now();
+            w.nodes[GW].stack.set_local_wall(Some(LocalWall { unix_us: unix, at_us: t, err_us: 5_000, source: 3 }), zone);
+            w.run_ms(20);
+        }
+        assert!(w.ble_linked(2, 3), "lamp 3 hears the others over Bluetooth only");
+        for i in 0..4 {
+            assert_eq!(w.nodes[i].stack.wall.rec.map(|r| r.zone), Some(zone), "{i}");
+        }
+    }
+}
+
+/// The lamps' own clocks: what each has besides the mesh's (offset to the true time, error,
+/// source), and what was picked on it. A lamp that follows a picked time uses no other.
+struct Clocks {
+    own: [Option<(i64, i64, u8)>; 4],
+    picked: [i64; 4],
+    /// The picked time each lamp's clock runs on, also once it is automatic again and until an
+    /// automatic one comes (offset, source).
+    on: std::cell::Cell<[Option<(i64, u8)>; 4]>,
+}
+
+const TRUE0: i64 = 1_795_600_000_000_000;
+const HOUR: i64 = 3_600_000_000;
+
+impl Clocks {
+    fn run(&self, w: &mut World, ms: i64) {
+        use splanc_mesh::wallclock::{By, LocalWall, LEFT_US, SOURCE_MESH};
+        for _ in 0..ms / 20 {
+            for i in 0..4 {
+                let (t, now) = (w.local(i), w.now());
+                let s = &mut w.nodes[i].stack;
+                let mesh = s.wall_map(t).map(|(wml, _, err)| LocalWall { unix_us: t + wml, at_us: t, err_us: err, source: SOURCE_MESH });
+                let at = |(off, err_us, source): (i64, i64, u8)| LocalWall { unix_us: TRUE0 + now + off, at_us: t, err_us, source };
+                let l = match (s.wall.time.by, s.wall.picked_here()) {
+                    (By::Picked, true) => Some(at((self.picked[i], 20_000, 3))),
+                    (By::Picked, false) => mesh,
+                    _ => {
+                        let auto = self.own[i].map(at).or(mesh.filter(|m| m.err_us < LEFT_US.into()));
+                        auto.or(self.on.get()[i].map(|(off, src)| at((off, LEFT_US.into(), src)))).or(mesh)
+                    }
+                };
+                let mut on = self.on.get();
+                on[i] = match (s.wall.time.by, l) {
+                    (By::Picked, Some(l)) => Some((l.unix_us - TRUE0 - now, l.source)),
+                    (_, Some(l)) if l.err_us >= LEFT_US.into() => on[i],
+                    _ => None,
+                };
+                self.on.set(on);
+                let z = s.wall.rec.map_or(s.wall.zone, |r| r.zone);
+                s.set_local_wall(l, z);
+                s.wall_follow_pick(t);
+            }
+            w.run_ms(20);
+        }
+    }
+
+    /// The user's phone, on lamp `i`.
+    fn pick(&mut self, w: &mut World, i: usize, off: Option<i64>, zone: Option<&str>) {
+        use splanc_mesh::wallclock::{By, Zone};
+        if let Some(o) = off {
+            self.picked[i] = o;
+        }
+        let me = w.nodes[i].stack.me();
+        w.nodes[i].stack.wall.decide(me, off.map(|_| By::Picked), zone.map(|z| Zone::new(z.as_bytes(), b"").unwrap()));
+    }
+
+    /// Every lamp in `who` shows the true time plus `off`, in `zone`.
+    fn show(&self, w: &World, who: &[usize], off: i64, zone: &str) -> Result<(), String> {
+        for &i in who {
+            let (t, s) = (w.local(i), &w.nodes[i].stack);
+            let Some(m) = s.wall_map(t) else { return Err(format!("{i} has no clock")) };
+            let is = t + m.0 - (TRUE0 + w.now());
+            let z = s.wall.rec.unwrap().zone;
+            if (is - off).abs() > 60_000 || z.rule() != zone.as_bytes() {
+                return Err(format!("{i}: {} s in {:?}, not {} s in {zone:?}", is / 1_000_000, core::str::from_utf8(z.rule()), off / 1_000_000));
+            }
+        }
+        Ok(())
+    }
+
+    /// ... within 3 s, and still a minute later.
+    fn settle(&self, w: &mut World, who: &[usize], off: i64, zone: &str, what: &str) {
+        let mut ms = 0;
+        while let Err(e) = self.show(w, who, off, zone) {
+            assert!(ms < 3_000, "{what}: {ms} ms on, {e}");
+            self.run(w, 20);
+            ms += 20;
+        }
+        self.run(w, 5_000);
+        // Settled for good: nobody goes on telling the others, and no lamp changes its mind.
+        let state = |w: &World| who.iter().map(|&i| &w.nodes[i].stack.wall).map(|c| (c.told, c.stats.sent, c.time, c.place)).collect::<Vec<_>>();
+        let before = state(w);
+        for _ in 0..55 {
+            self.run(w, 1_000);
+            self.show(w, who, off, zone).unwrap_or_else(|e| panic!("{what}: later, {e}"));
+        }
+        let after = state(w);
+        let old = w.nodes.iter().any(|n| n.stack.wall.v1);
+        let count = |f: fn(&(u32, u32, splanc_mesh::wallclock::Decision, splanc_mesh::wallclock::Decision)) -> u32| after.iter().map(f).sum::<u32>() - before.iter().map(f).sum::<u32>();
+        let (told, sent) = (count(|s| s.0), count(|s| s.1));
+        eprintln!("{what}: {ms} ms; in the 55 s from 5 s on: {told} told, {sent} records");
+        assert!(before.iter().zip(&after).all(|(b, a)| (b.2, b.3) == (a.2, a.3)), "{what}: choices still change");
+        // (An old gateway can't learn it: each of its records is answered, and no more than that.)
+        assert!(old || told == 0, "{what}: still {told} told");
+        assert!(told <= 3 * 28 && sent <= 2 * 28, "{what}: {told} told, {sent} records in 55 s");
+    }
+}
+
+const ALL: [usize; 4] = [0, 1, 2, 3];
+const SESSION_B: u32 = SESSION + 1;
+
+/// Lamp 0 has the internet's time and an app's session, lamp 1 a second phone's.
+fn two_phones(seed: u64) -> (World, Clocks) {
+    let mut w = clock_room(seed, TRUE0);
+    w.nodes.iter_mut().for_each(|n| n.stack.wall.clear());
+    let c = Clocks { own: [Some((0, 2_000, 1)), Some((0, 15_000, 3)), None, None], picked: [0; 4], on: Default::default() };
+    c.run(&mut w, 5_000);
+    w.unlock_and_sync(1, SESSION_B, &[0, 2, 3], 15_000).expect("a second session");
+    c.run(&mut w, 5_000);
+    c.show(&w, &ALL, 0, "").expect("the automatic time");
+    (w, c)
+}
+
+/// A time and a zone the user picks win on every lamp, whichever lamp they are picked through,
+/// also against the internet's time, whose stated error is smaller; the later pick wins; and
+/// automatic time switched back on wins at once.
+#[test]
+fn what_the_user_picks_wins_until_the_next_pick() {
+    let (mut w, mut c) = two_phones(150);
+    c.pick(&mut w, 1, Some(HOUR), Some("JST-9"));
+    c.settle(&mut w, &ALL, HOUR, "JST-9", "picked through lamp 1");
+    c.pick(&mut w, 0, Some(-2 * HOUR), None);
+    c.settle(&mut w, &ALL, -2 * HOUR, "JST-9", "then a time through lamp 0");
+    c.pick(&mut w, 1, None, Some("EST5"));
+    c.settle(&mut w, &ALL, -2 * HOUR, "EST5", "then a zone through lamp 1");
+    c.pick(&mut w, 1, Some(-3 * HOUR), None);
+    c.settle(&mut w, &ALL, -3 * HOUR, "EST5", "then the time an hour back");
+    let me = w.nodes[1].stack.me();
+    w.nodes[1].stack.wall.decide(me, Some(splanc_mesh::wallclock::By::Automatic), None);
+    c.settle(&mut w, &ALL, 0, "EST5", "then automatic time through lamp 1");
+}
+
+/// Automatic again while no lamp has an automatic time (no internet): the picked one runs on, on
+/// every lamp, and none takes it for an automatic one. The app's next sync then counts on all of
+/// them, with its zone (HITL, 2026-12-28: the lamps had taken it from each other).
+#[test]
+fn automatic_again_without_any_automatic_time_waits_for_the_apps() {
+    const PAIRS: [(usize, usize); 6] = [(1, 1), (3, 3), (0, 3), (3, 0), (1, 0), (0, 1)];
+    // (184, 190, 214 and 256 ended on two times once: the lamp it was picked on had sent what it was
+    // still running on as an automatic one.) MESHSIM_SEEDS: more of them, by hand.
+    let more = std::env::var("MESHSIM_SEEDS").ok().map(|v| v.parse::<u64>().unwrap());
+    let seeds: Vec<u64> = more.map_or((180..202).chain([214, 256]).collect(), |n| (184..184 + n).collect());
+    let mut runs: Vec<_> = seeds.iter().map(|&s| (s, PAIRS[s as usize % 6], 0, None)).collect();
+    // The other way round: picked on lamp 0, automatic on lamp 1, the app's sync through that.
+    runs.extend((0..more.unwrap_or(6)).map(|s| (s, (0, 1), 1, None)));
+    // A lamp restarts, before or after it is automatic again: the one it was picked on, or any.
+    runs.extend((0..more.unwrap_or(12)).map(|s| {
+        let pair = PAIRS[s as usize / 4 % 6];
+        let lamp = if s / 24 % 2 == 0 { pair.0 } else { (pair.0 + 1 + s as usize / 48 % 3) % 4 };
+        (s, pair, usize::from(pair.1 == 1), Some(Restart { lamp, power: s % 2 == 1, after: s / 2 % 2 == 1 }))
+    }));
+    let n = runs.len();
+    let bad: Vec<_> = runs.into_iter().filter(|r| std::panic::catch_unwind(|| automatic_again(r.0, r.1, r.2, r.3)).is_err()).collect();
+    eprintln!("automatic again: {} of {n} runs failed", bad.len());
+    assert!(bad.is_empty(), "{} of {n} runs (seed, picked and automatic on, sync through, restart): {bad:?}", bad.len());
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Restart {
+    lamp: usize,
+    /// It lost power: what a soft reset carries over, its time among it, is gone.
+    power: bool,
+    /// After it is automatic again, not before.
+    after: bool,
+}
+
+fn automatic_again(seed: u64, (picked, back): (usize, usize), sync: usize, restart: Option<Restart>) {
+    use splanc_mesh::wallclock::{By, Decision, Zone, LEFT_US};
+    let (mut w, mut c) = two_phones(seed);
+    let what = format!("{seed}: picked on {picked}, automatic on {back}, {restart:?}");
+    let restarts = |w: &mut World, c: &mut Clocks, after: bool| {
+        let Some(r) = restart.filter(|r| r.after == after) else { return };
+        let i = r.lamp;
+        let (mut time, place, zone) = w.nodes[i].stack.wall.decided();
+        w.reboot(i);
+        if r.power {
+            c.on.set(core::array::from_fn(|k| c.on.get()[k].filter(|_| k != i)));
+            if time.by == By::Picked {
+                time.by = By::Unstated;
+            }
+        }
+        c.picked[i] = 2 * HOUR;
+        let l = &mut w.nodes[i].stack.wall;
+        l.zone = zone;
+        l.load(time, place, zone);
+        // (Its record comes with a gateway's next regular one.)
+        c.run(w, splanc_mesh::wallclock::REFRESH_US / 1_000 + 5_000);
+        if i < 2 {
+            let others: Vec<usize> = ALL.into_iter().filter(|&k| k != i).collect();
+            w.unlock_and_sync(i, SESSION + 2, &others, 15_000).expect("its app connects again");
+        }
+        c.settle(w, &ALL, 2 * HOUR, "JST-9", &format!("{what}: restarted"));
+    };
+    c.pick(&mut w, picked, Some(2 * HOUR), Some("JST-9"));
+    c.own = [None; 4];
+    c.settle(&mut w, &ALL, 2 * HOUR, "JST-9", &what);
+    restarts(&mut w, &mut c, false);
+    let s = &mut w.nodes[back].stack;
+    let d = Decision { by: By::Automatic, stamp: Decision::next(&s.wall.time, &s.wall.place, s.me()) };
+    s.wall.load(d, d, s.wall.rec.unwrap().zone);
+    c.settle(&mut w, &ALL, 2 * HOUR, "JST-9", &format!("{what}: none yet"));
+    restarts(&mut w, &mut c, true);
+    for i in ALL {
+        let l = &w.nodes[i].stack.wall;
+        assert_eq!((l.time, l.place), (d, d), "{what}: {i} knows");
+        let err = l.rec.unwrap().err_us;
+        assert!(err >= LEFT_US, "{what}: {i} takes it for an automatic one, {err} us off at most");
+    }
+    c.own[sync] = Some((0, 27_000, 3));
+    let wall = &mut w.nodes[sync].stack.wall;
+    wall.zone = Zone::new(b"UTC0", b"").unwrap();
+    wall.rec.as_mut().unwrap().zone = wall.zone;
+    c.settle(&mut w, &ALL, 0, "UTC0", &format!("{what}: then the app's sync"));
+}
+
+/// A lamp without a session was set by hand more than once and is automatic again: a choice made
+/// later through the gateway wins all the same, since the gateway has heard how far they counted.
+#[test]
+fn a_choice_counts_on_from_what_is_automatic_again() {
+    use splanc_mesh::wallclock::By;
+    let (mut w, mut c) = two_phones(171);
+    let me = w.nodes[3].stack.me();
+    for k in 1..4 {
+        c.pick(&mut w, 3, Some(k * HOUR), Some("JST-9"));
+        c.settle(&mut w, &ALL, k * HOUR, "JST-9", "by hand, on a lamp without a session");
+    }
+    w.nodes[3].stack.wall.decide(me, Some(By::Automatic), None);
+    c.settle(&mut w, &ALL, 0, "JST-9", "automatic again");
+    c.pick(&mut w, 0, Some(-HOUR), Some("EST5"));
+    c.settle(&mut w, &ALL, -HOUR, "EST5", "then a choice through the gateway");
+}
+
+/// The same where the gateway was never told: that lamp was on its own when it was set.
+#[test]
+fn a_lamp_set_on_its_own_and_automatic_again_does_not_beat_the_next_choice() {
+    use splanc_mesh::wallclock::{By, Decision};
+    let (mut w, mut c) = two_phones(172);
+    let me = u32::from(w.nodes[3].stack.me());
+    w.nodes[3].stack.wall.time = Decision { by: By::Automatic, stamp: 9 << 16 | me };
+    c.run(&mut w, 35_000); // the gateways' next regular records
+    c.pick(&mut w, 0, Some(HOUR), Some("EST5"));
+    c.settle(&mut w, &ALL, HOUR, "EST5", "then a choice through the gateway");
+}
+
+/// Whatever time was picked, a day or 70 years ahead or back, the next choice wins, through the
+/// same lamp or another.
+#[test]
+fn the_later_of_two_picks_wins_whatever_time_it_sets() {
+    const DAY: i64 = 24 * HOUR;
+    for (k, off) in [DAY, 70 * 365 * DAY, -365 * DAY].into_iter().enumerate() {
+        let (mut w, mut c) = two_phones(154 + k as u64);
+        c.pick(&mut w, 1, Some(off), Some("JST-9"));
+        c.settle(&mut w, &ALL, off, "JST-9", "far off");
+        c.pick(&mut w, 1, Some(off - HOUR), None);
+        c.settle(&mut w, &ALL, off - HOUR, "JST-9", "an hour back, same lamp");
+        c.pick(&mut w, 0, Some(off - 2 * HOUR), Some("EST5"));
+        c.settle(&mut w, &ALL, off - 2 * HOUR, "EST5", "another hour back, other lamp");
+    }
+}
+
+/// Two picks through lamps that can't hear each other: nobody knows which was later. All end on
+/// the same one once the lamps meet (the higher count, then the higher lamp id), and the next pick
+/// wins over both.
+#[test]
+fn picks_made_apart_end_on_one() {
+    for more in [false, true] {
+        let (mut w, mut c) = two_phones(160 + more as u64);
+        assert!(w.nodes[3].stack.me() > w.nodes[0].stack.me());
+        w.power_off(3);
+        c.pick(&mut w, 3, None, Some("JST-9"));
+        c.run(&mut w, 1_000);
+        c.pick(&mut w, 0, None, Some("EST5"));
+        if more {
+            c.pick(&mut w, 0, None, Some("EST5"));
+        }
+        c.settle(&mut w, &[0, 1, 2], 0, "EST5", "apart: lamp 0's");
+        w.power_on(3, None);
+        c.run(&mut w, 40_000);
+        c.show(&w, &ALL, 0, if more { "EST5" } else { "JST-9" }).expect("met: one for all");
+        c.pick(&mut w, 0, None, Some("CET-1"));
+        c.settle(&mut w, &ALL, 0, "CET-1", "then the next one");
+    }
+}
+
+/// Two phones pick at the same time, through two lamps, so with the same count: every lamp ends on
+/// the one made on the lamp with the higher id, the time and the zone together, whichever was
+/// first and whichever time is later.
+#[test]
+fn two_picks_at_once_end_on_the_higher_lamps() {
+    for (first, a, b) in [(0, HOUR, 2 * HOUR), (1, HOUR, 2 * HOUR), (0, 2 * HOUR, HOUR), (1, 2 * HOUR, HOUR)] {
+        let (mut w, mut c) = two_phones(151);
+        assert!(w.nodes[1].stack.me() > w.nodes[0].stack.me());
+        for i in [first, 1 - first] {
+            let (off, zone) = [(a, "JST-9"), (b, "EST5")][i];
+            c.pick(&mut w, i, Some(off), Some(zone));
+        }
+        c.settle(&mut w, &ALL, b, "EST5", "at once");
+    }
+}
+
+/// A lamp was off, or out of reach, while the user chose again. It comes back with the older
+/// choice, whose time is the later one: it takes the new one, and nobody takes its old one.
+#[test]
+fn a_lamp_that_comes_back_with_an_older_choice_takes_the_newer() {
+    for gateway in [false, true] {
+        let i = if gateway { 0 } else { 3 };
+        let on: Vec<usize> = ALL.into_iter().filter(|&k| k != i).collect();
+        let (mut w, mut c) = two_phones(162 + gateway as u64);
+        c.pick(&mut w, i, Some(5 * HOUR), Some("JST-9"));
+        // (Lamp 3 has no session of its own: it tells a gateway.)
+        c.settle(&mut w, &ALL, 5 * HOUR, "JST-9", "the first choice");
+        w.power_off(i);
+        c.pick(&mut w, 1, Some(HOUR), Some("EST5"));
+        c.settle(&mut w, &on, HOUR, "EST5", "while one is off");
+        w.power_on(i, None);
+        for _ in 0..60 {
+            c.run(&mut w, 1_000);
+            c.show(&w, &on, HOUR, "EST5").expect("the others keep the newer choice");
+        }
+        c.show(&w, &ALL, HOUR, "EST5").expect("and it has it too");
+    }
+}
+
+/// Lamps with firmware up to 1.19 in the same mesh, which know nothing of choices: as members they
+/// get the picked time, as gateway (own time, other zone) they don't take it from the new ones, and
+/// those agree on the next choice too.
+#[test]
+fn old_firmware_does_not_undo_what_was_picked() {
+    for old in [&[2usize][..], &[0], &[0, 2]] {
+        let (mut w, mut c) = two_phones(164);
+        for &i in old {
+            w.nodes[i].stack.wall.v1 = true;
+        }
+        let new: Vec<usize> = ALL.into_iter().filter(|i| !old.contains(i)).collect();
+        for (off, zone) in [(HOUR, "JST-9"), (-2 * HOUR, "EST5")] {
+            c.pick(&mut w, 1, Some(off), Some(zone));
+            c.settle(&mut w, &new, off, zone, "with old firmware in the mesh");
+            if old == [2] {
+                c.show(&w, &ALL, off, zone).expect("an old member follows");
+            }
+        }
+    }
+}
+
+/// A lamp that restarted has lost its time but kept its zone; then a phone connects to it, and
+/// it has no internet: with the app's own sync, or without any time. What was picked stays, and
+/// that lamp learns it.
+#[test]
+fn a_restarted_gateway_without_internet_learns_what_was_picked() {
+    for sync in [true, false] {
+        let (mut w, mut c) = two_phones(152);
+        c.pick(&mut w, 1, None, Some("CET-1"));
+        c.settle(&mut w, &ALL, 0, "CET-1", "a first zone");
+        // Lamp 3 is off while the user changes both.
+        let (zone, place) = (w.nodes[3].stack.wall.rec.unwrap().zone, w.nodes[3].stack.wall.place);
+        w.power_off(3);
+        c.pick(&mut w, 0, Some(HOUR), Some("JST-9"));
+        c.settle(&mut w, &[0, 1, 2], HOUR, "JST-9", "while lamp 3 is off");
+        // The phones go; lamp 3 comes back with its old zone, and the app connects to it.
+        for i in [0, 1] {
+            w.nodes[i].stack.connection_changed(0);
+        }
+        w.reboot(3);
+        let l = &mut w.nodes[3].stack.wall;
+        (l.zone, l.place) = (zone, place);
+        c.own[3] = sync.then_some((0, 15_000, 3));
+        c.run(&mut w, 20_000);
+        w.unlock_and_sync(3, SESSION + 2, &[0, 1, 2], 15_000).expect("a session on lamp 3");
+        for _ in 0..60 {
+            c.show(&w, &[0, 1, 2], HOUR, "JST-9").expect("the others keep what was picked");
+            c.run(&mut w, 1_000);
+        }
+        c.show(&w, &ALL, HOUR, "JST-9").expect("lamp 3 has learned it");
+        // And it can be changed from there.
+        c.pick(&mut w, 3, Some(5 * HOUR), Some("EST5"));
+        c.settle(&mut w, &ALL, 5 * HOUR, "EST5", "a new pick through lamp 3");
+    }
+}
+
+/// All lamps lose power: the picked time is gone, mesh time starts again, and the zones come
+/// back from flash with their decisions. The later zone wins, also over the gateway's own.
+#[test]
+fn after_a_power_cut_the_later_zone_still_wins() {
+    use splanc_mesh::wallclock::{By, Decision, Zone};
+    let (mut w, mut c) = two_phones(153);
+    let zones = [("CET-1", 1u32 << 16 | 9), ("JST-9", 2 << 16 | 1), ("JST-9", 2 << 16 | 1), ("JST-9", 2 << 16 | 1)];
+    for i in ALL {
+        w.power_off(i);
+    }
+    for i in ALL {
+        w.reboot(i);
+        let l = &mut w.nodes[i].stack.wall;
+        l.zone = Zone::new(zones[i].0.as_bytes(), b"").unwrap();
+        l.place = Decision { by: By::Picked, stamp: zones[i].1 };
+    }
+    c.own = [Some((0, 15_000, 3)), None, None, None];
+    c.run(&mut w, 25_000);
+    w.unlock_and_sync(0, SESSION + 3, &[1, 2, 3], 15_000).expect("a session");
+    c.run(&mut w, 3_000);
+    c.settle(&mut w, &ALL, 0, "JST-9", "after a power cut");
+}
+
+/// A lamp founds its time on what it hears just then, and the others move on by less than a step
+/// right after. It is on their time when it counts as synced, not slewed to it for the next
+/// minute and a half (on boards one was 44 ms off that long).
+#[test]
+fn a_starting_lamp_the_others_moved_away_from_is_in_step_once_synced() {
+    use splanc_mesh::meshtime::SyncState;
+    // (Started so close together that all become synced within one beacon, as on the boards.)
+    for behind in [&[0usize][..], &[1], &[2], &[3], &[0, 1], &[2, 3]] {
+        let mut w = room(4, 300);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2, 3], &c, 5, 20_000);
+        let state = |w: &World, s: SyncState| (0..4).all(|i| w.nodes[i].stack.time.state == s);
+        w.run_until(30_000, |w| state(w, SyncState::Forming)).expect("all forming");
+        for i in (0..4).filter(|i| !behind.contains(i)) {
+            let t = w.local(i);
+            assert!(w.nodes[i].stack.time.inject_step(t, 44_000));
+        }
+        w.run_until(30_000, |w| state(w, SyncState::Synced)).expect("all synced");
+        for i in 0..4 {
+            assert!(skew_us(&w, i).abs() < 1_000, "{i}: {} us, behind: {behind:?}", skew_us(&w, i));
+        }
+    }
+}
+
+/// A member that ran alone for longer than forming takes, then finds the mesh over Bluetooth.
+#[test]
+fn a_member_that_ran_alone_takes_the_mesh_time() {
+    let mut w = ble_world(83);
+    let c = creds(&w);
+    w.ble.range.clear();
+    let t = w.local(3);
+    w.nodes[3].stack.provision(t, &c, ProvisionSource::Invited);
+    w.run_ms(25_000);
+    let before = skew_us(&w, 3);
+    w.ble_range(2, 3, -58);
+    w.run_until(30_000, |w| w.ble_linked(2, 3)).expect("a link");
+    for s in 0..60 {
+        w.run_ms(1_000);
+        if s % 5 == 4 {
+            let time = &w.nodes[3].stack.time;
+            eprintln!("alone: before {before} us, {} s linked: {} us, {:?} claims {}", s + 1, skew_us(&w, 3), time.state, time.report_err_us());
+        }
+    }
+    assert!(skew_us(&w, 3).abs() < 5_000);
+}
+
+/// A lamp heard another one once, too briefly to compare their clocks, and is alone for good (the
+/// other one was unplugged, sold or broke). It never claims to be in step, and nothing it does
+/// depends on that: its mesh time runs on without a jump, its clock (rules) and its show clock
+/// (beats, scheduled starts) work as in a lamp that never heard anyone. It is in step again as
+/// soon as it hears a lamp for long enough, which then gets its effects, or after a restart.
+#[test]
+fn a_lamp_left_alone_for_good_does_everything_but_claim_to_be_in_step() {
+    use splanc_mesh::meshtime::{SyncReport, SyncState};
+    use splanc_mesh::stack::EpochSource;
+    let utc0 = 1_790_000_000_000_000;
+    let unknown = i64::from(u32::MAX);
+    for heard in [false, true] {
+        let mut w = room(3, 91);
+        let c = creds(&w);
+        form(&mut w, &[0], &c, 300, 15_000);
+        w.unlock_and_sync(GW, SESSION, &[], 1_000).expect("session");
+        w.run_until(30_000, |w| w.nodes[0].stack.time.state == SyncState::Synced).expect("synced on its own");
+        if heard {
+            w.power_on(1, Some((&c, ProvisionSource::Factory)));
+            w.run_until(30_000, |w| w.nodes[0].stack.time.peers.iter().flatten().any(|p| p.fit.len() > 0)).expect("heard");
+            w.power_off(1);
+            w.run_ms(5_000);
+        }
+        let start = (w.nodes[0].stack.time.clock.offset_us, w.nodes[0].stack.time.stats.steps);
+        for minute in 0..20u32 {
+            feed_wall(&mut w, GW, &[], utc0);
+            let t = w.local(GW);
+            let at = w.nodes[0].stack.time.mesh_us(t) + 1_000_000;
+            let epoch = w.nodes[0].stack.originate_epoch(EpochSource::Connection(CONN), Some(at)).and_then(|e| e.epoch_mesh_us) == Some(at);
+            w.run_ms(60_000);
+            let t = w.local(GW);
+            let st = &w.nodes[0].stack;
+            assert!(st.time.synced() && st.time.state == SyncState::Synced);
+            assert_eq!((st.time.clock.offset_us, st.time.stats.steps), start, "heard {heard}, minute {minute}: its time jumped");
+            let wall = st.wall_map(t).map(|m| (t + m.0 - (utc0 + w.now() + 3_000)).abs() < 60_000);
+            assert!(epoch && wall == Some(true), "heard {heard}, minute {minute}: epoch {epoch}, clock {wall:?}");
+            let says = (st.time.report(t), st.time.report_err_us() == unknown);
+            assert_eq!(says, if heard { (SyncReport::Degraded, true) } else { (SyncReport::Synced, false) }, "minute {minute}");
+        }
+        if heard {
+            // Another lamp takes the lost one's place: in step, and both say so.
+            w.power_on(2, Some((&c, ProvisionSource::Factory)));
+            let ms = w.run_until(30_000, |w| [0, 2].iter().all(|&i| w.nodes[i].stack.time.report(w.local(i)) == SyncReport::Synced)).expect("in step with the new one");
+            let (off, says) = (skew_us(&w, 2).abs(), w.nodes[0].stack.time.report_err_us());
+            eprintln!("with another lamp: synced after {ms} ms, {off} us off, says {says} us");
+            assert!(off <= says && says < 5_000, "{off} us off, says {says} us");
+            w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("the new one has the session");
+            w.share_effect(GW, 900, b"an effect for both", None).expect("shared");
+            w.run_until(15_000, |w| !w.nodes[2].applied.is_empty()).expect("applied");
+            let (a, b) = (w.nodes[0].applied.last().unwrap(), w.nodes[2].applied.last().unwrap());
+            assert!(!b.late && a.mesh_ms == b.mesh_ms, "both start it at once: {a:?}, {b:?}");
+            // And a restart alone: it knows of no one.
+            w.power_off(2);
+            w.reboot(0);
+            w.power_on(0, None);
+            w.run_until(30_000, |w| w.nodes[0].stack.time.report(w.local(0)) == SyncReport::Synced).expect("synced on its own after a restart");
+        }
+    }
+}
+
+/// Lamps that have been on for a while get their mesh and join, all in each other's Bluetooth
+/// and Wi-Fi range: none asks another for a link (mesh_ble_proof in trains 1226-455 and -456, and
+/// with a grace that ran from the key instead of the join, on rig-1).
+#[test]
+fn lamps_that_join_late_ask_no_member_for_a_link() {
+    for seed in 71..79 {
+        let mut w = room(3, seed);
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            w.ble_range(i, j, -50);
+        }
+        w.ble.session = vec![false; 3];
+        for i in 0..3 {
+            w.power_on(i, None);
+        }
+        w.run_ms(45_000);
+        let c = creds(&w);
+        for i in 0..3 {
+            let t = w.local(i);
+            w.nodes[i].stack.provision(t, &c, ProvisionSource::Factory);
+            w.run_ms(150);
+        }
+        w.run_until(20_000, |w| all_members(w, &[0, 1, 2])).expect("joined");
+        w.run_ms(20_000);
+        for i in 0..3 {
+            assert_eq!(w.nodes[i].stack.node.backhaul.ble.stats.connects, 0, "seed {seed}, lamp {i}");
+        }
+    }
+}
+
+/// The invite comes while the deliverer still has its discovery link to the lamp (it was
+/// reading its hello again): the lamp joins over that link, and has no other path. The link
+/// must stay past discovery's 12 s: on real lamps it was closed 7 s after the join, and the
+/// new member heard no control for 45 s (rig run, 2026-12-27).
+#[test]
+fn an_invite_over_the_discovery_link_keeps_the_link() {
+    use splanc_mesh::ble_leg::{Why, DISCOVER_LINK_US};
+    let mut w = ble_world(47);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+    w.run_until(5_000, |w| !w.ble_linked(2, 3)).expect("discovery link closed");
+    let why = |w: &World| w.nodes[2].stack.node.backhaul.ble.link.map(|l| l.why);
+    // The app keeps its list open; b links again for a newer nonce.
+    let mut again = false;
+    for _ in 0..60 {
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        if w.run_until(5_000, |w| why(w) == Some(Why::Discover)).is_some() {
+            again = true;
+            break;
+        }
+    }
+    assert!(again, "b reads the hello again");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(DISCOVER_LINK_US / 1_000 + 5_000, |w| is_member(w, 3)).expect("joined");
+    let connects = w.nodes[2].stack.node.backhaul.ble.stats.connects;
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs");
+    for k in 0..30u32 {
+        w.run_ms(1_000);
+        assert!(w.ble_linked(2, 3), "{k} s after the sync: c's only path is gone ({:?})", w.nodes[2].stack.node.backhaul.ble.stats);
+        let op = 0x7b00 + k;
+        control(&mut w, op, Targets::All);
+        w.run_until(3_000, |w| w.nodes[3].controls().iter().any(|c| c.2 == op)).unwrap_or_else(|| panic!("control {k} never reached c"));
+    }
+    assert_eq!(w.nodes[2].stack.node.backhaul.ble.stats.connects, connects, "one link all the way");
+}
+
+/// A lamp the members heard on Wi-Fi a moment ago, then only by its BLE beacon (it moved
+/// to another channel, or out of Wi-Fi range): an invite must not go out over the air to
+/// the stale hearing (three tries into the void, then given up) but over a BLE link.
+#[test]
+fn an_invite_to_a_lamp_lately_gone_from_wifi_goes_over_ble() {
+    use splanc_mesh::ble_leg::Why;
+    let mut w = room(4, 43);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("members sync");
+    w.ble.session = vec![true, false, false, false];
+    w.ble_range(2, 3, -58);
+    w.ble_range(1, 3, -76);
+    w.nodes[3].stack.disco.hello = true;
+    w.power_on(3, None);
+    let t = w.local(3);
+    w.nodes[3].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(20_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key) && w.nodes[2].stack.nearby.get(id(3)).is_some_and(|d| d.wifi_us != 0)).expect("heard on Wi-Fi");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    // Gone from Wi-Fi: only its beacon is heard now.
+    for i in 0..3 {
+        w.air.link(i, 3, None);
+    }
+    // Invited at once: the members' air tries go to the stale hearing; a link still follows.
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(30_000, |w| is_member(w, 3)).unwrap_or_else(|| {
+        panic!(
+            "not joined: b inv {:?}; b sees c {:?}; b leg {:?}; c inv {:?}",
+            w.nodes[2].stack.invite_rx.stats,
+            w.nodes[2].stack.nearby.get(id(3)),
+            w.nodes[2].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.invite_rx.stats,
+        )
+    });
+    assert_eq!(w.nodes[3].stack.membership.state.unwrap().source, ProvisionSource::Invited);
+    assert_eq!(w.nodes[2].stack.node.backhaul.ble.link.map(|l| l.why), Some(Why::Deliver), "delivered over a link");
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs over the link");
+}
+
+/// A lamp heard only by its Bluetooth beacon, with the Nearby list open for minutes: its beacons
+/// keep it listed but bring no nonce, so the members read its hello again before the last one
+/// is too old. An invite at any time then names a nonce the lamp honours.
+#[test]
+fn a_ble_only_lamp_stays_invitable_while_the_list_is_open() {
+    let mut w = ble_world(44);
+    // Only one member hears it: no other one's link fills a gap.
+    w.ble.range.remove(&(1, 3));
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+    for k in 0..2_000 {
+        let s = k / 4;
+        if k % 20 == 0 {
+            let t = w.local(GW);
+            w.nodes[GW].stack.watch_nearby(t, true);
+        }
+        w.run_ms(250);
+        let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+        assert!(l.invitable_key(w.local(GW)), "not invitable after {s} s");
+        assert!(w.nodes[3].stack.disco.nonces.honours(l.e.nonce), "listed with a nonce it dropped, after {s} s");
+    }
+    let links = w.nodes[2].stack.node.backhaul.ble.stats.links_up;
+    assert!((2..=6).contains(&links), "{links} links in 500 s: about one per two minutes");
+}
+
+/// The same lamp after the list was closed for minutes: the invite the app still has is
+/// refused, a member reads the lamp's hello over a new link, and the next one joins.
+#[test]
+fn a_ble_only_lamp_with_an_old_nonce_is_read_again_and_joins() {
+    use splanc_mesh::stack::SendError;
+    let mut w = ble_world(45);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    let old = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    w.run_ms(6 * 60_000);
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.invite(t, CONN, old), Err(SendError::StaleNonce));
+    let ms = w.run_until(20_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.invitable_key(w.local(GW)))).expect("read again");
+    println!("read again after {ms} ms");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    assert!(w.nodes[3].stack.disco.nonces.honours(l.e.nonce));
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+}
+
+/// Mesh time skew of `i` against the gateway at this instant (µs).
+fn skew_us(w: &World, i: usize) -> i64 {
+    w.nodes[i].stack.time.mesh_us(w.local(i)) - w.nodes[GW].stack.time.mesh_us(w.local(GW))
+}
+
+/// Invite over BLE (HITL T1/T6's path, design §7.2): a lamp heard only by its beacon is
+/// linked by the member that hears it while the app's Nearby list is open, so its hello
+/// (key hash) reaches the list; the invite goes over a link; it joins and stays a BLE-only
+/// member that follows the mesh like any other: control, time, effects.
+#[test]
+fn a_ble_only_lamp_is_listed_invited_and_joins_over_ble() {
+    use splanc_mesh::ble_leg::Why;
+    use splanc_mesh::nearby::Via;
+    let mut w = ble_world(41);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    let listed = w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).unwrap_or_else(|| {
+        let b = &w.nodes[2].stack;
+        panic!(
+            "not listed: sim {:?}; b leg {:?} link {:?} connecting {:?}; b sees c {:?}; b asked {}; c leg {:?}; c disco {:?}; c node {:?}; gw list {:?}",
+            w.ble.stats,
+            b.node.backhaul.ble.stats,
+            b.node.backhaul.ble.link,
+            b.node.backhaul.ble.connecting,
+            b.nearby.get(id(3)),
+            b.nearby_asked(w.local(2)),
+            w.nodes[3].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.disco.stats,
+            w.nodes[3].stack.node.stats,
+            w.nodes[GW].stack.gw_nearby.get(id(3)),
+        )
+    });
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    assert_eq!((l.heard_by, l.e.via), (id(2), Via::Ble), "heard by b, over BLE");
+    assert_eq!(l.e.key_hash, w.nodes[3].stack.key_hash());
+    // The discovery link closes once the hello is in.
+    w.run_until(5_000, |w| !w.ble_linked(2, 3)).expect("discovery link closed");
+    assert!(w.nodes[2].stack.node.backhaul.ble.stats.links_up >= 1);
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    let joined = w.run_until(30_000, |w| is_member(w, 3)).unwrap_or_else(|| {
+        let b = &w.nodes[2].stack;
+        let c = &w.nodes[3].stack;
+        panic!(
+            "not joined: sim {:?}; b leg {:?} link {:?} conn {:?}; b inv {:?}; b sees c {:?}; c leg {:?}; c inv {:?} window {}; c phase {:?} state {:?}; c node {:?}",
+            w.ble.stats,
+            b.node.backhaul.ble.stats,
+            b.node.backhaul.ble.link,
+            b.node.backhaul.ble.connecting,
+            b.invite_rx.stats,
+            b.nearby.get(id(3)),
+            c.node.backhaul.ble.stats,
+            c.invite_rx.stats,
+            c.invite_rx.window_until_us - w.local(3),
+            c.membership.phase(),
+            c.membership.state.map(|s| s.source),
+            c.node.stats,
+        )
+    });
+    assert_eq!(w.nodes[3].stack.membership.state.unwrap().source, ProvisionSource::Invited);
+    assert!(w.nodes[2].stack.invite_rx.stats.delivered >= 1, "b delivered it");
+    assert!(w.ble_linked(2, 3), "b keeps the link: c has no other path");
+    assert_eq!(w.nodes[2].stack.node.backhaul.ble.link.map(|l| l.why), Some(Why::Deliver));
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs to the admin session over BLE");
+    // Control reaches it like any member (T4).
+    w.run_ms(10_000);
+    let sent = control(&mut w, 0x7a01, Targets::All);
+    w.run_until(3_000, |w| w.nodes[3].controls().iter().any(|c| c.2 == 0x7a01)).expect("control over BLE");
+    let got = w.nodes[3].controls().iter().find(|c| c.2 == 0x7a01).unwrap().0;
+    // Time over BLE (T5): within the apply_at budget of the gateway.
+    let mut worst = 0i64;
+    for _ in 0..20 {
+        w.run_ms(1_000);
+        assert!(w.nodes[3].stack.time.synced(), "c holds mesh time");
+        worst = worst.max(skew_us(&w, 3).abs());
+    }
+    // An effect reaches it like any member, on the same show-clock instant, within 2 s of
+    // the share; control sent while the effect streams over the link all arrives, none
+    // dropped (owner: effect sends are fast, control never loses to mesh traffic).
+    let effect = effect_bytes(3_000, 5);
+    let t0 = w.now();
+    let mesh0 = w.nodes[GW].stack.time.mesh_us(w.local(GW)) / 1_000;
+    w.share_effect(GW, 0x7a02, &effect, None).expect("share");
+    let mut ctl = Vec::new();
+    for k in 0..4u32 {
+        w.run_ms(150);
+        ctl.push((0x7a10 + k, control(&mut w, 0x7a10 + k, Targets::All)));
+    }
+    w.run_until(5_000, |w| (0..4).all(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 0x7a02))).unwrap_or_else(|| {
+        let who: Vec<bool> = (0..4).map(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 0x7a02)).collect();
+        panic!(
+            "not applied: {who:?}; b holds {:?} of {}; c showing {:?}; b credit {} clear {} neigh {:?}; linked b-c {} a-c {}; c blobs {:?}; b blobs {:?}; b leg {:?}; c leg {:?}; sim {:?}",
+            w.nodes[2].blobs.get(&sha256(&effect)).map(|b| b.len()),
+            effect.len(),
+            w.nodes[3].events.iter().filter(|e| matches!(e.1, Ev::Scene { .. })).count(),
+            w.nodes[2].stack.min_neighbour_credit(w.local(2)),
+            w.nodes[2].stack.bulk_clear_to_send(w.local(2)),
+            w.nodes[2].stack.neighbours.iter().flatten().map(|n| (n.id, n.capacity.credit, (w.local(2) - n.last_us) / 1000)).collect::<Vec<_>>(),
+            w.ble_linked(2, 3),
+            w.ble_linked(1, 3),
+            w.nodes[3].stack.blobs.stats,
+            w.nodes[2].stack.blobs.stats,
+            w.nodes[2].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.node.backhaul.ble.stats,
+            w.ble.stats
+        )
+    });
+    assert_eq!(w.nodes[3].blobs.get(&sha256(&effect)), Some(effect.as_slice()));
+    let apps: Vec<&Applied> = (0..4).map(|i| w.nodes[i].applied.iter().rev().find(|a| a.op_id == 0x7a02).unwrap()).collect();
+    for (i, a) in apps.iter().enumerate() {
+        assert_eq!(a.mesh_ms, apps[GW].mesh_ms, "node {i}: the same show-clock instant");
+        assert!(!a.late, "node {i}: had it in time");
+    }
+    let apply_ms = apps[3].mesh_ms - mesh0;
+    let held_ms = (apps[3].at - t0) / 1_000;
+    let mut ctl_ms = 0;
+    for &(op, sent) in &ctl {
+        let got = w.nodes[3].controls().iter().find(|c| c.2 == op).map(|c| c.0).unwrap_or_else(|| panic!("control {op:#x} sent during the effect never reached the BLE member"));
+        ctl_ms = ctl_ms.max((got - sent) / 1_000);
+    }
+    let (lb, lc) = (w.nodes[2].stack.node.backhaul.ble.stats, w.nodes[3].stack.node.backhaul.ble.stats);
+    let st = w.ble.stats;
+    eprintln!(
+        "ble: listed {listed} ms, joined {joined} ms, control {} ms, worst skew {worst} us; effect: the BLE member held it {held_ms} ms after the share, all applied at {apply_ms} ms, control during it {ctl_ms} ms worst; dropped per class b {:?} c {:?}, not sent twice b {} c {}; sim {st:?}; b's leg {lb:?}",
+        (got - sent) / 1_000,
+        lb.dropped,
+        lc.dropped,
+        lb.tx_once,
+        lc.tx_once
+    );
+    assert!(worst <= 5_000, "BLE member within 5 ms of the gateway: {worst} us");
+    assert_eq!((lb.dropped[0], lb.dropped[1], lc.dropped[0], lc.dropped[1]), (0, 0, 0, 0), "no time or control frame dropped on the link: b {:?} c {:?}", lb.dropped, lc.dropped);
+    assert!(apply_ms <= 2_000, "the BLE member applies the effect within 2 s of the share: {apply_ms} ms");
+    assert!(ctl_ms <= 500, "control during the effect: {ctl_ms} ms");
+}
+
+/// A BLE-only member whose link drops finds a parent again (design §7.2): it hears no mesh
+/// on Wi-Fi, so after 30 s its beacon asks for one; the strongest eligible member links
+/// first, and it follows the mesh again.
+#[test]
+fn a_ble_member_finds_a_new_parent() {
+    let mut w = ble_world(43);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).unwrap_or_else(|| {
+        panic!(
+            "c syncs: linked b-c {} a-c {}; b link {:?} a link {:?}; c leg {:?}; c orphan parent {:?}; c state {:?}",
+            w.ble_linked(2, 3),
+            w.ble_linked(1, 3),
+            w.nodes[2].stack.node.backhaul.ble.link,
+            w.nodes[1].stack.node.backhaul.ble.link,
+            w.nodes[3].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.node.backhaul.ble.link,
+            w.nodes[3].stack.membership.phase(),
+        )
+    });
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, false);
+    w.ble_drop(2);
+    assert!(!w.ble_linked(2, 3));
+    let back = w.run_until(45_000, |w| w.ble_linked(2, 3) || w.ble_linked(1, 3)).expect("a parent links again");
+    assert!(w.ble_linked(2, 3), "the strongest (b, -58 dBm) links first, not a (-76)");
+    // c never heard the mesh on Wi-Fi: it wants a parent as soon as the link drops.
+    assert!(back < 15_000, "re-parented in {back} ms");
+    w.run_ms(3_000);
+    control(&mut w, 0x7b01, Targets::All);
+    w.run_until(3_000, |w| w.nodes[3].controls().iter().any(|c| c.2 == 0x7b01)).unwrap_or_else(|| {
+        panic!(
+            "no control: b-c {} a-c {}; b leg {:?} link {:?}; c leg {:?} link {:?}; c member {}",
+            w.ble_linked(2, 3),
+            w.ble_linked(1, 3),
+            w.nodes[2].stack.node.backhaul.ble.stats,
+            w.nodes[2].stack.node.backhaul.ble.link,
+            w.nodes[3].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.node.backhaul.ble.link,
+            w.nodes[3].stack.membership.is_member()
+        )
+    });
+    // Both ends were members when the link came up: each opened a frame of the other well
+    // inside PROVE_US (the link carries time beacons every 0.5 s).
+    let (pb, pc) = (w.nodes[2].stack.node.backhaul.ble.stats.prove_ms, w.nodes[3].stack.node.backhaul.ble.stats.prove_ms);
+    assert!(w.nodes[3].stack.node.backhaul.ble.proven_peer() == Some(id(2)) && w.nodes[2].stack.node.backhaul.ble.proven_peer() == Some(id(3)));
+    assert!(pb.max(pc) < (splanc_mesh::ble_leg::PROVE_US / 4_000) as u32, "proven after {pb} / {pc} ms");
+    eprintln!("ble re-parent: linked again {back} ms after the drop, proven after {pb} (b) / {pc} (c) ms; {:?}", w.ble.stats);
+}
+
+
+/// The BLE-only lamp of [`ble_world`] (3) listed, invited over b and synced: a member whose
+/// only path is its BLE link.
+fn ble_member_joined(seed: u64) -> World {
+    ble_member_joined_in(ble_world(seed))
+}
+
+fn ble_member_joined_in(mut w: World) -> World {
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs over the link");
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, false);
+    w
+}
+
+/// The BLE member's parent link and whether both ends count each other.
+fn ble_parent_of_3(w: &World) -> Option<usize> {
+    [2, 1].into_iter().find(|&p| w.ble_linked(p, 3))
+}
+fn ble_counted_both(w: &World) -> bool {
+    ble_parent_of_3(w).is_some_and(|p| w.nodes[3].stack.node.backhaul.ble.proven_peer() == Some(id(p)) && w.nodes[p].stack.node.backhaul.ble.proven_peer() == Some(id(3)))
+}
+
+/// A Bluetooth-only member gets every change once, however many other members hear and repeat
+/// it first. (Its parent used to cancel its own relay then, and with it the link's copy: with
+/// a gateway and two members in one room it lost most of what was sent.)
+#[test]
+fn a_ble_member_gets_every_change_whoever_relays_first() {
+    // Either member as its parent: which one repeats first depends on where they stand.
+    for parent in [1, 2] {
+        let mut w = ble_world(61);
+        w.ble.range.remove(&(3 - parent, 3));
+        let mut w = ble_member_joined_in(w);
+        assert!(w.ble_linked(parent, 3));
+        w.run_ms(2_000);
+        for k in 0..40u32 {
+            control(&mut w, 0x7d00 + k, Targets::All);
+            w.run_ms(250);
+        }
+        w.run_ms(1_000);
+        for i in 1..4 {
+            let got: Vec<u32> = w.nodes[i].controls().iter().map(|c| c.2).filter(|op| (0x7d00..0x7d28).contains(op)).collect();
+            assert_eq!(got, (0x7d00..0x7d28).collect::<Vec<u32>>(), "parent {parent}, member {i}: {} of 40", got.len());
+        }
+    }
+}
+
+/// Silence limit (#1200 forced-link HITL follow-up): a proven link must not flap on a weak
+/// link, nor while a lamp's loop stalls (a flash write, an update) with the connection up;
+/// one quiet for longer than SILENT_US closes, and the BLE member links again by itself.
+#[test]
+fn a_ble_member_keeps_its_link_through_loss_and_stalls_and_relinks_after_a_long_silence() {
+    use splanc_mesh::ble_leg::SILENT_US;
+    let mut w = ble_member_joined(53);
+    assert!(ble_counted_both(&w), "linked and proven after the join");
+    let made = w.ble.stats.links_made;
+    let silent = |w: &World| (0..4).map(|i| w.nodes[i].stack.node.backhaul.ble.stats.closed_silent).sum::<u32>();
+    // 1. Half the link's frames lost for two minutes: never closed, always counted.
+    w.ble.loss = 0.5;
+    for s in 0..120 {
+        w.run_ms(1_000);
+        assert!(ble_counted_both(&w), "counted at {s} s of 50 % loss: silent closes {}", silent(&w));
+    }
+    w.ble.loss = 0.0;
+    assert_eq!((w.ble.stats.links_made, silent(&w)), (made, 0), "no flap under loss ({} frames lost)", w.ble.stats.lost);
+    // 2. Nothing crosses for 15 s (a stalled loop), the connection up: kept and counted.
+    w.ble.mute_until = w.now() + 15_000_000;
+    for s in 0..25 {
+        w.run_ms(1_000);
+        assert!(ble_counted_both(&w), "counted at {s} s of a 15 s stall");
+    }
+    assert_eq!((w.ble.stats.links_made, silent(&w)), (made, 0), "no flap through a 15 s stall");
+    // 3. Quiet for longer than SILENT_US: closed, then linked and proven again by itself.
+    let mute_s = SILENT_US / 1_000_000 + 10;
+    w.ble.mute_until = w.now() + mute_s * 1_000_000;
+    w.run_until(mute_s * 1_000, |w| silent(w) >= 1).expect("closed as silent during the long silence");
+    w.run_until(mute_s * 1_000, |w| w.now() >= w.ble.mute_until).expect("mute over");
+    let back = w.run_until(60_000, ble_counted_both).unwrap_or_else(|| {
+        panic!(
+            "not linked again: b-c {} a-c {}; c leg {:?} link {:?}; b leg {:?}; sim {:?}",
+            w.ble_linked(2, 3),
+            w.ble_linked(1, 3),
+            w.nodes[3].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.node.backhaul.ble.link,
+            w.nodes[2].stack.node.backhaul.ble.stats,
+            w.ble.stats
+        )
+    });
+    // 70 s cut off: c syncs to the admin session again over the new link, then follows.
+    let resync = w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs again over the new link");
+    w.run_ms(3_000);
+    control(&mut w, 0x7c01, Targets::All);
+    w.run_until(3_000, |w| w.nodes[3].controls().iter().any(|c| c.2 == 0x7c01)).unwrap_or_else(|| {
+        panic!("no control after the relink: c leg {:?} link {:?}; synced {}", w.nodes[3].stack.node.backhaul.ble.stats, w.nodes[3].stack.node.backhaul.ble.link, w.nodes[3].synced(SESSION))
+    });
+    eprintln!("ble silence: 120 s at 50 % loss and a 15 s stall kept the link ({} frames lost); a {mute_s} s silence closed it ({} silent closes) and c was linked and proven again {back} ms after it, synced {resync} ms later; {:?}", w.ble.stats.lost, silent(&w), w.ble.stats);
+}
+
+/// 1225-415 mesh_neighbour (`mesh/peers` = 3, want 2): a lamp of another mesh (here a
+/// member of a second mesh in the same room, on the same channel) links to member b as its
+/// parent. b never counts it as a neighbour, never hands its sealed frames to its stack,
+/// and the link closes within PROVE_US, so the BLE-only lamp that only b reaches is still
+/// found, invited and joined over b.
+#[test]
+fn a_lamp_of_another_mesh_is_never_counted_and_never_holds_the_ble_link() {
+    use splanc_mesh::ble_leg::{Why, PROVE_US};
+    use splanc_mesh::topo::Link;
+    let mut w = ble_world_of(6, 47);
+    // Only b reaches the BLE-only lamp c (no weak path through a).
+    w.ble.range.remove(&(1, 3));
+    let other = Credentials { mesh_id: w.mesh_id ^ 0x00A5_5A00, site_secret: Some([0x33; 32]), admin_key: Some(w.admin.public()), ..Credentials::default() };
+    for f in [4, 5] {
+        w.air.link(3, f, None);
+    }
+    // The stranger doesn't hear b on Wi-Fi: a link to a lamp it does hear closes sooner anyway
+    // (SPARE_LINK_US).
+    w.air.link(2, 4, None);
+    form(&mut w, &[4, 5], &other, 300, 15_000);
+    w.ble_range(2, 4, -50);
+    let t4 = w.local(4);
+    assert!(w.nodes[4].stack.node.backhaul.ble.request(t4, ble_addr(2), id(2), Why::Parent));
+    w.run_until(2_000, |w| w.ble_linked(2, 4)).expect("the stranger links to b");
+    let up = w.now();
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    // While it is up: b's neighbours (mesh/peers, the topology) never include it, and b's
+    // stack never sees one of its sealed frames.
+    let counted = |w: &World| {
+        let mut out = [Link::default(); splanc_mesh::wifi_p2p::NEIGHBOURS];
+        let n = w.nodes[2].stack.links(w.local(2), &mut out);
+        out[..n].iter().any(|l| l.node == id(4) || l.node == id(5))
+    };
+    let closed = w.run_until(PROVE_US / 1_000 + 2_000, |w| counted(w) || !w.ble_linked(2, 4)).expect("the stranger's link closes");
+    assert!(!counted(&w), "b counted a lamp of another mesh");
+    assert!(closed * 1_000 <= PROVE_US + 1_000_000, "closed after {closed} ms");
+    let bl = w.nodes[2].stack.node.backhaul.ble.stats;
+    assert!(bl.rx_other_mesh > 0, "its sealed frames reached b's leg: {bl:?}");
+    assert!(bl.closed_foreign + w.nodes[4].stack.node.backhaul.ble.stats.closed_foreign >= 1);
+    assert_eq!(w.nodes[2].stack.node.backhaul.ble.proven_peer(), None);
+    // The lamp only b reaches is then listed and joins over b.
+    w.run_until(20_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("c listed after the stranger let go");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    w.run_until(5_000, |w| !w.ble_linked(2, 3)).expect("discovery link closed");
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(30_000, |w| is_member(w, 3)).expect("c joined over b");
+    assert!(w.ble_linked(2, 3), "c's only path is b");
+    // c joined over the link it already held: it waits for b's frames from the join, and
+    // keeps the link.
+    w.run_ms(PROVE_US / 1_000 + 2_000);
+    assert!(w.ble_linked(2, 3), "the member link stays: {:?}", w.nodes[3].stack.node.backhaul.ble.stats);
+    assert_eq!(w.nodes[3].stack.node.backhaul.ble.proven_peer(), Some(id(2)));
+    eprintln!("stranger link up {} ms, closed after {closed} ms; c proven after {} ms", (w.now() - up) / 1_000, w.nodes[3].stack.node.backhaul.ble.stats.prove_ms);
+}
+
+/// A gateway and one member (the Pi bridge of `bridge_mesh_join`), session synced and the
+/// member listed: what #955 measured.
+fn pair_mesh(seed: u64) -> World {
+    let mut w = World::new(RadioModel::default(), seed);
+    for i in 0..2 {
+        w.add(id(i), Placement::at(i as f64 * 3.0, 0.0));
+    }
+    let all: Vec<usize> = (0..2).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &all, 10_000).expect("synced");
+    report_status(&mut w, 1);
+    w.run_until(5_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(1))).expect("listed");
+    w
+}
+
+/// One awaited commit (op 9_000+), the member answering what it gets; `lose(w, ms)` runs every
+/// 10 ms from the send. The result, and how many copies of the commit the member applied.
+fn awaited(w: &mut World, op: u32, mut lose: impl FnMut(&mut World, i64)) -> (splanc_mesh::gateway::OpResult<64>, usize) {
+    let mut upto = [0, w.nodes[1].controls().len()];
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, 3_000_000).expect("sent");
+    let mut ms = 0;
+    loop {
+        lose(w, ms);
+        w.run_ms(10);
+        ms += 10;
+        answer_commits(w, &mut upto, 0);
+        if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            let copies = w.nodes[1].controls().iter().filter(|c| c.2 == op).count();
+            return (r, copies);
+        }
+        assert!(ms < 5_000, "no result");
+    }
+}
+
+/// #955: a member deaf to the gateway for longer than the link's retries (a Pi bridge misses
+/// every attempt of 1 to 9 % of controls) never got the control, and the operation timed out
+/// with it missing: relayed controls had no end-to-end retry, the replies did. The gateway now
+/// sends the same sealed command again while the operation waits, and the member answers.
+#[test]
+fn a_control_lost_to_a_deaf_member_is_sent_again() {
+    use splanc_mesh::gateway::Status;
+    let mut w = pair_mesh(81);
+    // Deaf for 300 ms from the send: every link attempt of the first copy is lost.
+    let (r, copies) = awaited(&mut w, 9_001, |w, ms| w.air.link_loss_oneway(GW, 1, if ms < 300 { 1.0 } else { 0.0 }));
+    let st = w.nodes[GW].stack.fanout.stats;
+    eprintln!("deaf 300 ms: complete {} status {:?} latency {:?} ms, resent {}", r.complete, &r.status[..r.n], &r.latency_ms[..r.n], st.resent);
+    assert!(r.complete && r.status[0] == Status::Ok, "{r:?}");
+    assert_eq!(copies, 1);
+    assert_eq!(st.resent, 1, "one copy, at RESEND_US");
+    assert!(r.latency_ms[0] >= 400 && r.latency_ms[0] < 1_000, "{:?}", r.latency_ms);
+    // Deaf past the second copy (0.4 s and 1.2 s): still missing at the deadline, two copies.
+    let (r, copies) = awaited(&mut w, 9_002, |w, ms| w.air.link_loss_oneway(GW, 1, if ms < 1_500 { 1.0 } else { 0.0 }));
+    assert!(!r.complete && r.status[0] == Status::Missing && copies == 0, "{r:?}");
+    assert_eq!(w.nodes[GW].stack.fanout.stats.resent, 3);
+    // A healthy link: answered at once, nothing sent again.
+    let (r, copies) = awaited(&mut w, 9_003, |_, _| {});
+    assert!(r.complete && copies == 1 && w.nodes[GW].stack.fanout.stats.resent == 3, "{r:?}");
+}
+
+/// The copy never applies a command twice: the member took the first copy but its answer was
+/// lost (the reply's own retry comes 1 s later), so the gateway sends the command again; the
+/// member refuses it as not new and the operation completes on the retried answer.
+#[test]
+fn a_resent_control_is_not_applied_twice() {
+    let mut w = pair_mesh(82);
+    let stale0 = w.nodes[1].stack.sessions.stats.stale;
+    let (r, copies) = awaited(&mut w, 9_011, |w, ms| w.air.link_loss_oneway(1, GW, if ms < 700 { 1.0 } else { 0.0 }));
+    let st = w.nodes[GW].stack.fanout.stats;
+    eprintln!("answer lost 700 ms: complete {} latency {:?} ms, resent {}, member refused {}", r.complete, &r.latency_ms[..r.n], st.resent, w.nodes[1].stack.sessions.stats.stale - stale0);
+    assert!(r.complete, "{r:?}");
+    assert_eq!(copies, 1, "applied once");
+    assert!(st.resent >= 1 && w.nodes[1].stack.sessions.stats.stale > stale0, "the copy was sent and refused");
+}
+
+/// Member 2 hears nobody (member 1 passes a broadcast on, so both paths count).
+fn deaf(w: &World, on: bool) {
+    for i in [GW, 1] {
+        w.air.link_loss_oneway(i, 2, if on { 1.0 } else { 0.0 });
+    }
+}
+
+/// Nobody hears member 2.
+fn unheard(w: &World, on: bool) {
+    for i in [GW, 1] {
+        w.air.link_loss_oneway(2, i, if on { 1.0 } else { 0.0 });
+    }
+}
+
+/// Share `op` from the gateway and run until all have applied it, calling `lose` (which
+/// sets the links' loss) every ms. How long that took, in ms.
+fn share_with(w: &mut World, op: u32, mut lose: impl FnMut(&mut World, i64)) -> i64 {
+    w.share_effect(GW, op, &effect_bytes(2_000, op as u8), None).expect("share");
+    let mut ms = 0;
+    while !w.nodes.iter().all(|n| n.applied.iter().any(|a| a.op_id == op)) {
+        lose(w, ms);
+        w.run_ms(1);
+        ms += 1;
+        assert!(ms < 16_000, "op {op}: not applied everywhere");
+    }
+    deaf(w, false);
+    unheard(w, false);
+    w.run_ms(4_000);
+    ms
+}
+
+fn share_mesh(seed: u64) -> World {
+    share_mesh_of(3, seed)
+}
+
+/// A gateway and `n - 1` members, all in session, on mesh time and listed at the gateway.
+fn share_mesh_of(n: usize, seed: u64) -> World {
+    let mut w = room(n, seed);
+    let c = creds(&w);
+    let all: Vec<usize> = (0..n).collect();
+    form(&mut w, &all, &c, 300, 30_000);
+    w.unlock_and_sync(GW, SESSION, &all, 30_000).expect("synced");
+    w.run_until(20_000, |w| w.nodes.iter().all(|x| x.stack.time.synced())).expect("mesh time");
+    for i in 1..n {
+        report_status(&mut w, i);
+    }
+    w.run_until(20_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).count() == n - 1).expect("listed");
+    w.run_ms(1_000);
+    w
+}
+
+/// Every node applied `op` once, on one instant, none late.
+fn applied_together(w: &World, op: u32) {
+    let a: Vec<Vec<&Applied>> = w.nodes.iter().map(|n| n.applied.iter().filter(|a| a.op_id == op).collect()).collect();
+    for (i, n) in a.iter().enumerate() {
+        assert_eq!(n.len(), 1, "op {op} node {i}: applied once");
+        assert!(!n[0].late && n[0].mesh_ms == a[0][0].mesh_ms, "op {op} node {i}: {:?}, gateway {:?}", n[0], a[0][0]);
+    }
+}
+
+/// Every node applied `op` once. Not on one instant: with 11 or more lamps in range of each
+/// other some keep their own time (#2383). Use [`applied_together`] here once that is fixed.
+fn applied_once(w: &World, op: u32) {
+    for (i, n) in w.nodes.iter().enumerate() {
+        assert_eq!(n.applied.iter().filter(|a| a.op_id == op).count(), 1, "op {op} node {i}: applied once");
+    }
+}
+
+/// #2332: both messages of a share were one unacked broadcast. A member deaf for longer than
+/// the link's retries at the first one never fetched, the gateway waited for it for
+/// FETCH_TIMEOUT_US, and the whole mesh switched 12 s late. The gateway now sends the message
+/// again to the members that have not answered.
+#[test]
+fn a_share_lost_to_a_deaf_member_is_sent_again() {
+    let mut w = share_mesh(91);
+    let resent = |w: &World| w.nodes[GW].stack.fanout.stats.resent;
+    // Nothing lost: no copy.
+    let ms0 = share_with(&mut w, 0x4000_0001, |_, _| {});
+    applied_together(&w, 0x4000_0001);
+    assert_eq!(resent(&w), 0);
+    // Deaf for 1.5 s at the first message; a control in between moves its session's sequence
+    // on, so the first message's own bytes would be refused.
+    let ms1 = share_with(&mut w, 0x4000_0002, |w, ms| {
+        deaf(w, ms < 1_500);
+        if ms == 1_600 {
+            let t = w.local(GW);
+            w.nodes[GW].stack.send_control(t, CONN, 77, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0)).expect("control");
+        }
+    });
+    applied_together(&w, 0x4000_0002);
+    // The control in between reached both members before the switch: the same look on both.
+    for i in 1..3 {
+        let at = w.nodes[i].controls().iter().find(|c| c.2 == 77).map(|c| c.0);
+        let on = w.nodes[i].applied.iter().find(|a| a.op_id == 0x4000_0002).map(|a| a.at);
+        assert!(at.is_some() && at < on, "node {i}: control at {at:?}, switch at {on:?}");
+    }
+    let copies = resent(&w);
+    eprintln!("share: {ms0} ms with nothing lost, {ms1} ms with a member deaf for 1.5 s, {copies} copies");
+    assert!(copies >= 1 && ms1 < 3_000, "{ms1} ms, {copies} copies");
+}
+
+#[test]
+fn a_switch_lost_to_a_deaf_member_is_sent_again_in_time() {
+    let mut w = share_mesh(92);
+    // Deaf from when it holds the effect (it still answers "have") until the first copy of the
+    // second message has gone out. Without copies it never hears of the switch.
+    let op = 0x4000_0011;
+    let hash = sha256(&effect_bytes(2_000, op as u8));
+    share_with(&mut w, op, |w, _| {
+        deaf(w, w.nodes[2].blobs.get(&hash).is_some() && w.nodes[GW].stack.fanout.stats.resent == 0);
+    });
+    assert!(w.nodes[GW].stack.fanout.stats.resent >= 1, "copies went out");
+    applied_together(&w, op);
+}
+
+/// A large mesh's copy takes several packets (8 members each), more than the outbox may have
+/// room for. A copy that only partly fits is not started over: its first packets went out
+/// again on every tick while the rest found no room.
+#[test]
+fn a_copy_of_several_packets_goes_out_once() {
+    const N: usize = 33;
+    let mut w = share_mesh_of(N, 94);
+    let op = 0x4000_0031;
+    let (mut sent0, mut controls, mut copies, mut room) = (0, 0, 0, 0);
+    let ms = share_with(&mut w, op, |w, ms| {
+        // Nobody hears the gateway for 2.6 s: 32 members wait at the first copy (2 s), and
+        // nothing but controls and copies leaves the gateway.
+        for i in 1..N {
+            w.air.link_loss_oneway(GW, i, if ms < 2_600 { 1.0 } else { 0.0 });
+        }
+        if ms == 0 {
+            // The smallest packets there are (a link with a small MTU): a copy for 32 members then
+            // takes more of them than the outbox holds.
+            room = w.nodes[GW].stack.node.net.mesh.max_payload();
+            w.nodes[GW].stack.node.net.mesh.set_max_payload(0);
+        }
+        if ms == 2_600 {
+            // An effect's chunks don't fit such packets: back to the usual ones for the fetch.
+            w.nodes[GW].stack.node.net.mesh.set_max_payload(room);
+        }
+        if ms == 1_950 {
+            sent0 = w.nodes[GW].stack.node.net.mesh.stats.originated;
+        }
+        // The outbox is full when a tick begins, and has some room again when it is the copy's turn.
+        while (1_950..2_300).contains(&ms) && w.nodes[GW].stack.node.net.mesh.outbox_free() > 0 {
+            let t = w.local(GW);
+            let to = Targets::nodes(&[id(1)]).expect("one target");
+            w.nodes[GW].stack.send_control(t, CONN, 5_000 + controls, to, &set_uniforms_msg(&[(3, 0.5)], true, 0)).expect("control");
+            controls += 1;
+        }
+        if ms == 2_599 {
+            copies = w.nodes[GW].stack.node.net.mesh.stats.originated - sent0 - controls;
+            // One copy, the controls' own repeats and what a gateway says by itself in 0.65 s.
+            let resent = w.nodes[GW].stack.fanout.stats.resent;
+            eprintln!("{} members deaf: {copies} packets ({resent} of the copy) beside {controls} controls", N - 1);
+            assert!(copies <= 16, "{copies} packets");
+            assert!(resent > w.nodes[GW].stack.node.net.mesh.outbox_cap() as u32, "{resent}: the copy fits the outbox, so this tests nothing");
+        }
+    });
+    eprintln!("{} members: applied everywhere after {ms} ms", N - 1);
+    applied_once(&w, op);
+    assert!(controls >= 3, "the outbox was kept busy");
+    // The second copy (4.5 s) reaches everybody. An answer the gateway drops then (more come in
+    // one tick than it keeps, #2386) is asked for by the third one at 8 s.
+    assert!(ms < 9_000, "{ms} ms");
+}
+
+/// Copies cost a healthy large mesh little: answers of many members take longer than two.
+#[test]
+fn copies_in_a_healthy_large_mesh() {
+    for n in [17, 33] {
+        let mut w = share_mesh_of(n, 95);
+        let op = 0x4000_0041;
+        let sent0 = w.nodes[GW].stack.node.net.mesh.stats.originated;
+        let ms = share_with(&mut w, op, |_, _| {});
+        let sent = w.nodes[GW].stack.node.net.mesh.stats.originated - sent0;
+        eprintln!("{} members, nothing lost: applied everywhere after {ms} ms, {} packets of copies, {sent} sent in all", n - 1, w.nodes[GW].stack.fanout.stats.resent);
+        applied_once(&w, op);
+    }
+}
+
+/// #2386: the receipts for the members' "have" answers can fill the gateway's outbox just when
+/// the switch message is due. It was dropped then: the gateway switched, the others didn't.
+#[test]
+fn a_share_reaches_every_lamp_of_a_healthy_mesh() {
+    for n in [8, 9, 10, 13, 25] {
+        for seed in 1..=4 {
+            let mut w = share_mesh_of(n, 5_000 + seed);
+            let op = 0x4000_0051;
+            let ms = share_with(&mut w, op, |_, _| {});
+            applied_once(&w, op);
+            assert!(ms < 3_000, "{} members, seed {seed}: {ms} ms", n - 1);
+        }
+    }
+}
+
+/// Answers lost, not messages: the copies reach a member that has them already. It applies
+/// the effect once, and does not fetch it again.
+#[test]
+fn a_resent_share_is_not_applied_twice() {
+    let mut w = share_mesh(93);
+    let op = 0x4000_0021;
+    w.share_effect(GW, op, &effect_bytes(2_000, op as u8), None).expect("share");
+    // Unheard from the second message on, past the copies before the switch.
+    let mut applying = false;
+    for _ in 0..1_500 {
+        applying |= w.nodes[GW].stack.dist.is_some_and(|d| d.applying);
+        unheard(&w, applying);
+        w.run_ms(1);
+    }
+    unheard(&w, false);
+    assert!(applying, "the second message was seen going out");
+    w.run_ms(4_000);
+    let got = w.nodes[2].stack.blobs.stats.chunks_in;
+    let one = effect_bytes(2_000, 0).len().div_ceil(splanc_mesh::blob::CHUNK) as u32;
+    applied_together(&w, op);
+    assert!(w.nodes[GW].stack.fanout.stats.resent >= 1, "copies went out");
+    assert!(got < 2 * one, "{got} chunks for an effect of {one}");
+    // Kept only to know the copies: a lamp with nothing pending still heals others (on_look).
+    assert!(w.nodes[2].stack.scene_pending().is_none());
+}
+
+/// 1225-424 mesh_invite (`control to c: 7/8`): a member the gateway lists (its status was
+/// heard) but whose session handshake has not run yet, because the gateway broadcasts its grant
+/// every GRANT_EVERY_US, so up to 5 s after a join. The gateway waits for that member's answer, but
+/// the sealed command carried no entry for it (only roster members get one), so the member
+/// dropped it as not for it (`not_targeted`) and the operation timed out with it missing. Sending
+/// the same bytes again cannot reach it. The gateway now offers its grant at once to a member
+/// it waits for that is not in its roster, and the copy it sends at RESEND_US is sealed anew for
+/// such members (a fresh sequence: they never had the first).
+#[test]
+fn a_control_reaches_a_member_listed_before_its_session_handshake() {
+    use splanc_mesh::gateway::Status;
+    let mut w = World::new(RadioModel::default(), 83);
+    for i in 0..3 {
+        w.add(id(i), Placement::at(i as f64 * 3.0, 0.0));
+    }
+    let all: Vec<usize> = (0..3).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    // c is away while the gateway unlocks: it holds no session and is not in the roster.
+    w.set_online(2, false);
+    w.unlock_and_sync(GW, SESSION, &[0, 1], 10_000).expect("b synced");
+    report_status(&mut w, 1);
+    w.run_until(5_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(1))).expect("b listed");
+    w.set_online(2, true);
+    report_status(&mut w, 2);
+    w.run_until(3_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(2))).expect("c listed");
+    assert!(!w.nodes[2].synced(SESSION), "c has no session yet");
+    let op = 9_021;
+    let mut upto = [0, w.nodes[1].controls().len(), w.nodes[2].controls().len()];
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, 3_000_000).expect("sent");
+    let mut ms = 0;
+    let r = loop {
+        w.run_ms(10);
+        ms += 10;
+        answer_commits(&mut w, &mut upto, 0);
+        if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            break r;
+        }
+        assert!(ms < 5_000, "no result");
+    };
+    let copies = |w: &World, i: usize| w.nodes[i].controls().iter().filter(|c| c.2 == op).count();
+    let st = w.nodes[GW].stack.fanout.stats;
+    eprintln!("late roster: complete {} nodes {:?} status {:?} latency {:?} ms, resent {}", r.complete, &r.nodes[..r.n], &r.status[..r.n], &r.latency_ms[..r.n], st.resent);
+    assert!(r.complete && r.status[..r.n].iter().all(|s| *s == Status::Ok), "{r:?}");
+    assert_eq!((copies(&w, 1), copies(&w, 2)), (1, 1), "each member applied it once");
+    assert_eq!(st.resealed, 1, "sealed anew for c once");
+    assert!(r.latency_ms[1] < 1_000, "c answered the copy at RESEND_US: {:?}", r.latency_ms);
+}
+
+/// bridge_app_e2e ai_send: an agent unlocks a gateway and sends its command at once, before
+/// any member has joined the session. Every member is listed, the roster is empty: the gateway
+/// applied the command itself and never answered. It now waits for the listed members, and
+/// sends them the command once they are in the session: more of them than one sealed copy for
+/// late members holds (RESEND_LATE).
+#[test]
+fn a_control_right_after_the_unlock_reaches_the_members_and_is_answered() {
+    use splanc_mesh::gateway::Status;
+    let mut w = World::new(RadioModel::default(), 84);
+    let n = 7;
+    for i in 0..n {
+        w.add(id(i), Placement::at(i as f64 * 1.5, 0.0));
+    }
+    let all: Vec<usize> = (0..n).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    for i in 1..n {
+        report_status(&mut w, i);
+    }
+    w.run_until(5_000, |w| (1..n).all(|i| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(i)))).expect("listed");
+    let g = w.grant(GW, SESSION);
+    let t = w.local(GW);
+    w.nodes[GW].stack.unlock(t, CONN, &g, None).expect("grant");
+    assert!(w.nodes[GW].stack.gateway.as_ref().is_some_and(|g| g.is_empty()), "nobody has joined the session yet");
+    let op = 9_031;
+    let mut upto: Vec<usize> = (0..n).map(|i| w.nodes[i].controls().len()).collect();
+    let t = w.local(GW);
+    let _ = w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, 2_000_000);
+    let mut ms = 0;
+    let r = loop {
+        w.run_ms(10);
+        ms += 10;
+        answer_commits(&mut w, &mut upto, 0);
+        if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            break r;
+        }
+        assert!(ms < 5_000, "no answer in 5 s");
+    };
+    eprintln!("right after the unlock: {ms} ms, complete {} status {:?} latency {:?} ms", r.complete, &r.status[..r.n], &r.latency_ms[..r.n]);
+    assert!(r.complete && r.n == n - 1 && r.status[..r.n].iter().all(|s| *s == Status::Ok), "{r:?}");
+    for i in 1..n {
+        assert_eq!(w.nodes[i].controls().iter().filter(|c| c.2 == op).count(), 1, "member {i} applied it once");
+    }
+}
+
+/// The same with one of the three lamps switched off a moment before: the answer comes when the
+/// caller's own time limit runs out (the app's schedule save asks for 4 s, the agent sends none:
+/// 2 s), inside what they wait, and names the lamp that didn't get the command.
+#[test]
+fn an_early_control_names_the_lamp_that_is_off() {
+    use splanc_mesh::gateway::Status;
+    for (seed, limit_ms) in [(85, 2_000i64), (86, 4_000)] {
+        let mut w = World::new(RadioModel::default(), seed);
+        for i in 0..3 {
+            w.add(id(i), Placement::at(i as f64 * 3.0, 0.0));
+        }
+        let all: Vec<usize> = (0..3).collect();
+        let c = creds(&w);
+        form(&mut w, &all, &c, 300, 15_000);
+        report_status(&mut w, 1);
+        report_status(&mut w, 2);
+        w.run_until(5_000, |w| (1..3).all(|i| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(i)))).expect("listed");
+        w.set_online(2, false);
+        let g = w.grant(GW, SESSION);
+        let t = w.local(GW);
+        w.nodes[GW].stack.unlock(t, CONN, &g, None).expect("grant");
+        assert!(w.nodes[GW].stack.gateway.as_ref().is_some_and(|g| g.is_empty()));
+        let op = 9_041;
+        let mut upto = vec![0, w.nodes[1].controls().len(), w.nodes[2].controls().len()];
+        w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, limit_ms * 1_000).expect("kept");
+        let mut ms = 0;
+        let r = loop {
+            w.run_ms(10);
+            ms += 10;
+            answer_commits(&mut w, &mut upto, 0);
+            if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+                break r;
+            }
+            assert!(ms < 5_000, "no answer in 5 s");
+        };
+        let of = |n: usize| (0..r.n).find(|&k| r.nodes[k] == id(n)).map(|k| r.status[k]);
+        eprintln!("one of three off, limit {limit_ms}: {ms} ms, complete {} nodes {:04x?} status {:?}", r.complete, &r.nodes[..r.n], &r.status[..r.n]);
+        assert!(!r.complete, "never reported as done");
+        assert_eq!((r.n, of(1), of(2)), (2, Some(Status::Ok), Some(Status::Missing)));
+        assert!(ms <= limit_ms + 50, "{ms} ms");
+    }
+}
+
+// ---- Mesh-only members, "camp" (docs/design/mesh-discovery-invite.md §18) ----
+
+/// Invite lamp `x` (fresh, on the mesh's channel) through the gateway and wait for it to join.
+fn invite_join(w: &mut World, x: usize) {
+    w.nodes[x].stack.disco.hello = true;
+    w.power_on(x, None);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(x)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(x)).unwrap();
+    let cmd = sign_invite(w, &w.admin, id(x), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(20_000, |w| is_member(w, x)).expect("joined");
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, false);
+}
+
+/// An invited lamp camps (§18): it never needs the AP, its radio sits on the mesh channel,
+/// a reboot brings it back camped, and when the AP (so the gateway and the app-provisioned
+/// member) moves channel it finds the mesh again by sweeping and takes controls there.
+#[test]
+fn an_invited_member_camps_and_follows_the_mesh_to_a_new_channel() {
+    let mut w = room(3, 51);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    assert!(!w.nodes[GW].stack.membership.state.unwrap().camp, "app-provisioned lamps do not camp");
+    // The AP's channel: the gateway and b are associated there; c is on it too (fresh).
+    for i in 0..3 {
+        w.nodes[i].radio_ch = home;
+    }
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    invite_join(&mut w, 2);
+    let s = w.nodes[2].stack.membership.state.unwrap();
+    assert!(s.camp, "an invited lamp camps");
+    assert_eq!(s.channel, home);
+    w.nodes[2].radio_ch = 0; // it is on no AP: only camping tunes its radio
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+    assert_eq!(w.air.chan(w.nodes[2].index), home, "camped on the mesh channel");
+
+    // A reboot: back camped (through the persisted bytes), a member again on the same channel.
+    w.reboot(2);
+    w.run_until(15_000, |w| is_member(w, 2) && w.nodes[2].synced(SESSION)).expect("back as a member");
+    assert!(w.nodes[2].stack.membership.state.unwrap().camp, "camp survives a reboot");
+    assert_eq!(w.air.chan(w.nodes[2].index), home);
+
+    // The AP moves to another channel: the gateway and b follow it (as the firmware's
+    // ChannelRule `Followed` does); c, camped on the old one, hears nothing and sweeps.
+    let to = if home == 11 { 1 } else { 11 };
+    for i in 0..2 {
+        w.nodes[i].radio_ch = to;
+        w.nodes[i].stack.set_channel(to);
+    }
+    let ms = w.run_until(40_000, |w| w.nodes[2].stack.membership.state.is_some_and(|s| s.channel == to) && w.air.chan(w.nodes[2].index) == to).unwrap_or_else(|| {
+        panic!("c never found the mesh on {to}: camp {:?} chan {}", w.nodes[2].stack.camp.stats, w.air.chan(w.nodes[2].index))
+    });
+    let st = w.nodes[2].stack.camp.stats;
+    eprintln!("camp: found the mesh on ch {to} {ms} ms after the move; {st:?}");
+    // The design's worst case (§18.2): lost clock, the home dwell, then the 12 other channels;
+    // plus one advert period for the dwell that finds it.
+    use splanc_mesh::camp::{CAMP_LOST_US, HOME_DWELL_US, SWEEP_DWELL_US};
+    let promise = (CAMP_LOST_US + HOME_DWELL_US + 12 * SWEEP_DWELL_US) / 1_000 + 1_000;
+    assert!(ms <= promise, "found within {promise} ms: {ms} ms");
+    assert_eq!((st.sweeps, st.found), (1, 1));
+    // Controls reach it on the new channel.
+    w.run_ms(3_000);
+    let sent = control(&mut w, 0x5c01, Targets::All);
+    w.run_until(3_000, |w| w.nodes[2].controls().iter().any(|c| c.2 == 0x5c01)).unwrap_or_else(|| panic!("no control on the new channel (sent at {sent})"));
+    // The new channel is persisted: a reboot comes back on it.
+    w.reboot(2);
+    w.run_until(15_000, |w| is_member(w, 2)).expect("member after the reboot");
+    assert_eq!(w.nodes[2].stack.membership.state.unwrap().channel, to);
+    assert_eq!(w.nodes[2].stack.camp.stats.sweeps, 0, "no sweep needed after the reboot");
+}
+
+/// Train 1227-485 mesh_invite attempt 1: the camped member's own Bluetooth connects (two,
+/// ~7 s) kept its radio deaf; the lost clock ran through them, it swept off the mesh's channel
+/// and lost every control for the rest of the phase. Its own connect is not a lost mesh: no
+/// sweep, and the next control reaches it on home.
+#[test]
+fn a_camped_member_deaf_in_its_own_bluetooth_connect_does_not_sweep() {
+    use splanc_mesh::ble_leg::{Order, Why};
+    let mut w = room(3, 52);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    for i in 0..3 {
+        w.nodes[i].radio_ch = home;
+    }
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    invite_join(&mut w, 2);
+    assert!(w.nodes[2].stack.membership.state.unwrap().camp);
+    w.nodes[2].radio_ch = 0;
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+    w.run_ms(2_000);
+    // 8.5 s in its own full-duty connects (two ran back to back on rig-2, then nothing was heard until
+    // the next advert): deaf to the mesh both ways, longer than CAMP_LOST_US.
+    for ms in (0..8_500).step_by(10) {
+        let t = w.local(2);
+        if let Some(b) = w.nodes[2].stack.node.backhaul.ble_leg() {
+            b.connecting = Some((Order::Connect { addr: [9; 6], node: 0x2002, gentle: false }, Why::Parent, t));
+        }
+        for i in 0..2 {
+            w.air.link_loss(i, 2, if ms < 8_500 { 1.0 } else { 0.0 });
+        }
+        w.run_ms(10);
+    }
+    if let Some(b) = w.nodes[2].stack.node.backhaul.ble_leg() {
+        b.connecting = None;
+    }
+    for i in 0..2 {
+        w.air.link_loss(i, 2, 0.0);
+    }
+    // Then 5 s more of listening.
+    w.run_ms(5_000);
+    let st = w.nodes[2].stack.camp.stats;
+    eprintln!("own connect 8.5 s: camp {st:?}, chan {}", w.air.chan(w.nodes[2].index));
+    assert_eq!(st.sweeps, 0, "its own connect counted as a lost mesh: {st:?}");
+    assert_eq!(w.air.chan(w.nodes[2].index), home);
+    let sent = control(&mut w, 0x5c11, Targets::All);
+    w.run_until(3_000, |w| w.nodes[2].controls().iter().any(|c| c.2 == 0x5c11)).unwrap_or_else(|| panic!("no control after its connect (sent at {sent})"));
+}
+
+/// Camp off (the admin's set_camp, or new Wi-Fi credentials): the lamp's radio is the
+/// device's again; camp on: it tunes to the mesh channel.
+#[test]
+fn set_camp_turns_mesh_only_mode_off_and_on() {
+    let mut w = room(3, 53);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    for i in 0..3 {
+        w.nodes[i].radio_ch = home;
+    }
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    invite_join(&mut w, 2);
+    assert!(w.nodes[2].stack.membership.set_camp(false), "changed");
+    assert!(!w.nodes[2].stack.membership.set_camp(false), "unchanged");
+    w.nodes[2].radio_ch = 6;
+    w.run_ms(500);
+    assert_eq!(w.air.chan(w.nodes[2].index), 6, "not camping: the device's channel");
+    let t = w.local(2);
+    assert!(w.nodes[2].stack.camp_step(t).is_none());
+    assert!(w.nodes[2].stack.membership.set_camp(true));
+    w.run_ms(500);
+    assert_eq!(w.air.chan(w.nodes[2].index), home, "camping: the mesh channel");
+    // Leaving the mesh drops camp with the state.
+    w.nodes[2].stack.leave();
+    let t = w.local(2);
+    assert!(w.nodes[2].stack.camp_step(t).is_none());
+}
+
+/// Three lamps in a session, all with firmware that announces the group's last change
+/// (docs/design/mesh-m6.md "A lamp that missed a change"), showing effect 1.
+fn looks_room(seed: u64) -> World {
+    let mut w = room(3, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("b, c sync");
+    w.run_until(10_000, |w| (0..3).all(|i| w.nodes[i].stack.time.synced())).expect("mesh time");
+    for n in &mut w.nodes {
+        n.looks = true;
+        n.stack.set_caps(splanc_mesh::gateway::CapsMsg { fx_max: 32_768, ..Default::default() });
+    }
+    w.run_ms(1_000);
+    group_shows(&mut w, 1, &[0, 1, 2]);
+    w
+}
+
+/// The gateway shares effect `k` with the whole mesh; `on` show it.
+fn group_shows(w: &mut World, k: u8, on: &[usize]) {
+    let e = effect_bytes(1_500, k);
+    w.share_effect(GW, 0x100 + u32::from(k), &e, None).expect("share");
+    let h = sha256(&e);
+    w.run_until(20_000, |w| on.iter().all(|&i| w.nodes[i].showing == Some(h))).expect("shown");
+}
+
+fn shows(w: &World, i: usize, k: u8) -> bool {
+    w.nodes[i].showing == Some(sha256(&effect_bytes(1_500, k)))
+}
+
+/// A lamp out of reach for a change, its session intact (no reboot, no rejoin): seen and
+/// caught up from its own announcement, once, and nothing is sent after that.
+#[test]
+fn a_member_that_missed_a_change_catches_up() {
+    let mut w = looks_room(71);
+    let at = w.nodes[GW].stack.look.at_s;
+    assert!((0..3).all(|i| w.nodes[i].stack.look.at_s == at && at != 0), "one time for the change, everywhere");
+    w.run_ms(12_000);
+    w.set_online(2, false);
+    group_shows(&mut w, 2, &[0, 1]);
+    w.run_ms(20_000);
+    assert!(shows(&w, 2, 1));
+    let before = w.nodes[2].applied.len();
+    w.set_online(2, true);
+    let ms = w.run_until(120_000, |w| shows(w, 2, 2)).expect("caught up");
+    assert_eq!(w.nodes[2].stack.look, w.nodes[GW].stack.look);
+    w.run_ms(200_000);
+    assert_eq!(w.nodes[2].applied.len(), before + 1, "once");
+    assert_eq!(w.nodes[1].stack.behind, None);
+    assert_eq!(w.nodes[GW].stack.behind, None);
+    eprintln!("missed change: caught up {ms} ms after it was back");
+}
+
+/// A lamp with a newer change than the gateway: the gateway's older one is not sent to it,
+/// and the gateway can say so to the app.
+#[test]
+fn a_gateway_that_is_behind_sends_nothing_and_says_so() {
+    let mut w = looks_room(72);
+    w.run_ms(12_000);
+    let newer = splanc_mesh::look::LookMsg { id: [7; 8], at_s: w.nodes[GW].stack.look.at_s + 60, own_s: 0 };
+    w.nodes[1].stack.look = newer;
+    w.run_until(3_000, |w| w.nodes[GW].stack.behind.is_some()).expect("a change is announced at once");
+    w.run_ms(80_000);
+    assert_eq!(w.nodes[GW].stack.healed, 0);
+    assert!(shows(&w, 1, 1));
+    assert_eq!(w.nodes[GW].stack.behind, Some((id(1), newer)));
+    // The app sent it again: nothing to say any more.
+    group_shows(&mut w, 3, &[0, 1, 2]);
+    w.run_ms(80_000);
+    assert_eq!(w.nodes[GW].stack.behind, None);
+}
+
+/// Right after a change a lamp may still announce the one before (its share is on the way, or
+/// waits for its instant): no catch-up into that. Later it is one that missed it.
+#[test]
+fn a_catch_up_waits_until_the_change_has_settled() {
+    use splanc_mesh::stack::HEAL_QUIET_S;
+    let mut w = looks_room(75);
+    let old = w.nodes[1].stack.look;
+    w.run_ms(12_000);
+    group_shows(&mut w, 2, &[0, 1, 2]);
+    w.nodes[1].stack.look = old;
+    w.run_ms(1_000 * (HEAL_QUIET_S as i64 - 3));
+    assert_eq!(w.nodes[GW].stack.healed, 0, "not yet");
+    w.run_until(120_000, |w| w.nodes[GW].stack.healed == 1).expect("then it is");
+}
+
+/// A lamp that can't take the catch-up (its player refuses): tried again at growing gaps,
+/// not at every announcement; the next change starts afresh.
+#[test]
+fn a_catch_up_that_fails_is_repeated_ever_less_often() {
+    let mut w = looks_room(73);
+    w.run_ms(12_000);
+    w.set_online(2, false);
+    group_shows(&mut w, 2, &[0, 1]);
+    w.nodes[2].stuck = true;
+    w.set_online(2, true);
+    w.run_ms(15 * 60_000);
+    let n = w.nodes[GW].stack.healed;
+    assert!((3..=5).contains(&n), "0, 1, 2 and 10 minutes apart: {n} in 15 minutes");
+    w.nodes[2].stuck = false;
+    w.run_until(12 * 60_000, |w| w.nodes[2].stack.look == w.nodes[GW].stack.look).expect("never given up");
+}
+
+/// Members with older firmware announce nothing, and an older gateway ignores what follows
+/// the capabilities: both as before.
+#[test]
+fn older_firmware_in_the_mesh_changes_nothing() {
+    for old in [GW, 2] {
+        let mut w = looks_room(74);
+        w.nodes[old].looks = false;
+        w.nodes[old].stack.look = Default::default();
+        w.run_ms(12_000);
+        w.set_online(2, false);
+        group_shows(&mut w, 2, &[0, 1]);
+        w.set_online(2, true);
+        w.run_ms(150_000);
+        assert_eq!(w.nodes[GW].stack.healed, 0, "old={old}");
+        assert_eq!(w.nodes[GW].stack.fanout.member(w.local(GW), id(2)).and_then(|m| m.caps).map(|c| c.fx_max), Some(32_768), "old={old}: capabilities still read");
+    }
+}
+
+/// #2383: more lamps than a lamp has slots for neighbours' clocks ([`splanc_mesh::meshtime::PEERS`]).
+/// One room of `m` lamps switched on `stagger` ms apart, or two such rooms that don't hear each
+/// other, joined a minute later by `between` lamps that hear both. All on one time after what the
+/// rules allow (below), nobody more than 5 ms from another, no step after it.
+fn many_lamps_share_one_time(m: usize, between: usize, stagger: i64, seed: u64) {
+    let mut w = World::new(RadioModel::default(), 2383 + seed);
+    let n = if between > 0 { 2 * m + between } else { m };
+    for i in 0..n {
+        let r = |k: u64, of: u64| (i as u64 + 1).wrapping_mul(k).wrapping_add(seed * 40_503) % of;
+        w.add(id(i), Placement { x_m: (i % 6) as f64, y_m: (i / 6) as f64, enclosure_db: 15.0, clock_offset_us: r(2_654_435_761, 5_000_000) as i64, clock_ppm: r(48_271, 41) as f64 - 20.0, ..Placement::at(0.0, 0.0) });
+    }
+    let both: Vec<usize> = (0..between).collect();
+    for i in between..n {
+        for j in between..n {
+            if between > 0 && (i < between + m) != (j < between + m) {
+                w.air.link_loss_oneway(i, j, 1.0);
+            }
+        }
+    }
+    let c = creds(&w);
+    let rooms: Vec<usize> = (between..n).collect();
+    form(&mut w, &rooms, &c, stagger, 60_000);
+    if between > 0 {
+        form(&mut w, &both, &c, 300, 60_000);
+    }
+    // The rules one after the other (meshtime's `settle_us`): the lamp between gets the last slot,
+    // which goes round among those without one of their own (VISIT_US each); a first fit, and the
+    // hold before a group yields; a gap up to STEP_US is slewed, at MAX_SLEW_PPM less the 40 ppm
+    // two clocks here drift apart. Rooms of 10 and one between: 48 s + 9.5 s + 109 s = 166 s.
+    use splanc_mesh::meshtime::{BEACON_US, FIT_MIN, PEERS, VISIT_US, YIELD_GROUP_US};
+    use splanc_mesh::timesync::{MAX_SLEW_PPM, STEP_US};
+    let slot = if between > 0 { (m - 1 + between).saturating_sub(PEERS - 1) as i64 * VISIT_US } else { 0 };
+    let settle = slot + FIT_MIN as i64 * BEACON_US + YIELD_GROUP_US + STEP_US * 1_000_000 / (MAX_SLEW_PPM - 40);
+    w.run_ms(settle / 1_000);
+    let steps: Vec<u32> = w.nodes.iter().map(|x| x.stack.time.stats.steps).collect();
+    for s in 0..120 {
+        w.run_ms(1_000);
+        let t: Vec<i64> = (0..n).map(|i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+        let apart = t.iter().max().unwrap() - t.iter().min().unwrap();
+        assert!(apart < 5_000, "{m} lamps, {between} between, {stagger} ms apart, seed {seed}: {apart} us apart after {s} s");
+    }
+    assert_eq!(steps, w.nodes.iter().map(|x| x.stack.time.stats.steps).collect::<Vec<_>>(), "stepped: {m} lamps, {between} between, {stagger} ms apart, seed {seed}");
+}
+
+#[test]
+fn a_room_full_of_lamps_shares_one_time() {
+    for (m, stagger, seed) in [(12, 300, 1), (12, 20, 2), (16, 20, 3), (33, 300, 4)] {
+        many_lamps_share_one_time(m, 0, stagger, seed);
+    }
+}
+
+#[test]
+fn two_full_rooms_joined_by_one_lamp_share_one_time() {
+    for (between, seed) in [(1, 1), (1, 2), (2, 3)] {
+        many_lamps_share_one_time(10, between, 300, seed);
+    }
 }

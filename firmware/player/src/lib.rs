@@ -160,9 +160,13 @@ struct ActiveCapture {
     stop_at_ms: Option<i64>,
 }
 
-/// Upper bound on a group capture's shared code space (ids): keeps the codeword
-/// well inside u32 and the cycle short (2^12 ids = 13 data bits + SEC-DED).
-pub const MAX_CODE_SPACE: u32 = 4096;
+/// Upper bound on a capture's code space (ids): solo (`led_count`) and group
+/// (the shared `code_space`) alike. 2^15 covers Splanc MAX's 20 outputs x 1024
+/// LEDs (20,480) with room for a group (D-431: "raise the cap for MAX"). The
+/// code book grows with the space on its own (`CodeSpec::derive`): 2^15 ids =
+/// 16 data bits + 6 SEC-DED bits = a 22-bit codeword (4096 was 19), well inside
+/// u32, and the cycle grows by 1-3 frames. Mirrored in web/src/geom/groupCode.ts.
+pub const MAX_CODE_SPACE: u32 = 32768;
 
 /// Group-capture code layout from the wire (feature "group_capture"):
 /// `(code_offset, code_space)`, validated against the physical LED count.
@@ -380,16 +384,17 @@ fn board_lists_gpio(caps: &[u8], gpio: i32) -> bool {
         let Some(key) = varint(caps, &mut o) else { return false };
         let Some(v) = value(caps, &mut o, key & 7) else { return false };
         let (2, Some(pin)) = (key >> 3, v) else { continue };
-        let mut p = 0;
-        while p < pin.len() {
-            let Some(k) = varint(pin, &mut p) else { break };
-            if k == 0x08 {
-                if varint(pin, &mut p).map(|g| g as i64) == Some(gpio as i64) {
-                    return true;
-                }
-            } else if value(pin, &mut p, k & 7).is_none() {
-                break;
-            }
+        // proto3 leaves a zero out: a pin without field 1 is GPIO 0.
+        let (mut p, mut listed) = (0, Some(0));
+        while p < pin.len() && listed.is_some() {
+            listed = match varint(pin, &mut p) {
+                Some(0x08) => varint(pin, &mut p),
+                Some(k) => value(pin, &mut p, k & 7).and(listed),
+                None => None,
+            };
+        }
+        if listed.map(|g| g as i64) == Some(i64::from(gpio)) {
+            return true;
         }
     }
     false
@@ -538,9 +543,16 @@ pub struct Player {
     features: &'static [&'static str],
     /// One feature set at run time after the static ones (the firmware's flash: its JEDEC id
     /// and whether erase auto-suspend is on, PR-41), empty for none.
-    extra_feature: micropb::heapless::String<32>,
+    extra_feature: micropb::heapless::String<64>,
+    /// An encoded SafeStart ([`Player::set_safe_start`]); empty on a normal start.
+    safe_start: &'static [u8],
     /// The .fxb format version the effects VM accepts (welcome.fxb_format).
     fxb_format: u32,
+    /// Why the device last restarted (welcome.last_reset, proto LastReset), set at boot
+    /// by [`Player::set_last_reset`]; 0 = unknown.
+    last_reset: u32,
+    /// The player clock (ms since boot) at the message being handled: welcome.uptime_s.
+    now_ms: i64,
     /// This fixture's room pose (set_fixture_pose); None = unposed. `pose_gen`
     /// bumps on every change so the firmware re-derives its room-frame LED cache
     /// and persists (unless `pose_commit` is false).
@@ -566,12 +578,18 @@ pub struct Player {
     /// GPIOs another output owns (the enabled Ethernet's RMII / MDIO pins),
     /// refused as LED data pins; -1 = unused slot. Set by the firmware.
     reserved_gpios: [i32; MAX_RESERVED_GPIOS],
+    /// GPIOs that are never an LED data pin on this chip ([`Player::set_never_gpios`]).
+    never_gpios: &'static [i32],
     /// LEDs (summed) this boot's per-LED buffers hold (0 = unbounded / not
     /// reported): a count change past it is accepted, persisted, and asks the
     /// firmware to reboot into the bigger size ([`Player::take_reboot_request`]).
     led_capacity: u32,
     /// Latched by a count change past `led_capacity`; drained by the firmware.
     reboot_request: bool,
+    /// The longest channel this boot's transmit buffer sends in parallel with the other
+    /// (0 = no such limit): two channels configured past it also ask for the reboot, so
+    /// they go out together instead of one after the other.
+    led_parallel: u32,
 }
 
 impl Player {
@@ -607,7 +625,10 @@ impl Player {
             board_caps_sets: (false, false, false),
             features: &[],
             extra_feature: micropb::heapless::String::new(),
+            safe_start: &[],
             fxb_format: 0,
+            last_reset: 0,
+            now_ms: 0,
             pose: None,
             pose_gen: 0,
             pose_commit: true,
@@ -617,8 +638,10 @@ impl Player {
             out_max_per_channel: 0,
             net_channels: 0,
             reserved_gpios: [-1; MAX_RESERVED_GPIOS],
+            never_gpios: &[],
             led_capacity: 0,
             reboot_request: false,
+            led_parallel: 0,
         }
     }
 
@@ -648,6 +671,7 @@ impl Player {
         recv_ms: i64,
         send_ms: i64,
     ) -> Option<pb::ServerMessage> {
+        self.now_ms = send_ms;
         let Some(msg) = req.msg() else {
             return Some(error("bad_message", "envelope has no message set"));
         };
@@ -785,6 +809,7 @@ impl Player {
             | CMsg::SubmitDriver(_)
             | CMsg::RemoveDriver(_)
             | CMsg::GetDriverState(_)
+            | CMsg::DriverBlob(_)
             | CMsg::SetSensorMount(_)
             | CMsg::SetCaptureProfile(_)
             | CMsg::GetCaptureProfile(_) => {
@@ -795,6 +820,9 @@ impl Player {
             // extra `Some(error(..))` site costs a ServerMessage-sized slot in debug
             // builds, and the host test stacks are already near their limit.)
             CMsg::GetTlsInfo(_)
+            // Storage usage: measured by main.cpp, answered by the player_app ffi.
+            | CMsg::GetStorage(_)
+            | CMsg::ResetStorage(_)
             | CMsg::OtaBegin(_)
             | CMsg::OtaChunk(_)
             | CMsg::OtaFinish(_)
@@ -838,7 +866,20 @@ impl Player {
             | CMsg::SetClockConfig(_)
             | CMsg::SetSchedule(_)
             | CMsg::DeleteSchedule(_)
-            | CMsg::GetSchedule(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
+            | CMsg::GetSchedule(_)
+            // Loop mode and the kiosk guest pass: the player_app (loop_ffi.rs, kiosk_ffi.rs).
+            | CMsg::SetLoop(_)
+            | CMsg::DeleteLoop(_)
+            | CMsg::GetLoops(_)
+            | CMsg::LoopControl(_)
+            | CMsg::KioskVisitorHello(_)
+            // The device log: the firmware's C++ (devlog_wire.h), ahead of the core.
+            | CMsg::GetDeviceLog(_)
+            // Topics: the player_app uniform pool (uniform_pool.rs lm_topic_set).
+            | CMsg::SetTopic(_)
+            | CMsg::StoreScene(_)
+            | CMsg::CueScene(_)
+            | CMsg::GetScenes(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
             // Fire-and-forget: Pi-profile telemetry, set_texture (a video frame),
             // and set_jit (the JIT debug/bench toggle) — all handled by the fx
             // layer before they reach here. Dropped.
@@ -1218,6 +1259,10 @@ impl Player {
             if !ok {
                 return error("bad_message", "gpio out of range");
             }
+            // Listed or not: driving one of these can cut the lamp off for good.
+            if self.never_gpios.contains(&gpio) {
+                return error("bad_message", "gpio carries the lamp's radio, USB or flash");
+            }
             if self.reserved_gpios.contains(&gpio) {
                 return error("bad_message", "gpio in use by Ethernet");
             }
@@ -1318,6 +1363,14 @@ impl Player {
     pub fn set_identity(&mut self, mac: &str, device_name: &str) {
         self.mac = s64(mac);
         self.device_name = s64(device_name);
+    }
+
+    /// Why the device last restarted (proto LastReset: 1 power-on, 2 software, 3 crash,
+    /// 4 watchdog, 5 brownout, 6 external, 7 deep sleep), echoed in every `welcome` with
+    /// the uptime so a client can tell the owner the lamp restarted and why. Called once
+    /// at init by the firmware, which reads the chip's reset reason.
+    pub fn set_last_reset(&mut self, reason: u32) {
+        self.last_reset = reason;
     }
 
     /// Set the firmware build info echoed in `welcome` (called once at init by the
@@ -1423,6 +1476,8 @@ impl Player {
             r#fw_git_dirty: self.fw_git_dirty,
             r#fw_version: self.fw_version.clone(),
             r#fxb_format: self.fxb_format,
+            r#uptime_s: (self.now_ms.max(0) / 1000) as u32,
+            r#last_reset: pb::LastReset(self.last_reset as i32),
             ..Default::default()
         };
         w.set_brightness(self.output_brightness as f64);
@@ -1526,7 +1581,7 @@ impl Player {
         let cap = out.len();
         let mut w: &mut [u8] = out;
         if let Some(SMsg::Welcome(wl)) = &reply.r#msg {
-            if !self.features.is_empty() || self.pose.is_some() {
+            if !self.features.is_empty() || self.pose.is_some() || !self.safe_start.is_empty() {
                 return self.encode_welcome(wl, out);
             }
         }
@@ -1568,7 +1623,11 @@ impl Player {
             .sum();
         let pose_len = self.pose.as_ref().map(|p| p.compute_size());
         let pose = pose_len.map_or(0, |n| 1 + sizeof_varint32(n as u32) + n);
-        let inner = wl.compute_size() + feats + pose;
+        let safe = match self.safe_start.len() {
+            0 => 0,
+            n => 2 + sizeof_varint32(n as u32) + n,
+        };
+        let inner = wl.compute_size() + feats + pose + safe;
         {
             let mut enc = PbEncoder::new(&mut w);
             // ServerMessage.welcome = 1; Welcome.features = 10, Welcome.pose = 12.
@@ -1583,6 +1642,11 @@ impl Player {
                 enc.encode_tag(Tag::from_parts(12, WIRE_TYPE_LEN)).ok()?;
                 enc.encode_varint32(n as u32).ok()?;
                 p.encode(&mut enc).ok()?;
+            }
+            if !self.safe_start.is_empty() {
+                // Welcome.safe_start = 19 (a two-byte tag).
+                enc.encode_tag(Tag::from_parts(19, WIRE_TYPE_LEN)).ok()?;
+                enc.encode_bytes(self.safe_start).ok()?;
             }
         }
         Some(cap - w.len())
@@ -1645,15 +1709,21 @@ impl Player {
         self.fxb_format = fxb_format;
     }
 
-    /// A feature known only at run time, served after the static ones (empty: none).
+    /// This start left saved settings off: an encoded SafeStart, served in every welcome.
+    pub fn set_safe_start(&mut self, msg: &'static [u8]) {
+        self.safe_start = msg;
+    }
+
+    /// Features known only at run time, served after the static ones: comma-separated
+    /// (empty: none).
     pub fn set_extra_feature(&mut self, f: &str) {
         self.extra_feature.clear();
         let _ = self.extra_feature.push_str(f);
     }
 
-    /// The static features, then the run-time one.
+    /// The static features, then the run-time ones.
     fn all_features(&self) -> impl Iterator<Item = &str> {
-        self.features.iter().copied().chain(Some(self.extra_feature.as_str()).filter(|f| !f.is_empty()))
+        self.features.iter().copied().chain(self.extra_feature.as_str().split(',').filter(|f| !f.is_empty()))
     }
 
     /// The features declared by [`Player::set_features`].
@@ -1784,7 +1854,10 @@ impl Player {
         if ch < HW_CHANNELS && self.out_max_per_channel > 0 && n > self.out_max_per_channel {
             return Some("led_count exceeds the board's max_leds_per_channel");
         }
-        if self.out_max_leds > 0 && self.total_with(ch, n) > self.out_max_leds {
+        // Not for a count that doesn't grow: a stored configuration this firmware no longer
+        // has room for must stay editable, one channel at a time.
+        let grows = n > self.led_counts[ch].unwrap_or(0);
+        if grows && self.out_max_leds > 0 && self.total_with(ch, n) > self.out_max_leds {
             // The channels share one set of per-LED buffers: the SUM must fit
             // what this board's heap can buffer (board.max_leds).
             return Some(
@@ -1802,6 +1875,12 @@ impl Player {
         for (d, s) in self.reserved_gpios.iter_mut().zip(pins.iter().filter(|p| **p >= 0)) {
             *d = *s;
         }
+    }
+
+    /// The GPIOs that carry this lamp's radio link, USB or flash: refused as LED data pins
+    /// whatever the board descriptor lists. Call once at boot.
+    pub fn set_never_gpios(&mut self, pins: &'static [i32]) {
+        self.never_gpios = pins;
     }
 
     /// LED channels that carry LEDs: the GPIO channels, then the network ones.
@@ -1831,6 +1910,14 @@ impl Player {
         self.led_capacity
     }
 
+    /// Record the longest channel this boot's transmit buffer sends in parallel with
+    /// the other (0 = no limit). A single-channel lamp's buffer holds just its LEDs, so a
+    /// second channel added later may not fit the parallel layout: like outgrowing
+    /// `led_capacity`, that is persisted and answered `reboot_required`. Call once at boot.
+    pub fn set_led_parallel(&mut self, leds: u32) {
+        self.led_parallel = leds;
+    }
+
     /// Read + clear the reboot latch: a count change outgrew this boot's LED
     /// buffers; the firmware restarts (after the reply goes out) to resize.
     pub fn take_reboot_request(&mut self) -> bool {
@@ -1838,10 +1925,15 @@ impl Player {
     }
 
     /// After a count change: true (and the config forced to persist, the latch
-    /// set) when the hardware total outgrew this boot's buffers.
+    /// set) when the hardware total outgrew this boot's buffers, or two channels
+    /// outgrew the transmit buffer's parallel layout (`led_parallel`).
     fn outgrew_capacity(&mut self) -> bool {
         let total = self.total_with(0, self.led_counts[0].unwrap_or(0));
-        if self.led_capacity == 0 || total <= self.led_capacity {
+        // Already as many as the heap can hold: a restart wouldn't make room.
+        let full = self.out_max_leds > 0 && self.led_capacity >= self.out_max_leds;
+        let (c0, c1) = (self.led_counts[0].unwrap_or(0), self.led_counts.get(1).copied().flatten().unwrap_or(0));
+        let parallel_short = self.led_parallel > 0 && c0 > 0 && c1 > 0 && c0.max(c1) > self.led_parallel;
+        if self.led_capacity == 0 || full || (total <= self.led_capacity && !parallel_short) {
             return false;
         }
         self.reboot_request = true;
@@ -2020,6 +2112,17 @@ impl Player {
             }
             _ => false,
         }
+    }
+
+    /// End the active capture and the counting pattern (their client lost the lamp to
+    /// another one). True if either was on.
+    pub fn end_patterns(&mut self) -> bool {
+        let was = self.active.is_some() || self.counting.is_some();
+        self.active = None;
+        self.counting = None;
+        self.counting_order = [0, 1, 2];
+        self.counting_channel = 0;
+        was
     }
 
     /// Pattern clock epoch of the active capture, if any (integer ms).

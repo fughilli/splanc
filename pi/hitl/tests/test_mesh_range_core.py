@@ -7,6 +7,7 @@ from mesh_range_core import (
     Point,
     coax_equivalent_m,
     fit,
+    markdown_gate,
     parse,
     state_key,
     verdict,
@@ -67,6 +68,15 @@ def test_gate_passes_a_symmetric_flagged_pair():
     assert ok, why
 
 
+def test_gate_passes_rig1_noise():
+    # #1029's three hitl-rig-1 runs (2026-12-19): sigmas 0.351 / 0.234 m, A->B vs B->A
+    # 3.103 / 2.869 m. Ordinary rig-1 noise (main has 0.468), failed at the old 0.30.
+    ok, why = verdict(_pair(3103, 351, 2869, 234))
+    assert ok, why
+    ok, why = verdict(_pair(1639, 351, 878, 234))
+    assert ok, why
+
+
 def test_gate_failures():
     # B->A missing.
     r = _gate(PEER, BA)
@@ -76,7 +86,7 @@ def test_gate_failures():
     ok, why = verdict(_gate(PEER, BA.replace("phase_self=39", "phase_self=41")))
     assert not ok and any("disagree" in w for w in why)
     # A wide estimate, too few exchanges, A->B vs B->A apart, "calibrated".
-    for bad in ("sigma_mm=400", "n=3", "range_mm=1500", "cal=1"):
+    for bad in ("sigma_mm=600", "n=3", "range_mm=1500", "cal=1"):
         key = bad.split("=")[0]
         line = " ".join(bad if t.startswith(key + "=") else t for t in BA.split())
         assert not verdict(_gate(PEER, line))[0], bad
@@ -87,6 +97,29 @@ def test_gate_failures():
     r = _gate(PEER, BA)
     r.render_on["b"]["dt_max_ms"] = 80
     assert not verdict(r)[0]
+
+
+def _pair(ab_mm: int, ab_sigma: int, ba_mm: int, ba_sigma: int) -> GateResult:
+    def line(node: str, mm: int, sig: int) -> str:
+        return (
+            f"[mesh] range id={node} range_mm={mm} sigma_mm={sig} n=16 age_ms=100 "
+            "phase_self=41 phase_peer=41 cal=0 ppb=8000"
+        )
+
+    return _gate(line("3a70", ab_mm, ab_sigma), line("dba8", ba_mm, ba_sigma))
+
+
+def test_gate_ab_ba_within_the_estimates_error():
+    # rig-5 base-10 (2026-12-17): 0.936 vs 1.580 m, sigmas 0.175 / 0.292 (z = 1.9): symmetric
+    # within its error, so it passes although the flat 0.6 m bound alone would fail it.
+    ok, why = verdict(_pair(936, 175, 1580, 292))
+    assert ok, why
+    # Precise estimates still get the flat bound: 0.65 m apart at sigmas 0.05 fails.
+    ok, why = verdict(_pair(300, 50, 950, 50))
+    assert not ok and any("differ > 0.600" in w for w in why)
+    # Noisy ones get 3 sigma of the difference (1.02 m here), not unbounded.
+    ok, why = verdict(_pair(300, 175, 1400, 292))
+    assert not ok and any("differ > 1.02" in w for w in why)
 
 
 def test_fit_recovers_k_per_state_and_slope():
@@ -121,3 +154,28 @@ def test_gate_checks_the_phase_force():
     r.self_b, _ = parse([forced.replace("forced=1", "forced=0")])
     ok, why = verdict(r)
     assert not ok and any("never done" in w for w in why)
+
+
+def test_two_way_lines():
+    # hitl-rig-1 train 1225-389, both ends now reporting the two-way mean: the one-way values
+    # (0.819 / 0.058 m) are 0.76 m apart, which the gate used to fail; they are reported only.
+    ab = (
+        "[mesh] range id=1f48 range_mm=438 sigma_mm=88 n=32 age_ms=100 phase_self=41 "
+        "phase_peer=41 cal=0 ppb=4002 oneway_mm=819 two_way=1"
+    )
+    ba = (
+        "[mesh] range id=1130 range_mm=438 sigma_mm=88 n=32 age_ms=100 phase_self=41 "
+        "phase_peer=41 cal=0 ppb=-4004 oneway_mm=58 two_way=1"
+    )
+    r = _gate(ab, ba)
+    assert (r.ab.oneway_m, r.ab.two_way, r.ba.oneway_m) == (0.819, True, 0.058)
+    ok, why = verdict(r)
+    assert ok, why
+    assert "| one-way (m, this end's direction) | 0.819 | 0.058 |" in markdown_gate(r)
+    # A side whose neighbour's estimate never arrived fails; older firmware (no field) does not.
+    ok, why = verdict(_gate(ab, ba.replace("two_way=1", "two_way=0")))
+    assert not ok and any("one-way only" in w for w in why)
+    assert verdict(_gate(PEER, BA))[0]
+    # One-way values metres apart (a broken stamp) still fail.
+    ok, why = verdict(_gate(ab.replace("oneway_mm=819", "oneway_mm=2400"), ba))
+    assert not ok and any("one-way" in w and "> 1.500" in w for w in why)

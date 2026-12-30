@@ -53,6 +53,27 @@ pub enum Port {
     /// The wall clock on mesh time ([`crate::wallclock::WallRecord`], RTC PR-8). Admin-class.
     /// (24 is taken by the live-update authenticator in the mesh-tesla stack, #551.)
     Clock = 25,
+    /// Kiosk visitor play (D-720, docs/design/kiosk-mode.md): `kind ‖` a `CONTROL` body or a
+    /// scene, from the gateway lamp a visitor with a valid guest pass is connected to. NOT
+    /// admin-class: the mesh envelope vouches for the sender being a member, and the scope is
+    /// what anyone holding the kiosk's public QR code may do anyway (play effects, uniforms,
+    /// brightness, crossfade, back to the show; never settings, schedules or firmware). Each
+    /// receiver checks it again against its OWN kiosk config (on, visitor mesh allowed) and
+    /// the visitor arm list ([`crate::gateway::visitor_arm`]) before acting on it.
+    Visitor = 26,
+    /// A device-log read (docs/design/device-log.md, [`crate::devlog`]): the gateway's
+    /// request to one member and that member's one-frame answer, unicast and never ACKed.
+    /// NOT admin-class (read-only; the gateway's own admission is the gate) and NOT in
+    /// [`Port::HIGH_PRIORITY`]: at or above `BULK` it is the lowest relay and outbox class,
+    /// so a control relayed or originated next to it always goes first.
+    DevLog = 27,
+    /// Topics: generic publish/subscribe (docs/design/mesh-messaging.md, [`crate::topic`]). A
+    /// publisher (a fixture's IMU, a driver's `export`s) sends the last values of its topics,
+    /// stamped with mesh time; subscribers' effects read them as uniforms. Local scope (one
+    /// hop) by default. NOT admin-class (a member's envelope is enough) and NOT in
+    /// [`Port::HIGH_PRIORITY`]: bulk class, so control always goes first, and a lost value is
+    /// covered by the next one. (28 is taken by the beat, #1477.)
+    Topic = 29,
 }
 
 /// Ports reserved for Splanc (dropped until assigned; the assigned ones above match first).
@@ -70,6 +91,9 @@ impl Port {
             22 => Port::Freshness,
             23 => Port::Bulk,
             25 => Port::Clock,
+            26 => Port::Visitor,
+            27 => Port::DevLog,
+            29 => Port::Topic,
             _ => return None,
         })
     }
@@ -86,7 +110,7 @@ impl Port {
 
     /// `swarm_net`'s relay priority bitmap for these ports: control, membership, time and
     /// freshness are never starved by bulk (the drop policy evicts bulk first).
-    pub const HIGH_PRIORITY: u32 = (1 << 16) | (1 << 19) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 25);
+    pub const HIGH_PRIORITY: u32 = (1 << 16) | (1 << 19) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 25) | (1 << 26);
 }
 
 /// Who a `CONTROL` packet is for (§3.3, §7.7): everyone, a group, or up to 8 nodes.
@@ -168,6 +192,8 @@ impl Targets {
 pub struct ControlHeader {
     pub op_id: u32,
     /// [`ControlHeader::WANT_REPLY`]: each target answers on `REPLY` (M5 aggregation).
+    /// [`ControlHeader::VISITOR`]: kiosk visitor play (set by the receiver for a `VISITOR`
+    /// port packet, never trusted from the wire on `CONTROL`).
     pub flags: u8,
     pub targets: Targets,
 }
@@ -175,6 +201,13 @@ pub struct ControlHeader {
 impl ControlHeader {
     /// Targets answer with a [`crate::gateway::ReplyMsg`] (ACKed unicast to the origin).
     pub const WANT_REPLY: u8 = 1;
+    /// Kiosk visitor play (D-720): the member applies it under its own kiosk's visitor scope.
+    pub const VISITOR: u8 = 2;
+
+    /// Kiosk visitor play ([`ControlHeader::VISITOR`]).
+    pub fn visitor(&self) -> bool {
+        self.flags & Self::VISITOR != 0
+    }
 
     pub fn new(op_id: u32, targets: Targets) -> ControlHeader {
         ControlHeader { op_id, flags: 0, targets }
@@ -220,6 +253,17 @@ pub struct Inbound<'a> {
     pub body: &'a [u8],
     /// It came from an admin session's gateway, MAC'd for this node.
     pub admin: bool,
+    /// The admin session's command framing (None: not admin-signed).
+    pub cmd: Option<Cmd>,
+}
+
+/// An admin-signed packet's session and sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cmd {
+    pub session: u32,
+    pub seq: u64,
+    /// Accepted late ([`crate::admin::Verdict::Late`]): older than a control already accepted.
+    pub late: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,23 +383,24 @@ impl Router {
             return Err(RouteReject::Unsigned);
         }
         if !p.admin_class() {
-            return Ok(Inbound { origin, port: p, body: payload, admin: false });
+            return Ok(Inbound { origin, port: p, body: payload, admin: false, cmd: None });
         }
         let c = Command::parse(payload).ok_or(RouteReject::Malformed)?;
         // Envelope trust: the mesh key vouches for the sender being a member, nothing more.
-        let signed = if c.session == SESSION_ENVELOPE {
+        let cmd = if c.session == SESSION_ENVELOPE {
             if !ctx.envelope_trust {
                 return Err(RouteReject::Untrusted);
             }
-            false
+            None
         } else {
-            match sessions.check(&c, origin, port, ctx.mesh_id, ctx.me, ctx.mesh_time_s) {
-                Verdict::Accept => {}
+            let late = match sessions.check(&c, origin, port, ctx.mesh_id, ctx.me, ctx.mesh_time_s) {
+                Verdict::Accept => false,
+                Verdict::Late => true,
                 Verdict::NotForMe => return Err(RouteReject::NotTargeted),
                 Verdict::Hold { session } => return Err(RouteReject::Held { session }),
                 Verdict::Reject(r) => return Err(RouteReject::Refused(r)),
-            }
-            true
+            };
+            Some(Cmd { session: c.session, seq: c.seq, late })
         };
         if p == Port::Control {
             let (h, _) = ControlHeader::decode(c.body).ok_or(RouteReject::Malformed)?;
@@ -363,7 +408,7 @@ impl Router {
                 return Err(RouteReject::NotTargeted);
             }
         }
-        Ok(Inbound { origin, port: p, body: c.body, admin: signed })
+        Ok(Inbound { origin, port: p, body: c.body, admin: cmd.is_some(), cmd })
     }
 }
 
@@ -483,10 +528,24 @@ mod tests {
         let mut r = Router::new();
         let mut s = Sessions::new();
         let c = ctx(5, &[]);
-        assert_eq!(r.route(&c, &mut s, 1, 17, b"reply").unwrap(), Inbound { origin: 1, port: Port::Reply, body: b"reply", admin: false });
+        assert_eq!(r.route(&c, &mut s, 1, 17, b"reply").unwrap(), Inbound { origin: 1, port: Port::Reply, body: b"reply", admin: false, cmd: None });
         assert!(r.route(&c, &mut s, 1, 22, b"fresh").is_ok());
-        assert_eq!(r.route(&c, &mut s, 1, 26, b"x"), Err(RouteReject::Reserved));
+        assert_eq!(r.route(&c, &mut s, 1, 28, b"x"), Err(RouteReject::Reserved));
+        // A shared IMU (sensor-core.md): a member's envelope, ordinary priority, never a guest's.
+        assert_eq!(r.route(&c, &mut s, 1, 29, b"i").unwrap(), Inbound { origin: 1, port: Port::Topic, body: b"i", admin: false, cmd: None });
+        assert!(!Port::Topic.admin_class() && !Port::Topic.guest_follows());
+        assert_eq!(Port::HIGH_PRIORITY & (1 << 29), 0);
+        // A device-log read (docs/design/device-log.md): a member's envelope, the lowest class.
+        assert_eq!(r.route(&c, &mut s, 1, 27, b"q").unwrap(), Inbound { origin: 1, port: Port::DevLog, body: b"q", admin: false, cmd: None });
+        assert!(!Port::DevLog.admin_class() && !Port::DevLog.guest_follows());
+        assert_eq!(Port::HIGH_PRIORITY & (1 << 27), 0);
+        assert!(Port::DevLog as u8 >= Port::Bulk as u8, "bulk relay/outbox class");
         assert_eq!(r.route(&c, &mut s, 1, 40, b"x"), Err(RouteReject::UnknownPort));
+        // Kiosk visitor play (D-720): a member's envelope is enough (each receiver checks its
+        // own kiosk); never for a guest.
+        assert!(!Port::Visitor.admin_class() && !Port::Visitor.guest_follows());
+        assert_eq!(r.route(&c, &mut s, 1, 26, b"v").unwrap(), Inbound { origin: 1, port: Port::Visitor, body: b"v", admin: false, cmd: None });
+        assert_eq!(Port::HIGH_PRIORITY & (1 << 26), 1 << 26);
         // The wall clock (RTC PR-8) is admin-class: a bare body is not a command.
         assert!(Port::Clock.admin_class() && !Port::Clock.guest_follows());
         assert_eq!(Port::from_u8(25), Some(Port::Clock));
@@ -499,6 +558,7 @@ mod tests {
         let mut s = Sessions::new();
         let c = RouteCtx { role: Role::Guest, ..ctx(5, &[]) };
         assert_eq!(r.route(&c, &mut s, 1, 16, b"x"), Err(RouteReject::GuestForbidden));
+        assert_eq!(r.route(&c, &mut s, 1, 26, b"x"), Err(RouteReject::GuestForbidden));
         assert_eq!(r.route(&c, &mut s, 1, 20, b"scene"), Err(RouteReject::Unsigned));
     }
 }

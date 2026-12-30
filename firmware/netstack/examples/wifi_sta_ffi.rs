@@ -11,7 +11,7 @@
 use ledmapper_bss::BssOption;
 use ledmapper_netstack::lmac;
 use ledmapper_netstack::mac::{rx_frame, RxRing, SideQueue};
-use ledmapper_netstack::{p2p, tx};
+use ledmapper_netstack::{ftm, p2p, tx};
 use ledmapper_netstack::sta::{Out, Sta};
 use ledmapper_netstack::tx::TxRing;
 use ledmapper_netstack::wpa::PmkDeriv;
@@ -81,6 +81,22 @@ unsafe fn stamp_tx_seq(f: &mut [u8]) {
         f[23] = (TX_SEQ >> 4) as u8;
         TX_SEQ = (TX_SEQ + 1) & 0x0fff;
     }
+}
+
+/// The sequence number the next stamped frame gets (0..4095).
+#[no_mangle]
+pub extern "C" fn ns_mac_tx_seq() -> u32 {
+    unsafe { TX_SEQ as u32 }
+}
+
+/// Move the sequence counter (mod 4096). The transport owns its position: a per-boot
+/// random start, carried across a soft reset, and jumped while an AP still holding our
+/// previous boot's station ignores us (player_app/join_guard.h). Every mgmt/data frame
+/// is stamped here, so a number written into a header by the caller never reaches the
+/// air; this is the only way to set it.
+#[no_mangle]
+pub extern "C" fn ns_mac_set_tx_seq(seq: u32) {
+    unsafe { TX_SEQ = (seq & 0x0fff) as u16 }
 }
 // BssOption (not Option): its empty state is all-zero, so these statics are .bss rather
 // than .data (which the image would also carry in flash; see //firmware/bss).
@@ -180,18 +196,32 @@ pub extern "C" fn ns_wpa_on_eapol(eapol: *const u8, len: u32, out: *mut u8, cap:
     }
 }
 
-/// CCMP-encrypt an outbound data frame: `hdr` is the 24-byte 802.11 header (Protected
-/// bit set), `payload` is the LLC/SNAP + L3 bytes. Writes the full protected MPDU
-/// (header + CCMP header + ciphertext + MIC) to `out`; returns its length (0 if no keys).
+/// An unprotected EAPOL frame on a link that is up: if it is the AP repeating message 3 (it
+/// never got our message 4), writes message 4 to `out` and returns its length; else 0.
 #[no_mangle]
-pub extern "C" fn ns_sta_encrypt(hdr: *const u8, hdr_len: u32, payload: *const u8, payload_len: u32,
-                                 out: *mut u8, cap: u32) -> u32 {
+pub extern "C" fn ns_wpa_on_m3_again(eapol: *const u8, len: u32, out: *mut u8, cap: u32) -> u32 {
+    unsafe {
+        let Some(sup) = SUP.as_mut() else { return 0 };
+        let n = sup.on_m3_again(core::slice::from_raw_parts(eapol, len as usize)).min(cap as usize);
+        core::ptr::copy_nonoverlapping(sup.last_tx().as_ptr(), out, n);
+        n as u32
+    }
+}
+
+/// CCMP-protect an outbound data frame IN PLACE: `hdr` is the 802.11 header (Protected bit
+/// set, 26 bytes for QoS Data); the LLC/SNAP + L3 payload is already at
+/// `frame[hdr_len + 8..][..payload_len]` (`ccmp::ccmp_body_offset`). Writes the header and
+/// the CCMP header in front of it, encrypts it in place and appends the MIC; `cap` is the
+/// buffer's size from `frame`. Returns the MPDU length from `frame` (0 without keys or if
+/// it doesn't fit).
+#[no_mangle]
+pub extern "C" fn ns_sta_encrypt_in_place(hdr: *const u8, hdr_len: u32, frame: *mut u8, payload_len: u32,
+                                          cap: u32) -> u32 {
     unsafe {
         let Some(sup) = SUP.as_mut() else { return 0 };
         let h = core::slice::from_raw_parts(hdr, hdr_len as usize);
-        let p = core::slice::from_raw_parts(payload, payload_len as usize);
-        let o = core::slice::from_raw_parts_mut(out, cap as usize);
-        sup.encrypt_data(h, p, o) as u32
+        let f = core::slice::from_raw_parts_mut(frame, cap as usize);
+        sup.encrypt_data_in_place(h, f, payload_len as usize) as u32
     }
 }
 
@@ -291,7 +321,34 @@ pub extern "C" fn ns_tcp_seq_diag(out: *mut u32) -> u32 {
 pub extern "C" fn ns_tcp_listen(src: *const u8, sport: u16, iss: u32) {
     unsafe {
         let s = core::slice::from_raw_parts(src, 4);
-        cur().set(TcpConn::listen([s[0], s[1], s[2], s[3]], sport, iss));
+        let mut c = TcpConn::listen([s[0], s[1], s[2], s[3]], sport, iss);
+        c.delay_ack = DELAY_ACK;
+        cur().set(c);
+    }
+}
+
+/// Delayed ACKs (`TcpConn::delay_ack`) for connections listened from now on, and the
+/// ones that exist. The app must call `ns_tcp_ack_flush` for each slot every pass.
+static mut DELAY_ACK: bool = false;
+#[no_mangle]
+pub extern "C" fn ns_tcp_set_delay_ack(on: u32) {
+    unsafe {
+        DELAY_ACK = on != 0;
+        for c in (*core::ptr::addr_of_mut!(TCPS)).slots.iter_mut() {
+            if let Some(c) = c.as_mut() {
+                c.delay_ack = on != 0;
+            }
+        }
+    }
+}
+
+/// Send the selected slot's deferred ACK, if no segment carried it (`TcpConn::ack_flush`).
+#[no_mangle]
+pub extern "C" fn ns_tcp_ack_flush(out: *mut u8, cap: u32) -> u32 {
+    unsafe {
+        let Some(c) = cur().as_mut() else { return 0 };
+        let o = core::slice::from_raw_parts_mut(out, cap as usize);
+        c.ack_flush(o) as u32
     }
 }
 
@@ -443,14 +500,15 @@ pub extern "C" fn ns_tcp_take_takeover_request() -> u32 {
     unsafe { cur().as_mut().map(|c| c.take_takeover_request() as u32).unwrap_or(0) }
 }
 
-/// Copy the diagnostics counters, summed over the slots, into `out[0..8]`: rx data
+/// Copy the diagnostics counters, summed over the slots, into `out[0..10]`: rx data
 /// segments, out-of-order (discarded), duplicate, truncated, zero-window ACKs, RTOs, fast
-/// retransmits, segments dropped for a bad IP/TCP checksum. Zeros when there is no
+/// retransmits, segments dropped for a bad IP/TCP checksum, then `out[8..10]`: ACKs
+/// deferred and bare deferred ACKs flushed (delayed ACK). Zeros when there is no
 /// connection.
 #[no_mangle]
 pub extern "C" fn ns_tcp_stats(out: *mut u32) {
     unsafe {
-        let mut v = [0u32; 8];
+        let mut v = [0u32; 10];
         for s in (*core::ptr::addr_of!(TCPS)).slots.iter().filter_map(|c| c.as_ref()).map(|c| c.stats) {
             let f = [
                 s.rx_segs,
@@ -461,6 +519,8 @@ pub extern "C" fn ns_tcp_stats(out: *mut u32) {
                 s.rto,
                 s.fast_rexmit,
                 s.rx_bad_csum,
+                s.ack_deferred,
+                s.ack_flushed,
             ];
             for (a, b) in v.iter_mut().zip(f) {
                 *a = a.wrapping_add(b);
@@ -489,10 +549,31 @@ pub extern "C" fn ns_tcp_state() -> u32 {
     unsafe { state_code(cur().as_ref()) }
 }
 
+/// Why the selected connection went Done (tcp::DoneWhy: 0 none, 1 RTO give-up, 2 the
+/// peer's RST, 3 the peer's FIN, 4 aborted by us): the device log's close reason when the
+/// layers above named none.
+#[no_mangle]
+pub extern "C" fn ns_tcp_done_why() -> u32 {
+    unsafe { cur().as_ref().map(|c| c.done_why as u32).unwrap_or(0) }
+}
+
 /// `ns_tcp_state` of `slot`, without selecting it (0 when out of range).
 #[no_mangle]
 pub extern "C" fn ns_tcp_slot_state(slot: u32) -> u32 {
     unsafe { state_code((*core::ptr::addr_of!(TCPS)).slots.get(slot as usize).and_then(|c| c.as_ref())) }
+}
+
+/// Bytes sent and not yet acknowledged on a slot (snd_nxt - snd_una), leaving the selection
+/// alone: the incident ring's snapshot (firmware/player_app/incident_ring.h), which may run
+/// from another task or the panic handler, reads it. 0 for an empty slot.
+#[no_mangle]
+pub extern "C" fn ns_tcp_slot_inflight(slot: u32) -> u32 {
+    unsafe {
+        (*core::ptr::addr_of!(TCPS)).slots.get(slot as usize).and_then(|c| c.as_ref()).map_or(0, |c| {
+            let d = c.seq_diag();
+            d[1].wrapping_sub(d[0])
+        })
+    }
 }
 
 /// Copy the installed pairwise TK (16 bytes) into `out` for programming the hardware
@@ -607,13 +688,36 @@ pub extern "C" fn ns_mac_rx_shed(own: *const u8, bssid: *const u8, keep_ap_beaco
         let own = &*(own as *const [u8; 6]);
         let bssid = &*(bssid as *const [u8; 6]);
         rx_reap();
-        let junk = |buf: &[u8]| ledmapper_netstack::mac::is_junk(rx_frame(buf), own, bssid, keep_ap_beacons != 0);
+        let junk = |buf: &[u8]| {
+            let f = rx_frame(buf);
+            if f.get(10..16) == Some(&bssid[..]) {
+                if let (0x80 | 0x50, Some(t)) = (f[0], f.get(26..30)) {
+                    let t = u32::from_le_bytes([t[0], t[1], t[2], t[3]]);
+                    AP_TSF.store(t, core::sync::atomic::Ordering::Relaxed);
+                }
+                AP_HEARD.store(true, core::sync::atomic::Ordering::Release);
+            }
+            ledmapper_netstack::mac::is_junk(f, own, bssid, keep_ap_beacons != 0)
+        };
         let mut n = RX.shed_head(junk) as u32;
         // loopTask stalled, or falling behind (the ring half full: a reply burst services RX
         // one frame at a time while frames keep arriving): move the kept frame pinning the
         // head aside and keep shedding behind it, so the ring keeps room for what arrives.
         while stalled != 0 || RX.ready_count() >= RX_SLOTS / 2 {
             let Some(buf) = RX.head_frame() else { break };
+            // The side queue copies the frame now, right after the MAC completed it, and the
+            // MAC writes the RX vector's stamp bytes (its RX timestamp at 12..16, an ACK's t3)
+            // back after completion: a copy taken this early can keep the slot's previous
+            // occupant's stamp. hitl-rig-4 2026-12-24 (mesh_sync_fight soak, main): one AP
+            // beacon moved aside in a 106 ms loopTask stall carried a stamp 46,179 us old,
+            // so mesh time "at" that beacon read 46 ms off. Always let the stamps settle
+            // here (stalls only; up to SETTLE_ROUNDS waits per frame moved).
+            if buf.len() >= ftm::RXV_FTM_LEN {
+                let mut tmp = [0u8; ftm::RXV_FTM_LEN];
+                tmp.copy_from_slice(&buf[..ftm::RXV_FTM_LEN]);
+                let spins = if RXV_SETTLE_SPINS != 0 { RXV_SETTLE_SPINS } else { SIDE_SETTLE_SPINS };
+                rxv_settle_spins(buf, tmp.as_mut_ptr(), spins);
+            }
             if !RX_SIDE.push(buf) {
                 RX_SIDE_FULL = RX_SIDE_FULL.wrapping_add(1);
                 break;
@@ -644,6 +748,35 @@ pub extern "C" fn ns_mac_rx_shed(own: *const u8, bssid: *const u8, keep_ap_beaco
         }
         n
     }
+}
+
+/// Whether [`ns_mac_rx_shed`] met a frame of our AP since the last call (it frees the AP's
+/// beacons before the RX path sees them; join_guard.h ApWatch).
+///
+/// A load and a store, not a swap: the ESP32-C3 has no atomic read-modify-write instruction
+/// (a swap is an illegal instruction there). One core, the 4 ms timer sets it and only the main
+/// loop calls this; cleared only after it read true, so no frame goes unreported.
+static AP_HEARD: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[no_mangle]
+pub extern "C" fn ns_mac_ap_heard() -> bool {
+    let heard = AP_HEARD.load(core::sync::atomic::Ordering::Acquire);
+    if heard {
+        AP_HEARD.store(false, core::sync::atomic::Ordering::Relaxed);
+    }
+    heard
+}
+
+/// The timestamp >> 16 of the last beacon of our AP that [`ns_mac_rx_shed`] met since the last
+/// call (0: none). As above; a beacon that lands between the load and the store is skipped like
+/// any the main loop is too slow for, and the next one follows in 0.1 s.
+static AP_TSF: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[no_mangle]
+pub extern "C" fn ns_mac_ap_tsf() -> u32 {
+    let tsf = AP_TSF.load(core::sync::atomic::Ordering::Relaxed);
+    if tsf != 0 {
+        AP_TSF.store(0, core::sync::atomic::Ordering::Relaxed);
+    }
+    tsf
 }
 
 /// Frames freed by [`ns_mac_rx_shed`] since the last call (then reset); `side` (if
@@ -701,10 +834,59 @@ pub extern "C" fn ns_mac_recv(out: *mut u8, cap: u32) -> u32 {
 }
 
 /// Bound on the wait for the queue's previous arm to be taken (`TxRing::arm_pending`),
-/// in MMIO polls (~10 ms at 160 MHz). The MAC takes an armed descriptor within one
-/// frame's airtime unless the medium is busy; past the bound we arm anyway (the old,
-/// unconditional behaviour) rather than wedge loopTask on a stuck queue.
+/// in MMIO polls (~3.4 ms on a C6: train 336's hung queue spent 162 ms on a 7-attempt
+/// frame, 7 x (this + the 13.2 ms completion wait) + 45 ms of backoff). The MAC takes an
+/// armed descriptor within one frame's airtime unless the medium is busy; past the bound
+/// the queue is recovered (`tx::txq_prepare`) rather than armed over, which left a queue
+/// in the TX-timeout state hung until a reset.
 const ARM_WAIT_POLLS: u32 = 200_000;
+
+extern "C" {
+    fn ets_delay_us(us: u32);
+}
+
+/// Recovery timing (MAC µs clock, `lmac::mac_us`): the arm wait that ended in a recovery
+/// began at `[0]` and the recovery fired at `[1]`; `[2]` = 1 while the first ACKed completion
+/// after it is still to come. `REC_US` = (last, max) recovery fired -> that completion, and
+/// `WAIT_US` the same from the start of the arm wait.
+static mut REC_AT: [u32; 3] = [0; 3];
+static mut REC_US: [u32; 2] = [0; 2];
+static mut WAIT_US: [u32; 2] = [0; 2];
+
+/// Ready queue `q` for its next arm: wait out its previous arm, recovering a hung queue.
+unsafe fn txq_ready(q: usize) {
+    let t0 = lmac::mac_us();
+    if tx::txq_prepare(q, ARM_WAIT_POLLS, || ets_delay_us(16)) {
+        REC_AT = [t0, lmac::mac_us(), 1];
+    }
+}
+
+/// The first ACKed completion after a recovery: record how long it took.
+unsafe fn rec_done() {
+    if REC_AT[2] == 0 {
+        return;
+    }
+    REC_AT[2] = 0;
+    let now = lmac::mac_us();
+    let (rec, wait) = (now.wrapping_sub(REC_AT[1]), now.wrapping_sub(REC_AT[0]));
+    REC_US = [rec, REC_US[1].max(rec)];
+    WAIT_US = [wait, WAIT_US[1].max(wait)];
+}
+
+/// [`tx::txq_unsticks`] and their timing for the status line: `out[0]` recoveries that
+/// found the queue in the TX-timeout state, `out[1]` ones that found its previous arm never
+/// taken; `out[2..4]` the last/max µs from a recovery to the next ACKed frame, `out[4..6]`
+/// the same from the start of the arm wait that ended in it.
+#[no_mangle]
+pub extern "C" fn ns_mac_tx_unsticks(out: *mut u32) {
+    let (t, p) = tx::txq_unsticks();
+    if !out.is_null() {
+        unsafe {
+            let v = [t, p, REC_US[0], REC_US[1], WAIT_US[0], WAIT_US[1]];
+            core::ptr::copy_nonoverlapping(v.as_ptr(), out, 6);
+        }
+    }
+}
 
 /// Submit `frame` on `queue`: the next round-robin slot (never the buffer of a frame that
 /// may still be on air — the MAC DMAs it during transmission and reports no completion we
@@ -718,10 +900,7 @@ unsafe fn submit(frame: *const u8, len: u32, queue: u32, secure: bool) -> u32 {
     let q = queue as usize;
     match TX.load_frame_next(f, q) {
         Ok(idx) => {
-            let mut polls = 0u32;
-            while TxRing::<4>::arm_pending(q) && polls < ARM_WAIT_POLLS {
-                polls += 1;
-            }
+            txq_ready(q);
             if secure {
                 TX.mark_secure(idx);
             }
@@ -752,6 +931,57 @@ pub extern "C" fn ns_mac_send_sec(frame: *const u8, len: u32, queue: u32) -> u32
 // Pure helpers plus a second submit path with a rate, a power and an optional ACK. None of
 // it holds state, so a build that never calls it (the shipping player) links none of it.
 
+/// Settled RX-vector reads (mesh ranging): while nonzero, each RX vector copied out is
+/// brought up to the stamps the MAC settles on ([`ftm::settle_stamps`]), waiting this many
+/// spin iterations a round. The mesh sets it while ranging is on (0: off, no cost).
+/// Counters: [copies settled, copies whose stamp bytes changed, of those whose phase value
+/// changed, still changing after every round].
+static mut RXV_SETTLE_SPINS: u32 = 0;
+static mut RXV_SETTLE: [u32; 4] = [0; 4];
+
+/// Spins a settle round waits for a frame moved into the side queue when ranging set none
+/// (the player's `kRxvSettleSpins`: ~25 us on the C6).
+const SIDE_SETTLE_SPINS: u32 = 2000;
+
+/// Settle `rxv` (the copy of `buf`'s RX vector) when ranging asked for it.
+unsafe fn rxv_settle(buf: &[u8], rxv: *mut u8) {
+    rxv_settle_spins(buf, rxv, RXV_SETTLE_SPINS)
+}
+
+/// Settle `rxv` (the copy of `buf`'s RX vector), waiting `spins` a round (0: don't).
+unsafe fn rxv_settle_spins(buf: &[u8], rxv: *mut u8, spins: u32) {
+    if spins == 0 || buf.len() < ftm::RXV_FTM_LEN {
+        return;
+    }
+    let copy = core::slice::from_raw_parts_mut(rxv, ftm::RXV_FTM_LEN);
+    let s = ftm::settle_stamps(copy, |i| core::ptr::read_volatile(buf.as_ptr().add(i)), || {
+        for _ in 0..spins {
+            core::hint::spin_loop();
+        }
+    });
+    let c = &mut *core::ptr::addr_of_mut!(RXV_SETTLE);
+    c[0] = c[0].wrapping_add(1);
+    c[1] = c[1].wrapping_add(s.changed as u32);
+    c[2] = c[2].wrapping_add(s.phase_changed as u32);
+    c[3] = c[3].wrapping_add(s.unsettled as u32);
+}
+
+/// The settled-read counters (4 words, see [`RXV_SETTLE_SPINS`]) into `out` (if non-null);
+/// `spins` other than u32::MAX sets the spin count.
+#[no_mangle]
+pub extern "C" fn ns_mac_rxv_settle(out: *mut u32, spins: u32) {
+    unsafe {
+        if spins != u32::MAX {
+            RXV_SETTLE_SPINS = spins;
+        }
+        if !out.is_null() {
+            for (i, v) in (*core::ptr::addr_of!(RXV_SETTLE)).iter().enumerate() {
+                *out.add(i) = *v;
+            }
+        }
+    }
+}
+
 /// [`ns_mac_recv`] that also copies the frame's 92-byte hardware RX vector into `rxv`
 /// (`p2p::RXV_LEN` bytes; skipped if null). Returns the frame length, or 0.
 #[no_mangle]
@@ -778,6 +1008,7 @@ pub extern "C" fn ns_mac_recv_rxv(out: *mut u8, cap: u32, rxv: *mut u8) -> u32 {
             if !rxv.is_null() {
                 let v = buf.len().min(p2p::RXV_LEN);
                 core::ptr::copy_nonoverlapping(buf.as_ptr(), rxv, v);
+                rxv_settle(buf, rxv);
             }
             RX.recycle(idx);
             n as u32
@@ -805,10 +1036,7 @@ pub extern "C" fn ns_mac_send_p2p(frame: *const u8, len: u32, queue: u32, rate: 
         let q = queue as usize;
         match TX.load_frame_next(f, q) {
             Ok(idx) => {
-                let mut polls = 0u32;
-                while TxRing::<4>::arm_pending(q) && polls < ARM_WAIT_POLLS {
-                    polls += 1;
-                }
+                txq_ready(q);
                 TX.set_rate_ex(idx, rate as u8, pwr as u8);
                 TX.arm_ex(idx, flags & P2P_ACK != 0);
                 1
@@ -816,6 +1044,13 @@ pub extern "C" fn ns_mac_send_p2p(frame: *const u8, len: u32, queue: u32, rate: 
             Err(_) => 0,
         }
     }
+}
+
+/// Cap every transmit at `atten_db` dB below full power (`tx::set_tx_atten_db`; 0 = full
+/// power, about 25 dB at most). Returns the power byte now in force (0x14 = full).
+#[no_mangle]
+pub extern "C" fn ns_mac_set_tx_atten(atten_db: u32) -> u32 {
+    tx::set_tx_atten_db(atten_db.min(255) as u8) as u32
 }
 
 /// The MAC's µs clock for mesh time (M4). `which` = 0: the free-running counter at
@@ -838,8 +1073,12 @@ pub extern "C" fn ns_mac_tsf(which: u32) -> u32 {
 pub extern "C" fn ns_mac_tx_done(queue: u32, pmd: *mut u32) -> u32 {
     unsafe {
         let done = tx::txq_completed(queue as usize);
+        let r = tx::txq_result(queue as usize);
         if !pmd.is_null() {
-            *pmd = tx::txq_result(queue as usize);
+            *pmd = r;
+        }
+        if done && p2p::tx_status(r) == p2p::TxStatus::Ok {
+            rec_done();
         }
         done as u32
     }

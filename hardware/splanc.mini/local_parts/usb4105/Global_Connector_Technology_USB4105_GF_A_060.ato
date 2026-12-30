@@ -1,0 +1,226 @@
+.ELEC: @STD::Import { .org &= "atopile"; .project &= "electronics" }
+
+.PARTS := .ELEC::PARTS
+
+.Global_Connector_Technology_USB4105_GF_A_060: @type {
+    /// -40℃~+85℃ 1 12P 48V 5A Black Female Surface Mount, Right Angle Type-C USB 2.0 SMD USB Connectors ROHS
+
+    # This trait marks this file as auto-generated
+    # If you want to manually change it, remove the trait
+    @trait(_): PARTS::is_auto_generated {
+        .system &= "ato_part"
+        .source &= "easyeda:C3025063"
+        .date &= "2026-10-10T05:36:30.839580326Z"
+        .checksum &= "a8c330c27b8e88ae30b6150b81b971bd3b8a6f4e3864c5af0c2034b0d83f777e"
+    }
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/assets/3d_models/Global_Connector_Technology_USB4105_GF_A_060/Global_Connector_Technology_USB4105_GF_A_060.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/Global_Connector_Technology_USB4105_GF_A_060.pcb.hl/assets/3d_models/Global_Connector_Technology_USB4105_GF_A_060/Global_Connector_Technology_USB4105_GF_A_060.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/Global_Connector_Technology_USB4105_GF_A_060.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "Global_Connector_Technology_USB4105_GF_A_060.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "Global Connector Technology"
+        .partnumber &= "USB4105-GF-A-060"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider     &= "lcsc"
+        .catalog_part_number  &= "C3025063"
+        .manufacturer         &= "Global Connector Technology"
+        .partno               &= "USB4105-GF-A-060"
+    }
+    @trait(_): PARTS::has_designator_prefix {
+        .prefix &= "USB"
+    }
+    @trait(_): PARTS::has_package {
+        .name &= "SMD"
+    }
+    @trait(_): PARTS::has_tags {
+        .tags &= "Connectors,USB Connectors"
+    }
+
+    .CC1: ELEC::Interfaces::Electrical
+    .A5: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:A5)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ CC1
+    }
+    .CC2: ELEC::Interfaces::Electrical
+    .B5: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:B5)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ CC2
+    }
+    .DN1: ELEC::Interfaces::Electrical
+    .A7: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:A7)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ DN1
+    }
+    .DN2: ELEC::Interfaces::Electrical
+    .B7: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:B7)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ DN2
+    }
+    .DP1: ELEC::Interfaces::Electrical
+    .A6: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:A6)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ DP1
+    }
+    .DP2: ELEC::Interfaces::Electrical
+    .B6: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:B6)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ DP2
+    }
+    .GND_1: ELEC::Interfaces::Electrical
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_1
+    }
+    .GND_2: ELEC::Interfaces::Electrical
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_2
+    }
+    .GND_3: ELEC::Interfaces::Electrical
+    .'3': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:3)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_3
+    }
+    .GND_4: ELEC::Interfaces::Electrical
+    .'4': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:4)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_4
+    }
+    .GND_A1B12: ELEC::Interfaces::Electrical
+    .A1B12: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:A1B12)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_A1B12
+    }
+    .GND_B1A12: ELEC::Interfaces::Electrical
+    .B1A12: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:B1A12)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND_B1A12
+    }
+    .SBU1: ELEC::Interfaces::Electrical
+    .A8: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:A8)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ SBU1
+    }
+    .SBU2: ELEC::Interfaces::Electrical
+    .B8: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:B8)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ SBU2
+    }
+    .VBUS_A4B9: ELEC::Interfaces::Electrical
+    .A4B9: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:A4B9)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ VBUS_A4B9
+    }
+    .VBUS_B4A9: ELEC::Interfaces::Electrical
+    .B4A9: ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:B4A9)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ VBUS_B4A9
+    }
+}

@@ -26,9 +26,8 @@
  *     shared MidiRouter moves the uniform controls live as knobs turn.
  */
 
-import { deviceGroupsFor, linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
-import { groupTreeLines } from "../../geom/groupTree";
-import type { LedGroupsDoc } from "../../geom/ledGroups";
+import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
+import { CreditsConsentDeclined } from "../../effects/ai/creditsConsent";
 import { forgetCreditsSession, formatCredits, isOutOfCredits, isSignedOut, takeLowBalanceWarning } from "../../effects/ai/providers/credits";
 import { openCreditsFlow } from "./creditsFlow";
 import type { OutputMap, Topology } from "@ledmapper/protocol";
@@ -50,6 +49,7 @@ import { FxCompilerWorker } from "../../effects/editor/compiler";
 import { compilerStatusText, compilerUnavailableToolResult } from "../../fx/wasmLoad";
 import { UniformPanel } from "../../effects/editor/uniform-panel";
 import { deviceHasEffectStore, storeErrorText } from "../../net/effectStore";
+import { CONTROLS_UNAVAILABLE_TEXT } from "../../net/uniformsGate";
 import { sceneUniformValues, type EffectScene } from "../../effects/scene";
 import { highlight } from "../../effects/editor/highlight";
 import { formatFx } from "../../effects/editor/format";
@@ -138,20 +138,35 @@ import { registerChatDriver } from "../../net/remoteChat";
 import { mapStore } from "../../store/mapStore";
 import { DEVICE_MAP, initialPreviewMap, learnDeviceMap, pickMap, pickedMap } from "../../store/previewMap";
 import { deviceMapTitle, deviceMaps } from "./deviceMapCard";
+import { openConnectionSheet } from "./deviceSheet";
+import { aiFixtureTurnOpts, deviceConnected, type AiFixtureView } from "./aiFixture";
 import { renderSettings } from "../../store/appearance";
 import { appState } from "../app/state";
+import { UPLOAD_HELP_TOAST_MS, UploadUnansweredError } from "../../net/client";
 import { Button, IconButton, Sheet, confirmDialog, icon, toast, type IconName } from "../kit";
 import { isImeComposing } from "../kit/keyboard";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
 import type { FeedbackScreenContext } from "../../feedback/appFeedback";
+import { recordEditorCompile } from "../../feedback/appCompileTelemetry";
+import type { CompileDiagnostic } from "../../feedback/compileFailure";
+import { compileFailureNote, maybeCompileFailureBubble } from "./compileFailureBubble";
 import { openAgentFeedbackSheet, reportButton } from "./agentFeedbackSheet";
 import { mountEffectsTour } from "../guide/effectsTour";
 import { captureDemoPreview, makeDemoProvider } from "../../effects/ai/providers/demo";
 import { FxLayout, NARROW_QUERY } from "../../effects/editor/layout";
+import { setMenuOpen } from "../../effects/editor/menuMotion";
 import { DocsPanel } from "../../effects/editor/docs-panel";
 import { insertSnippetEdit, termAt } from "../../effects/editor/docs";
 import { SelectionActions, type SelectionAction } from "../../effects/editor/selection-actions";
+import { ExplainView } from "../../effects/editor/explainView";
+import { ChatVoice } from "../../effects/editor/chatVoice";
+import { appSpeaker, speakingNarrator } from "../../effects/ai/tts";
+import { appKokoro } from "../../effects/ai/kokoro";
+import { createVoice } from "../acid/voice";
+import { kokoroFirstUseSheet } from "./voiceSettings";
+import type { ExplainStep } from "../../effects/ai/explain";
+import { WatchController } from "../../effects/editor/watch-panel";
 import { VideoTexturePanel } from "../../effects/editor/videoTexture";
 import { FxDebugPanel } from "../../effects/editor/fxDebugPanel";
 import { renderMarkdown } from "../markdown";
@@ -177,7 +192,11 @@ function msg(e: unknown): string {
 }
 
 
-export function EffectEditorScreen(router: Router, effectId: string, screenOpts: { demo?: boolean } = {}): Screen {
+export interface EffectEditorPage extends Screen {
+  header: { title: HTMLElement; action: HTMLElement };
+}
+
+export function EffectEditorScreen(router: Router, effectId: string, screenOpts: { demo?: boolean } = {}): EffectEditorPage {
   let disposeTour: (() => void) | undefined;
   const chatAbort = new AbortController();
   const demoProvider = screenOpts.demo && !isAiConfigured() ? makeDemoProvider() : undefined;
@@ -211,6 +230,13 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   let previewTriad = false;
   let positions: Float32Array | null = null;
   let preview: FxPreview | null = null;
+  // The Watch pane (D-541 PR 11): its own VM on the host watch build, fed the
+  // live preview's inputs; it also owns pause / step / scrub of the preview.
+  let watchCtl: WatchController | null = null;
+  /** The preview clock while paused (s); resuming continues from it. */
+  let pausedTime = 0;
+  /** The source of the last clean compile (what the live preview runs). */
+  let lastCompiledSrc = "";
   // Per-LED topology (led.seg/s/branch) for the current map, so the preview
   // matches the device. Recomputed async on map change; token guards staleness.
   let currentTopo: LedTopology | null = null;
@@ -263,6 +289,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // Agent feedback (docs/design/agent-feedback.md): the last few turns' traces,
   // in memory only, so a thumbs-down can report exactly what the AI did.
   const turnHistory = new TurnHistory();
+  // Compile failures after AI edits (feedback/compileFailure.ts): set while the
+  // AI's set_script compiles, so only its edits are ever recorded.
+  let agentCompile = false;
+  let agentProvider: string | null = null;
+  /** This turn's first AI compile failure: the one-time bubble's subject. */
+  let turnCompileFailure: CompileDiagnostic | null = null;
   const feedbackCtx: FeedbackScreenContext = {
     surface: "web-editor",
     history: turnHistory,
@@ -298,56 +330,64 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     /* no-op: MapView self-sizes to its display box */
   }
 
-  // -- inline-editable effect name (a small pill; click → input in place) ----
-  // Rendered as plain text; clicking swaps in an input that commits on
-  // Enter/blur (effectStore.rename) and cancels on Esc. It lives in the floating
-  // control cluster (top-left), NOT as a full Field row.
+  // The shell title doubles as the inline rename control.
   let effectName = "Untitled effect";
+  const name = document.createElement("span");
+  name.className = "fxedit-name";
   const nameLabel = document.createElement("button");
   nameLabel.type = "button";
   nameLabel.className = "fxedit-namepill";
   nameLabel.title = "Rename effect";
+  const nameText = document.createElement("span");
   const nameInput = document.createElement("input");
   nameInput.className = "fxedit-nameinput";
+  nameInput.setAttribute("aria-label", "Effect name");
   nameInput.spellcheck = false;
   nameInput.autocapitalize = "off";
   nameInput.setAttribute("autocomplete", "off");
-  nameInput.style.display = "none";
+  nameInput.hidden = true;
+  nameLabel.append(nameText, icon("edit"));
+  name.append(nameLabel, nameInput);
 
   function setNameText(name: string): void {
     effectName = name;
-    nameLabel.textContent = name;
+    nameText.textContent = name;
+    nameLabel.setAttribute("aria-label", `Rename effect: ${name}`);
   }
   function beginNameEdit(): void {
     nameInput.value = effectName;
-    nameLabel.style.display = "none";
-    nameInput.style.display = "";
+    nameLabel.hidden = true;
+    nameInput.hidden = false;
     nameInput.focus({ preventScroll: true });
     nameInput.select();
   }
   function commitNameEdit(): void {
-    if (nameInput.style.display === "none") return;
+    if (nameInput.hidden) return;
     const next = nameInput.value.trim() || "Untitled effect";
-    nameInput.style.display = "none";
-    nameLabel.style.display = "";
+    nameInput.hidden = true;
+    nameLabel.hidden = false;
     if (next !== effectName) {
       setNameText(next);
       void effectStore.rename(effectId, next);
     }
   }
   function cancelNameEdit(): void {
-    nameInput.style.display = "none";
-    nameLabel.style.display = "";
+    nameInput.hidden = true;
+    nameLabel.hidden = false;
   }
+  setNameText(effectName);
+  nameLabel.disabled = true;
   nameLabel.addEventListener("click", beginNameEdit);
   nameInput.addEventListener("keydown", (ev) => {
     if (isImeComposing(ev)) return;
     if (ev.key === "Enter") {
       ev.preventDefault();
       commitNameEdit();
+      nameLabel.focus({ preventScroll: true });
     } else if (ev.key === "Escape") {
       ev.preventDefault();
       cancelNameEdit();
+      nameLabel.focus({ preventScroll: true });
     }
   });
   nameInput.addEventListener("blur", commitNameEdit);
@@ -382,10 +422,14 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   diagTip.style.display = "none";
   codeWrap.append(backdrop, diagLayer, codeEl, diagTip);
   let marks: Mark[] = [];
+  // Code walkthrough (explain_code, D-541): its layer goes under the
+  // diagnostics; created once the chat log exists (below).
+  let explainView: ExplainView | null = null;
 
   function paintHighlight(): void {
     backdropCode.innerHTML = highlight(codeEl.value);
     paintDiagnostics();
+    explainView?.paint();
   }
   function paintDiagnostics(): void {
     diagLayer.innerHTML = diagnosticsHtml(codeEl.value, marks);
@@ -397,6 +441,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     backdrop.scrollLeft = codeEl.scrollLeft;
     diagLayer.scrollTop = codeEl.scrollTop;
     diagLayer.scrollLeft = codeEl.scrollLeft;
+    explainView?.syncScroll();
     if (popupOpen) positionPopup();
     hideDiagTip();
   }
@@ -770,11 +815,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   perfToggle.className = "fxedit-perf-toggle";
   perfToggle.title = "Show / hide budget details";
   perfToggle.setAttribute("aria-label", "Toggle budget details");
-  perfToggle.append(icon("chevron"));
+  perfToggle.append(icon("chevron-down"));
   const isPerfCollapsed = (): boolean => perfWrap.classList.contains("fxedit-perf--collapsed");
   const setPerfCollapsed = (collapsed: boolean): void => {
     perfWrap.classList.toggle("fxedit-perf--collapsed", collapsed);
     perfToggle.classList.toggle("fxedit-perf-toggle--collapsed", collapsed);
+    perfToggle.setAttribute("aria-expanded", String(!collapsed));
     try {
       localStorage.setItem(PERF_COLLAPSE_KEY, collapsed ? "1" : "0");
     } catch {
@@ -851,7 +897,6 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   disasmPre.className = "fxedit-disasm";
 
   const uniformsHost = document.createElement("div");
-  uniformsHost.className = "uniform-panel";
   const uniHint = document.createElement("p");
   uniHint.className = "fxedit-muted";
   uniHint.textContent = "Compile a script to see its controls.";
@@ -871,6 +916,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     uniformsHost,
     (slot, value) => {
       preview?.setUniform(slot, value);
+      watchCtl?.setUniform(slot, value);
       const c = appState.client;
       // The live-control channel: latest value wins, paced on the device.
       if (c?.isConnected) c.live.setUniform(slot, value);
@@ -906,8 +952,26 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   const chatHint = document.createElement("p");
   chatHint.className = "fxedit-muted";
   chatHint.textContent =
-    "Ask the AI to write or tweak this effect. It can compile changes and see the live preview.";
+    "Ask the AI to write or tweak this effect, or to explain how it works. It can compile changes and see the live preview.";
   chatLog.appendChild(chatHint);
+  explainView = new ExplainView({
+    codeEl,
+    codeWrap,
+    chatLog,
+    // Only when the Code pane is closed or behind another tab: a relayout
+    // re-parents the panes (losing scroll and focus) for nothing otherwise.
+    revealCode: () => {
+      if (!codeWrap.isConnected || codeWrap.offsetParent === null) layout.revealPane("code");
+    },
+    onComplete: (text) => {
+      if (chatHint.isConnected) chatHint.remove();
+      transcript.push({ role: "assistant", text });
+    },
+  });
+  codeWrap.insertBefore(explainView.layer, diagLayer);
+  // Voice (D-541 PR 8): walkthrough steps are spoken when read-aloud is on.
+  const speaker = appSpeaker();
+  explainView.setNarrator(speakingNarrator(speaker));
 
   // The input is a textarea with the send control nested inline at its right as
   // an up-arrow button (so the box stays the dominant, legible element).
@@ -925,6 +989,17 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   const chatInputWrap = document.createElement("div");
   chatInputWrap.className = "fxedit-askwrap";
   chatInputWrap.append(chatInput, chatSend);
+  // Push-to-talk + the read-aloud toggle, in their own row under the input.
+  const chatVoice = new ChatVoice({
+    input: chatInput,
+    send: () => void runChat(),
+    busy: () => chatBusy,
+    speaker,
+    kokoro: appKokoro(),
+    createVoice,
+    onBargeIn: () => explainView?.skip(),
+    askKokoro: kokoroFirstUseSheet,
+  });
   chatInput.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && !isImeComposing(ev)) {
       ev.preventDefault();
@@ -1140,7 +1215,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   const hydrateBtn = deviceTile("effect-from-device", "Pull", () => void hydrateFromDevice());
   // Store (firmware "effect_store"): keep this effect in the device's own store
   // without running it (Device settings → Stored effects opens it later).
-  const storeBtn = deviceTile("save", "Store on device", () => void storeOnDevice());
+  const storeBtn = deviceTile("save", "Save", () => void storeOnDevice());
   const devTiles = document.createElement("div");
   devTiles.className = "k-actiongrid fxedit-devtiles";
   devTiles.append(sendBtn, hydrateBtn, storeBtn);
@@ -1219,7 +1294,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     const connected = appState.client?.isConnected ?? false;
     sendBtn.disabled = !connected;
     hydrateBtn.disabled = !connected;
-    if (!connected) devStatus.textContent = "Connect a device (tap the status pill) to send this effect.";
+    if (!connected) devStatus.textContent = "Connect a device from the editor menu to send this effect.";
     videoPanel.setSink(connected ? appState.client : null);
     fxDebugPanel?.refresh();
     // Newly connected with auto-push on and a compiled program this device
@@ -1252,50 +1327,40 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     prevConnected = connected;
   }
 
-  // -- top drawer: collapsible chrome + ⋯ overflow menu ---------------------
-  // The editor route runs under the Shell's OVERLAY chrome (app-bar + tab-bar
-  // hidden), so all controls live in a single drawer bar pinned across the top
-  // of the workspace:
-  //   • left:  Back button + the inline-editable name pill
-  //   • right: a ⋯ overflow menu (AI key…, Format code, Reset layout) and a
-  //            chevron that COLLAPSES the drawer so the workspace reclaims the
-  //            strip. A small floating handle re-expands it. State persists.
-  const DRAWER_KEY = "fxedit.drawer.collapsed.v1";
-  const drawer = document.createElement("div");
-  drawer.className = "fxedit-drawer";
-  const backBtn = IconButton("back", { title: "Back to effects", onClick: () => router.navigate("/effects") });
-  backBtn.classList.add("fxedit-drawerbtn");
-
-  // Right cluster: the ⋯ button anchors the overflow menu (position:relative),
-  // and the collapse chevron sits beside it.
+  // -- editor actions in the shared subpage header ---------------------------
+  const TOOLBAR_KEY = "fxedit.drawer.collapsed.v1";
   const menuWrap = document.createElement("div");
   menuWrap.className = "fxedit-menuwrap";
   const kebab = IconButton("more", { title: "Editor menu", onClick: () => toggleMenu() });
-  kebab.classList.add("fxedit-drawerbtn");
-  menuWrap.appendChild(kebab);
+  kebab.setAttribute("aria-controls", "fxedit-menu");
+  kebab.setAttribute("aria-expanded", "false");
 
-  const collapseBtn = IconButton("chevron", { title: "Collapse toolbar", onClick: () => setDrawerCollapsed(true) });
-  collapseBtn.classList.add("fxedit-drawerbtn", "fxedit-drawer-collapse");
-
-  // While collapsed, the re-expand toggle lives INSIDE the top-right corner tab
-  // strip's control cluster (see FxLayout.collapseToggle), not floating over it.
-  function setDrawerCollapsed(collapsed: boolean): void {
-    // Never collapse with no panes open: the expand toggle lives in a tab strip,
-    // and with no tabs there'd be nothing to bring the drawer back with.
-    if (collapsed && !layout.anyVisible()) return;
-    el.classList.toggle("fxedit-drawer-collapsed", collapsed);
-    if (collapsed) closeMenu();
-    layout.refresh(); // re-render strips so the in-strip expand toggle toggles
-    try {
-      localStorage.setItem(DRAWER_KEY, collapsed ? "1" : "0");
-    } catch {
-      /* private-mode / quota — collapse still works for this session */
+  function setToolbarHidden(hidden: boolean): void {
+    el.classList.toggle("fxedit-toolbar-hidden", hidden);
+    if (hidden) closeMenu();
+    layout.refresh();
+    if (!screenOpts.demo) {
+      try {
+        localStorage.setItem(TOOLBAR_KEY, hidden ? "1" : "0");
+      } catch {
+        /* The toolbar still works for this session. */
+      }
     }
   }
 
   const menu = document.createElement("div");
-  menu.className = "fxedit-menu";
-  menu.style.display = "none";
+  menu.className = "fxedit-menu fxmenu-motion";
+  menu.id = "fxedit-menu";
+  setMenuOpen(menu, false);
+  menuWrap.append(kebab, menu);
+  const miDevices = document.createElement("button");
+  miDevices.type = "button";
+  miDevices.className = "fxedit-menu-item";
+  miDevices.textContent = "Device connection";
+  miDevices.addEventListener("click", () => {
+    closeMenu();
+    openConnectionSheet();
+  });
   const miKey = document.createElement("button");
   miKey.type = "button";
   miKey.className = "fxedit-menu-item";
@@ -1341,6 +1406,14 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     layout.resetLayout();
     closeMenu();
   });
+  const miHideToolbar = document.createElement("button");
+  miHideToolbar.type = "button";
+  miHideToolbar.className = "fxedit-menu-item";
+  miHideToolbar.textContent = "Hide toolbar";
+  miHideToolbar.addEventListener("click", () => {
+    setToolbarHidden(true);
+    layout.root.querySelector<HTMLElement>(".fxlayout-expand-toggle")?.focus({ preventScroll: true });
+  });
   // Recall section: one "Show <Pane>" item per closed pane, rebuilt whenever the
   // menu opens (a pane's hidden state changes as the user closes/reopens panes).
   const miRecall = document.createElement("div");
@@ -1365,7 +1438,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       miRecall.appendChild(it);
     }
   }
-  menu.append(miKey, miNewChat, miDocs, miFormat, miReset, miRecall);
+  menu.append(miDevices, miKey, miNewChat, miDocs, miFormat, miReset, miHideToolbar, miRecall);
 
   // Auto-format (re-indent) the buffer, keeping the caret at roughly the same
   // logical spot (measured in non-whitespace characters, which the reformat
@@ -1397,28 +1470,32 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     syncScroll();
     toast("Formatted");
   }
-  menuWrap.appendChild(menu);
 
-  let menuOpen = false;
   function toggleMenu(): void {
-    if (menuOpen) closeMenu();
-    else openMenu();
-  }
-  function openMenu(): void {
-    menuOpen = true;
+    if (!menu.inert) {
+      closeMenu();
+      return;
+    }
     refreshRecall();
-    menu.style.display = "";
-    // Defer the outside-click listener so this same click doesn't close it.
-    setTimeout(() => document.addEventListener("click", onDocClick), 0);
+    miHideToolbar.hidden = !layout.root.firstElementChild || !layout.anyVisible();
+    setMenuOpen(menu, true);
+    kebab.setAttribute("aria-expanded", "true");
+    document.addEventListener("click", onDocClick);
+    document.addEventListener("keydown", onMenuKeyDown);
   }
   function closeMenu(): void {
-    menuOpen = false;
-    menu.style.display = "none";
+    setMenuOpen(menu, false);
+    kebab.setAttribute("aria-expanded", "false");
     document.removeEventListener("click", onDocClick);
+    document.removeEventListener("keydown", onMenuKeyDown);
   }
   function onDocClick(ev: MouseEvent): void {
-    const t = ev.target as Node;
-    if (!menu.contains(t) && !kebab.contains(t)) closeMenu();
+    if (!menuWrap.contains(ev.target as Node)) closeMenu();
+  }
+  function onMenuKeyDown(ev: KeyboardEvent): void {
+    if (ev.key !== "Escape" || !menuWrap.contains(ev.target as Node)) return;
+    closeMenu();
+    kebab.focus({ preventScroll: true });
   }
 
   // -- map picker -----------------------------------------------------------
@@ -1426,28 +1503,33 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // menu listing the available maps. Mirrors the ⋯ overflow-menu pattern, but
   // opens UPWARD since it sits at the bottom of the pane.
   const mapMenu = document.createElement("div");
-  mapMenu.className = "fxedit-menu fxedit-menu--up";
-  mapMenu.style.display = "none";
+  mapMenu.className = "fxedit-menu fxedit-menu--up fxmenu-motion fxmenu-motion--up";
+  mapMenu.id = "fxedit-map-menu";
+  setMenuOpen(mapMenu, false);
 
-  let mapMenuOpen = false;
-  function openMapMenu(): void {
-    mapMenuOpen = true;
-    mapMenu.style.display = "";
-    // Defer the outside-click listener so this same click doesn't close it.
-    setTimeout(() => document.addEventListener("click", onMapDocClick), 0);
-  }
   function closeMapMenu(): void {
-    mapMenuOpen = false;
-    mapMenu.style.display = "none";
+    setMenuOpen(mapMenu, false);
+    mapBtn.setAttribute("aria-expanded", "false");
     document.removeEventListener("click", onMapDocClick);
+    document.removeEventListener("keydown", onMapMenuKeyDown);
   }
   function toggleMapMenu(): void {
-    if (mapMenuOpen) closeMapMenu();
-    else openMapMenu();
+    if (!mapMenu.inert) {
+      closeMapMenu();
+      return;
+    }
+    setMenuOpen(mapMenu, true);
+    mapBtn.setAttribute("aria-expanded", "true");
+    document.addEventListener("click", onMapDocClick);
+    document.addEventListener("keydown", onMapMenuKeyDown);
   }
   function onMapDocClick(ev: MouseEvent): void {
-    const t = ev.target as Node;
-    if (!mapMenu.contains(t) && !mapBtn.contains(t)) closeMapMenu();
+    if (!mapBtnWrap.contains(ev.target as Node)) closeMapMenu();
+  }
+  function onMapMenuKeyDown(ev: KeyboardEvent): void {
+    if (ev.key !== "Escape" || !mapBtnWrap.contains(ev.target as Node)) return;
+    closeMapMenu();
+    mapBtn.focus({ preventScroll: true });
   }
 
   // The preview map (store/previewMap.ts): the user's pick for this fixture, else
@@ -1455,6 +1537,10 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // in the library yet (previewed from memory, not saved).
   let selectedMapId = "";
   let deviceBundle: { label: string; map: OutputMap; topology?: Topology } | null = null;
+  // The map the preview shows, as the AI turn's target fixture (aiFixture.ts), and the
+  // connected fixture's own map (library id or DEVICE_MAP) once followDeviceMap learns it.
+  let aiView: AiFixtureView | null = null;
+  let deviceOwnMapId: string | null = null;
 
   /** Fill the map menu; returns the remembered choice (null: none) and the old
    * default (the app's selected map, else the newest). */
@@ -1508,6 +1594,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     } else {
       return;
     }
+    deviceOwnMapId = own;
     await populateMapPicker();
     const pick = pickedMap(dev);
     if (pick && pick !== own) return; // the user's pick stands
@@ -1526,18 +1613,30 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     markSelectedMap(id);
     if (id === DEVICE_MAP && deviceBundle) {
       loadMap(deviceBundle.map, deviceBundle.topology);
+      aiView = { map: deviceBundle.map, topology: deviceBundle.topology ?? null, source: { kind: "device", name: deviceBundle.label } };
       return;
     }
     if (id === "__fixture__") {
-      loadMap(generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 }));
+      const sample = generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 });
+      loadMap(sample);
+      aiView = { map: sample, source: { kind: "sample" } };
       return;
     }
     const rec = await mapStore.get(id);
     if (rec) {
       loadMap(rec.map, rec.topology);
       mapView?.setMesh(rec.mesh ?? null);
+      aiView = {
+        map: rec.map,
+        topology: rec.topology ?? null,
+        groups: rec.groups ?? null,
+        source: id === deviceOwnMapId ? { kind: "device", name: rec.name } : { kind: "library", name: rec.name, deviceConnected: deviceConnected() },
+      };
+    } else {
+      const sample = generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 });
+      loadMap(sample);
+      aiView = { map: sample, source: { kind: "sample" } };
     }
-    else loadMap(generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 }));
   }
 
   function loadMap(map: OutputMap, topology?: Topology): void {
@@ -1588,6 +1687,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     currentRawTopo = topo ?? null;
     currentTopo = deriveLedTopology(map, topo);
     preview?.setTopology(currentTopo);
+    watchCtl?.setTopology(currentTopo);
   }
 
   // -- compile --------------------------------------------------------------
@@ -1636,8 +1736,19 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     const src = codeEl.value;
     const seq = ++compileSeq;
     lastPushOutcome = null;
+    const byAgent = agentCompile;
     const r = await worker.compile(src);
     if (seq !== compileSeq || disposed) return; // a newer compile supersedes us
+    const failed = recordEditorCompile("web-editor", {
+      source: src,
+      ok: r.ok,
+      diagnostics: r.diagnostics,
+      origin: byAgent ? "agent" : "human",
+      ...(r.compilerUnavailable !== undefined ? { unavailable: true } : {}),
+      provider: agentProvider,
+      conversation: () => transcript,
+    });
+    if (byAgent && failed) turnCompileFailure ??= failed;
 
     const warnings = r.warnings ?? [];
     renderDiagnostics([...r.diagnostics, ...warnings]);
@@ -1704,6 +1815,8 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     // are independent of the live preview.
     try {
       await swapPreview(r.bytecode);
+      lastCompiledSrc = src;
+      watchCtl?.compiled(src);
     } catch (err) {
       console.warn("live preview unavailable:", err);
     }
@@ -1727,6 +1840,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     if (currentTopo !== null) preview.setTopology(currentTopo);
     startT = performance.now();
     frame = 0;
+    pausedTime = 0;
   }
 
   function renderDiagnostics(diags: { line: number; col: number; msg: string }[]): void {
@@ -1748,22 +1862,35 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       mapView.setLedColors(debugColors);
       return;
     }
+    watchCtl?.draw();
+    // Paused (Watch pane): the frame stays; a scrubbed one is shown by the pane.
+    if (watchCtl?.paused) return;
+    runPreviewFrame((t - startT) / 1000, dt / 1000);
+  }
+
+  /** One live preview frame (the rAF loop, or a Watch step while paused). */
+  function runPreviewFrame(time: number, dtS: number): void {
     if (preview === null || mapView === null || currentMap === null || positions === null) return;
-    const time = (t - startT) / 1000;
+    const n = frame++;
     feedClock(preview);
-    preview.tick(time, dt / 1000, frame++, currentMap.leds.length);
+    preview.tick(time, dtS, n, currentMap.leds.length);
     mapView.setLedColors(preview.shadeAll(positions));
+    watchCtl?.liveFrame(time, dtS, n, currentMap.leds.length, positions);
   }
 
   /** The clock uniforms the lamp's firmware writes, from the preview time. */
   function feedClock(p: FxPreview): void {
-    if (clockBound.length > 0) applyClockUniforms(clockBound, clockScrubber.current(), (slot, v) => p.setUniform(slot, v));
+    if (clockBound.length > 0) applyClockUniforms(clockBound, clockScrubber.current(), (slot, v) => {
+        p.setUniform(slot, v);
+        watchCtl?.setUniform(slot, v);
+      });
   }
 
   // -- AI chat: run one user turn through the tool-use loop ------------------
   async function runChat(): Promise<void> {
     const ask = chatInput.value.trim();
     if (!ask) return;
+    chatVoice.onSend();
     // First prompt with no AI set up: the model-setup sheet picks a tier, then
     // this same prompt is sent (docs/design/ai-tiers.md). Dismissing it keeps
     // the typed text; a setup that leaves the page (OpenRouter sign-in,
@@ -1897,6 +2024,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     for (const ch of plan.changes) {
       panel.setLive(ch.slot, ch.to);
       preview?.setUniform(ch.slot, ch.to);
+      watchCtl?.setUniform(ch.slot, ch.to);
       if (c?.isConnected && (device === "sent" || device === "sent-maybe-stale")) c.live.setUniform(ch.slot, ch.to);
     }
     if (plan.changes.length > 0) scheduleSave();
@@ -2030,6 +2158,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     const recorder = new TurnRecorder({ turn: chatTurns, ask: opts.label ?? ask, sourceBefore: codeEl.value });
     let replyRow: HTMLElement | null = null;
     let replyText = "";
+    let explained = false;
     setChatStatus("Thinking…");
 
     // Per-device builtin cost listing (from the user's calibrated board if any,
@@ -2060,7 +2189,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
           paintHighlight();
           syncScroll();
           scheduleSave();
-          await compileNow();
+          agentCompile = true;
+          try {
+            await compileNow();
+          } finally {
+            agentCompile = false;
+          }
           // Feed disassembly back only to capable models (see cpuMode above) — the
           // CPU path keeps every tool round lean.
           // Kept live values that now differ from the new defaults (#452): the
@@ -2114,12 +2248,35 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
               }),
             }
           : {}),
-        onSetLiveUniforms: async (call) => {
-          setChatStatus("Setting live values…");
-          return applyLiveUniforms(call);
-        },
+        // Not on the free demo relay: it accepts only its five DEMO_TOOLS
+        // (web/_worker.js validPayload) and rejects a request offering more.
+        ...(!demoProvider
+          ? {
+              onSetLiveUniforms: async (call: LiveUniformCall) => {
+                setChatStatus("Setting live values…");
+                return applyLiveUniforms(call);
+              },
+            }
+          : {}),
+        // Code walkthroughs (D-541): every tool-capable provider except the
+        // in-browser models (generate.ts checks) and the free demo relay,
+        // whose shared allowance caps the tools a request may carry.
+        ...(!demoProvider && explainView
+          ? {
+              explain: {
+                ...explainView.hooks(),
+                onStep: (step: ExplainStep) => {
+                  explained = true;
+                  explainView?.hooks().onStep(step);
+                },
+              },
+            }
+          : {}),
         onToolUse: () => undefined,
-        onPrompt: (info) => recorder.onPrompt(info),
+        onPrompt: (info) => {
+          agentProvider = info.provider;
+          recorder.onPrompt(info);
+        },
         onTrace: (ev) => {
           recorder.onTrace(ev);
           onChatTrace(ev);
@@ -2128,7 +2285,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
         deviceCosts,
         undefined,
         demoProvider,
-        await fixtureTurnOpts(),
+        await aiFixtureTurnOpts(aiView),
       );
       clearChatStatus();
       turnEnd = result.outcome;
@@ -2138,9 +2295,14 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
         replyText = describeExhaustedTurn(result);
         replyRow = appendChat("assistant", replyText);
         replyRow.classList.add("fxedit-msg--warn");
-      } else {
+      } else if (result.text || !explained) {
         replyText = result.text || "(done)";
         replyRow = appendChat("assistant", replyText);
+        if (result.text) chatVoice.speakReply(result.text);
+      } else {
+        // A walkthrough is the whole answer: its step list is the reply.
+        replyText = "(walkthrough)";
+        replyRow = explainView?.lastCard ?? null;
       }
       // Splanc AI credits: a gentle heads-up once the balance runs low.
       const left = getAiConfig().kind === "credits" ? takeLowBalanceWarning() : null;
@@ -2153,7 +2315,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       clearChatStatus();
       turnError = msg(e);
       turnEnd = "error";
-      replyText = `AI error: ${turnError}`;
+      replyText = e instanceof CreditsConsentDeclined ? turnError : `AI error: ${turnError}`;
       replyRow = appendChat("assistant", replyText);
       // Free-tier limit / revoked key: offer the tier picker right there.
       if (isFreeTierLimit(e) || (e instanceof OpenRouterError && e.kind === "auth")) {
@@ -2177,6 +2339,17 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       const trace = recorder.finish({ reply: replyText, outcome: turnEnd, error: turnError, sourceAfter: codeEl.value });
       turnHistory.push(trace);
       if (replyRow && !screenOpts.demo) attachReport(replyRow, trace.turn);
+      // Automatic compile-error reports are opt-in (D-867): the first AI compile
+      // failure on this install offers them, once.
+      const cf = turnCompileFailure;
+      turnCompileFailure = null;
+      if (cf && !screenOpts.demo) {
+        const bubble = maybeCompileFailureBubble({
+          diagnostic: cf,
+          onSend: () => void openAgentFeedbackSheet(feedbackCtx, trace.turn, { initialReasons: ["stuck"], initialNote: compileFailureNote(cf) }),
+        });
+        if (bubble) chatLog.appendChild(bubble);
+      }
       chatBusy = false;
       chatSend.disabled = false;
       chatLog.scrollTop = chatLog.scrollHeight;
@@ -2200,13 +2373,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   /** Refresh the live frame before encoding. Free-demo screenshots are bounded
    * JPEGs; configured providers retain the full-resolution PNG capture. */
   async function capturePreviewImage(): Promise<string> {
-    if (preview !== null && mapView !== null && currentMap !== null && positions !== null) {
-      const time = (performance.now() - startT) / 1000;
-      feedClock(preview);
-      preview.tick(time, 1 / 60, frame++, currentMap.leds.length);
+    // (Not while the Watch pane holds the preview paused: capture that frame.)
+    if (!watchCtl?.paused) {
       // MapView runs its own rAF loop, so pushing fresh colors updates the
       // canvas on the next frame; the capture reflects the current effect.
-      mapView.setLedColors(preview.shadeAll(positions));
+      // The Watch VM runs the same frame (it mirrors every live frame).
+      runPreviewFrame((performance.now() - startT) / 1000, 1 / 60);
     }
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     return demoProvider ? captureDemoPreview(canvas) : canvas.toDataURL("image/png");
@@ -2221,16 +2393,15 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     return withDeviceLock(() => pushBytecodeNow(bytecode));
   }
 
+  let pushSeq = 0;
   async function pushBytecodeNow(bytecode: Uint8Array): Promise<PushOutcome> {
     const c = appState.client;
     if (!c?.isConnected) return { kind: "not_connected", autoPush: autoPushCb.checked };
     devStatus.textContent = "Uploading…";
-    try {
-      // LED groups (led-groups §5.1): the fixture's group module first, so the
-      // load links the first frame.
-      const groupWarns = await linkGroupsBeforeSend(c, bytecode);
-      await c.submitEffect(effectId, bytecode, true);
-      toastGroupWarnings(groupWarns);
+    const push = ++pushSeq;
+    let groupWarns: Awaited<ReturnType<typeof linkGroupsBeforeSend>> | undefined;
+    const pushed = (): void => {
+      if (groupWarns) toastGroupWarnings(groupWarns);
       lastPushedFxb = bytecode; // flashed — auto-push dedupes against this
       lastPushedDevice = deviceStore.activeId();
       if (heldDraft !== null && bytesEqual(heldDraft, bytecode)) heldDraft = null;
@@ -2242,10 +2413,27 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       runningEffectId = effectId;
       refreshMismatch();
       devStatus.textContent = "Pushed · effect active.";
+    };
+    try {
+      // LED groups (led-groups §5.1): the fixture's group module first, so the
+      // load links the first frame.
+      groupWarns = await linkGroupsBeforeSend(c, bytecode);
+      await c.submitEffect(effectId, bytecode, true);
+      pushed();
       const name = c.welcome?.deviceName;
       return name ? { kind: "sent", device: name } : { kind: "sent" };
     } catch (e) {
-      devStatus.textContent = `push failed: ${msg(e)}`;
+      if (e instanceof UploadUnansweredError) {
+        devStatus.textContent = e.message;
+        // An auto-push can fail while the Device pane is closed: then as a toast.
+        if (!devStatus.offsetParent) toast(e.message, { error: true, ms: UPLOAD_HELP_TOAST_MS, until: e.late });
+        // The lamp loaded it after all: say so, unless a newer push reports for itself.
+        void e.late.then(() => {
+          if (push === pushSeq && appState.client === c && c.isConnected) pushed();
+        });
+      } else {
+        devStatus.textContent = `push failed: ${msg(e)}`;
+      }
       return { kind: "failed", error: msg(e) };
     }
   }
@@ -2296,8 +2484,15 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       const r = await c.getEffectUniforms();
       runningEffectId = r.effectId;
       refreshMismatch();
+      if (r.unavailable) {
+        devStatus.textContent = `${CONTROLS_UNAVAILABLE_TEXT} The values here stay as they are.`;
+        return;
+      }
       panel.hydrate(r.current.map((x) => ({ slot: x.slot, value: x.value })));
-      for (const { slot, value } of r.current) preview?.setUniform(slot, value);
+      for (const { slot, value } of r.current) {
+        preview?.setUniform(slot, value);
+        watchCtl?.setUniform(slot, value);
+      }
       devStatus.textContent =
         r.effectId === effectId
           ? "Pulled uniforms from device."
@@ -2345,6 +2540,8 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   const mapBtn = document.createElement("button");
   mapBtn.type = "button";
   mapBtn.title = "Preview map";
+  mapBtn.setAttribute("aria-controls", mapMenu.id);
+  mapBtn.setAttribute("aria-expanded", "false");
   mapBtn.className = "fxedit-ovbtn";
   mapBtn.appendChild(icon("map"));
   mapBtn.addEventListener("click", () => toggleMapMenu());
@@ -2394,7 +2591,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     } else note.textContent = "Using your configured AI provider";
     chatBody.appendChild(note);
   }
-  chatBody.append(chatLog, chatInputWrap);
+  chatBody.append(chatLog, chatInputWrap, chatVoice.el);
   // Keep the existing focused input usable when its dock is too short.
   const fitKeyboardInputs = (): void => {
     const active = document.activeElement;
@@ -2483,7 +2680,40 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     const end = Math.max(codeEl.selectionStart, codeEl.selectionEnd);
     return { src, start, end, text: src.slice(start, end), term: termAt(src, start, end) };
   }
-  // Watch ("Add to Watch") registers here next.
+  // ---- Watch pane (D-541 PR 11; host preview only, D-550) --------------------
+  const watch = new WatchController({
+    compileWatch: (src, ranges) => worker.compileWatch(src, ranges),
+    live: () =>
+      preview && currentMap && positions ? { preview, ledCount: currentMap.leds.length, positions } : null,
+    uniforms: () => panel.values(),
+    topology: () => currentTopo,
+    showColors: (colors) => {
+      if (mapView === null) return;
+      if (colors) mapView.setLedColors(colors);
+    },
+    stepLive: () => {
+      pausedTime += 1 / 60;
+      runPreviewFrame(pausedTime, 1 / 60);
+    },
+    pausedChanged: (paused) => {
+      const now = performance.now();
+      if (paused) pausedTime = (now - startT) / 1000;
+      else startT = now - pausedTime * 1000;
+      lastT = 0;
+    },
+    selectCode: (start, end) => {
+      codeEl.focus({ preventScroll: true });
+      codeEl.setSelectionRange(start, end);
+    },
+  });
+  watchCtl = watch;
+  if (lastCompiledSrc) watch.compiled(lastCompiledSrc);
+  /** Add the selection to the Watch pane and show it. */
+  function addToWatch(ctx: { src: string; start: number; end: number }): void {
+    void watch.add(ctx.src, ctx.start, ctx.end).then((ok) => {
+      if (ok && !disposed) layout.revealPane("watch");
+    });
+  }
   const selectionActionList: SelectionAction[] = [
     {
       id: "docs",
@@ -2491,6 +2721,14 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       label: (ctx) => `Docs: ${ctx.term ?? ""}`,
       available: (ctx) => ctx.term !== null,
       run: (ctx) => openDocs(ctx.term),
+    },
+    {
+      id: "watch",
+      icon: "eye",
+      label: () => "Add to Watch",
+      // A selection (not a bare caret); the compiler decides if it is an expression.
+      available: (ctx) => ctx.end > ctx.start && ctx.text.trim().length > 0,
+      run: (ctx) => addToWatch(ctx),
     },
   ];
   const selectionActions = new SelectionActions({
@@ -2522,61 +2760,53 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       { id: "midi", title: "MIDI", node: midiPanel.node },
       { id: "video", title: "Video", node: videoPanel.node },
       { id: "docs", title: "Docs", node: docsPanel.node, wideOnly: true, home: "right" as const },
+      { id: "watch", title: "Watch", node: watch.node, home: "bottom" as const },
       ...(fxDebugPanel ? [{ id: "fxdebug", title: "Debugger", node: fxDebugPanel.node }] : []),
     ],
     onRelayout: () => {
-      // A resize/relayout changes the canvas box; keep the preview crisp.
       resizePreviewCanvas();
-      // With every tab closed the workspace has no strip to host the expand
-      // toggle, so force the drawer expanded (and hide its collapse control via
-      // .fxedit-no-panes) — Back / ⋯ stay reachable to recover a pane.
-      const empty = !layout.anyVisible();
-      el.classList.toggle("fxedit-no-panes", empty);
-      if (empty && el.classList.contains("fxedit-drawer-collapsed")) setDrawerCollapsed(false);
+      if (!mapMenu.inert && !mapBtn.isConnected) closeMapMenu();
+      if (!layout.anyVisible() && el.classList.contains("fxedit-toolbar-hidden")) setToolbarHidden(false);
     },
-    // Collapsed: render the expand toggle in the corner strip's control cluster.
     collapseToggle: {
-      collapsed: () => el.classList.contains("fxedit-drawer-collapsed"),
-      onExpand: () => setDrawerCollapsed(false),
+      collapsed: () => el.classList.contains("fxedit-toolbar-hidden"),
+      onExpand: () => {
+        setToolbarHidden(false);
+        kebab.focus({ preventScroll: true });
+      },
     },
   });
-  // Assemble the drawer bar (left → right) and pin it above the workspace.
-  drawer.append(backBtn, nameLabel, nameInput, menuWrap, collapseBtn);
-  el.append(layout.root, drawer);
+  el.appendChild(layout.root);
   el.addEventListener("tutorial:reveal-pane", (event) => {
     const pane = (event as CustomEvent<unknown>).detail;
     if (typeof pane === "string") layout.revealPane(pane);
   });
-  // Restore the persisted collapsed state (defaults to expanded on first visit).
-  try {
-    if (!screenOpts.demo && localStorage.getItem(DRAWER_KEY) === "1") el.classList.add("fxedit-drawer-collapsed");
-  } catch {
-    /* ignore storage errors — start expanded */
-  }
 
+  let loaded = false;
   let unsubAppState: (() => void) | null = null;
 
   async function load(): Promise<void> {
     const rec = await effectStore.get(effectId);
+    if (disposed) return;
     if (!rec) {
       el.replaceChildren();
       const warn = document.createElement("div");
       warn.className = "screen-sub";
       warn.textContent = "Effect not found.";
-      const back = Button({ label: "Back to effects", icon: "back", onClick: () => router.navigate("/effects") });
-      el.append(warn, back);
+      menuWrap.hidden = true;
+      el.appendChild(warn);
       return;
     }
     setNameText(rec.name);
+    nameLabel.disabled = false;
     codeEl.value = rec.source;
+    loaded = true;
     initialScene = rec.scene;
     paintHighlight();
 
-    // Built-in starter effects are IMMUTABLE: show them read-only and offer a
-    // one-tap fork. (effectStore.save is a no-op for them too, as a backstop.)
+    // Preset source is read-only. Offer a copy for editing it.
     if (isBuiltinEffect(effectId)) {
       codeEl.readOnly = true;
-      nameInput.readOnly = true;
       // The banner lives INSIDE the code-wrap (not the screen root) so it's
       // confined to the Code pane: it grays out the read-only code behind a
       // centered card and leaves every other control — uniform sliders,
@@ -2627,9 +2857,17 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     videoPanel.setPreview({
       setTexture: (texIndex, w, h, rgba) => {
         if (preview && currentMap) preview.setTexture(texIndex, w, h, rgba, currentMap.leds.length);
+        if (currentMap) watchCtl?.setTexture(texIndex, w, h, rgba, currentMap.leds.length);
       },
     });
     if (disposed) return;
+    try {
+      if (!screenOpts.demo && layout.anyVisible() && localStorage.getItem(TOOLBAR_KEY) === "1") {
+        el.classList.add("fxedit-toolbar-hidden");
+      }
+    } catch {
+      /* Start with the toolbar shown. */
+    }
     layout.mount();
     if (screenOpts.demo) disposeTour = mountEffectsTour(layout);
     resizePreviewCanvas();
@@ -2716,6 +2954,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
 
   return {
     el,
+    header: { title: name, action: menuWrap },
     onMount: () => {
       // Keep document scroll outside the workspace locked while panes resize.
       document.documentElement.classList.add("is-locked");
@@ -2729,11 +2968,14 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       disposed = true;
       keyboardResize?.disconnect();
       chatAbort.abort();
+      explainView?.dispose();
+      chatVoice.dispose();
       disposeTour?.();
       unregisterChatDriver?.();
       document.documentElement.classList.remove("is-locked");
       document.body.classList.remove("is-locked");
       closeMenu();
+      closeMapMenu();
       closePopup();
       codeSizeObserver?.disconnect();
       document.removeEventListener("selectionchange", onSelectionChange);
@@ -2741,7 +2983,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       if (compileTimer !== null) clearTimeout(compileTimer);
       if (saveTimer !== null) clearTimeout(saveTimer);
       if (popupTimer !== null) clearTimeout(popupTimer);
-      void effectStore.save(effectId, codeEl.value);
+      if (loaded) void effectStore.save(effectId, codeEl.value);
       unsubAppState?.();
       midiRouter.detach();
       midiPanel.dispose();
@@ -2749,6 +2991,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       clockScrubber.dispose();
       fxDebugPanel?.dispose();
       selectionActions.dispose();
+      watch.dispose();
       docsSheet?.close();
       layout.unmount();
       preview?.dispose();
@@ -2757,29 +3000,4 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       mapView = null;
     },
   };
-}
-
-/** The AI turn's target fixture (docs/design/led-groups.md §6): its LED groups become the
- * prompt's FIXTURE GROUPS block. The connected device's groups when it stores groups (a
- * header peek, then the host cache), else the selected map's saved groups; none = no
- * block. Never fails the turn. */
-async function fixtureTurnOpts(): Promise<{ fixture?: { groups: ReturnType<typeof groupTreeLines> } }> {
-  try {
-    let doc: LedGroupsDoc | null = null;
-    let leds = 0;
-    const c = appState.client;
-    if (c?.isConnected && (c.welcome?.features ?? []).includes("led_groups")) {
-      const info = await deviceGroupsFor(c);
-      doc = info.groups;
-      leds = info.ledCount;
-    } else if (appState.selectedMapId) {
-      const rec = await mapStore.get(appState.selectedMapId);
-      doc = rec?.groups ?? null;
-      leds = rec?.map.ledCount ?? 0;
-    }
-    const lines = groupTreeLines(doc, leds);
-    return lines.length ? { fixture: { groups: lines } } : {};
-  } catch {
-    return {};
-  }
 }

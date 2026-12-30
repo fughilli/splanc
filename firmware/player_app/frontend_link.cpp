@@ -25,7 +25,7 @@
 
 #include "firmware/p4/link/link_codec.h"
 #include "firmware/p4/link/link_mesh.h"
-#include "netstack_transport.h"
+#include "incident.h"  // P4 link loss: an incident record (weak: an image may lack the ring)
 #include "netstack_transport.h"
 
 namespace {
@@ -42,6 +42,9 @@ constexpr size_t kFrameMax = LK_HEADER + LK_MTU;
 constexpr size_t kSendPayloadMax = 4092 - LK_HEADER;
 constexpr int64_t kHelloUs = 100 * 1000;
 constexpr int64_t kP4TimeoutUs = 350 * 1000;
+// A P4 not heard from for this long, since this chip started or since it was last up, did not
+// (re)start: its boot takes under 20 s, and one that updates this chip restarts it too.
+constexpr int64_t kP4StartUs = 60 * 1000 * 1000;
 
 bool g_up = false;
 uint8_t *g_rx_bufs[kRxBufs];
@@ -65,9 +68,73 @@ bool g_reply_reset = false;  // the P4 dropped the session instead of replying
 uint8_t g_push[kWsSendHeadroom + 2048];
 size_t g_push_len = 0;
 
+// Late answers. The P4 answers every forwarded message exactly once (a REPLY, or an
+// LK_OP_RESET of its session), in order, but it may answer after forward() gave up on it (an
+// effect load, a flash write, a busy P4). Each timed-out message is owed here until its
+// answer comes, so that answer is never taken for the NEXT message's: on 1.19.3 it was, and
+// the next message's own answer then arrived with nobody waiting and was dropped. Every
+// later message on that session got its predecessor's answer, so a slow P4 left that phone a
+// reply behind (or with one answer missing) until it reconnected. A late REPLY now goes
+// to its client as it arrives, as a push does, unless the client left since (a new client on
+// the same session id never gets the old one's answers). An answer the P4 never sent (it
+// restarted) expires.
+constexpr int kOwedMax = 4;              // per session; more timed out than this: oldest forgotten
+constexpr int64_t kOwedUs = 20 * 1000 * 1000;  // longer than any forward's wait (10 s)
+struct Owed {
+  uint16_t session;
+  bool gone;  // its client left: drop the answer
+  int64_t at_us;
+};
+Owed g_owed[2 * kOwedMax];
+int g_n_owed = 0;
+// A late REPLY is reassembled in g_push: the P4 sends each message's fragments back to back
+// (send_msg holds its send lock for the whole message), so a push and a reply never interleave.
+size_t g_late_len = 0;
+bool g_late_drop = false;
+bool g_late_open = false;      // a late REPLY's fragments are arriving
+bool g_late_this_wait = false;  // the forward being waited for saw a late answer of its session
+
 struct {
   uint32_t rx, tx, bad, tx_full, pushes, forwarded, timeouts, fwd_down, fwd_unsent, log_dropped;
+  uint32_t late, late_dropped, owed_expired, aborts, refused;
 } g_stats;
+
+// The oldest answer owed on `session` (index into g_owed), -1 none. Expired ones go first.
+int owed_index(uint16_t session) {
+  const int64_t now = esp_timer_get_time();
+  for (int i = 0; i < g_n_owed;) {
+    if (now - g_owed[i].at_us > kOwedUs) {
+      g_stats.owed_expired++;
+      memmove(g_owed + i, g_owed + i + 1, (g_n_owed - i - 1) * sizeof g_owed[0]);
+      g_n_owed--;
+    } else {
+      i++;
+    }
+  }
+  for (int i = 0; i < g_n_owed; i++) {
+    if (g_owed[i].session == session) return i;
+  }
+  return -1;
+}
+
+void owed_remove(int i) {
+  memmove(g_owed + i, g_owed + i + 1, (g_n_owed - i - 1) * sizeof g_owed[0]);
+  g_n_owed--;
+}
+
+void owed_add(uint16_t session) {
+  int mine = 0;
+  for (int i = 0; i < g_n_owed; i++) mine += g_owed[i].session == session;
+  if (mine >= kOwedMax || g_n_owed == (int)(sizeof g_owed / sizeof g_owed[0])) {
+    for (int i = 0; i < g_n_owed; i++) {
+      if (mine < kOwedMax || g_owed[i].session == session) {
+        owed_remove(i);
+        break;
+      }
+    }
+  }
+  g_owed[g_n_owed++] = Owed{session, false, esp_timer_get_time()};
+}
 
 // Lines for the P4's console, batched: one LOG frame carries every line queued since the
 // last one went out. Sent line by line, a report burst (MESH INFO's lines, then [relay] and
@@ -90,6 +157,11 @@ uint8_t g_features = 0;  // LK_FE_* (frontend_link_set_features)
 lk_status g_p4_status = {};
 bool g_p4_status_valid = false;
 bool g_p4_kiosk = false;  // the last status's LK_ST_KIOSK (kept while the P4 is down)
+// The P4's telemetry record (#1424), as its last HEARTBEAT that carried one had it.
+uint8_t g_p4_tm[LK_TM_MAX];
+uint8_t g_p4_tm_len = 0;
+uint8_t g_p4_tm_layout = 0;
+int64_t g_p4_tm_at_us = 0;
 // Sessions that ended here whose unlock the P4 may still report (its HEARTBEATs sent before
 // it saw the LK_OP_RESET): ignored until one says "locked" (LK_ST_UNLOCKED_* bits).
 uint32_t g_unlock_suppressed = 0;
@@ -97,6 +169,15 @@ uint32_t g_unlock_suppressed = 0;
 // anything else of theirs, so a new client on a reused id never rides the old one's unlock.
 uint16_t g_reset_pending[4];
 int g_n_reset_pending = 0;
+// A message cut off mid-way (a fragment's send failed past the deadline: only a message of
+// more fragments than kTxBufs can be) left the P4 holding its first fragments, which it would
+// prepend to the same session's next message. Before any other message goes, an empty MORE
+// fragment of no session (kAbortSession) tells it to drop them: a fragment of another session
+// starts a message over (link_transport.cpp on_frame, "torn"), and an empty MORE one leaves
+// nothing behind. An LK_OP_RESET would drop them too, but it also ends the session on the P4
+// (its kiosk unlock, its pushes) while its client stays connected here.
+bool g_abort_owed = false;
+constexpr uint16_t kAbortSession = 0;  // none of the front end's (wss 1.., BLE, mesh)
 
 // Mesh time (link_mesh.h): the C6 <-> P4 clock offset from LK_OP_TIME pings, and the time
 // base the mesh maps its show epoch onto, mirrored onto the P4 (LK_OP_TIMEBASE).
@@ -205,13 +286,45 @@ void on_frame(const lk_header &h, const uint8_t *p) {
   g_stats.rx++;
   g_p4_seen_us = esp_timer_get_time();
   switch (h.type) {
-    case LK_REPLY:
+    case LK_REPLY: {
+      // The rest of a late answer, or the first fragment of one (an answer owed here).
+      // An answer nobody waits for (one not counted as owed: see forward()) goes the same way.
+      if (!g_late_open) {
+        const int owed = owed_index(h.session);
+        const bool waited = g_waiting && h.session == g_reply_session;
+        if (owed >= 0 || !waited) {
+          g_late_open = true;
+          // Nobody to give it to: the client left, or the mesh layer's own request.
+          g_late_drop = (owed >= 0 && g_owed[owed].gone) || h.session == LK_SESSION_MESH;
+          g_late_len = 0;
+          if (owed >= 0) {
+            if (waited) g_late_this_wait = true;
+            owed_remove(owed);
+          }
+        }
+      }
+      if (g_late_open) {
+        if (g_late_len + h.len <= sizeof g_push - kWsSendHeadroom) {
+          memcpy(g_push + kWsSendHeadroom + g_late_len, p, h.len);
+        }
+        g_late_len += h.len;
+        if (h.flags & LK_MORE) return;
+        g_late_open = false;
+        if (g_late_drop || g_late_len == 0 || g_late_len > sizeof g_push - kWsSendHeadroom ||
+            !netstack_ws_send_to(h.session, g_push + kWsSendHeadroom, g_late_len)) {
+          if (g_late_len) g_stats.late_dropped++;
+        } else {
+          g_stats.late++;
+        }
+        return;
+      }
       if (g_waiting && h.session == g_reply_session) {
         if (g_reply_len + h.len <= g_reply_cap) memcpy(g_reply + g_reply_len, p, h.len);
         g_reply_len += h.len;
         if (!(h.flags & LK_MORE)) g_reply_done = true;
       }
       return;
+    }
     case LK_PUSH:
       if (g_push_len + h.len <= sizeof g_push - kWsSendHeadroom) {
         memcpy(g_push + kWsSendHeadroom + g_push_len, p, h.len);
@@ -228,6 +341,13 @@ void on_frame(const lk_header &h, const uint8_t *p) {
       if (h.len >= 2 && p[0] == LK_OP_HELLO) memcpy(g_p4_ver, p + 1, h.len - 1 < 4 ? h.len - 1 : 4);
       if (h.len >= 1 && p[0] == LK_OP_HEARTBEAT) {
         g_p4_status_valid = lk_status_parse(p + 1, h.len - 1, &g_p4_status);
+        if (h.len - 1 > LK_TM_OFF + 1) {
+          const size_t tn = h.len - 1 - LK_TM_OFF - 1;
+          g_p4_tm_len = (uint8_t)(tn < LK_TM_MAX ? tn : LK_TM_MAX);
+          g_p4_tm_layout = p[1 + LK_TM_OFF];
+          memcpy(g_p4_tm, p + 1 + LK_TM_OFF + 1, g_p4_tm_len);
+          g_p4_tm_at_us = esp_timer_get_time();
+        }
         if (g_p4_status_valid) {
           g_p4_kiosk = g_p4_status.flags & LK_ST_KIOSK;
           g_unlock_suppressed &= g_p4_status.flags;  // the P4 says locked: believe it again
@@ -248,11 +368,19 @@ void on_frame(const lk_header &h, const uint8_t *p) {
         g_staged_ev[g_n_staged_ev].r = p[5];
         g_n_staged_ev++;
       }
-      if (h.len >= 3 && p[0] == LK_OP_RESET && g_waiting && (uint16_t)(p[1] | p[2] << 8) == g_reply_session) {
-        g_reply_reset = true;
+      if (h.len >= 3 && p[0] == LK_OP_RESET) {
+        const uint16_t s = (uint16_t)(p[1] | p[2] << 8);
+        const int owed = owed_index(s);
+        if (owed >= 0) {
+          owed_remove(owed);  // a timed-out message's answer, not the waiting one's
+        } else if (g_waiting && s == g_reply_session) {
+          g_reply_reset = true;
+        }
       }
       // A line typed on the P4's console (MESH …, WIFI …): run as if typed on this one.
       if (h.len >= 2 && p[0] == LK_OP_CONSOLE) netstack_console_inject(reinterpret_cast<const char *>(p + 1), h.len - 1);
+      // The P4 reflashes this C6: restart into the flasher (only with LK_FE_DFU set).
+      if (h.len >= 1 && p[0] == LK_OP_DFU && (g_features & LK_FE_DFU)) frontend_dfu_requested();
       return;
     case LK_OSC:
       netstack_osc_send(p, h.len);  // the P4's own OSC out (e.g. the tracker's poses)
@@ -283,6 +411,16 @@ bool reset_pending(uint16_t session) {
   for (int i = 0; i < g_n_reset_pending; i++)
     if (g_reset_pending[i] == session) return true;
   return false;
+}
+
+// The owed abort (g_abort_owed), if a send slot takes it: false while it still can't go out.
+bool flush_abort() {
+  static const uint8_t kNone[1] = {0};
+  if (g_abort_owed && send_frame(LK_PLAYER, LK_MORE, kAbortSession, kNone, 0)) {
+    g_abort_owed = false;
+    g_stats.aborts++;
+  }
+  return !g_abort_owed;
 }
 
 void pump(TickType_t wait);
@@ -360,11 +498,14 @@ void frontend_link_poll() {
   reclaim();
   log_flush();
   flush_resets();
+  flush_abort();
   const int64_t now = esp_timer_get_time();
   // The P4 came up / went down: mesh time starts over (a restarted P4 lost its time base and
   // what it had staged; its first HEARTBEAT is adopted, link_mesh.h).
   const bool up = frontend_p4_up();
   if (up != g_was_up) {
+    // The P4 went quiet on a link that was up: a record (with this view in it) first.
+    if (!up && lm_incident_capture) lm_incident_capture(lm_incident::kP4LinkLost, "p4_lost", (int32_t)g_ups, 0);
     g_was_up = up;
     lk_tb_reset(&g_tb);
     if (up) {
@@ -372,6 +513,12 @@ void frontend_link_poll() {
       lk_clock_init(&g_clock);
       g_ping_due_us = now;
     }
+  }
+  static bool s_failed_noted = false;
+  if (up) s_failed_noted = false;
+  if (!s_failed_noted && frontend_p4_failed()) {
+    s_failed_noted = true;
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kP4LinkLost, "p4_no_start", 0, 0);
   }
   if (up && now >= g_ping_due_us) {
     g_ping_due_us = now + (g_clock.samples < LK_CLOCK_SAMPLES ? kPingFastUs : kPingUs);
@@ -422,6 +569,14 @@ void frontend_link_set_identity(const char *mac, const char *name) {
 
 bool frontend_p4_up() { return g_up && g_p4_seen_us != 0 && esp_timer_get_time() - g_p4_seen_us < kP4TimeoutUs; }
 
+// The incident ring's view of the P4 link (incident.h): up / down and when it was last heard.
+// Plain reads: any task and the panic handler may call it.
+void lm_incident_fill_link(lm_incident::Record *r, bool) {
+  r->p4_link = frontend_p4_up() ? 1 : 2;
+  const int64_t ago_ms = g_p4_seen_us ? (esp_timer_get_time() - g_p4_seen_us) / 1000 : 0xffff;
+  r->ms_since_p4 = lm_incident::ms16(ago_ms < 0 ? 0 : (uint32_t)(ago_ms > 0xffff ? 0xffff : ago_ms));
+}
+
 namespace {
 
 // One message as `type` frames (PLAYER, or MESH), then its REPLY: frontend_forward's contract.
@@ -434,11 +589,6 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
     }
     return -1;
   }
-  // A reset still owed goes first; this session's own, or the message would ride its old state.
-  if (!flush_resets() && reset_pending(session)) {
-    g_stats.fwd_unsent++;
-    return -2;
-  }
   // Whole or nothing: the P4 joins a message's MORE fragments with no sequence check, so a
   // message cut off after its first fragment had the P4 hold that fragment and prepend it
   // to the NEXT message (an OTA chunk is two fragments; with the send queue full of OSC
@@ -446,14 +596,23 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
   // arrived spliced: "bad_message", or no reply at all). So wait (within the same deadline
   // as the reply) until the queue has room for every fragment, then send them back to
   // back: nothing else on this task sends in between, so they cannot miss.
+  // First, in the same wait: a reset still owed to this session (or the message would ride
+  // its old client's state), and an owed abort of a cut-off message.
   const int64_t end = esp_timer_get_time() + timeout_ms * 1000LL;
   const size_t frags = len == 0 ? 1 : (len + kSendPayloadMax - 1) / kSendPayloadMax;
   const int need = frags < (size_t)kTxBufs ? (int)frags : kTxBufs;
-  while (free_tx_slots() < need && esp_timer_get_time() < end) pump(pdMS_TO_TICKS(1));
-  if (free_tx_slots() < need) {
+  auto held = [&]() {
+    const bool reset = !flush_resets() && reset_pending(session);
+    return reset || !flush_abort() || free_tx_slots() < need;
+  };
+  while (held() && esp_timer_get_time() < end) pump(pdMS_TO_TICKS(1));
+  if (held()) {
+    // Nothing of it went: nothing owed, and the client gets error{busy} for it, not a closed
+    // session (relay_main.cpp, frontend_unsent_reply).
     g_stats.fwd_unsent++;
-    p4_log("[link] forward: %u B not sent (no room for its %u fragments)\n", (unsigned)len, (unsigned)frags);
-    return -2;
+    p4_log("[link] forward: %u B not sent (%s)\n", (unsigned)len,
+           reset_pending(session) ? "its session's reset can't go out" : "no room for its fragments");
+    return kFwdUnsent;
   }
   g_reply = out;
   g_reply_cap = cap;
@@ -461,6 +620,7 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
   g_reply_session = session;
   g_reply_done = false;
   g_reply_reset = false;
+  g_late_this_wait = false;
   g_waiting = true;
   size_t off = 0;
   bool sent = true;
@@ -471,19 +631,34 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
            esp_timer_get_time() < end) {
       pump(pdMS_TO_TICKS(1));
     }
-    off += n;
+    if (sent) off += n;
   } while (sent && off < len);
   while (sent && !g_reply_done && !g_reply_reset && esp_timer_get_time() < end) pump(pdMS_TO_TICKS(1));
   g_waiting = false;
   g_stats.forwarded++;
   if (!sent) {
+    // The P4 holds the fragments that went: it drops them before anything else reaches it
+    // (g_abort_owed). The message never reaches its player, so nothing is owed.
     g_stats.fwd_unsent++;
-    p4_log("[link] forward: %u B not sent (send queue full)\n", (unsigned)len);
-    return -2;  // the P4 is there: answering here would split its state (an upload) in two
+    if (off > 0) {
+      g_abort_owed = true;
+      flush_abort();
+    }
+    p4_log("[link] forward: %u B not sent (send queue full after %u B)\n", (unsigned)len, (unsigned)off);
+    return kFwdUnsent;  // the P4 is there: answering as it would would split its state in two
   }
-  if (g_reply_reset) return -2;  // the P4 dropped the session (e.g. another's upload runs)
+  if (g_reply_reset) {
+    // The P4 refused this message (another session's upload holds the player, a window out of
+    // order, too big). Its answer, so nothing is owed; the P4 keeps the session.
+    g_stats.refused++;
+    return kFwdRefused;
+  }
   if (!g_reply_done) {
     g_stats.timeouts++;
+    // Owed: its answer, when it comes, goes to the client, not to the next message. Not when
+    // an answer counted as late came instead (one the P4 never sent was still owed, e.g. it
+    // restarted): that was this message's own, already delivered, and the count is right again.
+    if (!g_late_this_wait) owed_add(session);
     if (len > 64) p4_log("[link] forward: no reply to %u B in %d ms\n", (unsigned)len, timeout_ms);
     return 0;  // nothing came back in time (fire-and-forget messages land here too)
   }
@@ -505,13 +680,27 @@ int frontend_forward_mesh(const uint8_t *msg, size_t len, uint32_t *code, int ti
   const int n = forward(LK_MESH, kMeshSession, msg, len, r, sizeof r, timeout_ms);
   uint8_t st = 1;
   if (n > 0 && lk_mesh_result_parse(r, (size_t)n, &st, code)) return st;
-  *code = n == -1 ? kMeshP4Down : n == -2 ? kMeshP4Unsent : kMeshP4Silent;
+  *code = n == kFwdDown ? kMeshP4Down : n < 0 ? kMeshP4Unsent : kMeshP4Silent;
   return 1;
+}
+
+int frontend_unsent_reply(int fwd, bool live,
+                          int (*error)(const char *code, const char *message, uint8_t *out, size_t cap), uint8_t *out,
+                          size_t cap) {
+  if (live && fwd == kFwdUnsent) return 0;  // nobody awaits a live move; the next one supersedes it
+  const int n = fwd == kFwdRefused
+                    ? error("refused", "the player refused that request (another client's upload is running?); try again",
+                            out, cap)
+                    : error("busy", "the player is busy; try again", out, cap);
+  return n > 0 ? n : 0;
 }
 
 void frontend_link_set_features(uint8_t bits) { g_features = bits; }
 
 void frontend_link_session_closed(uint16_t session) {
+  for (int i = 0; i < g_n_owed; i++) {
+    if (g_owed[i].session == session) g_owed[i].gone = true;
+  }
   g_unlock_suppressed |= lk_unlock_bit(session);
   if (reset_pending(session)) return;
   if (g_n_reset_pending == (int)(sizeof g_reset_pending / sizeof g_reset_pending[0])) {
@@ -570,6 +759,7 @@ bool frontend_take_staged(uint32_t *id, uint8_t *r) {
 }
 
 uint32_t frontend_p4_ups() { return g_ups; }
+bool frontend_p4_failed() { return !frontend_p4_up() && esp_timer_get_time() - g_p4_seen_us > kP4StartUs; }
 
 bool frontend_p4_fx_gen(uint32_t *gen) {
   if (!g_p4_status_valid || !g_p4_status.has_ext || !frontend_p4_up()) return false;
@@ -593,6 +783,22 @@ int frontend_mesh_time_stats(char *buf, size_t cap) {
 
 bool frontend_p4_kiosk() { return g_p4_kiosk; }
 
+uint32_t frontend_p4_telemetry(uint8_t *out, uint32_t *layout, int64_t *at_us, int64_t *off_us, int32_t *rtt_us) {
+  if (g_p4_tm_len == 0) return 0;
+  memcpy(out, g_p4_tm, g_p4_tm_len);
+  *layout = g_p4_tm_layout;
+  *at_us = g_p4_tm_at_us;
+  int64_t off = 0;
+  int32_t rtt = 0;
+  if (lk_clock_offset(&g_clock, esp_timer_get_time(), &off, &rtt)) {
+    *off_us = off;
+    *rtt_us = rtt;
+  } else {
+    *rtt_us = -1;
+  }
+  return g_p4_tm_len;
+}
+
 bool frontend_p4_status(uint32_t *fps, uint32_t *brightness, uint32_t *firmware) {
   if (!g_p4_status_valid || !frontend_p4_up()) return false;
   *fps = g_p4_status.fps;
@@ -611,9 +817,12 @@ void frontend_link_log(const char *line) {
 }
 
 int frontend_link_stats(char *buf, size_t cap) {
-  return snprintf(buf, cap, "p4=%s v%u.%u rx=%u tx=%u bad=%u full=%u log_drop=%u fwd=%u to=%u push=%u",
+  return snprintf(buf, cap,
+                  "p4=%s v%u.%u rx=%u tx=%u bad=%u full=%u log_drop=%u fwd=%u to=%u push=%u late=%u/%u owed=%d "
+                  "ref=%u ab=%u",
                   frontend_p4_up() ? "up" : "down", g_p4_ver[0], g_p4_ver[1], (unsigned)g_stats.rx,
                   (unsigned)g_stats.tx, (unsigned)g_stats.bad, (unsigned)g_stats.tx_full,
                   (unsigned)g_stats.log_dropped, (unsigned)g_stats.forwarded, (unsigned)g_stats.timeouts,
-                  (unsigned)g_stats.pushes);
+                  (unsigned)g_stats.pushes, (unsigned)g_stats.late, (unsigned)g_stats.late_dropped, g_n_owed,
+                  (unsigned)g_stats.refused, (unsigned)g_stats.aborts);
 }

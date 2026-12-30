@@ -22,10 +22,10 @@ bazel_dep(name = "rules_python", version = "2.0.3")
 
 # Requirements-driven development: model, traceability, reports (FUG-89).
 # https://github.com/Studio-Fug/rules_requirements
-bazel_dep(name = "rules_requirements", version = "0.2.0")
+bazel_dep(name = "rules_requirements", version = "0.4.0")
 git_override(
     module_name = "rules_requirements",
-    commit = "832f0b8367abe8df4ae743236946824f8461355e",  # v0.2.0
+    commit = "6e9639fed7a7ea3e07538ef49bac610f5f3b511d",  # v0.4.0
     remote = "https://github.com/Studio-Fug/rules_requirements.git",
 )
 
@@ -138,11 +138,42 @@ rust.toolchain(
     ]
 ]
 
+# ESP32-C3 (rv32imc): the same toolchain as the C6's without the A extension. The C3 has no
+# atomic instructions, and @rust_toolchains//:all would hand it the C6's, whose swap or
+# fetch_add compiles and then panics on the board (#2292). With -a they are calls to ESP-IDF's
+# __atomic_* functions, which mask interrupts. Not the riscv32imc triple: its core has no
+# compare-and-swap at all. Registered through //firmware/c3/rust.
+[
+    rust.repository_set(
+        name = "rust_{}_esp32c3".format(exec_name),
+        edition = "2021",
+        exec_triple = exec_triple,
+        extra_rustc_flags = ["-Ctarget-feature=-a"],
+        target_compatible_with = [
+            "@platforms//cpu:riscv32",
+            "@platforms//os:none",
+            "@embedded//platforms:esp32c3_board",
+        ],
+        target_triple = "riscv32imac-unknown-none-elf",
+        versions = ["1.85.0"],
+    )
+    for exec_name, exec_triple in [
+        ("macos_aarch64", "aarch64-apple-darwin"),
+        ("macos_x86_64", "x86_64-apple-darwin"),
+        ("linux_aarch64", "aarch64-unknown-linux-gnu"),
+        ("linux_x86_64", "x86_64-unknown-linux-gnu"),
+    ]
+]
+
 use_repo(
     rust,
+    "rust_linux_aarch64_esp32c3__riscv32imac-unknown-none-elf__stable_tools",
     "rust_linux_aarch64_riscv32imafc__riscv32imafc-unknown-none-elf__stable_tools",
+    "rust_linux_x86_64_esp32c3__riscv32imac-unknown-none-elf__stable_tools",
     "rust_linux_x86_64_riscv32imafc__riscv32imafc-unknown-none-elf__stable_tools",
+    "rust_macos_aarch64_esp32c3__riscv32imac-unknown-none-elf__stable_tools",
     "rust_macos_aarch64_riscv32imafc__riscv32imafc-unknown-none-elf__stable_tools",
+    "rust_macos_x86_64_esp32c3__riscv32imac-unknown-none-elf__stable_tools",
     "rust_macos_x86_64_riscv32imafc__riscv32imafc-unknown-none-elf__stable_tools",
     # musl tools per EXEC host (the static player's rust-lld/rustc run on the
     # build host): linux container (aarch64) + x86_64-linux (CI) + macOS deploy
@@ -170,6 +201,8 @@ register_toolchains(
 
 # ESP32-P4 Rust, ahead of the hub (see the repository_set above).
 register_toolchains("//firmware/p4/rust:all")
+
+register_toolchains("//firmware/c3/rust:all")
 
 register_toolchains("@rust_toolchains//:all")
 
@@ -236,6 +269,8 @@ crate.spec(
 # firmware's heapless->hash32->byteorder and break the no_std riscv32imac-none
 # build (same reasoning as the host_crates isolation).
 crate.from_specs(
+    cargo_lockfile = "//third_party/rust:crates.Cargo.lock",
+    lockfile = "//third_party/rust:crates.cargo-bazel-lock.json",
     # rules_rust's default list is a small host-centric subset (splicing is
     # O(N^2) per triple) — it must be restated here to EXTEND it with the
     # bare-metal firmware triples, or @crates//:* are marked incompatible
@@ -272,7 +307,11 @@ host_crate.spec(
     package = "micropb-gen",
     version = "0.5.1",
 )
-host_crate.from_specs(name = "host_crates")
+host_crate.from_specs(
+    name = "host_crates",
+    cargo_lockfile = "//third_party/rust:host_crates.Cargo.lock",
+    lockfile = "//third_party/rust:host_crates.cargo-bazel-lock.json",
+)
 use_repo(host_crate, "host_crates")
 
 # Pi player (//pi/player_rs) std deps — the WS+TLS server + Linux SPI + pure-Rust
@@ -292,6 +331,14 @@ player_crate = use_extension(
 player_crate.spec(
     package = "spidev",
     version = "0.6",
+)
+
+# Output-thread pacing + RT (pi/player_rs gpio_cdev.rs/pacing.rs/rt.rs): GPIO v2
+# ioctls, SCHED_FIFO, affinity, mlockall. Already resolved transitively (tokio,
+# spidev, mio); this only makes it a direct dep.
+player_crate.spec(
+    package = "libc",
+    version = "0.2",
 )
 player_crate.spec(
     features = [
@@ -374,6 +421,8 @@ player_crate.spec(
 )
 player_crate.from_specs(
     name = "player_crates",
+    cargo_lockfile = "//third_party/rust:player_crates.Cargo.lock",
+    lockfile = "//third_party/rust:player_crates.cargo-bazel-lock.json",
     # Host/musl only (no bare-metal or wasm — the player never targets those).
     supported_platform_triples = [
         "aarch64-apple-darwin",
@@ -440,7 +489,10 @@ git_override(
     # warm even on a fully-cached build). #26 adds a `secret_tool` seam to fetch the
     # deploy key / tailscale authkey on demand. //pi/hitl:BUILD wires #25 to the
     # tag:attic cache node; the rest are latent until opted into.
-    commit = "23c03bdcefa0cd4b90ea1ec611456984d91a389a",  # attic cache push + deploy cache-awareness (PR #22–#26)
+    # #29/#33 add the rockchip family + Radxa ROCK Pi 4A+/4B+/4C+ boards
+    # (//pi/hitl:hitl_rockpi4); #32 adds the opt-in build profile (inert here: no
+    # /etc/sbc/build-profile is recorded).
+    commit = "df8736396ab727b32d32c3c37f7fe8895d1b9605",  # main: #22–#26, #29, #32, #33
     remote = "https://github.com/fughilli/sbc-deploy.git",
 )
 
@@ -455,6 +507,11 @@ git_override(
     # dedicated type so it doesn't hijack splanc's host C++, and the injected
     # cc BUILD resolves correctly when rules_fpga is a dependency.
     commit = "c33f2b54cac7893a0d043e6e8c3dbfe6c30866ca",
+    patch_strip = 1,
+    # nextpnr_opts / packer_opts on synthesizable_bitstream: the 20-port
+    # spi_ws281x top uses Gowin dual-purpose config pins (Tang Nano 9K 53-57) as
+    # user I/O, which needs gowin_pack's *_as_gpio flags. Additive; fold upstream.
+    patches = ["//patches:rules_fpga-extra-tool-opts.patch"],
     remote = "https://github.com/fughilli/rules_fpga.git",
 )
 
@@ -472,8 +529,49 @@ git_override(
 bazel_dep(name = "hitl_reserve", version = "0.0.0")
 git_override(
     module_name = "hitl_reserve",
-    # 1796297 (hitl-reserve PR #23, branch runner-host-tty-name; RE-PIN to its squash
-    # commit once merged): serial ttys keep their host kernel name in the container
+    # 8c1dd08 (main): #43 dev work yields to waiting CI. A dev request never
+    # backfills onto a unit an earlier, higher-class waiter could use
+    # (--backfill-guard, default dev; 2026-12-24 a dev soak's singles took 3 of
+    # rig-2's 5 C6s ahead of seven queued CI 3-board gangs for ~55 min), and the
+    # opt-in --dev-hold-limit releases an over-limit dev hold when CI that has
+    # queued 10 min could start on its units (hitl_dev_yields_total). Both set
+    # per rig in pi/hitl/nix/hitl-dev-yield.nix (30m on the four pool rigs).
+    # Prior 7821cc8 (main): #41 a rig-level provisioning-AP check: when booked DUTs
+    # stop joining the rig's AP (matched by their own MACs), requests that need
+    # it fail at once as rig-down (/status + /health "ap", hitl_ap_down); #40 the
+    # USB probe reads bcdDevice and suspends a board whose descriptor rules out
+    # its catalog chip ("wrong-chip", e.g. a C3 typed esp32c6). Prior fee9375:
+    # #39 the adb probe asks the running adb server (never
+    # starts one); #38 each rig probes its idle units (adb, USB port + tty,
+    # darwin USB tree) and suspends broken ones; a request only suspended units
+    # could serve fails at once as rig-down (GET /health, /status health,
+    # hitl_unit_suspended). Prior a58f5bc: #37 a redeploy no longer kills an in-flight podman run
+    # (which leaked a netavark DNAT and broke ssh on that unit's port, rig-1
+    # c6-123170 :2223 2026-12-21), and Start purges such stale forwards; #36 the
+    # daemon suggests a host cap from measured rig health (GET /limits
+    # "suggested", hitl_limit_suggested_*; advisory, never applied; D-935); #35
+    # --check-catalog. Prior ed87b9f: #34 a restarted daemon lists its discovered boards before it
+    # serves; #33 the first deploy re-adopts actives an older daemon
+    # persisted; #32 port keying for discovered boards (inert until the catalog
+    # opts in). #31 concurrency limits change at runtime (PUT /admin/limits
+    # with the rig's /var/lib/hitl/admin-token, persisted in limits.json; `hitl
+    # limits`), and a daemon restart re-adopts running reservations (queue.json
+    # holds actives; --systemd-run scopes keep containers alive across a redeploy).
+    # #30: board identity by USB port (live serial in /status, match_serial).
+    # Prior: 53d9fca (main): colocation-aware scheduling, hitl-reserve PRs #24-#29
+    # (docs/design/colocated-scheduling.md). #28: planner=on starts with a real
+    # clock (it never started anything before) and unfittable shapes report
+    # Blocked=no-unit. #29: GET /metrics/schedule, the plan as Prometheus series
+    # for the live schedule view (scraped every 5 s by alloy.alloy, D-804). #25: the catalog records colocation
+    # domains (which boards share an RF environment / AP) and /status reports them
+    # plus the scarce capabilities. #26: shaped reservations (several units granted
+    # together or not at all, within one domain; /status "features": ["shape"]) and
+    # the queue persists across a daemon restart (queue.json in --state-dir). #27:
+    # the planner, --planner=off|shadow|on, DEFAULT OFF (placement unchanged until
+    # switched on); shadow/on serve GET /schedule and POST /quote. The splanc client
+    # (#885) uses shapes/quotes only where /status advertises them.
+    # Also carries #23 (squash-merged; was pinned at its branch head 1796297):
+    # serial ttys keep their host kernel name in the container
     # (/dev/ttyACM2, with the catalog /dev/ttyACM0 and the by-id path as symlinks;
     # HITL_TTY rewritten), so pyserial/esptool sysfs lookups by name hit the right
     # device (rig-5: a CH343 owned the host's ttyACM0 and the C6s got the classic
@@ -506,7 +604,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "17962975cd58586ec5d6ad8d2320cab1e5ba7b80",
+    commit = "9e533c305c8ec93a6e0f4deccb146797b0650f89",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 
@@ -539,40 +637,61 @@ archive_override(
 bazel_dep(name = "firmware", version = "0.0.0", repo_name = "embedded")
 archive_override(
     module_name = "firmware",
-    # embedded master @0ea4759 = fughilli/embedded#9: master @569102d (mbedtls 3.6.5 + IDF v5.5.4 from source, dynamic record buffer,
-    # //libs/tls:selfsigned) plus what Splanc used to carry as patches/embedded-*:
-    # ledmapper_gen_key (FUG-90), the esp32c6+c3-only libs FOD, the 6 KB TLS
-    # record buffer, private mbedtls SDK headers, the esp32c3 build target and
-    # its software-ECC mbedtls, the overridable esp32c6 sections.ld, esptool 5.6,
-    # and the esp32p4 build target.
-    integrity = "sha256-ftz0jHpIH1W4ZZk85F6RFHreLxvbCILcegvYWkaMDq0=",
+    # embedded master @ef9ba30 (local patches below). On top of #9 (@0ea4759: mbedtls 3.6.5 +
+    # IDF v5.5.4 from source, dynamic record buffer, //libs/tls:selfsigned, ledmapper_gen_key
+    # (FUG-90), the esp32c6+c3-only libs FOD, the 6 KB TLS record buffer, private mbedtls SDK
+    # headers, the esp32c3 target + software-ECC mbedtls, the overridable esp32c6
+    # sections.ld, esptool 5.6, the esp32p4 target) it carries everything Splanc used to
+    # patch in as patches/embedded-*:
+    #   #12  also folds in mbedtls-propagate-config (#468): MBEDTLS_CONFIG_FILE is a
+    #        propagated define and :sdk_hdrs drops the prebuilt SDK's mbedtls include
+    #        dirs, so every <mbedtls/*.h> consumer sees the linked library's layouts.
+    #   #13  the from-source mbedtls + Arduino core (c6 + c3) build -Os, not -O0 (#569).
+    #   #14  the esp32c6/esp32c3 cc toolchains compile -Os (#618).
+    #   #15  the dynamic-buffer idle TX buffer fits one protected alert (CORRUPT HEAP on
+    #        TLS close after BAD_RECORD_MAC, #802).
+    #   #16  the ATtiny1616 (tinyAVR 1-series) board: platform, a cc_toolchain on a Nix
+    #        avr-gcc whose wrapper finds avr-libc's multilib dir, firmware_binary board
+    #        "attiny1616" -> the raw .bin a UPDI programmer writes. Builds the splanc.touch
+    #        module's firmware and bootloader (//peripherals/splanc.touch).
+    #   #17  an optional `baud` attr on esptool_flash, passed before the caller's args. The
+    #        P4 flash targets set it (//firmware/p4:flash_baud.bzl): esptool's default
+    #        115200 made a P4 player flash take ~3 minutes.
+    #   #18  the esp32p4 cc toolchain and its Arduino core compile -Os (#13/#14 covered
+    #        only esp32c6/c3), so the P4 player's C/C++ no longer builds -O0. On the P4:
+    #        cc_apply 109 -> 29 and the wire encode 252 -> 62 cycles per LED (#923).
+    # Also on master, not used by Splanc: #10 (picotool_flash args), #11 (Cortex-M23), and
+    # #12's opt-in esp32p4 sdkconfig-override / esp_psram-from-source flags (default off).
+    integrity = "sha256-LdpVFm/wv/eNeboy5VklgWJWRkHLfMUjTq0vyxWPnf0=",
+    # Local patches until they are upstreamed to embedded:
     patch_strip = 1,
     patches = [
-        # mbedtls-propagate-config (#468): mbedtls_src's MBEDTLS_CONFIG_FILE becomes a
-        # propagated define and :sdk_hdrs drops the prebuilt SDK's mbedtls include dirs,
-        # so every TU that includes <mbedtls/*.h> compiles against the headers AND config
-        # of the mbedtls the image links (the netstack transport saw a 344 B
-        # mbedtls_ssl_context vs the library's 552 B). Upstream it to embedded next.
-        "//patches:embedded-mbedtls-propagate-config.patch",
-        # firmware-os: the cc toolchain adds no -O in any compilation mode, so the
-        # from-source mbedtls and Arduino core (esp32c6 + esp32c3) compiled -O0. Build
-        # them -Os, as IDF (CONFIG_COMPILER_OPTIMIZATION_SIZE) and Arduino's platform.txt
-        # do: ~240 KB less flash in the C6 player. Splanc's own C/C++ is unchanged.
-        "//patches:embedded-firmware-os.patch",
-        # toolchain-os: the same for everything else the esp32c6/esp32c3 cc toolchain
-        # compiles (Splanc's own main.cpp, netstack_transport, ws2812_parlio, ...,
-        # the loader): -Os in the toolchain's compile flags. -O0 also kept vendor
-        # lwip/esp_netif code alive through dead branches; ~180 KB less flash.
-        "//patches:embedded-toolchain-os.patch",
-        # mbedtls-dynamic-idle-alert: the dynamic-buffer port's idle TX buffer (37 B)
-        # is too small for the alerts mbedtls sends from paths its --wrap shims never
-        # see (BAD_RECORD_MAC inside mbedtls_ssl_read: an intra-object call). The
-        # encrypted alert overran it by 2 B -> CORRUPT HEAP at the next close_notify.
-        # Sizes the idle buffer for one protected alert record. Upstream to embedded next.
-        "//patches:embedded-mbedtls-dynamic-idle-alert.patch",
+        # esp-idf master's fix for the dynamic-buffer RX overflow before the handshake
+        # ends (a peer could write ~6.7 KB past a small heap buffer), plus a host
+        # ASan build of the patched tree (//firmware/tls_host:prehs_overflow_test).
+        "//patches:embedded-mbedtls-prehs-overflow.patch",
+        # mbedtls-rx16k (desk D-889): take incoming TLS records up to 16 KB (was 6 KB;
+        # outgoing stays 6 KB), cap the RX sizing before the handshake ends at 6 KB (our
+        # deviation from the esp-idf fix above), and give Espressif's connection-reset RX
+        # buffer the record header only instead of a full 16.7 KB. Upstream next.
+        "//patches:embedded-mbedtls-rx16k.patch",
+        # esp32c5 (desk: 5 GHz mesh backhaul, phase 1): the esp32c5 platform + board
+        # constraint, its cc toolchain (rv32imac, as the C6), firmware_binary board,
+        # 0x2000 bootloader .bin, and @esp32c5_sdk: the C5 prebuilt IDF v5.5.4 SDK from
+        # the same libs zip, IDF-only (no Arduino core). Upstream next.
+        "//patches:embedded-esp32c5.patch",
+        # mbedtls-trim: every device is a TLS 1.2 server with an EC P-256 identity, so no
+        # TLS client, no RSA, and no camellia/aria/EC J-PAKE/PKCS#5/#12 (-45 KB C6 app).
+        "//patches:embedded-mbedtls-trim.patch",
+        # image-zero-sections: firmware_binary's `image_zero_sections` cuts ELF sections to
+        # one zero word in the flashed esp32 image while the ELF keeps them. The C6 and P4
+        # players cut .eh_frame (18 KB on the C6): nothing unwinds at run time, startup's
+        # __register_frame_info reads the zero and stops, and a crash decodes with the ELF.
+        # Upstream next.
+        "//patches:embedded-image-zero-sections.patch",
     ],
-    strip_prefix = "embedded-0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d",
-    urls = ["https://github.com/fughilli/embedded/archive/0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d.tar.gz"],
+    strip_prefix = "embedded-ef9ba302d1c2def669eed62e42664945e7514cf2",
+    urls = ["https://github.com/fughilli/embedded/archive/ef9ba302d1c2def669eed62e42664945e7514cf2.tar.gz"],
 )
 
 # ---------------------------------------------------------------------------

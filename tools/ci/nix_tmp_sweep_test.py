@@ -58,13 +58,36 @@ class SweepTest(unittest.TestCase):
             S.sweep_stale_tmp(self.store, log=io.StringIO()), [self.p("bbb-source.tmp")]
         )
 
+    def test_removes_unowned_readonly_tmp_file(self):
+        # A fetchurl output is one file: its fresh copy is <out>.tmp, a 0444 FILE. Left by a
+        # killed nix-build, every later build failed with "cannot copy: Permission denied
+        # [/nix/store/<hash>-x.tar.gz] [/nix/store/<hash>-x.tar.gz.tmp]" (#1173's test job,
+        # the riscv32-esp-elf toolchain tarball).
+        tmp = self.p("fff-riscv32-esp-elf.tar.gz.tmp")
+        with open(tmp, "w") as f:
+            f.write("half a tarball")
+        os.chmod(tmp, 0o444)
+        removed = S.sweep_stale_tmp(self.store, log=io.StringIO())
+        self.assertEqual(removed, [tmp])
+        self.assertFalse(os.path.lexists(tmp))
+
+    def test_keeps_tmp_file_of_a_live_build(self):
+        tmp = self.p("ggg-x.tar.gz.tmp")
+        with open(tmp, "w") as f:
+            f.write("copying")
+        fd = os.open(self.p("ggg-x.tar.gz.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.assertEqual(S.sweep_stale_tmp(self.store, log=io.StringIO()), [])
+            self.assertTrue(os.path.exists(tmp))
+        finally:
+            os.close(fd)
+
     def test_ignores_other_entries(self):
         os.mkdir(self.p("ccc-pkg"))
-        with open(self.p("ddd-file.tmp"), "w") as f:  # a file, not a dir
-            f.write("x")
-        os.symlink(self.p("ccc-pkg"), self.p("eee-link.tmp"))
+        os.symlink(self.p("ccc-pkg"), self.p("eee-link.tmp"))  # a link: never Nix's copy
         self.assertEqual(S.sweep_stale_tmp(self.store, log=io.StringIO()), [])
-        for name in ("ccc-pkg", "ddd-file.tmp", "eee-link.tmp"):
+        for name in ("ccc-pkg", "eee-link.tmp"):
             self.assertTrue(os.path.lexists(self.p(name)), name)
 
     def test_missing_store_is_a_noop(self):

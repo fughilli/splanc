@@ -18,6 +18,10 @@ module grades it. Phases (one reservation):
   rejoin  a forced Wi-Fi rejoin under the heavy effect (PROV a missing network, then
           the rig AP again: sweep + PBKDF2 + join + DHCP) must re-lease and accept a
           connection within REJOIN_DEADLINE_S;
+  slot    the one Wi-Fi session of a client that went quiet (before the heavy effect):
+          the next client gets in SLOT_GOODBYE_S after a goodbye without a hang-up and
+          SLOT_FROZEN_S after a phone froze mid-capture (its pattern ends with it), while
+          a silent client that still answers pings keeps its capture for SLOT_SILENT_S;
   boot    reset with the heavy effect persisted: a connection must succeed within
           BOOT_DEADLINE_S of the reset (the persisted effect starts before Wi-Fi).
   session an effect past the floor (SESSION_DUTY of its period: it lags, never parked)
@@ -92,6 +96,19 @@ HEARTBEAT_MISSES = 2
 # closing client's reconnect must never be RST-refused (a reset here is the bug: the
 # device re-armed load-shedding while the old session waited for the peer's FIN).
 CHURN_CYCLES = 20
+
+# Slot phase (wifi_slot_probe.py; firmware session_takeover.h). A client said goodbye but
+# never hangs up: the lamp does, 2.5 s later, and the newcomer's SYN repeat at 3 s gets in.
+SLOT_GOODBYE_S = 5.0
+# A client froze with a mapping pattern lit: three unanswered pings (48 s), then the
+# newcomer. It used to be refused for as long as the frozen client existed.
+SLOT_FROZEN_S = 60.0
+# A silent client whose WebSocket layer answers pings keeps its capture while another one
+# keeps asking, at least this long (the 30 min limit is a unit test).
+SLOT_SILENT_S = 180.0
+SLOT_CASES = {"goodbye": SLOT_GOODBYE_S, "frozen": SLOT_FROZEN_S, "silent": SLOT_SILENT_S}
+# How long past its limit a newcomer keeps trying: the FAIL then says how late it was.
+SLOT_OVER_S = 30.0
 
 OK = "ok"
 SLOW = "slow"  # completed, but past HANDSHAKE_S
@@ -257,6 +274,39 @@ def grade_session(live: dict, held: dict | None, rig_ok: bool = True) -> dict:
     return out
 
 
+def grade_slot(cases: dict[str, dict], rig_ok: bool = True) -> dict:
+    """wifi_slot_probe.py's line per SLOT_CASES case ({"in_s", "pattern", "asked_s",
+    "a_alive", "a_end", "setup", ...}). A case that didn't run is a FAIL."""
+    problems = []
+    for name, limit in SLOT_CASES.items():
+        c = cases.get(name)
+        if not c or c.get("setup") or c.get("error"):
+            why = (c or {}).get("setup") or (c or {}).get("error") or "no result"
+            problems.append(f"{name}: did not run ({why})")
+        elif name == "silent":
+            if c.get("in_s") is not None:
+                problems.append(f"silent: a live capture lost the lamp after {c['in_s']:g}s")
+            elif not c.get("a_alive"):
+                problems.append(f"silent: the live capture's session ended ({c.get('a_end')})")
+            elif (c.get("asked_s") or 0) < limit:
+                problems.append(f"silent: only asked for {c.get('asked_s')}s (< {limit:g}s)")
+        elif c.get("in_s") is None:
+            problems.append(f"{name}: no newcomer let in for {c.get('asked_s')}s")
+        elif c["in_s"] > limit:
+            problems.append(f"{name}: newcomer in after {c['in_s']:g}s (> {limit:g}s)")
+        elif c.get("pattern") is not False:
+            problems.append(f"{name}: the old client's pattern is still lit after the handover")
+    out = {
+        "goodbye_s": (cases.get("goodbye") or {}).get("in_s"),
+        "frozen_s": (cases.get("frozen") or {}).get("in_s"),
+        "silent_held": bool((cases.get("silent") or {}).get("a_alive")),
+        "verdict": "FAIL" if problems else "PASS",
+    }
+    if problems:
+        out["why"] = ("" if rig_ok else "rig unreachable: ") + "; ".join(problems)
+    return out
+
+
 _LOOP_GAP_RE = re.compile(r"\[net\] t=\d+ .*?loop_gap_max=(\d+)us")
 _FT_RE = re.compile(r"\[ft\] r(\d+):\d+/(\d+)/(\d+) .*?fps=(\d+) sl=(\d+)-(\d+)")
 _LEASE_RE = re.compile(r"DHCP LEASE ACQUIRED")
@@ -324,6 +374,7 @@ def verdict(baseline_ok: bool, calibrated: bool, phases: dict[str, dict]) -> dic
 # The console windows each phase captures (hitl_heavy_effect_reachability.py saves
 # every one to its --log-dir, the test's undeclared outputs).
 PHASE_WINDOWS = {
+    "slot": ("slot",),
     "idle": ("idle",),
     "rejoin": ("rejoin_drop", "rejoin"),
     "boot": ("boot",),
@@ -369,11 +420,16 @@ def result_line(unit: str, cal: dict, phases: dict[str, dict], g: dict) -> str:
     parts = [f"RESULT unit={unit}"]
     if cal:
         parts.append(f"leds={cal.get('leds')} duty={cal.get('duty')}")
-    for name in ("idle", "rejoin", "boot", "session"):
+    for name in ("slot", "idle", "rejoin", "boot", "session"):
         p = phases.get(name)
         if not p:
             continue
-        if name == "session":
+        if name == "slot":
+            parts.append(
+                f"slot={p['verdict']}(goodbye_s={p.get('goodbye_s')},"
+                f"frozen_s={p.get('frozen_s')},silent_held={p.get('silent_held')})"
+            )
+        elif name == "session":
             parts.append(
                 f"session={p['verdict']}(deaths={p.get('deaths')},"
                 f"max_silence_s={p.get('max_silence_s')})"

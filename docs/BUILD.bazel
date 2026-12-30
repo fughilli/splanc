@@ -12,7 +12,7 @@ the pip toolchain is the only thing Bazel needs to provide here.
 """
 
 load("@pypi//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -20,6 +20,9 @@ package(default_visibility = ["//visibility:public"])
 # now its own Bazel package. Export it so the web freshness genrule
 # (//web:fx_vm_perf_doc_freshness) can still $(location) it.
 exports_files(["fx-vm-performance.md"])
+
+# The docs' APDS-9960 driver, run against a simulated sensor (//fx_compiler:driver_test).
+exports_files(["examples/hand_near.fx"])
 
 # The generated user guide (FUG-103): the Markdown doc and the static site's
 # index. Exported so the web freshness genrule (//web:user_guide_freshness) can
@@ -39,7 +42,7 @@ exports_files([
 py_binary(
     name = "capture_user_guide",
     srcs = ["capture_user_guide.py"],
-    data = ["//web:dist"],
+    data = ["//web:ios_payload"],
     main = "capture_user_guide.py",
     deps = [requirement("playwright")],
 )
@@ -54,8 +57,8 @@ py_binary(
         "capture_user_guide.py",
     ],
     data = [
-        "//web:dist",
         "//web:gen_user_guide",
+        "//web:ios_payload",
     ],
     main = "build_user_guide.py",
     deps = [requirement("playwright")],
@@ -109,6 +112,21 @@ py_binary(
         requirement("sphinx-design"),
         requirement("sphinxcontrib-mermaid"),
     ],
+)
+
+# Every fx program the hand-written pages show compiles (docs/examples/*.fx and complete
+# programs inline in docs/_sphinx).
+py_test(
+    name = "examples_test",
+    size = "small",
+    srcs = ["examples_test.py"],
+    data = glob([
+        "_sphinx/**/*.md",
+        "examples/*.fx",
+        "examples/*.py",
+    ]) + ["//fx_compiler:fx_compile"],
+    env = {"FX_COMPILE": "$(rootpath //fx_compiler:fx_compile)"},
+    legacy_create_init = False,  # no generated __init__.py among the examples
 )
 
 # Preview the built site over HTTP.

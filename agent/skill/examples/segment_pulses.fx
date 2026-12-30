@@ -6,11 +6,12 @@ uniform float pulses  : 1.0 .. 4.0 = 1.0;
 uniform float rainbow : 0.0 .. 1.0 = 0.5;
 uniform vec3  tint    : color = 0.3, 0.8, 1.0;
 
-state float run;   // how far the pulses have run, in cycles (0..1)
+shared state float run;   // how far the pulses have run, in cycles (0..1)
 
 void update() {
   // A rate knob is integrated, never `time * speed` (that jumps when it moves).
-  run = fract(run + dt * speed);
+  // shared + phase_sync: every fixture running this is in step.
+  phase_sync(run, speed);
 }
 
 vec3 shade(Led led) {

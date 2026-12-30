@@ -35,7 +35,8 @@ const BASE = new URL(self.registration.scope).pathname;
 // that kept serving an old "This build (dev)" image.
 // v7: the SVG app icons were invalid XML (unbound inkscape: prefix), so Android
 // Chrome refused to install the app; evicts the cached broken app-icon.svg.
-const VERSION = "v7";
+// v8: remove the old bundled Effects thumbnails from installed caches.
+const VERSION = "v8";
 const CACHE = `ledmapper-${VERSION}`;
 const SHELL = [BASE, BASE + "index.html", BASE + "manifest.webmanifest", BASE + "icons/app-icon.svg"];
 // Precached on install (best effort, apart from the shell so a miss never blocks
@@ -86,7 +87,27 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data === "skip-waiting") self.skipWaiting();
+  if (event.data === "warm-offline-effects") event.waitUntil(warmOfflineEffects());
 });
+
+const VERSIONED_APP_ASSET = /^assets\/[\w.-]+\.(?:js|css)$/;
+
+async function warmOfflineEffects() {
+  try {
+    const response = await fetch(BASE + "offline-effects.json", { cache: "no-cache" });
+    if (!response.ok) return;
+    const files = await response.json();
+    if (!Array.isArray(files)) return;
+    const cache = await caches.open(CACHE);
+    for (const file of files) {
+      if (typeof file !== "string" || !VERSIONED_APP_ASSET.test(file)) continue;
+      const url = BASE + file;
+      if (!(await cache.match(url, { ignoreVary: true }))) await cache.add(url).catch(() => {});
+    }
+  } catch {
+    // First-time warming can wait for the next online launch.
+  }
+}
 
 self.addEventListener("fetch", (event) => {
   const req = event.request;
@@ -132,7 +153,8 @@ self.addEventListener("fetch", (event) => {
 
   // Static assets: stale-while-revalidate.
   event.respondWith(
-    caches.match(req).then((cached) => {
+    // Static hashed files are identical for page requests and worker preloads.
+    caches.match(req, { ignoreVary: VERSIONED_APP_ASSET.test(rel) }).then((cached) => {
       const network = fetch(req)
         .then((res) => {
           if (res && res.status === 200 && res.type === "basic") cachePut(req, res.clone());

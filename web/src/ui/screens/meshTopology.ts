@@ -12,7 +12,7 @@
 
 import { appState } from "../app/state";
 import type { Router, Screen } from "../app/router";
-import { Button, EmptyState, Sheet, icon } from "../kit";
+import { Button, EmptyState, Sheet } from "../kit";
 import { MeshTopoView, type LinkColouring } from "../meshTopoView";
 import { deviceStore } from "../../store/deviceStore";
 import { meshStore } from "../../store/meshStore";
@@ -191,9 +191,8 @@ export function MeshTopologyScreen(router: Router, client: MeshTopologyClient | 
       h("span", "mesh-member-name", n.self ? `${n.name} (this one)` : n.name),
       h("span", "mesh-member-detail", `${n.healthText} · ${hopText(n.hops)} · ${where}`),
     );
-    const chev = h("span", "mesh-member-chev");
-    chev.append(icon("chevron"));
-    b.append(dot, text, chev);
+    b.setAttribute("aria-haspopup", "dialog");
+    b.append(dot, text);
     b.addEventListener("click", () => openNode(n.node));
     li.append(b);
     return li;
@@ -234,7 +233,9 @@ export function MeshTopologyScreen(router: Router, client: MeshTopologyClient | 
     hint.textContent = `Drag to turn the map, pinch or scroll to zoom, tap a fixture${b ? (b === 1 ? " or the bridge" : " or a bridge") : ""} for its details.`;
     status.textContent =
       `${n} fixture${n === 1 ? "" : "s"}${b ? (b === 1 ? " and the bridge" : ` and ${b} bridges`) : ""} · ` +
-      `${model.links.length} radio link${model.links.length === 1 ? "" : "s"} · ` +
+      `${model.links.length} radio link${model.links.length === 1 ? "" : "s"}` +
+      (model.links.some((l) => l.ble) ? ` (${model.links.filter((l) => l.ble).length} Bluetooth, dotted)` : "") +
+      " · " +
       (posed === n ? "all placed in the room" : posed === 0 ? "none placed in the room yet" : `${posed} of ${n} placed in the room`);
     const notes: string[] = [];
     if (model.noTopology > 0) {
@@ -321,7 +322,7 @@ const CSS = `
   font: inherit; font-size: 0.875rem; padding: 0 16px; min-height: 40px; min-width: 72px; cursor: pointer;
 }
 .mtopo-seg button:first-child { border-left: 0; }
-.mtopo-seg button.on { background: var(--accent); color: #fff; }
+.mtopo-seg button.on { background: var(--accent); color: var(--on-accent, #fff); }
 .mtopo-legend {
   list-style: none; margin: 0; padding: 0; display: grid; gap: 8px 16px;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); font-size: 0.8125rem; color: var(--text-dim);

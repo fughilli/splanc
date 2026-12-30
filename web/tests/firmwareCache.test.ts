@@ -37,6 +37,21 @@ test("selectEvictions never evicts pinned bundles (only unpinned count toward th
   assert.deepEqual(selectEvictions(recs, 1), ["u-mid", "u-old"]);
 });
 
+test("bundles in the flash layouts that are no longer offered always go", () => {
+  const recs = [
+    rec("firmware-v1.19.5::netstack", false, 9),
+    rec("firmware-v1.18.1::netstack", true, 8),
+    rec("firmware-v1.2.0::vendor", true, 7),
+    rec("firmware-v1.19.5::ota", false, 6),
+    rec("firmware-v1.18.1::ota", true, 5),
+  ];
+  assert.deepEqual(selectEvictions(recs, 1), [
+    "firmware-v1.19.5::netstack",
+    "firmware-v1.18.1::netstack",
+    "firmware-v1.2.0::vendor",
+  ]);
+});
+
 test("UNPINNED_CAP is the default cap", () => {
   const many = Array.from({ length: UNPINNED_CAP + 2 }, (_, i) => rec(`u${i}`, false, i));
   assert.equal(selectEvictions(many).length, 2); // the 2 oldest unpinned beyond the cap

@@ -5,7 +5,7 @@
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_fx_active, lm_power_build_push, lm_power_cfg_gen, lm_power_cfg_record, lm_power_effect_loaded,
+    lm_fx_active, lm_power_build_push, lm_power_claim_tap, lm_power_has_trigger, lm_power_take_claimed_tap, lm_power_cfg_gen, lm_power_cfg_record, lm_power_effect_loaded,
     lm_power_frame, lm_power_poll_trigger, lm_power_push_done, lm_power_push_due, lm_power_seed,
     lm_power_set_loading, lm_power_subscribed, lm_power_take_load, lm_power_take_sim, lm_power_take_store,
     lm_player_handle, lm_player_init,
@@ -183,6 +183,20 @@ fn power_through_the_c_abi() {
     assert_eq!(st.r#source, 2, "by the trigger");
     assert_eq!(st.r#trigger_count, 1);
     assert!(!unsafe { lm_power_poll_trigger(12_320) }, "unchanged");
+    // A mesh invite waiting for a touch claims the next fire: it confirms, the lamp stays.
+    assert!(unsafe { lm_power_has_trigger() });
+    unsafe { lm_power_claim_tap(true) };
+    assert!(publish(5.0));
+    assert!(!unsafe { lm_power_poll_trigger(12_322) }, "a claimed touch does not toggle");
+    assert!(unsafe { lm_power_take_claimed_tap() } && !unsafe { lm_power_take_claimed_tap() }, "taken once");
+    assert_eq!(get_power(12_322).r#trigger_count, 1);
+    unsafe { lm_power_claim_tap(false) };
+    assert!(publish(6.0));
+    assert!(unsafe { lm_power_poll_trigger(12_324) }, "released: a touch toggles again");
+    assert!(publish(7.0));
+    assert!(unsafe { lm_power_poll_trigger(12_326) }, "and back");
+    let st = get_power(12_326);
+    assert!(!st.r#on && st.r#trigger_count == 3, "off again, as before the claim");
     assert!(publish(0.0));
     assert!(!unsafe { lm_power_poll_trigger(12_330) }, "a reset (driver reload) never toggles");
     frames(12_330, 13_000, 20);

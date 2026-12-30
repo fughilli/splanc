@@ -1,0 +1,75 @@
+# Every firmware image a release ships fits the partition it is written into, with a
+# margin: a P4 whose app outgrows its slot loops in the bootloader after a USB flash
+# ("doesn't fit in partition") and refuses the update over the air. See
+# release_image_size_test.py and image_size_budget.json.
+
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+load("//tools/transitions:release.bzl", "release_files")
+
+package(default_visibility = ["//visibility:public"])
+
+py_library(
+    name = "image_size",
+    srcs = ["image_size.py"],
+    imports = ["."],
+)
+
+py_test(
+    name = "image_size_test",
+    size = "small",
+    srcs = ["image_size_test.py"],
+    data = ["//firmware/p4/frontend_area:frontend_area.h"],
+    env = {"FRONTEND_AREA_H": "$(rootpath //firmware/p4/frontend_area:frontend_area.h)"},
+    deps = [":image_size"],
+)
+
+# The images as release.yaml builds them (tools/transitions/release.bzl), one wrapper each
+# so the test can address them.
+[release_files(
+    name = "release_" + n,
+    srcs = [t],
+    tags = ["manual"],
+) for n, t in [
+    ("p4_bundle", "//firmware/player_app:esp32p4_player_c6_flashbundle"),
+    ("p4_ota", "//firmware/player_app:esp32p4_player_c6_ota_test"),
+    ("c6_bundle", "//firmware/player_app:esp32c6_netstack_flashbundle"),
+    ("c6_ota_bundle", "//firmware/player_app:esp32c6_ota_flashbundle"),
+    ("c6_ota", "//firmware/player_app:esp32c6_netstack_testsigned"),
+    ("c6_frontend", "//firmware/player_app:esp32c6_frontend"),
+    ("c6_flasher", "//firmware/c6dfu:esp32c6_flasher"),
+    ("c6_frontend_table", "//firmware/p4/c6flash:partitions_c6_frontend"),
+]]
+
+py_test(
+    name = "release_image_size_test",
+    size = "small",
+    srcs = ["release_image_size_test.py"],
+    data = [
+        "image_size_budget.json",
+        ":release_c6_bundle",
+        ":release_c6_flasher",
+        ":release_c6_frontend",
+        ":release_c6_frontend_table",
+        ":release_c6_ota",
+        ":release_c6_ota_bundle",
+        ":release_p4_bundle",
+        ":release_p4_ota",
+    ],
+    env = {
+        "BUDGET": "$(rootpath image_size_budget.json)",
+        "C6_BUNDLE": "$(rootpaths :release_c6_bundle)",
+        "C6_FLASHER": "$(rootpaths :release_c6_flasher)",
+        "C6_FRONTEND": "$(rootpaths :release_c6_frontend)",
+        "C6_FRONTEND_TABLE": "$(rootpaths :release_c6_frontend_table)",
+        "C6_OTA": "$(rootpaths :release_c6_ota)",
+        "C6_OTA_BUNDLE": "$(rootpaths :release_c6_ota_bundle)",
+        "P4_BUNDLE": "$(rootpaths :release_p4_bundle)",
+        "P4_OTA": "$(rootpaths :release_p4_ota)",
+    },
+    # Builds every release image in the release configuration: test.yaml's firmware job runs
+    # it with the release flags (so the transition changes nothing and the P4 build is
+    # shared); `bazel test //...` would build them all a second time.
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":image_size"],
+)

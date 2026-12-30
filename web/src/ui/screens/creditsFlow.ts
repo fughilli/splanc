@@ -71,9 +71,8 @@ import {
   IDENTITY_NOUN,
   PROVIDER_LABEL,
   SigninCancelled,
-  availableProviders,
   conflictIsHarmless,
-  fetchSigninConfig,
+  signinProviders,
   getSigninNonce,
   providerProof,
   renderGoogleButton,
@@ -115,7 +114,7 @@ export function openCreditsFlow(mode: FlowMode = "buy", opts: { fromTier?: boole
   location.hash = mode === "buy" ? "#/credits" : `#/credits/${mode}`;
 }
 
-function returnRoute(): string {
+export function creditsReturnRoute(): string {
   const r = store()?.getItem(RETURN_KEY);
   return r && r.startsWith("#/") ? r : AI_SETTINGS_ROUTE;
 }
@@ -180,7 +179,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
 
   function leave(notice?: string): void {
     if (notice) toast(notice);
-    const to = state.mode === "return" || state.step === "restored" ? AI_SETTINGS_ROUTE : returnRoute();
+    const to = state.mode === "return" || state.step === "restored" ? AI_SETTINGS_ROUTE : creditsReturnRoute();
     store()?.removeItem(RETURN_KEY);
     router.leave(to.replace(/^#/, ""));
   }
@@ -322,7 +321,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
           lead: needsAccount
             ? providers.length
               ? "Your Splanc AI account holds your credits. It's anonymous: no name, no password, no email needed. It lives on this device; next you can sign in with Apple or Google so your credits are safe."
-              : "Your Splanc AI account holds your credits. It's anonymous: no name, no password, no email needed. It lives on this device; next you can add a recovery email, and you'll be able to link Apple or Google sign-in later."
+              : "Your Splanc AI account holds your credits. It's anonymous: no name, no password, no email needed. It lives on this device; next you can add a recovery email."
             : "Before you buy credits, please confirm your age.",
           body: [box.el],
           actions: actions(go, backBtn()),
@@ -333,7 +332,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
         return page({
           hero: "help",
           title: "Add a recovery email?",
-          lead: "If you clear this app's data, switch phones or lose this device, your email is how you get your credits back. That's all it's used for: we keep a scrambled copy, not your address, so we can't send you anything else.",
+          lead: "If you clear this app's data, switch phones or lose this device, your email is how you get your credits back. That's all it's used for: we keep a scrambled copy plus a hint like k•••@gmail.com, not your address, so we can't send you anything else.",
           actions: actions(
             primaryBtn("Add email (recommended)", () => dispatch({ type: "chooseEmail" })),
             quietBtn("Continue without email", () => dispatch({ type: "skipEmail" })),
@@ -381,7 +380,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
           title: restore ? "Restore your account" : changing ? "Change your recovery email" : "Your recovery email",
           lead: restore
             ? "Enter the email you added to your Splanc AI account. We'll send a code to sign this device in, and your credits come with it."
-            : "We'll send a 6-digit code to check it's yours. It's only used to recover your credits. We keep a scrambled copy, not your address.",
+            : "We'll send a 6-digit code to check it's yours. It's only used to recover your credits. We keep a scrambled copy plus a hint like k•••@gmail.com, not your address.",
           body: [f.el, restore ? para("If an account uses this address, the code arrives in a minute. Check your spam folder too.", "cf-note") : null],
           actions: actions(send, backBtn()),
         });
@@ -1119,9 +1118,9 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
   // others pick them up when they arrive.
   const needsSignin = mode === "restore" || mode === "signin";
   const signinReady = aiCreditsEnabled()
-    ? Promise.race([fetchSigninConfig(), new Promise<null>((r) => setTimeout(() => r(null), 4000))]).then((cfg) => {
-        signinCfg = cfg;
-        providers = availableProviders(cfg);
+    ? signinProviders().then((r) => {
+        signinCfg = r.cfg;
+        providers = r.providers;
       })
     : Promise.resolve();
   // Removing the e-mail depends on the account's state (the address may have

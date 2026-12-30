@@ -24,6 +24,7 @@
 #include <cstdarg>
 #include <cstdio>
 
+#include "devlog_keep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -52,6 +53,7 @@ class RingLog : public Print {
   size_t write(uint8_t c) override {
     xSemaphoreTake(mux_, portMAX_DELAY);
     push(c);
+    if (keep_) keep_->tap(&c, 1, (uint32_t)millis());
     xSemaphoreGive(mux_);
     return 1;
   }
@@ -61,8 +63,32 @@ class RingLog : public Print {
     // call), not per byte — keeps the critical section short.
     xSemaphoreTake(mux_, portMAX_DELAY);
     for (size_t i = 0; i < size; i++) push(buf[i]);
+    if (keep_) keep_->tap(buf, size, (uint32_t)millis());
     xSemaphoreGive(mux_);
     return size;
+  }
+
+  // The device log's keep ring (devlog.h, docs/design/device-log.md): every line written
+  // here is also kept there (plain '\n', noisy status lines sampled), in RTC no-init RAM.
+  void keep_attach(lm_devlog::KeepRing *k) {
+    xSemaphoreTake(mux_, portMAX_DELAY);
+    keep_ = k;
+    xSemaphoreGive(mux_);
+  }
+  // The most bytes ever queued in the ring, and the bytes dropped unsent (since boot).
+  uint32_t fill_hwm() const { return fill_hwm_; }
+  uint32_t dropped() const { return dropped_; }
+  // Everything written so far has left the ring (the drain task may still hold its last
+  // chunk, at most 256 B, on its way to Serial).
+  bool ring_empty() const { return head_ == tail_; }
+  static constexpr uint32_t capacity() { return kCap; }
+
+  // Run f() with the ring's lock held (a reader of the keep ring: get_device_log).
+  template <class F>
+  void locked(F f) {
+    xSemaphoreTake(mux_, portMAX_DELAY);
+    f();
+    xSemaphoreGive(mux_);
   }
 
   // Drain-task body: copy a chunk out under the lock, then write it to Serial with
@@ -172,12 +198,21 @@ class RingLog : public Print {
   }
   void push_raw(uint8_t c) {
     size_t next = (head_ + 1) & kMask;
-    if (next == tail_) tail_ = (tail_ + 1) & kMask;  // full: drop oldest byte
+    if (next == tail_) {  // full: drop oldest byte
+      tail_ = (tail_ + 1) & kMask;
+      dropped_++;
+    }
     buf_[head_] = c;
     head_ = next;
+    const size_t fill = (head_ - tail_) & kMask;
+    if (fill > fill_hwm_) fill_hwm_ = fill;
   }
 
   uint8_t buf_[kCap];
+  // Sizing evidence for the ring (docs/design/ram-refactor.md C4): the most bytes ever
+  // waiting to drain, and the bytes overwritten before the drain task sent them.
+  uint32_t fill_hwm_ = 0;
+  uint32_t dropped_ = 0;
   // The chunk the drain task took out of the ring but Serial hasn't accepted yet
   // (drain task only, so no lock).
   uint8_t pend_[256];
@@ -185,6 +220,7 @@ class RingLog : public Print {
   size_t pend_off_ = 0;
   volatile size_t head_ = 0;  // producer index
   volatile size_t tail_ = 0;  // consumer index
+  lm_devlog::KeepRing *keep_ = nullptr;
   SemaphoreHandle_t mux_;
 };
 
@@ -216,8 +252,16 @@ inline bool &log_drain_running() {
 // there silences HWCDC for good (console_watch.h). Lines logged from an ISR or with the
 // scheduler suspended (the ring's mutex can't be taken there) are dropped; ESP-IDF logs
 // those with ESP_EARLY_LOG / ESP_DRAM_LOG, which never come through here.
+inline TaskHandle_t &log_drain_handle() {
+  static TaskHandle_t h = nullptr;
+  return h;
+}
+// Not on the drain task itself either: its stack (1.5 KB) has no room for vsnprintf, and
+// what it logs is about its own write (on the P4, an SDIO error sending a LOG frame while
+// the C6 restarts: that overflowed its stack, a P4 panic in the middle of a C6 update).
 inline int idf_log_vprintf(const char *fmt, va_list ap) {
   if (xPortInIsrContext() || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return 0;
+  if (xTaskGetCurrentTaskHandle() == log_drain_handle()) return 0;
   char line[128];
   const int n = vsnprintf(line, sizeof line, fmt, ap);
   if (n > 0) Log().write(reinterpret_cast<const uint8_t *>(line), (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
@@ -227,8 +271,8 @@ inline int idf_log_vprintf(const char *fmt, va_list ap) {
 inline void log_drain_start() {
   static StackType_t stack[1536 / sizeof(StackType_t)];
   static StaticTask_t tcb;
-  xTaskCreateStatic(log_drain_task, "logdrain", sizeof stack, nullptr, tskIDLE_PRIORITY + 1,
-                    stack, &tcb);
+  log_drain_handle() = xTaskCreateStatic(log_drain_task, "logdrain", sizeof stack, nullptr,
+                                         tskIDLE_PRIORITY + 1, stack, &tcb);
   log_drain_running() = true;
   esp_log_set_vprintf(idf_log_vprintf);
 }

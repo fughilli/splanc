@@ -6,6 +6,7 @@ collisions, loss, latency and per-node clocks. Host only; the scenarios are its 
 """
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("//tools/transitions:opt_rust_test.bzl", "opt_rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -17,14 +18,23 @@ rust_library(
     deps = [
         "//firmware/mesh",
         "//firmware/mesh/swarm:swarm_net",
+        "//firmware/schedule",
     ],
 )
 
 rust_test(
-    name = "meshsim_test",
+    name = "meshsim_unopt_test",
     size = "large",
     crate = ":meshsim",
     edition = "2021",
+    tags = ["manual"],
+)
+
+# Always optimized, in CI too: unoptimized, it takes 5 to 15 minutes on a CI machine.
+opt_rust_test(
+    name = "meshsim_test",
+    size = "large",
+    test = ":meshsim_unopt_test",
 )
 
 # The heterogeneous-capacity sweep (design §10.6): CSV on stdout. Long-running, so not a test:

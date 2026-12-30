@@ -729,13 +729,19 @@ fn branch_target(code: &[u8], pc: usize) -> Option<usize> {
 /// break-even, so the tail keeps interpreting.
 pub const MAX_BLOCK_IR: usize = 64;
 
+/// Words of branch-target bitset scratch ([`plan_blocks_into`]'s `is_target`) for a
+/// `code_len`-byte program: one bit per code offset, plus the end offset.
+pub const fn target_words(code_len: usize) -> usize {
+    (code_len + 1).div_ceil(32)
+}
+
 /// no-alloc block scan shared by [`plan_blocks`] and [`plan_blocks_into`]. Walks
-/// `code`, marks branch/call targets into `is_target` (caller scratch, len ≥
-/// `code.len()+1`), and invokes `on_block(start, end, &irs)` for every maximal
+/// `code`, marks branch/call targets into the `is_target` bitset (caller scratch, all
+/// zero, at least [`target_words`]`(code.len())` words), and invokes `on_block(start, end, &irs)` for every maximal
 /// supported straight-line run of ≥ [`MIN_BLOCK_OPS`] ops (≥ 3 bytes) that no
 /// branch enters mid-way. Returns `false` (scanning nothing) if the stream is
 /// malformed. `on_block` decides whether to keep the block.
-fn scan_blocks(code: &[u8], is_target: &mut [bool], mut on_block: impl FnMut(usize, usize, &[Ir])) -> bool {
+fn scan_blocks(code: &[u8], is_target: &mut [u32], mut on_block: impl FnMut(usize, usize, &[Ir])) -> bool {
     // Pass 1: mark every branch/call target.
     let mut pc = 0usize;
     while pc < code.len() {
@@ -744,8 +750,8 @@ fn scan_blocks(code: &[u8], is_target: &mut [bool], mut on_block: impl FnMut(usi
             _ => return false,
         };
         if let Some(t) = branch_target(code, pc) {
-            if t < is_target.len() {
-                is_target[t] = true;
+            if t / 32 < is_target.len() {
+                is_target[t / 32] |= 1 << (t % 32);
             }
         }
         pc += len;
@@ -759,7 +765,7 @@ fn scan_blocks(code: &[u8], is_target: &mut [bool], mut on_block: impl FnMut(usi
         let mut end = pc;
         let mut q = pc;
         while q < code.len() && n < MAX_BLOCK_IR {
-            if q > start && is_target[q] {
+            if q > start && is_target.get(q / 32).is_some_and(|w| w & (1 << (q % 32)) != 0) {
                 break; // a jump lands here — the block must not swallow it
             }
             let mut tmp = [Ir::AddI; 4];
@@ -791,7 +797,7 @@ fn scan_blocks(code: &[u8], is_target: &mut [bool], mut on_block: impl FnMut(usi
 /// block. `Vec`-based (host/tests); the firmware uses [`plan_blocks_into`].
 #[cfg(feature = "alloc")]
 pub fn plan_blocks(code: &[u8]) -> Vec<Plan> {
-    let mut is_target = alloc::vec![false; code.len() + 1];
+    let mut is_target = alloc::vec![0u32; target_words(code.len())];
     let mut plans = Vec::new();
     scan_blocks(code, &mut is_target, |start, end, irs| {
         if let Some(seg) = compile(irs) {
@@ -814,11 +820,11 @@ pub struct PlanOut {
 
 /// no-alloc twin of [`plan_blocks`] for the firmware: find hot blocks, compile
 /// each into the shared `seg_code` arena, and record a [`PlanOut`] per block.
-/// `is_target` is caller scratch (len ≥ `code.len()+1`). Stops early if `plans`
+/// `is_target` is a caller scratch bitset (all zero, [`target_words`] words). Stops early if `plans`
 /// or `seg_code` fills. Returns the number of plans written.
 pub fn plan_blocks_into(
     code: &[u8],
-    is_target: &mut [bool],
+    is_target: &mut [u32],
     plans: &mut [PlanOut],
     seg_code: &mut [u32],
 ) -> usize {
@@ -831,7 +837,7 @@ pub fn plan_blocks_into(
 /// program).
 pub fn plan_blocks_into_consts(
     code: &[u8],
-    is_target: &mut [bool],
+    is_target: &mut [u32],
     plans: &mut [PlanOut],
     seg_code: &mut [u32],
     n_consts: usize,
@@ -1309,7 +1315,7 @@ mod tests {
             Op::Ret as u8, 0,
         ];
         let vec_plans = plan_blocks(&code);
-        let mut is_target = [false; 64];
+        let mut is_target = [0u32; 2];
         let mut plans = [PlanOut::default(); 8];
         let mut seg = [0u32; 256];
         let n = plan_blocks_into(&code, &mut is_target, &mut plans, &mut seg);

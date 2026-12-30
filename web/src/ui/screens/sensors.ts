@@ -36,6 +36,8 @@ import {
   DEFAULT_TOUCH_TRIGGER,
   TOUCH_MODE_MOMENTARY,
   TOUCH_MODE_TOGGLE,
+  DriverSetupError,
+  driverSetupMessage,
   setUpTouch,
   triggerExportCount,
   type DriverCompile,
@@ -57,6 +59,25 @@ export function freePinsOf(hw: HardwareConfigStateMessage | null): number[] {
     : FALLBACK_RECOMMENDED;
   const busy = (hw?.channels ?? []).filter((c) => c.gpio >= 0).map((c) => c.gpio);
   return touchPinOptions(rec, busy, -1);
+}
+
+/** A sensor setup that didn't work, in plain words (DriverSetupError), with "Try again".
+ * Shared by the Sensors page and the kit's lid step. */
+export function setupProblem(message: string, onRetry: () => void, busy: boolean): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "pw-err";
+  box.setAttribute("role", "alert");
+  const text = document.createElement("p");
+  text.className = "pw-err-text";
+  text.textContent = message;
+  box.append(text, Button({ label: "Try again", variant: "primary", disabled: busy, onClick: onRetry }));
+  return box;
+}
+
+/** The plain-words message for any failed setup (a DriverSetupError carries its own). */
+export function setupFailureText(e: unknown): string {
+  if (e instanceof DriverSetupError) return e.message;
+  return driverSetupMessage(e, false);
 }
 
 /** The "check the A/B pads or meter OUT" list (shared with the kit flow). */
@@ -119,6 +140,9 @@ export function SensorsScreen(_router: Router, deps: { compile?: DriverCompile }
   let power: PowerState | null = null;
   let driver: DriverStateMessage | null = null;
   let busy = false;
+  /** The last setup that didn't work (plain words) and its config, for "Try again". */
+  let setupError: { message: string; cfg: TouchDriverConfig } | null = null;
+  let refreshing = false;
   const watch = new CountWatch();
   const history: ChatMessage[] = [];
   let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -342,30 +366,35 @@ export function SensorsScreen(_router: Router, deps: { compile?: DriverCompile }
     act.append(
       Button({
         label: busy ? "Setting up…" : "Set up touch sensor",
-        variant: "primary",
+        variant: setupError ? "quiet" : "primary",
         disabled: busy || form.gpio < 0,
         onClick: () => void apply({ ...form, exportName: DEFAULT_TOUCH_TRIGGER }),
       }),
     );
-    c.append(title, help, check, fields, act);
+    const failed = setupError;
+    if (failed) c.append(title, help, check, fields, setupProblem(failed.message, () => void apply(failed.cfg), busy), act);
+    else c.append(title, help, check, fields, act);
     return c;
   }
 
   async function apply(cfg: TouchDriverConfig): Promise<void> {
     const cl = client();
     if (!cl) {
-      toast("Connect the lamp first", { error: true });
+      setupError = { message: "The lamp isn't connected. Connect it, then try again.", cfg };
+      render();
       return;
     }
     busy = true;
     render();
     try {
       const r = await setUpTouch(cl, getCompile(), cfg);
+      setupError = null;
       toast(`Touch sensor set up: "${r.trigger}" toggles the lamp. Tap the lid to test.`);
       history.push({ role: "user", content: `(I applied: ${describeTouch(cfg)}.)` });
       void refresh();
     } catch (e) {
-      toast(`Couldn't set up the sensor: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      console.warn("[sensors] setup failed", e instanceof DriverSetupError ? e.detail : e);
+      setupError = { message: setupFailureText(e), cfg };
     } finally {
       busy = false;
       render();
@@ -391,12 +420,17 @@ export function SensorsScreen(_router: Router, deps: { compile?: DriverCompile }
 
   async function refresh(): Promise<void> {
     const cl = client();
-    if (!cl) return;
+    // One poll at a time, and none while a setup or removal is waiting for the lamp: the
+    // 0.8 s ticks would otherwise queue up behind it (driver_state requests take turns).
+    if (!cl || refreshing || busy || cl.driverBusy) return;
+    refreshing = true;
     try {
       driver = await cl.getDriverState();
       onCount(triggerExportCount(driver.exports, trigger()));
     } catch {
       /* firmware without the driver VM: leave it "reading" */
+    } finally {
+      refreshing = false;
     }
     paintLive();
   }

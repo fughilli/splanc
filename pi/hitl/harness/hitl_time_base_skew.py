@@ -36,6 +36,7 @@ from contextlib import ExitStack
 from urllib.parse import urlparse
 
 import hitl_ws
+import la_timing
 from hitl_client import Reservation
 from hitl_led_capture import _connect_ws, _linear_map
 from provision import wire_provision_dut
@@ -143,15 +144,14 @@ def _capture_pair(server: str, unit: str, pins: list, ms: int, save: str | None 
     `channels` override), so the rig-wide unit->channel map is never touched."""
     res = _broker(
         server,
-        {
-            "op": "timing",
-            "unit": unit,
-            "channels": pins,
-            "duration_ms": ms,
-            "include_frames": True,
-            "include_pixels": True,
-            "max_pixel_frames": 2000,
-        },
+        la_timing.timing_request(
+            unit,
+            ms,
+            channels=pins,
+            include_frames=True,
+            include_pixels=True,
+            max_pixel_frames=2000,
+        ),
         timeout=120 + ms / 1000.0,
     )
     if save:

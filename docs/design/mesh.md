@@ -1,5 +1,7 @@
 # Mesh networking: one app connection manages every fixture
 
+> Background for developers. To use this feature, start with [Mesh networking](https://fughilli.github.io/splanc/docs/network/mesh.html).
+
 Status: design (this document). Nothing is implemented yet. Phase 1 (the
 application backhaul) is the critical path for the radiolarians install.
 
@@ -555,7 +557,9 @@ Messages larger than the payload are fragmented at the port layer (like the swar
 | 23    | `BULK`       | broadcast                                               | bulk transfers (blob catch-up, M6); lowest relay priority (§10.6)   |
 | 24    | reserved     |                                                         | claimed by the live-update authenticator (mesh-tesla, #551)         |
 | 25    | `CLOCK`      | broadcast                                               | the wall clock on mesh time (`schedule.md` "On a mesh"); admin-class |
-| 26–31 | reserved     |                                                         |                                                                     |
+| 26    | `VISITOR`    | broadcast                                               | kiosk visitor play (D-720): a `CONTROL` body or a scene             |
+| 27    | `DEVLOG`     | unicast, never ACKed                                    | a device-log read and its one-frame answer (device-log L3); lowest relay and outbox class, gateway-admitted |
+| 28–31 | reserved     |                                                         |                                                                     |
 
 Link frame types beyond the swarm's (new `FrameType` values in the ported proto):
 
@@ -600,6 +604,16 @@ read peers' positions locally later. The app reads it from the gateway with
 `get_mesh{topology}` (paged: a 16-member mesh does not fit one 2 KB reply) for the mesh map.
 The pose comes from the player at the 1 Hz status point (`lm_mesh_pose_fill`, no render lock);
 a front end that runs the mesh for another processor (the P4's C6) fills the same hook.
+
+`MeshCaps` (`splanc_mesh::gateway::CapsMsg`, tag `0x28` on `STATUS`, 5 B, its own packet for
+the same reason; later fields are appended and ignored by older nodes): what the member can
+hold, today `fx_max`, the biggest `.fxb` it loads (the player's `FX_MAX_BYTES`, the same number
+its welcome says as "fx_max": 4096 on a C6). It goes out on a change and once a minute, in a
+pass that sent nothing else on `STATUS`. The gateway lists it (`MeshMember.fx_max`), and the
+app refuses a whole-mesh share bigger than the smallest member it goes to before sending any
+of it (`effect_too_large`, naming the lamp), instead of learning from each member's refusal. A
+group share, and a member that doesn't say (older firmware; a P4 lamp's C6 front end, which
+has no `lm_fx_max_bytes`), are left to the members to answer.
 
 ### 5.5 Effect programs: content-addressed blobs
 
@@ -857,6 +871,12 @@ Mesh time must not depend on any single peer (owner, 2026-11-17).
     algorithm. With `n ≥ 2f + 1` sources and at least `n - f` of them agreeing, up to `f`
     liars cannot move the estimate.
   - Without such a quorum the estimate falls back to the median at **low confidence**.
+  - A lamp fits at most 8 neighbours. If it hears more, it keeps the 7 lowest ids, so lamps in
+    one room share their sources instead of falling into groups. The eighth place goes round
+    among the rest, 16 s each. A neighbour whose beacon shows a time more than 0.2 s away gets
+    it within 3 s, so two full rooms joined by one lamp settle on one time.
+  - A lamp that gave up its time for another's ignores neighbours still on the old one for
+    30 s. Otherwise their majority would take it back before they follow.
   - Per-peer rate is still fitted over a 5 min window, rejecting outliers by residual, like
     `TimeDiscipline`.
 - **Steps and slews**:
@@ -878,6 +898,82 @@ Mesh time must not depend on any single peer (owner, 2026-11-17).
 timestamp), two-way over the beacons, RX stamps on the MAC's µs counter (`0x600AD000`):
 three C6s agree within 47 µs; a scheduled change lands within 0.76 ms (2 ms under BLE coex),
 always on the same frame. The show epoch rides in the time beacon (outside the admin port).
+
+#### When a lamp may call itself synced, and who gives way
+
+A time taken from peers stays *forming* until it is confirmed: it agrees with them to 5 ms, from
+at least 6 samples that measured the delay in both directions (or a full fit), with few outliers.
+Until then the lamp reports at least 50 ms of error and may still step to a better estimate, also
+after the link was away. Without a peer its error grows by 100 ppm. The first samples over a
+Bluetooth link can be tens of ms late, and a link lost right then used to leave the lamp 30 ms and
+more off, calling itself synced.
+
+Lamps that ran apart have their own times. When they hear each other, one side gives way:
+
+| Who gives way | After |
+|---|---|
+| A lamp alone on its time, to one in company | 2 s |
+| Between equals, the one whose time is behind | 2 s alone, 8 s in a group |
+| Anyone, if the other should but doesn't (firmware 1.19.x) | 30 s, 60 s with one companion |
+
+"Behind" is a fixed rule, so two sides never both give way. A lamp steps if it is more than 50 ms
+off and slews (at most 500 ppm) below that. So a confirmed lamp jumps only when it leaves its time
+for another's, once.
+
+What such a jump does to what the lamp plays:
+
+- The running effect isn't loaded again. Its `time` jumps to the show's; `dt` stays one frame.
+- Queued `apply_at` changes and glides move with the show epoch. Nothing is applied twice, and a
+  change whose time has passed is applied with the next frame.
+- The wall clock, and with it the schedules, doesn't jump: the record in force is moved along.
+
+A clock or a zone the user sets takes effect at once, also while two times are heard. The `CLOCK`
+record is made in the gateway's mesh time and says when it was sent in it, so a member whose mesh
+time is another one converts it. It waits for the record's second copy, 2 s later, in one case only:
+the sender's time is more than 3 s behind its own and it hears no other time yet, which a record
+long on its way looks like too. The zone doesn't wait. A record from firmware 1.19.x has no such
+stamp and is taken as it is.
+
+A lamp that comes into the session after the record went out gets it within 2 s, not with the
+refresh half a minute later.
+
+A member's clock takes a new time from the mesh in place of the one it has from the mesh whenever the
+two differ by more than both errors allow, also if the new one is less certain: somebody set the clock
+on another lamp. Firmware up to 1.19.x keeps the more certain one, so such a lamp can stay on the old
+time for up to 10 min, until that has gone stale.
+
+- **A late record undoes nothing.** A record that its gateway made earlier (`gen`) and sent earlier
+  (`sent_ms`) than the one in force is dropped. A gateway that restarted counts from 1 again but sends
+  later, so its records count. Without a stamp, an older record is dropped for 10 s after the newer one.
+- **Two gateways don't take turns.** The one with the smaller error counts, in three classes (up to
+  100 ms, up to 1 s, more), and within a class the lower node id. The errors change with every record,
+  so compared directly two good clocks would alternate. The other gateway takes over once the first
+  has been quiet for a minute.
+- **Schedules** remember the instant each rule last ran, so a clock set back doesn't run it again.
+
+The record ends in 13 bytes that firmware up to 1.19.x ignores:
+
+| Field      | Bytes | Meaning                                                                    |
+| ---------- | ----- | -------------------------------------------------------------------------- |
+| `sent_ms`  | 4     | the sender's mesh time when it was sent, ms (wraps)                        |
+| `set_by`   | 1     | the user's last decision: bits 0–1 about the time, bits 2–3 about the zone |
+| `time_set` | 4     | when the user decided about the time                                       |
+| `zone_set` | 4     | when the user decided about the zone                                       |
+
+The last three are reserved: sent as 0 and ignored, until a time the user sets always wins over an
+automatic one. A decision is 0 not stated, 1 picked by the user, 2 back to automatic; 3 and bits
+4–7 are unused. "When" is in Unix seconds (UTC) on the clock of the phone the user decided on, 0 for
+not stated. It is neither mesh time, which starts again when all lamps lose power, nor a lamp's
+clock, which may be the thing being corrected.
+
+A phone's clock can be wrong, so the lamp the user decides on never stamps a decision earlier than
+the latest one it knows plus 1. A later choice made where the earlier one is known therefore always
+wins, whether either phone is a year ahead or a year behind. A phone's time after 2097 is taken as
+2097, so there is always room for a later choice.
+
+If two choices are made on lamps that don't know of each other's, nobody can tell which came later.
+Then the phones' clocks decide once the lamps meet, even if one of them is wrong, and in the same
+second the values do, so every lamp picks the same one. The next choice wins over both.
 
 ### 6.3 Mapping the show clock
 
@@ -1628,6 +1724,17 @@ message MeshResult {
   member, and two admins on two fixtures are two gateways at once.
 - **P4 + C6 boards**: the C6 front end runs the mesh layer and forwards control for its own P4
   through the existing link (`frontend_link.cpp`), so a P4 fixture is a normal mesh member.
+  It is the gateway too (`relay_main.cpp` `mesh_send`): the app's `mesh_send` goes into the
+  C6's mesh layer as on a C6 player; a relayed control's local part goes to the P4 as the
+  app session's own message (the P4's reply is the app's), and an effect share is staged on
+  the P4 for the same frame as the members (`lm_mesh_stage`, as a member's). A share bigger
+  than one transport window (upload_chunk windows of kind EFFECT) is reassembled on the C6,
+  in a heap buffer taken for that upload only. Such a P4 says `mesh_gw` in its Welcome
+  (`LK_FE_MESH_GW`); 1.19 P4 images said only `mesh`, answered `mesh_send` from the P4's
+  player core with `error{unsupported}`, and the app must not route whole-mesh control
+  through them. Not yet on the C6 gateway: the late joiner's catch-up of this gateway's
+  sliders, brightness and deck B (`lm_mesh_scene_frames` reads nothing over the link), LED
+  group modules (`lm_gm_check`) and kiosk visitor plays.
 
 ## 9. App and bridge UX
 

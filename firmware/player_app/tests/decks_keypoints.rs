@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    encode_control_ack, lm_fx_last_deck, lm_fx_shade, lm_fx_update, lm_kp_commit, lm_kp_commit_frame,
+    encode_control_ack, lm_fx_a_is_black, lm_fx_last_deck, lm_fx_shade, lm_fx_update, lm_kp_commit, lm_kp_commit_frame,
     lm_kp_set_store, lm_last_was_live_control, lm_player_handle, lm_player_init, lm_set_uniforms_commit,
     lm_take_control_ack, FEATURES, FX_TOPO_CAP,
 };
@@ -326,6 +326,23 @@ fn decks_crossfade_and_keypoints() {
     crossfade(0.5, 0);
     assert!(near(frame(0.03), [0, 128, 64]));
     crossfade(7.0, 1); // clamps to 1
+
+    // -- Show mode's black on deck A is never what the lamp starts with (main.cpp) --
+    assert!(!unsafe { lm_fx_a_is_black() });
+    let black = "vec3 shade(Led led) {\n  return vec3(0.0);\n}\n";
+    assert!(matches!(submit(1, "__show_black", black), Some(SMsg::ResultReady(_))));
+    assert!(!unsafe { lm_fx_a_is_black() }, "deck B is never saved anyway");
+    assert!(matches!(submit(0, "__show_black", black), Some(SMsg::ResultReady(_))));
+    assert!(unsafe { lm_fx_a_is_black() });
+    assert!(handle(CMsg::SetEffect(pb::SetEffect::default())).is_some());
+    assert!(unsafe { lm_fx_a_is_black() }, "nor that it was taken off again");
+    assert!(matches!(submit(0, "solid", SOLID), Some(SMsg::ResultReady(_))));
+    assert!(!unsafe { lm_fx_a_is_black() });
+    assert!(handle(CMsg::SetEffect(pb::SetEffect::default())).is_some());
+    assert!(!unsafe { lm_fx_a_is_black() }, "an effect of one's own turned off is saved");
+    assert!(matches!(submit(0, "solid", SOLID), Some(SMsg::ResultReady(_))));
+    blend(0, &[("blue", 1.0)], 0.0, 0, false);
+    assert!(matches!(submit(1, "green", GREEN), Some(SMsg::ResultReady(_))));
 
     // -- live-control acks (docs/design/live-control.md) -------------------------
     // A seq'd set_crossfade / set_uniforms is still applied (and its legacy reply
