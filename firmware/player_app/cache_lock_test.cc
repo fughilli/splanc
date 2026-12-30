@@ -305,27 +305,118 @@ void a_lock_that_fills_the_cache_is_cut_and_not_retried() {
   assert(p.begin(36) == Prober::kNone && p.state() == Prober::kProbeU && "the next one probes");
 }
 
-void a_light_cut_is_probed_once_more_later() {
+void a_light_cut_on_a_stale_u_relocks_at_once() {
   // Kiosk look, train 1226-438 gen 4: u=50k from frames before its input arrived, then every
-  // lock 112k. Cut; kRetryFrames later the probe starts again from the real u (167k) and
-  // keeps the 112k lock. A second cut in the same generation is final.
+  // lock 112k, cut. The frames right after it run 167k unlocked: the lock was good, the u was
+  // not. It used to run unlocked for kRetryFrames (~2 s) first (#2485).
   Prober p;
   std::vector<A> acts;
   frames(p, 4, Prober::kProbe, 50372, &acts);
   frames(p, 4, 1, 172551, &acts);
   auto v = frames(p, 4, Prober::kCutFrames, 112643, &acts);
   assert(v.decided && v.cut && p.state() == Prober::kOff);
-  // kRetryFrames, the last of them the first of the quiet stretch, then the rest of it.
-  frames(p, 4, Prober::kRetryFrames + Prober::kQuietFrames - 2, 167000, &acts);
+  frames(p, 4, Prober::kProbe - 1, 167000, &acts);
   assert(p.state() == Prober::kOff && p.retries() == 0);
-  frames(p, 4, 1, 167000, &acts);
-  assert(p.state() == Prober::kProbeU && p.retries() == 1 && p.tries() == 0);
-  frames(p, 4, Prober::kProbe, 166921, &acts);
+  frames(p, 4, 1, 166921, &acts);
+  assert(p.state() == Prober::kRelock && p.retries() == 1 && p.tries() == 0 && p.u() == 166921);
+  acts.clear();
   relock(p, 4, 173129, 112092, &acts);
+  assert(acts[0] == Prober::kUnlockInvalidate && acts[1] == Prober::kLock);
   relock(p, 4, 173129, 112400, &acts);
   relock(p, 4, 173129, 112300, &acts);
   v = relock(p, 4, 172729, 112850, &acts);
   assert(v.keep && v.agreed && p.locked());
+
+  // sweep16, fx_bench on c6-fa0324 (train 1230-649's run): 30.8k, lock 50.9k, then 45.9k.
+  Prober b;
+  frames(b, 3, Prober::kProbe, 30816, &acts);
+  frames(b, 3, 1, 254302, &acts);
+  v = frames(b, 3, Prober::kCutFrames, 50943, &acts);
+  assert(v.cut);
+  frames(b, 3, Prober::kProbe, 45916, &acts);
+  assert(b.state() == Prober::kRelock);
+  for (int i = 0; i < 4; i++) v = relock(b, 3, 60000, 21055, &acts);
+  assert(v.keep && b.l() == 21055);
+
+  // Not again in this generation, and the later retry is still there after a second cut.
+  Prober q;
+  frames(q, 4, Prober::kProbe, 50000, &acts);
+  frames(q, 4, 1, 170000, &acts);
+  frames(q, 4, Prober::kCutFrames, 112000, &acts);
+  frames(q, 4, Prober::kProbe, 70000, &acts);
+  frames(q, 4, 1, 170000, &acts);
+  v = frames(q, 4, Prober::kCutFrames, 112000, &acts);
+  assert(v.cut && q.cut() == 2 && q.retries() == 1);
+  frames(q, 4, Prober::kProbe, 167000, &acts);
+  assert(q.state() == Prober::kOff && q.retries() == 1);
+  frames(q, 4, Prober::kRetryFrames, 167000, &acts);
+  assert(q.state() == Prober::kProbeU && q.retries() == 2);
+}
+
+void a_light_cut_waits_when_its_u_holds_or_a_write_runs() {
+  std::vector<A> acts;
+  for (int busy = 0; busy < 2; busy++) {
+    Prober p;
+    frames(p, 4, Prober::kProbe, 50000, &acts);
+    frames(p, 4, 1, 170000, &acts);
+    auto v = frames(p, 4, Prober::kCutFrames, 112000, &acts);
+    assert(v.cut);
+    p.set_context(busy != 0, 0);
+    acts.clear();
+    frames(p, 4, Prober::kProbe, busy ? 167000 : 60000, &acts);
+    for (A a : acts) assert(a == Prober::kNone);
+    assert(p.state() == Prober::kOff && p.retries() == 0);
+  }
+  // Light by its stale u, heavy by the real one: not relocked above every task.
+  Prober h;
+  frames(h, 4, Prober::kProbe, 300000, &acts);
+  frames(h, 4, 1, 900000, &acts);
+  frames(h, 4, Prober::kCutFrames, 700000, &acts);
+  frames(h, 4, Prober::kProbe, 800000, &acts);
+  assert(h.state() == Prober::kOff && h.retries() == 0);
+}
+
+void a_light_reject_on_a_stale_u_starts_over() {
+  // osc_deck_follow on c6-70dba8: u=65k, every lock 93k (not far enough above u for a cut),
+  // seven rejected in a row; the settled frame runs 147k unlocked.
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 4, Prober::kProbe, 65468, &acts);
+  auto v = relock(p, 4, 158392, 92907, &acts);
+  assert(v.decided && v.retry && !v.cut && acts.back() == Prober::kUnlock);
+  assert(p.state() == Prober::kOff && !p.locked());
+  frames(p, 4, Prober::kProbe, 147000, &acts);
+  assert(p.state() == Prober::kRelock && p.u() == 147000 && p.tries() == 0 && p.retries() == 1);
+  for (int i = 0; i < 4; i++) v = relock(p, 4, 158000, 92870, &acts);
+  assert(v.keep && v.agreed && p.locked() && p.rejected() == 1);
+
+  // u holds: the relocks go on where they were, and u is not measured a third time.
+  Prober q;
+  frames(q, 4, Prober::kProbe, 65000, &acts);
+  relock(q, 4, 158000, 70000, &acts);
+  frames(q, 4, Prober::kProbe, 66000, &acts);
+  assert(q.state() == Prober::kRelock && q.u() == 65000 && q.tries() == 1 && q.retries() == 0);
+  for (uint32_t i = 1; i < Prober::kLightTries; i++) {
+    assert(q.state() == Prober::kRelock);
+    v = relock(q, 4, 158000, 70000, &acts);
+  }
+  assert(!v.keep && !v.retry && q.state() == Prober::kOff && q.rejected() == Prober::kLightTries);
+}
+
+void a_light_cut_is_probed_once_more_later() {
+  // A cut whose u holds: kRetryFrames later the probe starts again from a fresh u. A second
+  // cut in the same generation is final.
+  std::vector<A> acts;
+  Prober::Verdict v;
+  Prober p;
+  frames(p, 4, Prober::kProbe, 50372, &acts);
+  frames(p, 4, 1, 172551, &acts);
+  frames(p, 4, Prober::kCutFrames, 112643, &acts);
+  // kRetryFrames, the last of them the first of the quiet stretch, then the rest of it.
+  frames(p, 4, Prober::kRetryFrames + Prober::kQuietFrames - 2, 50400, &acts);
+  assert(p.state() == Prober::kOff && p.retries() == 0);
+  frames(p, 4, 1, 50400, &acts);
+  assert(p.state() == Prober::kProbeU && p.retries() == 1 && p.tries() == 0);
 
   Prober q;  // cut twice: off for the rest of the generation
   frames(q, 4, Prober::kProbe, 50000, &acts);
@@ -601,6 +692,9 @@ int main() {
   a_slower_lock_is_retried_then_dropped();
   a_lock_that_fills_the_cache_is_cut_and_not_retried();
   one_slow_locked_frame_does_not_cut_a_lock();
+  a_light_cut_on_a_stale_u_relocks_at_once();
+  a_light_cut_waits_when_its_u_holds_or_a_write_runs();
+  a_light_reject_on_a_stale_u_starts_over();
   a_light_cut_is_probed_once_more_later();
   a_heavy_cut_is_probed_once_more_after_a_quiet_stretch();
   a_heavy_cut_waits_for_quiet_only_so_long();
