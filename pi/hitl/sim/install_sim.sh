@@ -15,8 +15,8 @@
 # both set, this writes that file, mode 0600. Neither value is ever printed.
 set -eu
 
-SIM_VERSION=0.11.11
-SIM_SHA256_LINUX_X64=2c1fe89472c51f59a46a6c47ed1227a3b4aca2aef65d131bb94ac0b4ce6ad142
+SIM_VERSION=0.12.1
+SIM_SHA256_LINUX_X64=7211a109f8c1bdcac7b35d24f8339b5c2c54fb6f395ed96a89ad8337406f116c
 API_BASE=https://drjdhqfvrttolueolzif.supabase.co/functions/v1
 
 bin_dir=${1:?usage: install_sim.sh <bin-dir>}
