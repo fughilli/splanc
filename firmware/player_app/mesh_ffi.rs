@@ -71,6 +71,8 @@ pub mod mesh_heap;
 pub mod mesh_topic;
 /// The member records' layout (DEVICE_LOG_MEMBER), shared with the player crate.
 pub mod member_record;
+#[cfg(test)]
+mod mesh_release_files;
 
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
