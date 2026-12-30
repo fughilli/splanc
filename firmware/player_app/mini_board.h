@@ -88,6 +88,7 @@ struct LmBoardPower {
   uint8_t port_en[2];      // EN as driven
   uint8_t failsafe;        // this boot started at 5 V because a 12 V switch reset the board
   uint8_t ina_ok;          // bit i = INA226 i answered (0 port0, 1 port1, 2 rail, 3 qwiic)
+  uint8_t refused_12v;     // the last wish for 12 V became 5 V: a port didn't read as off
   uint16_t limit_q8;       // the current limiter's scale, 256 = none
   uint32_t contract_mv, contract_ma;
   uint32_t rail_mv;
@@ -102,6 +103,7 @@ struct LmBoardPower {
   uint32_t i2c_errors;
   uint32_t t_ms;
 };
+static_assert(sizeof(LmBoardPower) == 88, "board_power_ffi.rs has the same layout");
 // Refusal codes of lm_board_power_set.
 enum {
   LM_BP_OK = 0,

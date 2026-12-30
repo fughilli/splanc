@@ -104,6 +104,8 @@ store_scene error
 get_scenes error
 get_storage storage_info
 reset_storage error
+set_board_power board_power_state
+get_board_power board_power_state
 ";
 
 /// Replies no request of the table brings, and what writes them.

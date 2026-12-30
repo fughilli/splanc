@@ -882,6 +882,9 @@ impl Player {
             | CMsg::StoreScene(_)
             | CMsg::CueScene(_)
             | CMsg::GetScenes(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
+            // The board's electrical power (player_app board_power_ffi.rs, mini_board.cpp).
+            | CMsg::SetBoardPower(_)
+            | CMsg::GetBoardPower(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
             // Fire-and-forget: Pi-profile telemetry, set_texture (a video frame),
             // and set_jit (the JIT debug/bench toggle) — all handled by the fx
             // layer before they reach here. Dropped.

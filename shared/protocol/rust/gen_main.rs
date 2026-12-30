@@ -423,6 +423,7 @@ fn main() -> std::io::Result<()> {
             ".ledmapper.v1.ServerMessage.clock_state",
             ".ledmapper.v1.ServerMessage.schedule_state",
             ".ledmapper.v1.ServerMessage.scene_state",
+            ".ledmapper.v1.ServerMessage.board_power_state",
         ] {
             g.configure(arm, Config::new().skip(true));
         }

@@ -411,6 +411,8 @@ fn kiosk_classes() {
     assert_eq!(classify(140, &[]), Class::Read);
     assert_eq!(classify(141, &load_msg("x", 0, true)), Class::Play);
     assert_eq!(classify(142, &[]), Class::Refuse);
+    // set_board_power: a visitor of a locked kiosk doesn't switch 12 V or a port.
+    assert_eq!(classify(162, &[]), Class::Refuse);
 }
 
 /// A mesh member's code names one refusal whatever share it answered: the ranges must not

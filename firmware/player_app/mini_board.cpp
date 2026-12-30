@@ -1205,6 +1205,7 @@ extern "C" void lm_board_power_get(LmBoardPower *o) {
     o->port_ma[i] = s.ma[i];
     o->port_trips[i] = s.port_trips[i];
   }
+  o->refused_12v = g_refused_12v;
   for (int i = 0; i < 4; i++) o->ina_ok |= s.ina_ok[i] ? (1u << i) : 0;
   o->limit_q8 = s.limit_q8;
   o->contract_mv = s.contract.mv;
