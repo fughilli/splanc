@@ -11,6 +11,7 @@ import {
   certApprovalUrl,
   ConnectFailedError,
   LedMapperClient,
+  type CertRefusal,
   type ClientOptions,
   type LitPattern,
   type SocketFactory,
@@ -47,7 +48,8 @@ setAppLogRedaction(() => {
   return known;
 });
 import { noteCertLost } from "./storageAsked";
-import { certChangedMessage, certPins } from "../../net/deviceTrust";
+import { certChangedAgainMessage, certChangedMessage, certPins } from "../../net/deviceTrust";
+import { otherLampCertMessage } from "../../net/lampCert";
 import { deviceProber } from "../../net/deviceProber";
 import { confirmDialog, toast, type PillState } from "../kit";
 import type { FpsStateMessage } from "../../net/proto";
@@ -86,7 +88,16 @@ export interface ConnStatus {
   error: string | null;
   /** The connected device reported a DIFFERENT certificate than the one first seen
    * for its id (TOFU, net/deviceTrust.ts): warn, offer re-trust (factory reset). */
-  certChanged?: { mac: string; label: string; reported: string; message: string } | null;
+  certChanged?: {
+    mac: string;
+    label: string;
+    reported: string;
+    message: string;
+    /** Another lamp than the saved one answers here: accepting connects to this address. */
+    otherAt?: string;
+    /** It changed only days after the last accepted change: it likely can't keep one. */
+    again?: boolean;
+  } | null;
 }
 
 type Listener = () => void;
@@ -345,6 +356,9 @@ class AppState {
     // reachable" (reset on welcome), not "trust needed": most often it is just off.
     let unreachable = false;
     let attemptAt = 0;
+    let searchedForCert = false;
+    /** Refusals in a row with a certificate the socket couldn't tell. */
+    let certUnknown = 0;
     const redialable = !opts?.socketFactory && !path && !isBleUrl(wssUrl);
     // Saved under its own name: whether that is found is up to this phone and network, so its
     // last address is tried beside the name, not after it.
@@ -417,6 +431,10 @@ class AppState {
           else this.setStatus({ error: `${name()} isn't answering. Retrying…` });
           return;
         }
+        if (this.client === client && client.certRejected) {
+          this.setStatus({ error: publicAddressMessage(name(), hostOf(wssUrl)) });
+          return;
+        }
         if (this.client !== client || factory) return;
         if (kind === "timeout") {
           unreachable = true;
@@ -424,6 +442,17 @@ class AppState {
         } else if ((trustedBefore || client.everConnected) && !this.status.certUrl) {
           this.setStatus({ error: refusedMessage(name()) });
         }
+      },
+      onCertRefused: (r) => {
+        if (this.client !== client) return;
+        certUnknown = r.reported ? 0 : certUnknown + 1;
+        logEvent("conn", `not used: its certificate is not the remembered one (${r.kind})`, { device: opaqueDeviceId(dev.id) });
+        // The saved lamp may be at another address by now: look there before asking.
+        if (redialable && !searchedForCert) {
+          searchedForCert = true;
+          if (this.maybeRedial(dev.id, client, "another certificate answers there", false)) return;
+        }
+        this.askRefused(name(), wssUrl, r, certUnknown);
       },
       // The player handed this (idle) session to another client (#444). The client doesn't
       // reconnect by itself (that would take it straight back): comeBack.ts says when.
@@ -693,6 +722,11 @@ class AppState {
         // has reached before that the client is still retrying: no trust card yet.
         const timedOut = !factory && e instanceof ConnectFailedError && e.kind === "timeout";
         if (this.client !== client || (this.redialing?.client === client && !this.redialing.beside)) return;
+        if (e instanceof ConnectFailedError && e.refusal) {
+          this.setStatus({ state: "connecting", text: "trust needed", certUrl: null });
+          this.watchReconnect(dev.id);
+          return;
+        }
         if (timedOut || (trustedBefore && !client.hasGivenUp)) {
           this.setStatus({
             state: "connecting",
@@ -714,7 +748,7 @@ class AppState {
           text: !certUrl ? "connection failed" : trustedBefore ? this.unreachableText(dev.id, true) : "trust needed",
           certUrl,
           trustKind: !trustedBefore ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : "again",
-          error: certUrl ? null : path ? `${name()} isn't answering. Retrying…` : "connection failed — retrying",
+          error: client.certRejected ? publicAddressMessage(name(), hostOf(wssUrl)) : certUrl ? null : path ? `${name()} isn't answering. Retrying…` : "connection failed — retrying",
         });
         // Watch for a background reconnect in BOTH cases. A cert-trust target whose
         // client was given a retry budget (the trust flow / the HITL journey pass
@@ -1217,6 +1251,10 @@ class AppState {
    * it on first sight (or replacing the legacy shared one), warn if a known device
    * now reports a different one. Best-effort: older firmware has no tls_info. */
   private async checkCert(client: LedMapperClient, devId: string): Promise<void> {
+    if (client.certSha256) {
+      this.setStatus({ certChanged: null }); // compared before the connection was used (lampCert.ts)
+      return;
+    }
     const w = client.welcome;
     if (!w?.mac || !(w.features ?? []).includes("tls_info")) return;
     const info = await client.getTlsInfo().catch(() => null);
@@ -1231,7 +1269,24 @@ class AppState {
 
   /** Put the "certificate changed" question to the user (deviceSheet.ts shows it). */
   private askCertChanged(mac: string, label: string, reported: string): void {
-    this.setStatus({ certChanged: { mac, label, reported, message: certChangedMessage(label) } });
+    const again = certPins.changedRecently(mac);
+    const message = again ? certChangedAgainMessage(label) : certChangedMessage(label);
+    this.setStatus({ certChanged: { mac, label, reported, message, ...(again ? { again } : {}) } });
+  }
+
+  /** Ask about a lamp that was refused for its certificate (client.ts onCertRefused). */
+  private askRefused(label: string, url: string, r: CertRefusal, unknown: number): void {
+    if (!r.reported) {
+      const what = `${label}'s security certificate couldn't be checked.`;
+      // iOS forgets what it kept of earlier connections when the app is closed.
+      this.setStatus({ error: unknown < 3 ? `${what} Retrying…` : `${what} Close the app completely, then open it again.` });
+    } else if (r.kind === "changed") {
+      this.askCertChanged(r.mac, label, r.reported);
+    } else {
+      this.setStatus({
+        certChanged: { mac: r.mac, label, reported: r.reported, message: otherLampCertMessage(label, r.deviceName), otherAt: url },
+      });
+    }
   }
 
   /** The user confirmed the device was factory-reset: accept its new certificate. When a
@@ -1241,6 +1296,10 @@ class AppState {
     if (!c) return;
     certPins.retrust(c.mac, c.reported);
     this.setStatus({ certChanged: null });
+    if (c.otherAt && !this.client?.isConnected) {
+      this.connect(c.otherAt, undefined, { coldRetryLimit: 6 });
+      return;
+    }
     const devId = deviceStore.activeId();
     if (!devId || this.client?.isConnected || this.redialing !== null) return;
     this.clearReconnectWatch();
@@ -1374,6 +1433,15 @@ export function notAnsweringMessage(name: string, host: string): string {
   return (
     `${name} isn't answering at ${host}. It may be restarting, off this Wi-Fi network, or ` +
     "on a new address. Retrying… (or connect over Bluetooth)"
+  );
+}
+
+/** Status detail for a lamp dialled at a public address, where its own certificate isn't enough. */
+export function publicAddressMessage(name: string, host: string): string {
+  return (
+    `${host} is a public internet address, and the certificate ${name} uses there isn't one this phone accepts. ` +
+    "Connect on the lamp's own Wi-Fi network, or through a VPN into that network. To use the public address, " +
+    "give it a valid certificate."
   );
 }
 
