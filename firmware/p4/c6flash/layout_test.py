@@ -9,7 +9,6 @@ import os
 import re
 import struct
 import unittest
-import zlib
 
 import c6_bundle
 import gen_partitions
@@ -54,8 +53,11 @@ def bundle_images(blob):
     for i in range(count):
         off, size, zsize = struct.unpack_from("<III", blob, 40 + i * 28)
         md5 = blob[40 + i * 28 + 12 : 40 + i * 28 + 28]
-        data = zlib.decompress(blob[at : at + zsize])
+        packing, size = size >> 24, size & 0xFFFFFF
+        data = c6_bundle.unpack_image(blob[at : at + zsize], packing)
         assert len(data) == size and hashlib.md5(data).digest() == md5
+        # The ROM path sends the full bundle to the stub as it is: plain zlib only.
+        assert packing == (0 if count > 1 else c6_bundle.PACK_RV_ADDR)
         out.append((off, data))
         at += zsize
     return out, blob[8:40]

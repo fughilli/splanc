@@ -5,11 +5,15 @@
 #include "link_sim.h"
 
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <deque>
+#include <functional>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 
 #include "fake_idf.h"
@@ -105,20 +109,56 @@ int64_t g_p4_stall_until = 0;
 // The C6 board behind the bus (set_c6_board) and what the P4 did to it (c6_updates).
 linksim::C6Board g_board;
 linksim::C6Updates g_updates;
+// The C6 has another front end than kSha's (set_c6_runs_other_image).
+bool g_c6_other = false;
 bool g_c6_torn = false;     // its front end is torn (a cut write): nothing answers on SDIO
-bool g_in_flasher = false;  // the strap put it into its flasher (c6dfu_open answers)
+bool g_in_flasher = false;  // its flasher runs instead of a front end (c6dfu_open answers)
+bool g_spoken_to = false;   // ...and a P4 has talked to it since it started
+int64_t g_flasher_since = 0, g_flasher_hello = 0;
+bool g_boot_flasher = false;  // otadata is blank: the C6 starts its flasher
+bool g_new_wont_run = false;  // the carried front end starts, and never says HELLO
+linksim::Cut g_cut = linksim::Cut::kNone;
+bool g_p4_is_other = false;  // the P4 carries the other image: the release a rollback brought back
+bool g_trial = false, g_target_knows = true, g_have_previous = false;
 bool g_cut_next_rom_write = false;
+bool g_ota_busy = false;
+int g_rom_misses = 0;
+bool g_usb_only = false;    // ...and "fe_usb"
+bool g_update_due = false;  // what the Welcome says ("fe_update")
+bool g_rule_due = false;
 std::map<std::string, uint32_t> g_nvs;
+
+void c6_starts(int off_ms);
 
 void run_c6_once() {
   if (!g_c6_started && g_c6_off_until != 0 && g_now >= g_c6_off_until) {
     g_c6_off_until = 0;
     g_c6_started = true;  // its SDIO slave up again, counters from 0
   }
+  if (g_in_flasher && g_c6_started && !g_in_c6) {
+    // flasher_main.cpp: HELLO until spoken to; after 60 s alone, the front end if it is whole.
+    if (!g_spoken_to && g_now - g_flasher_hello >= 100 * 1000 && g_to_p4.size() < 4) {
+      g_flasher_hello = g_now;
+      uint8_t p[LK_HELLO_FEATURES_AT + 1] = {LK_OP_HELLO, LK_VERSION};
+      p[LK_HELLO_FEATURES_AT] = LK_FE_FLASHER;
+      lk_header h = {};
+      h.ver = LK_VERSION;
+      h.type = LK_LINK;
+      h.len = sizeof p;
+      linksim::inject_to_p4(h, p);
+    }
+    if (!g_spoken_to && !g_c6_torn && g_now - g_flasher_since > 60 * 1000 * 1000) {
+      g_boot_flasher = false;
+      c6_starts(300);
+    }
+    return;
+  }
   if (g_in_c6 || g_c6_torn || g_c6_off_until != 0 || g_now < g_c6_stall_until) return;
+  if (g_new_wont_run && !g_c6_other) return;
   g_in_c6 = true;
   frontend_link_poll();
   g_in_c6 = false;
+  if (g_c6_off_until == -1) c6_starts(300);
 }
 
 extern "C" bool lm_dump_send(const uint8_t *data, size_t len);
@@ -147,10 +187,7 @@ std::vector<linksim::Incident> g_incidents;
 uint8_t g_reply[16];
 
 const uint8_t kSha[32] = {0x5a, 0x5a, 0x5a, 0x5a, 1, 2, 3, 4};
-// The C6 runs another front end than the P4 carries (set_c6_runs_other_image), and the
-// P4's reflash of it fails (c6_flash below): the C6 keeps it.
 const uint8_t kOtherSha[32] = {0xa5, 0xa5, 0xa5, 0xa5, 4, 3, 2, 1};
-bool g_c6_other = false;
 
 }  // namespace
 
@@ -349,50 +386,119 @@ static void restart_c6(int off_ms) {
 // none by default, so a reflash fails --------------------------------------------------
 
 const unsigned char c6_bundle_bin[] = {0};
+static const uint8_t kPreviousBundle[] = {1};  // in the P4's other slot
 const size_t c6_bundle_bin_len = sizeof c6_bundle_bin;
-const uint8_t *c6_bundle_app_sha(const C6Bundle &) { return kSha; }
+const uint8_t *c6_bundle_app_sha(const C6Bundle &b) {
+  const bool other = b.data == kPreviousBundle ? !g_p4_is_other : g_p4_is_other;
+  return other ? kOtherSha : kSha;
+}
+// Unpacking takes one block, as the real one does; the stand-in only checks it was lent.
+static size_t g_lent_block = 0;
+size_t c6_unpack_need(const C6Bundle &) { return 1800 * 1024; }
+void c6_unpack_lend(uint8_t *block, size_t cap) { g_lent_block = block ? cap : 0; }
+void c6_unpack_free(uint8_t *) {}
+static int g_big_fails = 0;
+static bool g_full_once_started = false;
+bool no_big_psram(size_t n, uint32_t caps) {
+  if (!(caps & MALLOC_CAP_SPIRAM) || n < 1024 * 1024) return false;
+  if (g_full_once_started && g_p4_up) return true;
+  if (g_big_fails > 0) return g_big_fails-- > 0;
+  return false;
+}
 // carried_bundle.h: on the lamp, found in flash; here, the stand-in above.
 void carried_bundle_init() {}
 C6Bundle carried_bundle() { return {c6_bundle_bin, c6_bundle_bin_len}; }
+bool rollback_knows_flasher() { return g_target_knows; }
+C6Bundle previous_bundle(uint32_t sha4) {
+  const uint8_t *s = g_p4_is_other ? kSha : kOtherSha;
+  const uint32_t have = (uint32_t)s[0] << 24 | (uint32_t)s[1] << 16 | (uint32_t)s[2] << 8 | s[3];
+  return g_have_previous && have == sha4 ? C6Bundle{kPreviousBundle, 1} : C6Bundle{nullptr, 0};
+}
+static bool is_other(const C6Bundle &b) { return c6_bundle_app_sha(b) == kOtherSha; }
+
+// The bootloader's choice after a reset: the flasher with otadata blank or a torn front end
+// (our layout only), else the front end.
+namespace {
+void c6_starts(int off_ms) {
+  restart_c6(off_ms);
+  g_in_flasher = g_board.flasher_layout && (g_boot_flasher || g_c6_torn);
+  g_spoken_to = false;
+  g_flasher_since = g_flasher_hello = g_now;
+}
+}  // namespace
+static void cut_here(linksim::Cut at);
 int c6_flash(const C6Pins &, const C6Bundle &, int (*)(const char *, ...), uint8_t *, size_t) { return -1; }
 int c6_migrate_hosted(const C6Pins &, const C6Bundle &, int (*)(const char *, ...)) { return C6_MIGRATE_NOT_HOSTED; }
-int c6_flash_huge_app(const C6Pins &pins, const C6Bundle &, int (*)(const char *, ...), uint8_t *, size_t,
+// ota_p4.cpp: the image confirmed, no upload under way.
+bool ota_app_idle() { return !g_ota_busy && !g_trial; }
+bool ota_app_pending() { return g_trial; }
+int c6_flash_huge_app(const C6Pins &pins, const C6Bundle &b, int (*)(const char *, ...), uint8_t *, size_t,
                       void (*rom_answered)()) {
   g_updates.rom_tries++;
   if (pins.boot < 0 || !g_board.io9_wire) return C6_FLASH_NO_CARD;
+  if (g_rom_misses > 0) {
+    g_rom_misses--;
+    return C6_FLASH_NO_STUB;
+  }
   if (rom_answered) rom_answered();
   if (!g_board.huge_app) return C6_FLASH_WRONG_LAYOUT;
+  if (g_lent_block < c6_unpack_need(b)) return -2;
   if (g_cut_next_rom_write) {
     // The power goes in the middle of writing app0: the C6 has no front end left.
     g_cut_next_rom_write = false;
     g_c6_torn = true;
     return -120;
   }
+  g_c6_torn = true;
+  cut_here(linksim::Cut::kErase);
+  cut_here(linksim::Cut::kWrite);
   g_updates.rom_writes++;
-  g_c6_other = false;
+  g_c6_other = is_other(b);
   g_c6_torn = false;
+  c6_starts(300);
   return 0;
 }
 void c6_reset_normal(const C6Pins &) {
-  g_in_flasher = false;
   g_c6_resets++;
-  restart_c6(300);
+  c6_starts(300);
 }
 bool c6_card_answers(const C6Pins &) { return true; }
-// c6dfu_client.h: the flasher answers after the strap on our layout with a strap hook.
+// c6dfu_client.h. The strap reaches the flasher through the front end's boot hook, or because
+// the front end is torn.
 void c6dfu_strap_reset(const C6Pins &) {
   g_updates.straps++;
-  g_in_flasher = g_board.flasher_layout && (g_board.strap_hook || g_c6_torn);
+  if (g_board.flasher_layout && g_board.strap_hook && !g_c6_torn) g_boot_flasher = true;
+  c6_starts(300);
 }
-int c6dfu_open(const C6Pins &, int, C6DfuInfo *, C6Log) { return g_in_flasher ? C6DFU_R_OK : C6DFU_R_NO_FLASHER; }
-void c6dfu_close() { g_in_flasher = false; }
+int c6dfu_open(const C6Pins &, int timeout_ms, C6DfuInfo *, C6Log) {
+  for (int ms = 0; ms < timeout_ms && !(g_in_flasher && g_c6_started); ms += 10) vTaskDelay(10);
+  if (!g_in_flasher || !g_c6_started) return C6DFU_R_NO_FLASHER;
+  g_spoken_to = true;
+  return C6DFU_R_OK;
+}
+void c6dfu_close() { g_spoken_to = false; }
 void c6dfu_lend_buffers(uint8_t *, size_t, uint8_t *, size_t) {}
-int c6dfu_install(const C6Bundle &, C6Log) {
+// c6dfu_install, step by step: erase, write, compare, choose the front end, restart. The
+// bench's writes took 8 to 11 s in all.
+int c6dfu_install(const C6Bundle &b, C6Log) {
   if (!g_in_flasher) return C6DFU_R_NO_FLASHER;
+  if (g_lent_block < c6_unpack_need(b)) return C6DFU_R_BUNDLE;
   g_updates.flasher_installs++;
-  g_in_flasher = false;
-  g_c6_other = false;
-  g_c6_torn = false;
+  if (g_c6_torn || g_c6_other != is_other(b)) {
+    g_updates.app_writes++;
+    g_c6_torn = true;
+    vTaskDelay(1000);
+    cut_here(linksim::Cut::kErase);
+    vTaskDelay(9000);
+    cut_here(linksim::Cut::kWrite);
+    g_c6_torn = false;
+    g_c6_other = is_other(b);
+  }
+  cut_here(linksim::Cut::kBeforeCheck);
+  cut_here(linksim::Cut::kBeforeChoice);
+  g_boot_flasher = false;
+  cut_here(linksim::Cut::kAfterChoice);
+  c6_starts(300);
   return C6DFU_R_OK;
 }
 // nvs.h: in memory, by key (one namespace: link_transport.cpp uses "c6dfu" only).
@@ -422,9 +528,14 @@ esp_err_t nvs_set_u32(nvs_handle_t, const char *key, uint32_t v) {
 }
 esp_err_t nvs_commit(nvs_handle_t) { return ESP_OK; }
 void nvs_close(nvs_handle_t) {}
-// The front end's LK_OP_DFU hook (relay_main.cpp on the chip): the P4 never sends it here,
-// because the simulated C6 always runs the carried image.
-void frontend_dfu_requested(void) {}
+// The front end's LK_OP_DFU hook (relay_main.cpp on the chip): otadata blank, then a restart.
+void frontend_dfu_requested(void) {
+  if (!g_board.flasher_layout) return;
+  cut_here(linksim::Cut::kBeforeBlank);
+  g_boot_flasher = true;
+  cut_here(linksim::Cut::kAfterBlank);
+  g_c6_off_until = -1;  // restarts once this poll returns
+}
 
 // -- the C6's network (frontend_link.cpp's netstack_* calls, renamed) -------------------
 
@@ -461,6 +572,9 @@ static uint32_t g_waiting_calls = 0;
 extern "C" void lm_link_waiting(void) { g_waiting_calls++; }
 extern "C" void lm_link_frontend_features(uint32_t) {}
 extern "C" void lm_link_frontend_image(const uint8_t *, int) {}
+extern "C" void lm_link_frontend_update_due(bool due) { g_update_due = due; }
+extern "C" void lm_link_frontend_usb_only(bool usb_only) { g_usb_only = usb_only; }
+extern "C" bool lm_link_schedule_quiet(uint32_t) { return !g_rule_due; }
 extern "C" void lm_link_timebase(bool, int64_t, int32_t, bool) {}
 extern "C" uint32_t lm_link_fx_gen() { return 0; }
 // Weak in the link code (an image may leave them out). Defined here: Apple's linker rejects a
@@ -500,6 +614,11 @@ void lm_kiosk_drop(uint8_t) {}
 
 // -- link_sim.h -------------------------------------------------------------------------
 
+static int g_cut_pipe = -1;
+static void cut_here(linksim::Cut at) {
+  if (g_cut == at) linksim::cut_power();
+}
+
 namespace linksim {
 
 bool boot() {
@@ -512,6 +631,9 @@ bool boot() {
   run_ms(50);
   return up && frontend_p4_up();
 }
+
+void fail_big_psram(int n) { g_big_fails = n; }
+void set_psram_full_once_started(bool full) { g_full_once_started = full; }
 
 bool boot_p4_out_of_dma() {
   if (!frontend_link_begin()) return false;
@@ -530,11 +652,67 @@ void run_ms(int ms) {
   }
 }
 
+bool until_power_cut(const std::function<void()> &life) {
+  int fd[2];
+  if (pipe(fd) != 0) return false;
+  fflush(nullptr);
+  const pid_t pid = fork();
+  if (pid == 0) {
+    close(fd[0]);
+    g_cut_pipe = fd[1];
+    life();
+    _exit(1);  // the power never went
+  }
+  close(fd[1]);
+  std::string in;
+  char buf[256];
+  for (ssize_t n; (n = read(fd[0], buf, sizeof buf)) > 0;) in.append(buf, (size_t)n);
+  close(fd[0]);
+  int st = 0;
+  if (waitpid(pid, &st, 0) != pid || !WIFEXITED(st) || WEXITSTATUS(st) != 0) return false;
+  std::istringstream is(in);
+  is >> g_c6_other >> g_c6_torn >> g_boot_flasher >> g_updates.straps >> g_updates.flasher_installs >>
+      g_updates.app_writes >> g_updates.rom_tries >> g_updates.rom_writes;
+  std::string k;
+  uint32_t v;
+  g_nvs.clear();
+  while (is >> k >> v) g_nvs[k] = v;
+  g_cut = Cut::kNone;
+  return true;
+}
+void cut_power() {
+  std::ostringstream os;
+  os << g_c6_other << ' ' << g_c6_torn << ' ' << g_boot_flasher << ' ' << g_updates.straps << ' '
+     << g_updates.flasher_installs << ' ' << g_updates.app_writes << ' ' << g_updates.rom_tries << ' '
+     << g_updates.rom_writes;
+  for (const auto &e : g_nvs) os << ' ' << e.first << ' ' << e.second;
+  const std::string t = os.str();
+  const bool ok = g_cut_pipe >= 0 && write(g_cut_pipe, t.data(), t.size()) == (ssize_t)t.size();
+  fflush(nullptr);
+  _exit(ok ? 0 : 1);
+}
+void cut_power_at(Cut at) { g_cut = at; }
+void set_trial(bool on_trial, bool target_knows_flasher) {
+  g_trial = on_trial;
+  g_target_knows = target_knows_flasher;
+}
+void set_p4_rolled_back() {
+  g_p4_is_other = true;
+  g_trial = false;
+}
+void set_new_front_end_wont_run(bool wont) { g_new_wont_run = wont; }
+void set_previous_in_other_slot(bool have) { g_have_previous = have; }
+bool c6_in_flasher() { return g_in_flasher; }
 void set_p4_out_of_dma(bool out) { g_no_dma_heap = out; }
+void miss_next_rom_entries(int n) { g_rom_misses = n; }
+bool update_announced() { return g_update_due; }
+bool usb_only_reported() { return g_usb_only; }
+void set_rule_due(bool due) { g_rule_due = due; }
+void set_ota_busy(bool busy) { g_ota_busy = busy; }
 void set_c6_runs_other_image(bool other) { g_c6_other = other; }
 void set_c6_board(const C6Board &b) { g_board = b; }
 void cut_power_in_next_rom_write() { g_cut_next_rom_write = true; }
-bool c6_runs_carried_image() { return !g_c6_other && !g_c6_torn; }
+bool c6_runs_carried_image() { return g_c6_other == g_p4_is_other && !g_c6_torn && !g_in_flasher; }
 const C6Updates &c6_updates() { return g_updates; }
 bool nvs_has(const char *key, uint32_t *v) {
   const auto it = g_nvs.find(key);

@@ -44,6 +44,14 @@
 #include "p4_health.h"
 #include "player_ffi.h"
 
+// ota_p4.cpp: this image is confirmed and nothing is being installed; it is on trial.
+bool ota_app_idle();
+bool ota_app_pending();
+// main.cpp: no schedule rule fires within the next `ms` (the loop stands still that long).
+extern "C" bool lm_link_schedule_quiet(uint32_t ms);
+// main.cpp: an older front end is going to be updated ("fe_update" in the Welcome).
+extern "C" void lm_link_frontend_update_due(bool due);
+
 extern "C" void lm_link_identity(const char *mac, const char *name);  // main.cpp
 extern "C" void lm_link_waiting(void);                                 // main.cpp
 // main.cpp: the front end's LK_FE_* features (its HELLO), for the Welcome's features.
@@ -52,6 +60,9 @@ extern "C" void lm_link_frontend_features(uint32_t bits);
 // the one this P4 carries, for the Welcome's features ("fe:<hex>", "fe_stale"): the app says
 // when a lamp's C6 front end is out of date instead of failing quietly.
 extern "C" void lm_link_frontend_image(const uint8_t *sha4, int current);
+// It is out of date and this board has no way in for the P4 ("fe_usb"): only USB updates it.
+extern "C" void lm_link_frontend_usb_only(bool usb_only);
+static bool c6_usb_only(const uint8_t *want);
 // main.cpp (mesh_glue.h's contract): a control the mesh relayed to this fixture, dispatched
 // as the member's (0 ok, else *code), and the status a member broadcasts.
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code);
@@ -696,6 +707,7 @@ void on_frame(const lk_header &h, const uint8_t *p) {
           if (!(g_c6_features & LK_FE_FLASHER)) {  // the flasher isn't a front end: not reported
             const uint8_t *want =
                 c6_bundle_app_sha(carried_bundle());
+            lm_link_frontend_usb_only(want && memcmp(g_c6_sha, want, 32) != 0 && c6_usb_only(want));
             lm_link_frontend_image(g_c6_sha, want && memcmp(g_c6_sha, want, 32) == 0);
           }
         }
@@ -795,10 +807,40 @@ static bool c6_is_ours() {
   return v != 0;
 }
 
+static uint8_t c6dfu_nvs_get_u8(const char *key) {
+  nvs_handle_t h;
+  uint8_t v = 0;
+  if (nvs_open("c6dfu", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u8(h, key, &v);
+    nvs_close(h);
+  }
+  return v;
+}
+
 static void c6dfu_nvs_set_u8(const char *key, uint8_t v) {
   nvs_handle_t h;
   if (nvs_open("c6dfu", NVS_READWRITE, &h) == ESP_OK) {
     nvs_set_u8(h, key, v);
+    nvs_commit(h);
+    nvs_close(h);
+  }
+}
+
+static uint32_t c6dfu_nvs_get_u32(const char *key) {
+  nvs_handle_t h;
+  uint32_t v = 0;
+  if (nvs_open("c6dfu", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u32(h, key, &v);
+    nvs_close(h);
+  }
+  return v;
+}
+
+static void c6dfu_nvs_set_u32(const char *key, uint32_t v) {
+  if (c6dfu_nvs_get_u32(key) == v) return;
+  nvs_handle_t h;
+  if (nvs_open("c6dfu", NVS_READWRITE, &h) == ESP_OK) {
+    nvs_set_u32(h, key, v);
     nvs_commit(h);
     nvs_close(h);
   }
@@ -837,28 +879,181 @@ static void c6_mark_bodged() {
 }
 
 // An older front end (no LK_FE_DFU) that this P4 already tried to update and couldn't, by
-// its image and the one this P4 carries: tried once per pair, so a board with no way in
-// (no flasher, no IO9 wire) isn't strapped and reset at every boot. A new P4 image tries
-// again.
-static uint32_t older_key(const uint8_t *running, const uint8_t *want) {
-  return (uint32_t)running[0] << 24 | (uint32_t)running[1] << 16 | (uint32_t)want[0] << 8 | want[1];
+// its image and the one this P4 carries ("older") with the number of tries ("older_n").
+// kOlderTries per pair, so a board with no way in (no flasher, no IO9 wire) isn't strapped
+// and reset at every boot, but one cut off while it looked for the wire looks again
+// (#2302). Another P4 image, or an update the user starts (link_c6_try_again), counts anew.
+constexpr uint8_t kOlderTries = 3;
+constexpr uint8_t kOlderNoWayIn = kOlderTries + 1;  // searched to the end: no flasher, no wire
+static uint32_t sha4(const uint8_t *sha) {
+  return (uint32_t)sha[0] << 24 | (uint32_t)sha[1] << 16 | (uint32_t)sha[2] << 8 | sha[3];
 }
-static bool older_tried(uint32_t key) {
+static uint32_t pair_key(uint32_t running4, const uint8_t *want) { return (running4 & 0xffff0000u) | sha4(want) >> 16; }
+static uint8_t older_tries(uint32_t key) {
   nvs_handle_t h;
   uint32_t v = 0;
+  uint8_t n = 0;
   if (nvs_open("c6dfu", NVS_READONLY, &h) == ESP_OK) {
     nvs_get_u32(h, "older", &v);
+    nvs_get_u8(h, "older_n", &n);
     nvs_close(h);
   }
-  return v == key;
+  return v == key ? n : 0;
 }
-static void older_mark_tried(uint32_t key) {
+static void older_mark_try(uint32_t key, uint8_t n) {
   nvs_handle_t h;
   if (nvs_open("c6dfu", NVS_READWRITE, &h) == ESP_OK) {
+    // The count first: a cut between the two never leaves this pair with the last one's count.
+    nvs_set_u8(h, "older_n", n);
     nvs_set_u32(h, "older", key);
     nvs_commit(h);
     nvs_close(h);
   }
+}
+void link_c6_try_again() {
+  c6dfu_nvs_set_u8("older_n", 0);
+  c6dfu_nvs_set_u32("gaveup", 0);
+}
+// What each entry into the ROM of the last search came to, 4 bits each, the last one lowest
+// (0 none, 1 it answered, 2 no card, 3 no link, 4 no SIP, 5 no stub, 6 other): in the log and
+// the [net] line (c6rom=), kept in NVS, so field logs show how often the wire misses.
+static uint32_t g_rom_entries = 0;
+static void rom_entries_keep() { c6dfu_nvs_set_u32("rom", g_rom_entries); }
+
+// A new front end that is written whole and then doesn't run must not leave the lamp without
+// a radio. What ran before is remembered ("prev", its first 4 bytes) and the new one's
+// completed installs are counted ("inst") until it has carried the link for kProvenUs. After
+// kInstallTries the P4 puts the previous front end back, from its other app slot
+// (previous_bundle), keeps it for this pair of images ("gaveup") and says it is out of date.
+// Never by rolling the P4 back: a release before 1.19.4 can't reach a C6 in its flasher.
+constexpr uint8_t kInstallTries = 3;
+constexpr int64_t kProvenUs = 60LL * 1000 * 1000;
+// Without a previous front end to put back, or after kFailsInARow installs that broke off:
+// one try an hour, for as long as it takes. No end state, and no flash worn out by it.
+constexpr int kFailsInARow = 6;
+constexpr int64_t kSlowRetryUs = 3600LL * 1000 * 1000;
+constexpr int C6_UPDATE_LATER = -31;
+static int g_install_fails = 0;
+static int64_t g_slow_until_us = 0;
+static bool g_slow_install = false;  // the install under way is one of those
+
+// This front end was put back because the one this P4 carries didn't run.
+static bool gave_up_on(const uint8_t *running, const uint8_t *want) {
+  return c6dfu_nvs_get_u32("gaveup") == pair_key(sha4(running), want);
+}
+// Before a front end that works is replaced.
+static void remember_front_end() {
+  if (!g_c6_sha_valid || (g_c6_features & LK_FE_FLASHER)) return;
+  c6dfu_nvs_set_u32("prev", sha4(g_c6_sha));
+  if (c6dfu_nvs_get_u8("inst")) c6dfu_nvs_set_u8("inst", 0);
+}
+// The bundle to install now; {nullptr, 0}: not yet.
+static C6Bundle bundle_to_install(bool *previous) {
+  *previous = false;
+  const C6Bundle carried = carried_bundle();
+  const bool failed_new = c6dfu_nvs_get_u8("inst") >= kInstallTries;
+  g_slow_install = failed_new || g_install_fails >= kFailsInARow;
+  if (!g_slow_install) return carried;
+  const int64_t now = esp_timer_get_time();
+  if (g_slow_until_us != 0 && now < g_slow_until_us) return {nullptr, 0};
+  const uint32_t prev = c6dfu_nvs_get_u32("prev");
+  const uint8_t *want = c6_bundle_app_sha(carried);
+  if (!failed_new || prev == 0 || !want || prev == sha4(want)) return carried;
+  const C6Bundle old = previous_bundle(prev);
+  if (!old.data) {
+    printf("[link] the new front end doesn't run, and the previous one isn't in the other slot: trying again\n");
+    return carried;
+  }
+  printf("[link] the new front end didn't run after %u installs: putting %08x back\n", (unsigned)kInstallTries,
+         (unsigned)prev);
+  c6dfu_nvs_set_u32("gaveup", pair_key(prev, want));
+  *previous = true;
+  return old;
+}
+// After an install that got as far as the C6's flash.
+static void note_install(int rc, bool previous) {
+  if (g_slow_install) g_slow_until_us = esp_timer_get_time() + kSlowRetryUs;
+  if (rc != 0) {
+    g_install_fails++;
+    return;
+  }
+  g_install_fails = 0;
+  const uint8_t n = c6dfu_nvs_get_u8("inst");
+  if (!previous && n < kInstallTries) c6dfu_nvs_set_u8("inst", n + 1);
+}
+// A new front end was installed and hasn't answered: the next install, or putting the previous
+// one back, comes at every third miss with no growing pause, so that a lamp isn't off the
+// network for long. Over once the slow tries have begun.
+static bool installs_in_a_row() { return c6dfu_nvs_get_u8("inst") != 0 && g_slow_until_us == 0; }
+// The link has been up without a break since then (0: down). Proven: the count starts anew.
+static int64_t g_up_since_us = 0;
+static bool g_proven = false;
+static void front_end_proven(int64_t now) {
+  if (!g_up) {
+    g_up_since_us = 0;
+    g_proven = false;
+    return;
+  }
+  if (g_up_since_us == 0) g_up_since_us = now;
+  if (g_proven || now - g_up_since_us < kProvenUs) return;
+  g_proven = true;
+  g_install_fails = 0;
+  g_slow_until_us = 0;
+  if (c6dfu_nvs_get_u8("inst")) c6dfu_nvs_set_u8("inst", 0);
+}
+
+// -- The block a front end is unpacked into (about 1.8 MB of PSRAM), held while the C6 is
+// written. Taken before anything is done to the C6: without it the C6 keeps what it runs.
+//
+// From the first moment a C6 may be left without a front end until one is in place, NVS
+// "cut" holds the block's size. A start that finds it (the power went in between: this lamp
+// has no radio) takes the block first of all, before maps, effects and textures
+// (link_reserve_buffers), and keeps it until the front end is back.
+static uint8_t *g_unpack = nullptr;
+static size_t g_unpack_cap = 0;
+constexpr size_t kUnpackSpare = 64 * 1024;  // for the bundle of another P4 image, at the next start
+constexpr int64_t kUnpackRetryUs = 30LL * 1000 * 1000;
+constexpr int C6_UPDATE_NO_ROOM = -32;  // no such block right now: nothing touched
+
+static bool unpack_block_take(size_t need) {
+  static bool told = false;
+  if (g_unpack && g_unpack_cap >= need) return true;
+  c6_unpack_lend(nullptr, 0);
+  heap_caps_free(g_unpack);
+  g_unpack = nullptr;
+  g_unpack_cap = 0;
+  const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  uint8_t *p = static_cast<uint8_t *>(heap_caps_malloc(need, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  printf("[link] %u B of PSRAM to unpack the C6's front end: %s (largest free block %u B)\n", (unsigned)need,
+         p ? "taken" : "NOT there, trying again in 30 s", (unsigned)largest);
+  if (!p) {
+    // Once until it works: the event list is short.
+    if (!told && lm_incident_capture) lm_incident_capture(lm_incident::kAllocFail, "c6_unpack", (int32_t)need, 0);
+    told = true;
+    return false;
+  }
+  told = false;
+  g_unpack = p;
+  g_unpack_cap = need;
+  c6_unpack_lend(p, need);
+  return true;
+}
+static void unpack_block_drop() {
+  c6_unpack_lend(nullptr, 0);
+  heap_caps_free(g_unpack);
+  g_unpack = nullptr;
+  g_unpack_cap = 0;
+}
+// The C6 may be without a front end from here on.
+static void c6_write_begins() { c6dfu_nvs_set_u32("cut", (uint32_t)g_unpack_cap); }
+static void c6_rom_write_begins() {
+  c6_mark_bodged();
+  c6_write_begins();
+}
+// Its HELLO: it has one. Not at the end of the write: one that doesn't start is written again.
+static void c6_has_front_end() {
+  c6dfu_nvs_set_u32("cut", 0);
+  unpack_block_drop();
 }
 
 // Bring a C6 of ours onto the front end this P4 carries, through its flasher app (§2):
@@ -869,13 +1064,24 @@ static void older_mark_tried(uint32_t key) {
 //   C6_VIA_ROM       the IO9 strap into the C6's ROM downloader; the front end into
 //                    huge_app's app0 (c6_flash_huge_app), as firmware 1.18/1.19 did.
 // The link is closed on return; 0 once the new front end has been booted.
+constexpr int kRomEntries = 4;
 enum C6Via { C6_VIA_FLASHER, C6_VIA_COMMAND, C6_VIA_STRAP, C6_VIA_ROM };
+static int c6_update_with_block(C6Via via);
 static int c6_update(C6Via via) {
-  const C6Bundle bundle = carried_bundle();
-  if (!c6_bundle_app_sha(bundle)) {
-    printf("[link] no front end to install: this P4 doesn't hold the bundle it carries (see [c6] bundle)\n");
-    return -1;
+  const int rc = c6_update_with_block(via);
+  if (c6dfu_nvs_get_u32("cut") == 0) unpack_block_drop();  // the C6 was left as it was
+  return rc;
+}
+static int c6_update_with_block(C6Via via) {
+  if (!c6_bundle_app_sha(carried_bundle())) {
+    printf("[link] no C6 front end on this P4: not updating the C6\n");
+    return C6DFU_R_BUNDLE;
   }
+  remember_front_end();
+  bool previous = false;
+  const C6Bundle bundle = bundle_to_install(&previous);
+  if (!bundle.data) return C6_UPDATE_LATER;
+  if (!unpack_block_take(c6_unpack_need(bundle) + kUnpackSpare)) return C6_UPDATE_NO_ROOM;
   if (via == C6_VIA_ROM) {
     g_up = false;
     sdio_close();
@@ -883,13 +1089,31 @@ static int c6_update(C6Via via) {
     // The link's idle receive buffer is the bounce buffer (no internal allocation mid-boot).
     // The wire is remembered as soon as the ROM answers, before anything is written, so a
     // write a power cut tears is done again at the next boot.
-    const int rc = c6_flash_huge_app(kWaveshareP4Wifi6Bodged, bundle, printf, g_rx_wire, kStreamCap, c6_mark_bodged);
+    // One entry into the ROM isn't proof: a rig board with the wire got in 9 times out of 13
+    // (#2302). Nothing is written before it answers, so a miss only costs its 4 s.
+    int rc = C6_FLASH_NO_CARD;
+    g_rom_entries = 0;
+    for (int entry = 1; entry <= kRomEntries && c6_flash_no_downloader(rc); entry++) {
+      rc = c6_flash_huge_app(kWaveshareP4Wifi6Bodged, bundle, printf, g_rx_wire, kStreamCap,
+                             c6_rom_write_begins);
+      const uint32_t what = !c6_flash_no_downloader(rc) ? (rc == -1 || rc == -2 ? 6 : 1) : (uint32_t)(C6_FLASH_NO_CARD - rc) + 2;
+      g_rom_entries = g_rom_entries << 4 | what;
+      printf("[link] C6 ROM through IO9, entry %d of %d: %s (%d)\n", entry, kRomEntries,
+             what == 1 ? "it answered" : "no answer", rc);
+    }
+    rom_entries_keep();
+    if (rc == C6_FLASH_WRONG_LAYOUT) c6dfu_nvs_set_u32("cut", 0);  // nothing was written
+    // Nothing was written before the ROM answered: a miss isn't a failed install.
+    if (!c6_flash_no_downloader(rc) && rc != C6_FLASH_WRONG_LAYOUT) note_install(rc, previous);
     g_stream_len = 0;
     if (c6_flash_no_downloader(rc)) printf("[link] no ROM downloader through IO9: this board has no wire\n");
     printf("[link] C6 update through the ROM %s (%d); internal RAM free %u -> %u\n", rc == 0 ? "done" : "failed", rc,
            (unsigned)free0, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     return rc;
   }
+  // Told to restart into its flasher, or strapped into it, the C6 stays there until a front end
+  // is written: a cut from here on leaves the lamp without its radio.
+  c6_write_begins();
   if (via == C6_VIA_COMMAND && g_essl) {
     // send_msg sends nothing on a link that isn't up, and a front end about to be replaced
     // never got that far (rig-5 board B: the command was silently dropped).
@@ -912,7 +1136,10 @@ static int c6_update(C6Via via) {
   c6dfu_lend_buffers(g_tx_wire, LK_HEADER + LK_MTU, g_rx_wire, kStreamCap);
   C6DfuInfo info = {};
   int rc = c6dfu_open(kWaveshareP4Wifi6, 10000, &info, printf);
-  if (rc == 0) rc = c6dfu_install(bundle, printf);
+  if (rc == 0) {
+    rc = c6dfu_install(bundle, printf);
+    note_install(rc, previous);
+  }
   if (rc) {
     c6dfu_close();
     printf("[link] C6 update failed (%d)\n", rc);
@@ -926,26 +1153,80 @@ static int c6_update(C6Via via) {
 }
 
 // An older front end (no LK_FE_DFU) runs another image than this P4 carries: update it the
-// way this board allows. True when the C6 was (or may have been) changed, so the caller
-// looks again; false when this pair was already tried at an earlier boot (leave it as is).
-static bool c6_update_older(const uint8_t *want) {
+// way this board allows, from the running lamp (front_end_update_poll): the search alone takes
+// up to about 30 s, and in setup() the lamp would stay dark for it. The link is down on return.
+static bool c6_older_has_a_try(const uint8_t *want) {
+  return c6_is_bodged() || older_tries(pair_key(sha4(g_c6_sha), want)) < kOlderTries;
+}
+static void c6_update_older(const uint8_t *want) {
   if (c6_is_bodged()) {
     // Every release, as 1.18/1.19 did: the ROM path is always there on these boards.
-    if (c6_update(C6_VIA_ROM) != C6_FLASH_WRONG_LAYOUT) return true;
+    if (c6_update(C6_VIA_ROM) != C6_FLASH_WRONG_LAYOUT) return;
     // The wire, but not huge_app (a bodged board c6migrate moved onto ours): its flasher.
   }
-  const uint32_t key = older_key(g_c6_sha, want);
-  if (older_tried(key)) return false;
-  older_mark_tried(key);  // before trying: a reset in the middle can't make a boot loop
+  const uint32_t key = pair_key(sha4(g_c6_sha), want);
+  const uint8_t tries = older_tries(key);
+  if (tries >= kOlderTries) return;
+  older_mark_try(key, tries + 1);  // before trying: resets in the middle can't make an endless loop
   printf("[link] C6 runs an older front end %02x%02x%02x%02x (no LK_FE_DFU), this P4 carries %02x%02x%02x%02x:\n"
          "[link] looking for a way to update it (its flasher, then the IO9 wire)\n",
          g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want[0], want[1], want[2], want[3]);
   // Our layout, with a front end from before the flasher's command (its boot hook still
   // takes the SDIO D2 strap): the flasher, as for a stuck front end.
-  if (c6_update(C6_VIA_STRAP) == 0) return true;
+  if (c6_update(C6_VIA_STRAP) == 0) return;
   // 1.18/1.19's layout (huge_app): only the C6's ROM downloader, through the IO9 wire.
-  if (!c6_is_bodged()) c6_update(C6_VIA_ROM);
-  return true;
+  if (c6_is_bodged()) return;
+  // Searched to the end and no wire: done with this pair. Entries missed on a board with the
+  // wire look the same, but four in a row are rare. A search cut off keeps its other tries.
+  if (c6_flash_no_downloader(c6_update(C6_VIA_ROM))) older_mark_try(key, kOlderNoWayIn);
+}
+static bool c6_usb_only(const uint8_t *want) {
+  return !(g_c6_features & (LK_FE_DFU | LK_FE_FLASHER)) && !c6_is_ours() && !c6_is_bodged() &&
+         older_tries(pair_key(sha4(g_c6_sha), want)) == kOlderNoWayIn;
+}
+// The front end that runs carries the lamp until this moment (0: nothing to update).
+static int64_t g_fe_due_us = 0;
+// From then on it still waits: for this P4 image's confirmation, for people and for rules.
+static bool g_fe_waits = false;
+constexpr int64_t kOlderDelayUs = 45 * 1000 * 1000;  // its Wi-Fi has joined or given up by then
+// The search had to wait for a user at the last start ("older_w"): at this one it doesn't.
+static bool g_older_waited = false;
+constexpr uint32_t kOlderQuietMs = 90 * 1000;  // no schedule rule in this time: it would be late
+// The C6 was in its flasher at the start, or silent on a board this P4 may recover.
+static bool g_recover_now = false, g_in_flasher_at_start = false;
+
+// A front end other than the carried one answers: use it, and plan its update. The C6 is
+// written from netstack_loop, never from setup(): the lamp shows its effect meanwhile.
+static void plan_front_end_update(const uint8_t *want, bool dfu_capable) {
+  const int64_t now = esp_timer_get_time();
+  const char *how = nullptr;
+  if (gave_up_on(g_c6_sha, want)) {
+    printf("[link] this P4's front end didn't run on this C6: staying on the previous one until the next update\n");
+  } else if (dfu_capable && (!ota_app_pending() || rollback_knows_flasher())) {
+    // At once, also on trial: the new image proves itself with its own front end, and the
+    // one a rollback brings back finds the flasher and writes its own again.
+    g_fe_due_us = now;
+    g_fe_waits = false;
+    how = "updating it now";
+  } else if (dfu_capable || c6_older_has_a_try(want)) {
+    // On trial, over a release from before the flasher (1.19.3 or older): power lost while the
+    // C6 is written would bring that one back, and it takes the flasher for a front end: no
+    // radio until someone comes with a cable. So this image is confirmed first.
+    g_fe_due_us = now + kOlderDelayUs;
+    g_fe_waits = true;
+    g_older_waited = c6dfu_nvs_get_u8("older_w") != 0;
+    lm_link_frontend_update_due(true);
+    how = "updating it once this image is confirmed and nobody is connected";
+  }
+  if (how) {
+    printf("[link] C6 runs image %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x: using it, and %s\n", g_c6_sha[0],
+           g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want[0], want[1], want[2], want[3], how);
+    return;
+  }
+  printf("[link] C6 runs an older front end %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x, and it can't be\n"
+         "[link] updated from here (no flasher on its layout, no IO9 wire): using it as is. The app says so;\n"
+         "[link] c6migrate updates it once over USB (docs/design/c6-sdio-dfu.md §5)\n",
+         g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want[0], want[1], want[2], want[3]);
 }
 
 void netstack_prepare_restart(void) {}
@@ -962,6 +1243,14 @@ bool link_reserve_buffers(void) {
   };
   if (!g_tx_mux) g_tx_mux = xSemaphoreCreateMutex();
   const bool msg = take(g_msg, kMsgCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  static bool looked = false;
+  if (!looked) {
+    looked = true;
+    if (const uint32_t need = c6dfu_nvs_get_u32("cut")) {
+      printf("[link] the last C6 update was cut off: its memory first\n");
+      unpack_block_take(need);
+    }
+  }
   return g_tx_mux && msg;
 }
 
@@ -974,88 +1263,54 @@ void netstack_setup(void) {
   // The front end this P4 carries lives outside the app image (carried_bundle.h): find it
   // once, here, before anything compares or flashes the C6.
   carried_bundle_init();
-  const C6Bundle bundle = carried_bundle();
-  const uint8_t *want = c6_bundle_app_sha(bundle);
-  for (int attempt = 0; attempt < 2; attempt++) {
-    // Every boot, any C6 (as main did): a front end that a previous P4 run (another image,
-    // a crash, a reflash) left mid-stream holds a full send queue and stale frames, and goes
-    // silent once read (rig-5 board A); a reset is harmless to ESP-Hosted. Only once: a
-    // front end the flasher just booted is still proving itself (rollback pending), and a
-    // reset then would send it back to the flasher.
-    if (attempt == 0) c6_reset_normal(kWaveshareP4Wifi6);
-    g_c6_sha_valid = false;
-    if (sdio_open()) {
-      // Its HELLO starts with its loop(), after its whole setup (BLE, the TLS key, the
-      // netstack): give it time before deciding it runs something else.
-      const int64_t t0 = esp_timer_get_time(), end = t0 + 15000 * 1000LL;
-      while (!g_c6_sha_valid && esp_timer_get_time() < end) {
-        sdio_rx();
-        lm_link_waiting();
-        vTaskDelay(pdMS_TO_TICKS(10));
-      }
-      if (g_c6_sha_valid) printf("[link] C6 HELLO after %u ms\n", (unsigned)((esp_timer_get_time() - t0) / 1000));
+  const uint8_t *want = c6_bundle_app_sha(carried_bundle());
+  // Every boot, any C6 (as main did): a front end that a previous P4 run (another image,
+  // a crash, a reflash) left mid-stream holds a full send queue and stale frames, and goes
+  // silent once read (rig-5 board A); a reset is harmless to ESP-Hosted.
+  c6_reset_normal(kWaveshareP4Wifi6);
+  g_c6_sha_valid = false;
+  if (sdio_open()) {
+    // Its HELLO starts with its loop(), after its whole setup (BLE, the TLS key, the
+    // netstack): give it time before deciding it runs something else.
+    const int64_t t0 = esp_timer_get_time(), end = t0 + 15000 * 1000LL;
+    while (!g_c6_sha_valid && esp_timer_get_time() < end) {
+      sdio_rx();
+      lm_link_waiting();
+      vTaskDelay(pdMS_TO_TICKS(10));
     }
-    if (g_essl && !g_c6_sha_valid) {
-      printf("[link] SDIO up but no HELLO from the C6 (rx %u B, %u frames, %u noise)\n", (unsigned)g_stats.rx_bytes,
-             (unsigned)g_stats.rx_frames, (unsigned)g_stats.rx_noise);
-    }
-    const bool flasher = g_c6_sha_valid && (g_c6_features & LK_FE_FLASHER);
-    const bool dfu_capable = g_c6_sha_valid && (g_c6_features & LK_FE_DFU);
-    if (flasher || dfu_capable) c6_mark_ours();
+    if (g_c6_sha_valid) printf("[link] C6 HELLO after %u ms\n", (unsigned)((esp_timer_get_time() - t0) / 1000));
+  }
+  if (g_essl && !g_c6_sha_valid) {
+    printf("[link] SDIO up but no HELLO from the C6 (rx %u B, %u frames, %u noise)\n", (unsigned)g_stats.rx_bytes,
+           (unsigned)g_stats.rx_frames, (unsigned)g_stats.rx_noise);
+  }
+  const bool flasher = g_c6_sha_valid && (g_c6_features & LK_FE_FLASHER);
+  const bool dfu_capable = g_c6_sha_valid && (g_c6_features & LK_FE_DFU);
+  if (flasher || dfu_capable) c6_mark_ours();
+  if (g_c6_sha_valid && !flasher) {
+    g_up = true;
+    c6_has_front_end();
     if (!want) {
       // No front end to install (carried_bundle logged why): use whatever answers.
-      if (g_c6_sha_valid && !flasher) {
-        g_up = true;
-        printf("[link] C6 front end up over SDIO, image %02x%02x%02x%02x; this P4 holds no front end to compare\n",
-               g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3]);
-        send_hello();
-        return;
-      }
-      break;
-    }
-    if (g_c6_sha_valid && !flasher && want && memcmp(g_c6_sha, want, 32) == 0) {
-      g_up = true;
+      printf("[link] C6 front end up over SDIO, image %02x%02x%02x%02x; this P4 holds no front end to compare\n",
+             g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3]);
+    } else if (memcmp(g_c6_sha, want, 32) == 0) {
       printf("[link] C6 front end up over SDIO, image %02x%02x%02x%02x (matches)\n", want[0], want[1], want[2],
              want[3]);
-      send_hello();
-      return;
-    }
-    if (g_c6_sha_valid && !flasher && !dfu_capable) {
-      // An older front end, one that doesn't take LK_OP_DFU: firmware 1.18/1.19's on a
-      // bodged board (huge_app layout, the IO9 wire), or a bench image from before the
-      // flasher's command on our layout. Update it the way its board allows, once per image
-      // pair (c6_update_older), then take what answers.
-      if (attempt == 0 && want && c6_update_older(want)) continue;
-      g_up = true;
-      printf("[link] C6 runs an older front end %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x, and it can't be\n"
-             "[link] updated from here (no flasher on its layout, no IO9 wire): using it as is. The app says so;\n"
-             "[link] c6migrate updates it once over USB (docs/design/c6-sdio-dfu.md §5)\n",
-             g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want ? want[0] : 0, want ? want[1] : 0,
-             want ? want[2] : 0, want ? want[3] : 0);
-      send_hello();
-      return;
-    }
-    if (attempt == 1) break;
-    if (flasher) {
-      printf("[link] the C6 is in its flasher: installing front end %02x%02x%02x%02x\n", want[0], want[1], want[2],
-             want[3]);
-      c6_update(C6_VIA_FLASHER);
-    } else if (dfu_capable) {
-      printf("[link] C6 runs image %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x: updating it\n", g_c6_sha[0],
-             g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want[0], want[1], want[2], want[3]);
-      c6_update(C6_VIA_COMMAND);
-    } else if (c6_is_ours()) {
-      c6_update(C6_VIA_STRAP);
-    } else if (c6_is_bodged()) {
-      // A bodged board whose front end doesn't answer (a write a power cut tore): the ROM.
-      printf("[link] no front end on SDIO: writing it again through the ROM (IO9)\n");
-      c6_update(C6_VIA_ROM);
     } else {
-      printf("[link] no front end on SDIO, and this C6 was never ours (a factory ESP-Hosted C6?): leaving it\n"
-             "[link] alone. Migrate it once with c6migrate's C6 MIGRATE (docs/design/c6-sdio-dfu.md §5)\n");
-      sdio_close();
-      break;
+      plan_front_end_update(want, dfu_capable);
     }
+    send_hello();
+    return;
+  }
+  // In its flasher (a write a power cut tore, or one whose front end didn't start), or silent:
+  // netstack_loop's first pass brings it back, with the effect running.
+  sdio_close();
+  g_in_flasher_at_start = flasher;
+  g_recover_now = want && (c6_is_ours() || c6_is_bodged());
+  if (!c6_is_ours() && !c6_is_bodged()) {
+    printf("[link] no front end on SDIO, and this C6 was never ours (a factory ESP-Hosted C6?): leaving it\n"
+           "[link] alone. Migrate it once with c6migrate's C6 MIGRATE (docs/design/c6-sdio-dfu.md §5)\n");
   }
   printf("[link] the C6 front end isn't answering yet: retrying with backoff\n");
 }
@@ -1065,6 +1320,7 @@ void netstack_setup(void) {
 // C6 of ours every third one resets it first (a wedged SDIO slave comes back) and every
 // sixth one recovers it through the flasher (the D2 strap: a front end that hangs in boot),
 // never more often than the backoff allows. A C6 that isn't ours is only ever looked at.
+static bool g_after_update = false;
 static void sdio_retry() {
   static int64_t next = 0;
   static int misses = 0;
@@ -1074,30 +1330,64 @@ static void sdio_retry() {
   next = now + backoff_us;
   g_c6_sha_valid = false;
   ++misses;
-  if (c6_is_ours() && misses % 6 == 0) {
+  // No room to unpack the front end: the same again in 30 s, whatever the backoff has grown to.
+  // The lights run on meanwhile (the render task).
+  const auto no_room = [&](int rc) {
+    if (rc != C6_UPDATE_NO_ROOM) return false;
+    g_recover_now = true;
+    next = esp_timer_get_time() + kUnpackRetryUs;
+    return true;
+  };
+  const bool in_a_row = installs_in_a_row();
+  const int recover_every = in_a_row ? 3 : 6;
+  if (g_recover_now) {
+    // Once, right after the start: what the start found.
+    g_recover_now = false;
+    printf("[link] %s: bringing the front end back\n",
+           g_in_flasher_at_start ? "the C6 is in its flasher" : "no front end on SDIO");
+    const int rc = c6_update(g_in_flasher_at_start ? C6_VIA_FLASHER : c6_is_ours() ? C6_VIA_STRAP : C6_VIA_ROM);
+    if (no_room(rc)) return;
+    g_after_update |= rc == 0;
+  } else if (c6_is_ours() && misses % recover_every == 0) {
     printf("[link] front end still not answering: recovering the C6 through its flasher\n");
-    c6_update(C6_VIA_STRAP);
-  } else if (!c6_is_ours() && c6_is_bodged() && misses % 6 == 0) {
+    const int rc = c6_update(C6_VIA_STRAP);
+    if (no_room(rc)) return;
+    g_after_update |= rc == 0;
+  } else if (!c6_is_ours() && c6_is_bodged() && misses % recover_every == 0) {
     printf("[link] front end still not answering: writing it again through the ROM (IO9)\n");
-    c6_update(C6_VIA_ROM);
+    const int rc = c6_update(C6_VIA_ROM);
+    if (no_room(rc)) return;
+    g_after_update |= rc == 0;
   } else if ((c6_is_ours() || c6_is_bodged()) && misses % 3 == 0) {
     printf("[link] front end still not answering: resetting the C6\n");
     c6_reset_normal(kWaveshareP4Wifi6);
   }
-  if (misses % 3 == 0 && backoff_us < 300LL * 1000 * 1000) backoff_us *= 2;
-  if (!sdio_open(500)) return;
-  const int64_t end = esp_timer_get_time() + 1000 * 1000;
+  if (!in_a_row && misses % 3 == 0 && backoff_us < 300LL * 1000 * 1000) backoff_us *= 2;
+  // After an older front end's update, as at boot: a new one takes seconds to say HELLO, and
+  // a reset before it has proved itself would send it back to the flasher.
+  const bool patient = g_after_update;
+  g_after_update = false;
+  if (!(patient ? sdio_open() : sdio_open(500))) return;
+  const int64_t end = esp_timer_get_time() + (patient ? 15000 : 1000) * 1000LL;
   while (!g_c6_sha_valid && esp_timer_get_time() < end) {
     sdio_rx();
     vTaskDelay(pdMS_TO_TICKS(10));
   }
   if (g_c6_sha_valid && (g_c6_features & LK_FE_FLASHER)) {
     c6_mark_ours();
+    // rollback_knows_flasher() (carried_bundle.cpp) looks for this line's text in an app slot.
     printf("[link] the C6 is in its flasher: installing the front end\n");
-    c6_update(C6_VIA_FLASHER);
-    next = esp_timer_get_time();  // look for the new front end's HELLO right away
+    const int rc = c6_update(C6_VIA_FLASHER);
+    if (rc == 0) {
+      g_after_update = true;
+      next = esp_timer_get_time();  // look for the new front end's HELLO right away
+    } else {
+      if (no_room(rc)) g_in_flasher_at_start = true;
+      sdio_close();
+    }
   } else if (g_c6_sha_valid) {
     g_up = true;
+    c6_has_front_end();
     misses = 0;
     backoff_us = 5 * 1000 * 1000;
     printf("[link] C6 front end up over SDIO (image %02x%02x%02x%02x)\n", g_c6_sha[0], g_c6_sha[1], g_c6_sha[2],
@@ -1171,6 +1461,61 @@ static void poll_console() {
   }
 }
 
+// Replace the front end that runs, from the running lamp: its effect stays on. One that takes
+// LK_OP_DFU usually goes at the first pass. Otherwise it waits until this P4 image is confirmed
+// (so a power cut in the update can't roll the P4 back too), no firmware upload is under way,
+// nobody is connected and no schedule rule is about to fire. If it never came to that, the
+// next start doesn't wait for people to leave: a kiosk's phone may never disconnect. The lamp
+// is off the network until the new front end has joined. True when it ran: the link is down,
+// and sdio_retry looks for what answers now.
+static bool front_end_update_poll(int64_t now) {
+  if (g_fe_due_us == 0 || now < g_fe_due_us) return false;
+  if (g_fe_waits && !ota_app_idle()) return false;
+  if (g_fe_waits && !g_older_waited) {
+    if (g_open_srcs != 0) {
+      static bool noted = false;
+      if (!noted) c6dfu_nvs_set_u8("older_w", 1);
+      noted = true;
+      return false;
+    }
+    if (!lm_link_schedule_quiet(kOlderQuietMs)) return false;
+  }
+  if (!g_c6_sha_valid) return false;  // the link is being opened again: what runs now?
+  if (!unpack_block_take(c6_unpack_need(carried_bundle()) + kUnpackSpare)) {
+    g_fe_due_us = now + kUnpackRetryUs;  // the front end that runs keeps the link
+    return false;
+  }
+  g_fe_due_us = 0;
+  lm_link_frontend_update_due(false);
+  if (c6dfu_nvs_get_u8("older_w")) c6dfu_nvs_set_u8("older_w", 0);
+  uint8_t want[32];
+  const uint8_t *sha = c6_bundle_app_sha(carried_bundle());
+  if (!sha) {
+    unpack_block_drop();
+    return false;
+  }
+  memcpy(want, sha, sizeof want);
+  const int64_t t0 = esp_timer_get_time();
+  const bool command = (g_c6_features & LK_FE_DFU) != 0;
+  if (command) {
+    g_after_update = c6_update(C6_VIA_COMMAND) == 0;
+  } else {
+    xSemaphoreTake(g_tx_mux, portMAX_DELAY);
+    g_up = false;
+    sdio_close();
+    xSemaphoreGive(g_tx_mux);
+    c6_update_older(want);
+    g_after_update = true;
+  }
+  if (c6dfu_nvs_get_u32("cut") == 0) unpack_block_drop();
+  g_host_seen_us = 0;
+  g_session = 0;
+  drop_all_srcs();
+  g_stream_len = 0;
+  printf("[link] updating the front end took %u ms\n", (unsigned)((esp_timer_get_time() - t0) / 1000));
+  return true;
+}
+
 // HITL: the next netstack_loop pass tears the link down and resets the C6, the path a lost
 // link takes (console "LINK RESET").
 void link_force_c6_reset(void) { g_force_c6_reset = true; }
@@ -1186,6 +1531,8 @@ void netstack_loop(void) {
   // silence is judged, and the silence counts from now.
   if (g_polled_us != 0 && now - g_polled_us > kSelfStallUs) g_back_us = now;
   g_polled_us = now;
+  if (front_end_update_poll(now)) return;
+  front_end_proven(now);
   sdio_rx();
   if (now - g_hb_sent_us >= kHeartbeatUs) {
     g_hb_sent_us = now;
@@ -1309,10 +1656,18 @@ void netstack_restore_credentials(const char *, const char *) {}
 uint32_t netstack_rekey_count(void) { return 0; }
 void netstack_console_rx(uint32_t *bytes, uint32_t *lines) { *bytes = *lines = 0; }
 
+// The last search's ROM entries, this start's or the last one's (read from NVS once).
+static uint32_t c6dfu_rom_seen() {
+  static bool read = false;
+  if (!read && g_rom_entries == 0) g_rom_entries = c6dfu_nvs_get_u32("rom");
+  read = true;
+  return g_rom_entries;
+}
+
 int netstack_net_stats(char *buf, size_t cap) {
   return snprintf(buf, cap,
                   "link rx=%u/%uB noise=%u tx=%u/%uB msgs=%u big=%u host=%s session=%u open=%02x sdio_err=%u relinks=%u "
-                  "c6resets=%u staged=%u late=%u refused=%u tb=%u/%u pings=%u torn=%u c6=%s",
+                  "c6resets=%u staged=%u late=%u refused=%u tb=%u/%u pings=%u torn=%u c6=%s c6rom=%x",
                   (unsigned)g_stats.rx_frames, (unsigned)g_stats.rx_bytes, (unsigned)g_stats.rx_noise,
                   (unsigned)g_stats.tx_frames, (unsigned)g_stats.tx_bytes, (unsigned)g_stats.dispatched,
                   (unsigned)g_stats.too_big, host_alive(esp_timer_get_time()) ? "up" : "down",
@@ -1322,7 +1677,7 @@ int netstack_net_stats(char *buf, size_t cap) {
                   (unsigned)g_stats.torn,
                   // The front end's image vs the one this P4 carries (stale: the reflash is
                   // retried at the next boot).
-                  !g_c6_sha_valid ? "-" : link_c6_current() ? "current" : "stale");
+                  !g_c6_sha_valid ? "-" : link_c6_current() ? "current" : "stale", (unsigned)c6dfu_rom_seen());
 }
 
 void netstack_set_wifi_policy(const NetstackWifiPolicy *) {}

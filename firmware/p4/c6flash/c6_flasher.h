@@ -37,15 +37,25 @@ struct C6Bundle {
   size_t len;
 };
 
-// The app ELF SHA-256 the bundle carries (32 bytes), or nullptr if it isn't a bundle.
+// The app ELF SHA-256 the bundle carries (32 bytes), or nullptr if it isn't a bundle, or one
+// packed in a way this firmware doesn't know (c6_bundle_format.h).
 const uint8_t* c6_bundle_app_sha(const C6Bundle& b);
 
-// The image the bundle writes at `offset` (uncompressed size, zlib stream), or false.
-bool c6_bundle_image(const C6Bundle& b, uint32_t offset, uint32_t* size, const uint8_t** z, uint32_t* zsize);
+// The unpacked size of the image the bundle writes at `offset`, or false.
+bool c6_bundle_image(const C6Bundle& b, uint32_t offset, uint32_t* size);
 // Its images in write order: how many, the i-th one's offset, an offset's MD5 (16 bytes).
 uint32_t c6_bundle_count(const C6Bundle& b);
 uint32_t c6_bundle_offset(const C6Bundle& b, uint32_t i);
 bool c6_bundle_md5(const C6Bundle& b, uint32_t offset, const uint8_t** md5);
+// That image unpacked into PSRAM (c6_unpack_free() it), after `gap` unused bytes, and its MD5,
+// which it has been checked against. nullptr: no such image, no memory, or it is damaged.
+uint8_t* c6_bundle_inflate(const C6Bundle& b, uint32_t offset, uint32_t* size, const uint8_t** md5, size_t gap = 0);
+void c6_unpack_free(uint8_t* p);
+// Unpacking needs one big block. c6_unpack_need: how big for this bundle's front end, on any
+// path. c6_unpack_lend: use the caller's block from now on instead of allocating (nullptr, 0:
+// allocate again). The caller keeps it until nothing unpacked into it is in use.
+size_t c6_unpack_need(const C6Bundle& b);
+void c6_unpack_lend(uint8_t* block, size_t cap);
 
 // c6_flash's results. Negative = failed; the "no downloader" ones mean the C6 never reached
 // its ROM downloader (or isn't listening on SDIO there), so nothing was written.
@@ -81,6 +91,9 @@ size_t c6_flash_dma_size();
 enum { C6_FLASH_WRONG_LAYOUT = -30 };
 constexpr uint32_t C6_APP0_OFFSET = 0x70000;     // the front end in a bundle (our layout's ota_0)
 constexpr uint32_t C6_HUGE_APP_APP0 = 0x10000;   // huge_app's app0 (ota_0)
+// The offset of the front end in a bundle: C6_APP0_OFFSET, or 0x10000 in 1.19.3's and older
+// ones, which were made for huge_app. 0: it has none.
+uint32_t c6_bundle_front_end_offset(const C6Bundle& b);
 // `rom_answered`, when given, runs once the ROM and the stub answer, before anything is
 // written: the player remembers the wire there, so a cut write is retried at the next boot.
 int c6_flash_huge_app(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...),

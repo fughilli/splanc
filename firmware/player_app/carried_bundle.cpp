@@ -8,11 +8,13 @@
 #include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
+#include <esp_rom_md5.h>
 #include <esp_timer.h>
 #include <mbedtls/sha256.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "firmware/p4/c6flash/c6dfu_client.h"
 #include "firmware/p4/frontend_area/c6_bundle_id.h"
 #include "firmware/p4/frontend_area/frontend_area.h"
 
@@ -141,3 +143,85 @@ void carried_bundle_init() {
 }
 
 C6Bundle carried_bundle() { return g_bundle; }
+
+namespace {
+
+const esp_partition_t *other_slot() {
+  const esp_partition_t *run = esp_ota_get_running_partition(), *p = esp_ota_get_next_update_partition(nullptr);
+  return run && p && p->address != run->address ? p : nullptr;
+}
+
+// Maps the other slot whole; unmap with *h. nullptr when it can't be.
+const uint8_t *map_other_slot(const esp_partition_t *slot, esp_partition_mmap_handle_t *h) {
+  const void *ptr = nullptr;
+  return esp_partition_mmap(slot, 0, slot->size, ESP_PARTITION_MMAP_DATA, &ptr, h) == ESP_OK
+             ? static_cast<const uint8_t *>(ptr)
+             : nullptr;
+}
+
+// The bundle at `p` (at most `room` bytes), its length from its own table; {nullptr, 0} if none.
+C6Bundle bundle_at(const uint8_t *p, size_t room) {
+  const size_t len = fe_area::bundle_length(p, room);
+  return len ? C6Bundle{p, len} : C6Bundle{nullptr, 0};
+}
+
+bool unpacks_whole(const C6Bundle &b) {
+  const uint32_t off = c6_bundle_front_end_offset(b);
+  uint32_t size = 0;
+  const uint8_t *want = nullptr;
+  uint8_t *img = off ? c6_bundle_inflate(b, off, &size, &want) : nullptr;
+  if (!img) return false;
+  uint8_t got[16];
+  md5_context_t c;
+  esp_rom_md5_init(&c);
+  esp_rom_md5_update(&c, img, size);
+  esp_rom_md5_final(got, &c);
+  c6_unpack_free(img);
+  return memcmp(got, want, 16) == 0;
+}
+
+}  // namespace
+
+bool rollback_knows_flasher() {
+  const esp_partition_t *slot = other_slot();
+  if (!slot) return false;
+  esp_partition_mmap_handle_t h = 0;
+  const uint8_t *p = map_other_slot(slot, &h);
+  if (!p) return false;
+  // sdio_retry's line in link_transport.cpp, in every release from 1.19.4 on.
+  const bool knows = fe_area::find(p, slot->size, "[link] the C6 is in its flasher", 31) != nullptr;
+  esp_partition_munmap(h);
+  printf("[c6] the release in %s %s a C6 in its flasher\n", slot->label, knows ? "can talk to" : "can't talk to");
+  return knows;
+}
+
+static C6Bundle find_previous(uint32_t sha4) {
+  const esp_partition_t *slot = other_slot();
+  if (!slot) return {nullptr, 0};
+  const uint8_t head[4] = {(uint8_t)(sha4 >> 24), (uint8_t)(sha4 >> 16), (uint8_t)(sha4 >> 8), (uint8_t)sha4};
+  // Its area (1.20 on), else its image or what follows it (1.19.x).
+  const uint32_t area = frontend_areas_usable() ? fe_area::area_for_slot(slot->address) : 0;
+  if (area) {
+    if (const uint8_t *p = map(area, fe_area::kAreaSize)) {
+      const C6Bundle b = bundle_at(p, fe_area::kAreaSize);
+      if (b.data && memcmp(b.data + 8, head, 4) == 0 && unpacks_whole(b)) return b;
+    }
+  }
+  esp_partition_mmap_handle_t h = 0;
+  const uint8_t *p = map_other_slot(slot, &h);
+  if (!p) return {nullptr, 0};
+  for (const uint8_t *at = p; (at = fe_area::find(at, slot->size - (at - p), "C6B1", 4)) != nullptr; at++) {
+    const C6Bundle b = bundle_at(at, slot->size - (at - p));
+    if (b.data && memcmp(b.data + 8, head, 4) == 0 && unpacks_whole(b)) return b;
+  }
+  esp_partition_munmap(h);
+  return {nullptr, 0};
+}
+
+C6Bundle previous_bundle(uint32_t sha4) {
+  static uint32_t asked = 0;  // looked for once: what it maps stays mapped
+  static C6Bundle found = {nullptr, 0};
+  if (asked != sha4) found = find_previous(sha4);
+  asked = sha4;
+  return found;
+}

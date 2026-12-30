@@ -22,6 +22,8 @@
 // link_transport.cpp's OTA health view (ota_p4.cpp's input) and its image check.
 p4h::LinkView link_c6_view();
 bool link_c6_current();
+bool netstack_leased();
+void link_c6_try_again();
 
 namespace {
 
@@ -471,6 +473,64 @@ RR_CASE(zz_stale_front_end_still_carries_the_link) {
   RR_CHECK(forward(1, m, 2000) > 0);
 }
 
+// An older front end carries the lamp until its effect runs and its Wi-Fi has settled; then
+// the P4 updates it (link_transport.cpp older_update_poll, 45 s after boot).
+constexpr int kOlderMs = 60 * 1000;
+
+// The lamp is never kept waiting in setup() (dark) for the search: boot ends with the older
+// front end in use and the C6 untouched, and nothing starts while this P4 image is on trial
+// or an update is being uploaded.
+RR_CASE(older_front_end_is_updated_only_once_the_lamp_runs) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::set_ota_busy(true);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(frontend_p4_up());
+  linksim::run_ms(kOlderMs);
+  RR_CHECK(linksim::c6_updates().straps == 0 && linksim::c6_updates().rom_tries == 0);
+  RR_CHECK(!linksim::nvs_has("older_n"));
+  linksim::set_ota_busy(false);
+  linksim::run_ms(20 * 1000);
+  RR_CHECK(linksim::c6_runs_carried_image());
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(link_c6_current());
+}
+
+// Nobody is cut off for it: the P4 waits while an app is connected, and while a schedule rule
+// is about to fire. The Welcome announces the update meanwhile.
+RR_CASE(older_front_end_waits_for_the_app_to_leave_and_for_the_schedule) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::update_announced());
+  RR_CHECK(forward(1, message(50, 3), 2000) > 0);
+  linksim::run_ms(kOlderMs);
+  RR_CHECK(linksim::c6_updates().rom_tries == 0);
+  uint32_t w = 0;
+  RR_CHECK(linksim::nvs_has("older_w", &w) && w == 1);
+  linksim::set_rule_due(true);
+  frontend_link_session_closed(1);
+  linksim::run_ms(5000);
+  RR_CHECK(linksim::c6_updates().rom_tries == 0);
+  linksim::set_rule_due(false);
+  linksim::run_ms(20 * 1000);
+  RR_CHECK(linksim::c6_runs_carried_image());
+  RR_CHECK(!linksim::update_announced());
+  RR_CHECK(linksim::nvs_has("older_w", &w) && w == 0);
+}
+
+// A phone that never leaves (a kiosk's) held the update up for a whole start: the next one
+// doesn't wait for it.
+RR_CASE(older_front_end_waits_for_an_app_during_one_start_only) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::nvs_put("older_w", 1);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(forward(1, message(50, 3), 2000) > 0);
+  linksim::run_ms(kOlderMs);
+  RR_CHECK(linksim::c6_runs_carried_image());
+}
+
 // An older front end (no LK_FE_DFU) on our layout, from before the flasher's command (rig-5
 // boards A and B on their bench images): the P4 gets the flasher with the SDIO D2 strap,
 // installs the front end it carries, and from then on knows the C6 as ours.
@@ -478,6 +538,7 @@ RR_CASE(older_front_end_on_our_layout_is_updated_through_the_strap) {
   linksim::set_c6_runs_other_image(true);
   linksim::set_c6_board({.flasher_layout = true, .strap_hook = true});
   RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);
   RR_CHECK(linksim::c6_runs_carried_image());
   RR_CHECK(linksim::c6_updates().flasher_installs == 1);
   RR_CHECK(linksim::c6_updates().rom_tries == 0);  // the flasher was enough: no IO9 strap
@@ -492,6 +553,7 @@ RR_CASE(older_front_end_on_a_bodged_huge_app_board_is_updated_through_the_rom) {
   linksim::set_c6_runs_other_image(true);
   linksim::set_c6_board({.io9_wire = true, .huge_app = true});
   RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);
   RR_CHECK(linksim::c6_runs_carried_image());
   RR_CHECK(linksim::c6_updates().rom_writes == 1);
   RR_CHECK(linksim::c6_updates().flasher_installs == 0);
@@ -508,6 +570,7 @@ RR_CASE(a_known_bodged_board_goes_straight_to_the_rom) {
   linksim::set_c6_board({.io9_wire = true, .huge_app = true});
   linksim::nvs_put("bodged", 1);
   RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);
   RR_CHECK(linksim::c6_updates().straps == 0);
   RR_CHECK(linksim::c6_updates().rom_writes == 1);
   RR_CHECK(link_c6_current());
@@ -520,7 +583,8 @@ RR_CASE(a_rom_write_cut_by_a_power_loss_is_written_again) {
   linksim::set_c6_runs_other_image(true);
   linksim::set_c6_board({.io9_wire = true, .huge_app = true});
   linksim::cut_power_in_next_rom_write();
-  RR_CHECK(!linksim::boot());  // nothing answers after the cut
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);  // nothing answers after the cut
   uint32_t v = 0;
   RR_CHECK(linksim::nvs_has("bodged", &v) && v == 1);
   RR_CHECK(!linksim::c6_runs_carried_image());
@@ -531,28 +595,113 @@ RR_CASE(a_rom_write_cut_by_a_power_loss_is_written_again) {
   RR_CHECK(link_c6_current());
 }
 
-// No way in (no flasher, no wire): the P4 tries once per image pair, marks it tried, and
+// No way in (no flasher, no wire): one search to the end is enough for this image pair; the P4
 // runs with the front end it has, reported stale (the app says the front end is outdated).
-RR_CASE(older_front_end_with_no_way_in_is_tried_once_and_used_as_is) {
+RR_CASE(older_front_end_with_no_way_in_is_tried_and_used_as_is) {
   linksim::set_c6_runs_other_image(true);
   RR_CHECK(linksim::boot());
+  RR_CHECK(!linksim::usb_only_reported());  // not known before the search
+  linksim::run_ms(kOlderMs);
+  RR_CHECK(linksim::usb_only_reported());
   RR_CHECK(!linksim::c6_runs_carried_image());
   RR_CHECK(linksim::c6_updates().straps == 1);
-  RR_CHECK(linksim::c6_updates().rom_tries == 1);
-  RR_CHECK(linksim::nvs_has("older"));
+  RR_CHECK(linksim::c6_updates().rom_tries == 4);
+  uint32_t n = 0;
+  RR_CHECK(linksim::nvs_has("older") && linksim::nvs_has("older_n", &n) && n == 4);
+  RR_CHECK(linksim::nvs_has("rom", &n) && n == 0x2222);  // four entries, no card each time
   RR_CHECK(!linksim::nvs_has("bodged"));
   RR_CHECK(linksim::p4_stats().find("c6=stale") != std::string::npos);
 }
 
-// ...and at the next boot with the same pair it doesn't strap or reset the C6 again.
+// ...and after three tries with the same pair it doesn't strap or reset the C6 again.
 RR_CASE(older_front_end_already_tried_is_left_alone) {
   linksim::set_c6_runs_other_image(true);
   // a5a5 (the other image) / 5a5a (the carried one): older_key in link_transport.cpp.
   linksim::nvs_put("older", 0xa5a55a5au);
+  linksim::nvs_put("older_n", 3);
   RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);
   RR_CHECK(linksim::c6_updates().straps == 0);
   RR_CHECK(linksim::c6_updates().rom_tries == 0);
   RR_CHECK(linksim::p4_stats().find("c6=stale") != std::string::npos);
+}
+
+// Searched to the end before this start: the Welcome says so from the first HELLO on, and no
+// longer once the user installs an update (the search runs again then). Three tries that were
+// cut off prove nothing about the board.
+RR_CASE(older_front_end_only_usb_can_update_is_reported) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::nvs_put("older", 0xa5a55a5au);
+  linksim::nvs_put("older_n", 4);
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);
+  RR_CHECK(linksim::usb_only_reported());
+  RR_CHECK(linksim::c6_updates().straps == 0 && linksim::c6_updates().rom_tries == 0);
+  link_c6_try_again();
+  RR_CHECK(linksim::boot());
+  RR_CHECK(!linksim::usb_only_reported());
+  RR_CHECK(linksim::update_announced());
+}
+RR_CASE(older_front_end_whose_tries_were_cut_off_is_not_reported_as_usb_only) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::nvs_put("older", 0xa5a55a5au);
+  linksim::nvs_put("older_n", 3);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(!linksim::usb_only_reported());
+}
+
+// Power lost after the try was counted, before the wire was found (#2302): the next boot
+// looks again and updates the front end.
+RR_CASE(a_wired_board_cut_before_the_wire_was_found_is_updated_at_the_next_boot) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::nvs_put("older", 0xa5a55a5au);
+  linksim::nvs_put("older_n", 2);
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);
+  uint32_t n = 0;
+  RR_CHECK(linksim::nvs_has("older_n", &n) && n == 3);  // counted before trying
+  RR_CHECK(linksim::c6_runs_carried_image());
+  RR_CHECK(link_c6_current());
+}
+
+// The wire is there, but an entry into the ROM can miss (a rig board: 4 of 13).
+RR_CASE(missed_rom_entries_are_repeated_in_the_same_search) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::miss_next_rom_entries(3);
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);
+  RR_CHECK(linksim::c6_updates().rom_tries == 4);
+  uint32_t rom = 0;
+  RR_CHECK(linksim::nvs_has("rom", &rom) && rom == 0x5551);  // three misses, then it answered
+  RR_CHECK(linksim::c6_updates().rom_writes == 1);
+  RR_CHECK(link_c6_current());
+}
+
+// The tries belong to one pair of images: another update starts with none.
+RR_CASE(tries_of_another_image_pair_do_not_count) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::nvs_put("older", 0xa5a51234u);
+  linksim::nvs_put("older_n", 3);
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);
+  uint32_t n = 0;
+  RR_CHECK(linksim::nvs_has("older_n", &n) && n == 1);
+  RR_CHECK(linksim::c6_runs_carried_image());
+}
+
+// Installing an update (the same one included) gives a front end that had its tries new ones.
+RR_CASE(an_update_the_user_installs_tries_the_front_end_again) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::nvs_put("older", 0xa5a55a5au);
+  linksim::nvs_put("older_n", 3);
+  link_c6_try_again();
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);
+  RR_CHECK(linksim::c6_runs_carried_image());
 }
 
 // A bodged board that c6migrate already moved onto our layout: the ROM refuses to write
@@ -562,9 +711,312 @@ RR_CASE(a_bodged_board_on_our_layout_uses_its_flasher) {
   linksim::set_c6_board({.flasher_layout = true, .strap_hook = true, .io9_wire = true});
   linksim::nvs_put("bodged", 1);
   RR_CHECK(linksim::boot());
+  linksim::run_ms(kOlderMs);
   RR_CHECK(linksim::c6_updates().rom_writes == 0);
   RR_CHECK(linksim::c6_updates().flasher_installs == 1);
   RR_CHECK(link_c6_current());
+}
+
+// -- boards without the wire: our layout, the C6 written through its flasher ----------------
+//
+// The front end's slot is written in place: what always starts is the flasher, and the P4
+// writes the front end again from its own flash, with no network. Every case below ends with
+// a front end on the link, whatever the power did.
+
+namespace {
+
+using linksim::Cut;
+constexpr linksim::C6Board kNoWire = {.flasher_layout = true, .strap_hook = true};
+constexpr Cut kCuts[] = {Cut::kBeforeBlank, Cut::kAfterBlank,   Cut::kErase,      Cut::kWrite,
+                         Cut::kBeforeCheck, Cut::kBeforeChoice, Cut::kAfterChoice};
+
+// The lamp starts with the previous release's front end on the C6.
+void start_with_previous_front_end() {
+  frontend_link_set_features(LK_FE_DFU);
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board(kNoWire);
+  linksim::set_previous_in_other_slot(true);
+}
+
+// A later life: the same board, with whatever the last one left on the C6 and in NVS.
+void start_with_previous_front_end_kept() {
+  frontend_link_set_features(LK_FE_DFU);
+  linksim::set_c6_board(kNoWire);
+  linksim::set_previous_in_other_slot(true);
+}
+
+bool radio_works() { return frontend_p4_up() && netstack_leased() && !linksim::c6_in_flasher(); }
+
+}  // namespace
+
+// setup() writes nothing to the C6 (the lamp is dark in it): the front end in use carries the
+// link when it returns, and the update runs from the loop, once.
+RR_CASE(no_wire_update_runs_from_the_loop) {
+  start_with_previous_front_end();
+  linksim::set_trial(true, true);
+  linksim::boot();
+  linksim::run_ms(30 * 1000);
+  RR_CHECK(linksim::c6_updates().flasher_installs == 1);
+  RR_CHECK(linksim::c6_updates().app_writes == 1);
+  RR_CHECK(radio_works() && link_c6_current());
+}
+
+// Power lost at every step, on trial, over a release that knows the flasher (1.19.4 on): the
+// bootloader brings that release back, and it writes its own front end again.
+RR_CASE(no_wire_cut_on_trial_the_release_brought_back_gets_the_radio_back) {
+  for (const Cut at : kCuts) {
+    RR_CHECK(linksim::until_power_cut([&] {
+      RR_CHECK(linksim::until_power_cut([&] {
+        start_with_previous_front_end();
+        linksim::set_trial(true, true);
+        linksim::cut_power_at(at);
+        linksim::boot();
+        linksim::run_ms(60 * 1000);
+      }));
+      start_with_previous_front_end_kept();
+      linksim::set_p4_rolled_back();
+      linksim::boot();
+      linksim::run_ms(60 * 1000);
+      RR_CHECK(radio_works());
+      RR_CHECK(linksim::c6_runs_carried_image());
+      linksim::cut_power();  // this life is over: the next step's starts afresh
+    }));
+  }
+}
+
+// Over a release from before the flasher (1.19.3 or older) nothing is written to the C6 while
+// a power cut could bring that release back: it would take the flasher for a front end.
+RR_CASE(no_wire_over_an_older_release_the_c6_waits_for_the_confirmation) {
+  start_with_previous_front_end();
+  linksim::set_trial(true, false);
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(110 * 1000);  // the trial's whole deadline
+  RR_CHECK(radio_works());
+  RR_CHECK(linksim::update_announced());
+  RR_CHECK(linksim::c6_updates().straps == 0 && linksim::c6_updates().flasher_installs == 0);
+  linksim::set_trial(false);
+  linksim::run_ms(30 * 1000);
+  RR_CHECK(radio_works() && link_c6_current());
+  RR_CHECK(linksim::c6_updates().app_writes == 1);
+}
+
+// ...and once it is confirmed, a cut at every step is only a restart of the same P4 image.
+RR_CASE(no_wire_cut_after_the_confirmation_the_same_image_gets_the_radio_back) {
+  for (const Cut at : kCuts) {
+    const int writes = linksim::c6_updates().app_writes;
+    RR_CHECK(linksim::until_power_cut([&] {
+      RR_CHECK(linksim::until_power_cut([&] {
+        start_with_previous_front_end();
+        linksim::set_trial(true, false);
+        linksim::cut_power_at(at);
+        RR_CHECK(linksim::boot());
+        linksim::set_trial(false);
+        linksim::run_ms(120 * 1000);
+      }));
+      start_with_previous_front_end_kept();
+      linksim::boot();
+      linksim::run_ms(60 * 1000);
+      RR_CHECK(radio_works());
+      RR_CHECK(link_c6_current());
+      RR_CHECK(linksim::c6_updates().app_writes - writes <= 2);
+      linksim::cut_power();
+    }));
+  }
+}
+
+// -- the memory a front end is unpacked into ------------------------------------------------
+
+namespace {
+constexpr linksim::C6Board kWired = {.io9_wire = true, .huge_app = true};
+int unpack_events() {
+  int n = 0;
+  for (const linksim::Incident &i : linksim::incidents()) n += i.tag == "c6_unpack";
+  return n;
+}
+void start_kept(const linksim::C6Board &board) {
+  if (board.flasher_layout) frontend_link_set_features(LK_FE_DFU);
+  linksim::set_c6_board(board);
+}
+// A life that ends with the power going while the C6 is written (`at`).
+bool cut_while_writing(const linksim::C6Board &board, Cut at) {
+  return linksim::until_power_cut([&] {
+    linksim::set_c6_runs_other_image(true);
+    start_kept(board);
+    linksim::cut_power_at(at);
+    linksim::boot();
+    linksim::run_ms(120 * 1000);
+  });
+}
+}  // namespace
+
+// After a cut write the lamp has no radio. Its memory is taken at the start, before maps,
+// effects and textures: with no big block left afterwards, the front end still comes back.
+RR_CASE(a_cut_write_takes_its_memory_before_anything_else_loads) {
+  for (const linksim::C6Board &board : {kWired, kNoWire}) {
+    for (const Cut at : {Cut::kErase, Cut::kWrite}) {
+      RR_CHECK(linksim::until_power_cut([&] {
+        RR_CHECK(cut_while_writing(board, at));
+        uint32_t need = 0;
+        RR_CHECK(linksim::nvs_has("cut", &need) && need > 1024 * 1024);
+        start_kept(board);
+        linksim::set_psram_full_once_started(true);
+        linksim::boot();
+        linksim::run_ms(60 * 1000);
+        RR_CHECK(radio_works() && link_c6_current());
+        RR_CHECK(unpack_events() == 0);
+        RR_CHECK(linksim::nvs_has("cut", &need) && need == 0);  // and given back
+        linksim::cut_power();
+      }));
+    }
+  }
+}
+
+// If it can't be had even then: one event, a new try every 30 s, and the lamp's loop runs on.
+RR_CASE(a_cut_write_without_memory_is_tried_again_every_30_s) {
+  for (const linksim::C6Board &board : {kWired, kNoWire}) {
+    RR_CHECK(linksim::until_power_cut([&] {
+      RR_CHECK(cut_while_writing(board, Cut::kWrite));
+      start_kept(board);
+      linksim::fail_big_psram(3);  // at the start, then twice from the loop
+      const int before = linksim::c6_updates().rom_writes + linksim::c6_updates().app_writes;
+      linksim::boot();
+      linksim::run_ms(55 * 1000);
+      RR_CHECK(!radio_works());
+      RR_CHECK(linksim::c6_updates().rom_writes + linksim::c6_updates().app_writes == before);
+      linksim::run_ms(50 * 1000);
+      RR_CHECK(radio_works() && link_c6_current());
+      RR_CHECK(unpack_events() == 1);
+      linksim::cut_power();
+    }));
+  }
+}
+
+// An ordinary update without the memory: the front end that runs keeps the radio, untouched,
+// until there is room.
+RR_CASE(an_update_without_memory_leaves_the_running_front_end_alone) {
+  for (const linksim::C6Board &board : {kWired, kNoWire}) {
+    RR_CHECK(linksim::until_power_cut([&] {
+      linksim::set_c6_runs_other_image(true);
+      start_kept(board);
+      linksim::fail_big_psram(2);
+      RR_CHECK(linksim::boot());
+      for (int s = 0; s < 45; s++) {
+        linksim::run_ms(1000);
+        RR_CHECK(radio_works());
+      }
+      RR_CHECK(!link_c6_current());
+      uint32_t cut = 0;  // the last board left the key, cleared
+      RR_CHECK(!linksim::nvs_has("cut", &cut) || cut == 0);
+      linksim::run_ms(120 * 1000);
+      RR_CHECK(radio_works() && link_c6_current());
+      RR_CHECK(unpack_events() == 1);
+      linksim::cut_power();
+    }));
+  }
+}
+
+// Cut again in the write that repairs the first cut, and once more: still the radio back.
+RR_CASE(no_wire_cut_three_times_in_a_row) {
+  RR_CHECK(linksim::until_power_cut([&] {
+    for (int k = 0; k < 3; k++) {
+      RR_CHECK(linksim::until_power_cut([&] {
+        if (k == 0) start_with_previous_front_end();
+        else start_with_previous_front_end_kept();
+        linksim::cut_power_at(k == 1 ? Cut::kErase : Cut::kWrite);
+        linksim::boot();
+        linksim::run_ms(60 * 1000);
+      }));
+    }
+    start_with_previous_front_end_kept();
+    linksim::boot();
+    linksim::run_ms(60 * 1000);
+    RR_CHECK(radio_works() && link_c6_current());
+    linksim::cut_power();
+  }));
+}
+
+// A new front end that is written whole and never answers: after three installs the previous
+// one is put back from the P4's other slot, and stays, also after a restart. No P4 rollback.
+RR_CASE(no_wire_new_front_end_that_does_not_run_is_replaced_by_the_previous_one) {
+  RR_CHECK(linksim::until_power_cut([&] {
+    start_with_previous_front_end();
+    linksim::set_new_front_end_wont_run(true);
+    // Off the network from the start (the update runs in the first pass) until it answers for good.
+    const int64_t t0 = linksim::now_us();
+    linksim::boot();
+    int64_t back = t0;
+    while (linksim::now_us() - t0 < 15LL * 60 * 1000 * 1000) {
+      linksim::run_ms(100);
+      if (!radio_works()) back = linksim::now_us();
+    }
+    printf("off the network for %d s\n", (int)((back - t0) / 1000000));
+    RR_CHECK(back - t0 > 60LL * 1000 * 1000 && back - t0 < 150LL * 1000 * 1000);
+    RR_CHECK(radio_works() && !link_c6_current());
+    RR_CHECK(linksim::c6_updates().flasher_installs == 4);
+    RR_CHECK(linksim::c6_updates().app_writes == 2);  // the new one once, the previous one once
+    linksim::cut_power();
+  }));
+  start_with_previous_front_end_kept();
+  linksim::set_new_front_end_wont_run(true);
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(10 * 60 * 1000);
+  RR_CHECK(radio_works());
+  RR_CHECK(linksim::c6_updates().flasher_installs == 4);  // given up on for this pair of images
+}
+
+// The same with the wire, on huge_app.
+RR_CASE(wired_new_front_end_that_does_not_run_is_replaced_by_the_previous_one) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::set_previous_in_other_slot(true);
+  linksim::set_new_front_end_wont_run(true);
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(20 * 60 * 1000);
+  RR_CHECK(frontend_p4_up() && !link_c6_current());
+  RR_CHECK(linksim::c6_updates().rom_writes == 4);
+}
+
+// The slow tries start afresh at power-on: a lamp whose radio chip works by then is back within
+// two minutes, not an hour later. Through three power cuts, each in the middle of an hour's wait.
+RR_CASE(no_wire_slow_tries_begin_soon_after_a_power_cut) {
+  for (int k = 0; k < 3; k++) {
+    RR_CHECK(linksim::until_power_cut([&] {
+      if (k == 0) start_with_previous_front_end();
+      else start_with_previous_front_end_kept();
+      linksim::set_previous_in_other_slot(false);
+      linksim::set_new_front_end_wont_run(true);
+      const int before = linksim::c6_updates().flasher_installs;
+      linksim::boot();
+      linksim::run_ms(110 * 1000);
+      RR_CHECK(linksim::c6_updates().flasher_installs > before);
+      linksim::run_ms(20 * 60 * 1000);
+      RR_CHECK(!radio_works());
+      linksim::cut_power();
+    }));
+  }
+  start_with_previous_front_end_kept();
+  linksim::set_previous_in_other_slot(false);
+  const int64_t t0 = linksim::now_us();
+  linksim::boot();
+  while (!radio_works() && linksim::now_us() - t0 < 3600LL * 1000 * 1000) linksim::run_ms(100);
+  RR_CHECK(linksim::now_us() - t0 < 120LL * 1000 * 1000);
+  RR_CHECK(link_c6_current());
+}
+
+// The previous front end isn't there: the new one is tried again for as long as it takes, once
+// an hour, and nothing is erased for it (it is in place already).
+RR_CASE(no_wire_without_a_previous_front_end_it_keeps_trying_slowly) {
+  start_with_previous_front_end();
+  linksim::set_previous_in_other_slot(false);
+  linksim::set_new_front_end_wont_run(true);
+  linksim::boot();
+  linksim::run_ms(5 * 3600 * 1000);
+  const int n = linksim::c6_updates().flasher_installs;
+  RR_CHECK(n >= 6 && n <= 9);
+  RR_CHECK(linksim::c6_updates().app_writes == 1);
+  linksim::set_new_front_end_wont_run(false);
+  linksim::run_ms(2 * 3600 * 1000);
+  RR_CHECK(radio_works() && link_c6_current());
 }
 
 namespace {
