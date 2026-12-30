@@ -302,6 +302,11 @@ impl MeshSecurity {
         self.tx.reserved(mark);
     }
 
+    /// The counter (#2241: what is left of its block outlives a paused discovery).
+    pub fn counter(&mut self) -> &mut TxCounter {
+        &mut self.tx
+    }
+
     /// A fresh, never-repeating value (an admin sequence): the frame counter.
     pub fn next_sequence(&mut self) -> Option<u64> {
         self.tx.take().ok()
