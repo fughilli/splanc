@@ -1,12 +1,11 @@
 {
   "queue": [
     {
-      "kind": "pyramid",
+      "kind": "failed",
       "entity": "PR-12",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "message": "failing evidence: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl"
     },
     {
       "kind": "pyramid",
@@ -27,7 +26,7 @@
     {
       "kind": "failed",
       "entity": "PR-17",
-      "message": "failing evidence: [target], [target], [target]",
+      "message": "failing evidence: [target], [target]",
       "route": "human-gate",
       "demanded_level": "hil"
     },
@@ -63,20 +62,18 @@
       "provided_level": "hitl"
     },
     {
-      "kind": "pyramid",
+      "kind": "failed",
       "entity": "PR-26",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "message": "failing evidence: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl"
     },
     {
-      "kind": "pyramid",
+      "kind": "failed",
       "entity": "PR-27",
-      "message": "demands hil but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hil",
-      "provided_level": "hitl"
+      "message": "failing evidence: [target], [target]",
+      "route": "human-gate",
+      "demanded_level": "hil"
     },
     {
       "kind": "pyramid",
@@ -127,27 +124,26 @@
       "provided_level": "hitl"
     },
     {
-      "kind": "failed",
+      "kind": "pyramid",
       "entity": "PR-40",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "failed",
+      "entity": "PR-41",
       "message": "failing evidence: [target]",
       "route": "human-gate",
       "demanded_level": "hitl"
     },
     {
-      "kind": "pyramid",
-      "entity": "PR-41",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "pyramid",
+      "kind": "failed",
       "entity": "PR-42",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "message": "failing evidence: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl"
     },
     {
       "kind": "unverified",
@@ -178,16 +174,17 @@
       "demanded_level": "analysis"
     },
     {
-      "kind": "failed",
+      "kind": "pyramid",
       "entity": "PR-52",
-      "message": "failing evidence: [target], [target], [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl"
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "failed",
       "entity": "PR-53",
-      "message": "failing evidence: [target], [target], [target], [target], [target], [target]",
+      "message": "failing evidence: [target], [target], [target], [target]",
       "route": "human-gate",
       "demanded_level": "hitl"
     },
@@ -215,6 +212,48 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack failed and is owned by no requirement",
       "route": "autonomous"
     },
@@ -233,6 +272,24 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_agent_tools failed and is owned by no requirement",
       "route": "autonomous"
     },
@@ -245,31 +302,7 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_proof failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_relay failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -281,25 +314,7 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -317,12 +332,6 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_scene failed and is owned by no requirement",
       "route": "autonomous"
     },
@@ -335,19 +344,25 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and is owned by no requirement",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:relock_force_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:safe_start_gate failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -364,14 +379,38 @@
     },
     {
       "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:ble_capture_e2e_netstack",
+      "message": "//pi/hitl/harness:ble_capture_e2e_netstack#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:ble_player_e2e_netstack",
+      "message": "//pi/hitl/harness:ble_player_e2e_netstack#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:clock_rtc_absent_netstack",
+      "message": "//pi/hitl/harness:clock_rtc_absent_netstack#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:lamp_power_netstack",
+      "message": "//pi/hitl/harness:lamp_power_netstack#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
       "entity": "//pi/hitl/harness:led_latch_gate",
       "message": "//pi/hitl/harness:led_latch_gate#[target] error and is owned by no requirement",
       "route": "autonomous"
     },
     {
       "kind": "unattributed-failure",
-      "entity": "//pi/hitl/harness:mesh_ble_proof",
-      "message": "//pi/hitl/harness:mesh_ble_proof#[target] error and is owned by no requirement",
+      "entity": "//pi/hitl/harness:live_latency_netstack",
+      "message": "//pi/hitl/harness:live_latency_netstack#[target] error and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -382,20 +421,20 @@
     },
     {
       "kind": "unattributed-failure",
-      "entity": "//pi/hitl/harness:mesh_range",
-      "message": "//pi/hitl/harness:mesh_range#[target] error and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
       "entity": "//pi/hitl/harness:mesh_scene",
       "message": "//pi/hitl/harness:mesh_scene#[target] error and is owned by no requirement",
       "route": "autonomous"
     },
     {
       "kind": "unattributed-failure",
-      "entity": "//pi/hitl/harness:mesh_spike",
-      "message": "//pi/hitl/harness:mesh_spike#[target] error and is owned by no requirement",
+      "entity": "//pi/hitl/harness:safe_start_gate",
+      "message": "//pi/hitl/harness:safe_start_gate#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:wide_uniforms_netstack",
+      "message": "//pi/hitl/harness:wide_uniforms_netstack#[target] error and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -683,6 +722,12 @@
     {
       "kind": "unclaimed-tag",
       "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
@@ -899,13 +944,13 @@
     {
       "kind": "high-risk-open",
       "entity": "RISK-1",
-      "message": "high risk; mitigation is PARTIAL",
+      "message": "high risk; mitigation is FAILED",
       "route": "human-gate"
     },
     {
       "kind": "high-risk-open",
       "entity": "RISK-2",
-      "message": "high risk; mitigation is PARTIAL",
+      "message": "high risk; mitigation is FAILED",
       "route": "human-gate"
     },
     {

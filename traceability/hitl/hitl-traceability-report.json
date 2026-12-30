@@ -9,12 +9,12 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 54,
-    "requirements_verified": 2,
+    "requirements_verified": 3,
     "requirements_under_verified": 0,
     "requirements_partial": 0,
-    "requirements_failed": 6,
+    "requirements_failed": 9,
     "requirements_unverified": 30,
-    "requirements_incomplete": 16,
+    "requirements_incomplete": 12,
     "requirements_invalid": 0,
     "risks": 16,
     "risks_mitigated": 0,
@@ -24,7 +24,7 @@
     "test_cases_owned": 60,
     "test_cases_unowned": 129,
     "test_cases_quarantined": 0,
-    "gaps": 192
+    "gaps": 196
   },
   "attribution": {
     "mode": "model",
@@ -2448,6 +2448,18 @@
       {
         "code": "unclaimed-tag",
         "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
         "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
         "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
         "entities": [
@@ -2899,7 +2911,7 @@
         "PR-36"
       ],
       "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack",
@@ -2907,12 +2919,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack",
@@ -2920,12 +2933,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_rename",
@@ -2998,12 +3012,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack",
@@ -3024,12 +3039,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:e2e_netstack",
@@ -3102,12 +3118,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack",
@@ -3115,12 +3132,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack",
@@ -3245,12 +3263,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack",
@@ -3313,12 +3332,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack",
@@ -3326,12 +3346,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack",
@@ -3352,12 +3373,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mdns_rename",
@@ -3396,7 +3418,7 @@
         "PR-36"
       ],
       "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-1, ci_deadline on hitl-rig-4"
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew",
@@ -3404,13 +3426,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-1, ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_proof",
@@ -3418,13 +3439,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_ble_proof",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-1, ci_deadline on hitl-rig-4"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_relay",
@@ -3438,7 +3458,7 @@
         "PR-36"
       ],
       "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-1, ci_deadline on hitl-rig-4"
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
@@ -3446,13 +3466,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
@@ -3460,13 +3479,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "skipped",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
@@ -3480,7 +3498,7 @@
         "PR-36"
       ],
       "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-1, ci_deadline on hitl-rig-4"
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent",
@@ -3488,13 +3506,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-4"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_host_member",
@@ -3515,11 +3532,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
-      "declared": [],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "test failed: bazel FAILED"
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
@@ -3533,7 +3551,7 @@
         "PR-36"
       ],
       "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-1"
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
@@ -3541,13 +3559,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-1, ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway",
@@ -3581,13 +3598,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_range",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-1, ci_deadline on hitl-rig-2"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_reform_heap",
@@ -3626,7 +3642,7 @@
         "PR-36"
       ],
       "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-1, ci_deadline on hitl-rig-4"
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
@@ -3634,13 +3650,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-4"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub",
@@ -3660,13 +3675,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_txpower",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_5ghz",
@@ -3869,12 +3883,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:relock_force_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rig_isolation",
@@ -3895,12 +3910,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:safe_start_gate",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack",
@@ -4012,12 +4028,13 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wifi_cadence",
@@ -4050,8 +4067,9 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4060,8 +4078,9 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4121,8 +4140,9 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4141,9 +4161,10 @@
       "path": "[target]",
       "owner": "PR-42",
       "via": "model",
-      "status": "passed",
+      "status": "error",
       "level": "hitl",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4325,9 +4346,10 @@
       "path": "[target]",
       "owner": "PR-27",
       "via": "model",
-      "status": "passed",
+      "status": "error",
       "level": "hitl",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4336,9 +4358,10 @@
       "path": "[target]",
       "owner": "PR-27",
       "via": "model",
-      "status": "passed",
+      "status": "error",
       "level": "hitl",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4443,8 +4466,9 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4498,8 +4522,9 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4508,9 +4533,10 @@
       "path": "[target]",
       "owner": "PR-26",
       "via": "model",
-      "status": "passed",
+      "status": "error",
       "level": "hitl",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4529,9 +4555,10 @@
       "path": "[target]",
       "owner": "PR-12",
       "via": "model",
-      "status": "passed",
+      "status": "error",
       "level": "hitl",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4575,10 +4602,9 @@
       "path": "[target]",
       "owner": "PR-52",
       "via": "model",
-      "status": "error",
+      "status": "passed",
       "level": "hitl",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4587,9 +4613,8 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "error",
+      "status": "passed",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4609,10 +4634,9 @@
       "path": "[target]",
       "owner": "PR-52",
       "via": "model",
-      "status": "error",
+      "status": "passed",
       "level": "hitl",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4621,10 +4645,9 @@
       "path": "[target]",
       "owner": "PR-52",
       "via": "model",
-      "status": "error",
+      "status": "passed",
       "level": "hitl",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4645,10 +4668,9 @@
       "path": "[target]",
       "owner": "PR-53",
       "via": "model",
-      "status": "error",
+      "status": "passed",
       "level": "hitl",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4668,10 +4690,9 @@
       "path": "[target]",
       "owner": "PR-17",
       "via": "model",
-      "status": "error",
+      "status": "passed",
       "level": "hitl",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4692,10 +4713,9 @@
       "path": "[target]",
       "owner": "PR-40",
       "via": "model",
-      "status": "error",
+      "status": "passed",
       "level": "hitl",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4728,9 +4748,8 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "error",
+      "status": "passed",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4773,9 +4792,8 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "error",
+      "status": "passed",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4796,10 +4814,9 @@
       "path": "[target]",
       "owner": "PR-53",
       "via": "model",
-      "status": "error",
+      "status": "passed",
       "level": "hitl",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4965,9 +4982,10 @@
       "path": "[target]",
       "owner": "PR-41",
       "via": "model",
-      "status": "passed",
+      "status": "error",
       "level": "hitl",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -5013,8 +5031,9 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -5108,8 +5127,9 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
+      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -5298,7 +5318,7 @@
     {
       "id": "UN-4",
       "title": "Reliably manage LED topology maps",
-      "status": "PARTIAL",
+      "status": "FAILED",
       "description": "Users need to create, reconstruct, import, export, and manage LED topology maps reliably, including larger installations.",
       "basis": "derived",
       "derived_from": [
@@ -10021,15 +10041,15 @@
     {
       "id": "PR-12",
       "title": "Tolerate larger installations (batching, scale-aware, recovery)",
-      "status": "INCOMPLETE",
+      "status": "FAILED",
       "description": "The mapping workflow shall tolerate larger installations through batching, scale-aware upload behavior, and recovery-oriented handling of reconstruction interruptions.",
       "basis": "own",
       "set": {
         "complete": false,
         "members": 19,
-        "passed": 1,
+        "passed": 0,
         "failed": 0,
-        "error": 0,
+        "error": 1,
         "skipped": 0,
         "missing": 0,
         "not_run": 18,
@@ -10042,7 +10062,7 @@
           "target": "//pi/hitl/harness:map_upload_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
+          "state": "error",
           "owned": true,
           "level": "hitl"
         },
@@ -10246,7 +10266,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": null,
       "satisfies": [
         "UN-4",
         "UN-7"
@@ -10258,8 +10278,7 @@
         "pi/server",
         "web",
         "pi/hitl"
-      ],
-      "pyramid_violation": true
+      ]
     },
     {
       "id": "PR-13",
@@ -11481,9 +11500,9 @@
       "set": {
         "complete": false,
         "members": 31,
-        "passed": 1,
+        "passed": 2,
         "failed": 0,
-        "error": 3,
+        "error": 2,
         "skipped": 0,
         "missing": 0,
         "not_run": 27,
@@ -11593,7 +11612,7 @@
           "target": "//pi/hitl/harness:mesh_imu_share",
           "selector": "*whole*",
           "via": "model",
-          "state": "error",
+          "state": "passed",
           "owned": true,
           "level": "hitl"
         },
@@ -13750,16 +13769,16 @@
     {
       "id": "PR-26",
       "title": "Bound device allocation pressure and abort unsafe workloads",
-      "status": "INCOMPLETE",
+      "status": "FAILED",
       "description": "Reduce allocation pressure, prefer zero-copy or streamed handling where possible, store large static data efficiently, monitor memory budgets, and abort unsafe workloads (mitigates device heap exhaustion/fragmentation).",
       "category": "risk-control",
       "basis": "own",
       "set": {
         "complete": false,
         "members": 12,
-        "passed": 3,
+        "passed": 2,
         "failed": 0,
-        "error": 0,
+        "error": 1,
         "skipped": 0,
         "missing": 0,
         "not_run": 9,
@@ -13880,7 +13899,7 @@
           "target": "//pi/hitl/harness:loaded_tls_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
+          "state": "error",
           "owned": true,
           "level": "hitl"
         },
@@ -13895,7 +13914,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": null,
       "satisfies": [
         "UN-7"
       ],
@@ -13912,16 +13931,16 @@
     {
       "id": "PR-27",
       "title": "Calibrate and cover the effect performance model",
-      "status": "INCOMPLETE",
+      "status": "FAILED",
       "description": "Expand coverage of modeled operations, calibrate the cost model, validate against held-out workloads, and expose budget visibility so the model does not give false confidence.",
       "category": "risk-control",
       "basis": "own",
       "set": {
         "complete": false,
         "members": 68,
-        "passed": 3,
+        "passed": 1,
         "failed": 0,
-        "error": 0,
+        "error": 2,
         "skipped": 0,
         "missing": 0,
         "not_run": 65,
@@ -13978,7 +13997,7 @@
           "target": "//pi/hitl/harness:fx_bench_groups_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
+          "state": "error",
           "owned": true,
           "level": "hitl"
         },
@@ -13987,7 +14006,7 @@
           "target": "//pi/hitl/harness:fx_bench_jit_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
+          "state": "error",
           "owned": true,
           "level": "hitl"
         },
@@ -14673,7 +14692,7 @@
         }
       ],
       "demanded_level": "hil",
-      "provided_level": "hitl",
+      "provided_level": null,
       "satisfies": [
         "UN-6"
       ],
@@ -19178,15 +19197,15 @@
     {
       "id": "PR-40",
       "title": "Crypto and membership work never delay a rendered frame",
-      "status": "FAILED",
+      "status": "INCOMPLETE",
       "description": "Cryptographic operations on a player (ECDSA verifies of admin grants and rotation orders, ECDH for session and join keys, mesh joins and key rotations) shall never block or delay the render task: they run strictly below the render task's priority on every path (whatever priority the network loop holds) and never hold a lock the render task takes, so the render task preempts them the moment a frame is due. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) on any fixture while a mesh is formed, unlocked, administered, re-keyed and revoked (//pi/hitl/harness:mesh_join_admin). Product decision, desk D-323, 2026-11-21 (\"NO BLIPPING\").",
       "basis": "own",
       "set": {
         "complete": false,
         "members": 4,
-        "passed": 0,
+        "passed": 1,
         "failed": 0,
-        "error": 1,
+        "error": 0,
         "skipped": 0,
         "missing": 0,
         "not_run": 3,
@@ -19199,7 +19218,7 @@
           "target": "//pi/hitl/harness:mesh_join_admin",
           "selector": "*whole*",
           "via": "model",
-          "state": "error",
+          "state": "passed",
           "owned": true,
           "level": "hitl"
         },
@@ -19238,7 +19257,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": null,
+      "provided_level": "hitl",
       "satisfies": [
         "UN-9",
         "UN-6"
@@ -19249,20 +19268,21 @@
       "modules": [
         "firmware",
         "pi/hitl"
-      ]
+      ],
+      "pyramid_violation": true
     },
     {
       "id": "PR-41",
       "title": "Flash writes never stall the render task",
-      "status": "INCOMPLETE",
+      "status": "FAILED",
       "description": "Persisting state (membership, maps, effects and their uniforms, the effect store, keypoints, color correction, settings) shall not delay a rendered frame: on flash that supports it, erase and program operations are auto-suspended so code keeps running from flash while they proceed, and no message handler holds the lock the render task takes per frame while it writes the flash. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) while those writers run (//pi/hitl/harness:flash_render_netstack, mesh_join_admin). Desk D-459, 2026-11-22. The render task's flash-cache lock, which keeps those frames on time, never keeps a disturbed relock (relock_force_netstack).",
       "basis": "own",
       "set": {
         "complete": false,
         "members": 8,
-        "passed": 2,
+        "passed": 1,
         "failed": 0,
-        "error": 0,
+        "error": 1,
         "skipped": 0,
         "missing": 0,
         "not_run": 6,
@@ -19306,7 +19326,7 @@
           "target": "//pi/hitl/harness:relock_force_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
+          "state": "error",
           "owned": true,
           "level": "hitl"
         },
@@ -19356,7 +19376,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": null,
       "satisfies": [
         "UN-9",
         "UN-6"
@@ -19373,15 +19393,15 @@
     {
       "id": "PR-42",
       "title": "Render leaves a reserved slice and lowers its rate to keep it",
-      "status": "INCOMPLETE",
+      "status": "FAILED",
       "description": "Every rendered frame shall leave a guaranteed share of the CPU to the work below render (the network loop, TLS, mesh crypto, flash writes): at least 20% of the wall clock, and half while work with a deadline (a new client's TLS handshake) is waiting on it. When an effect's frame cannot fit the rung's period minus that share, the effect moves at once to a lower steady rung (one on the mesh frame grid while the time base is aligned) and returns when the work is done; it is never parked or cut. A new client's TLS handshake runs strictly below render. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) while new clients connect under a heavy effect, and every handshake completes within 8 s (//pi/hitl/harness:connect_render_netstack). Desk D-460, 2026-11-22 (\"reserve some time outside of render\").",
       "basis": "own",
       "set": {
         "complete": false,
         "members": 8,
-        "passed": 1,
+        "passed": 0,
         "failed": 0,
-        "error": 0,
+        "error": 1,
         "skipped": 0,
         "missing": 0,
         "not_run": 7,
@@ -19416,7 +19436,7 @@
           "target": "//pi/hitl/harness:connect_render_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
+          "state": "error",
           "owned": true,
           "level": "hitl"
         },
@@ -19477,7 +19497,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": null,
       "satisfies": [
         "UN-9",
         "UN-6"
@@ -19488,8 +19508,7 @@
       "modules": [
         "firmware",
         "pi/hitl"
-      ],
-      "pyramid_violation": true
+      ]
     },
     {
       "id": "PR-43",
@@ -20032,15 +20051,15 @@
     {
       "id": "PR-52",
       "title": "A mesh changes together",
-      "status": "FAILED",
+      "status": "VERIFIED",
       "description": "When a change is sent to a whole mesh (an effect, a slider, brightness or a scheduled rule), every member present shall start it within 10 ms of the others, on the same frame of the show clock. This shall hold while a member serves a Bluetooth client, after a member rejoins Wi-Fi and after one restarts. A member that joins or restarts later shall catch up with the current effect and its settings within 60 s. Verified on HITL against the access point's beacons, never against a member's own error estimate.",
       "basis": "own",
       "set": {
         "complete": true,
         "members": 3,
-        "passed": 0,
+        "passed": 3,
         "failed": 0,
-        "error": 3,
+        "error": 0,
         "skipped": 0,
         "missing": 0,
         "not_run": 0,
@@ -20053,7 +20072,7 @@
           "target": "//pi/hitl/harness:mesh_apply_at_skew",
           "selector": "*whole*",
           "via": "model",
-          "state": "error",
+          "state": "passed",
           "owned": true,
           "level": "hitl"
         },
@@ -20062,7 +20081,7 @@
           "target": "//pi/hitl/harness:mesh_clock_schedule",
           "selector": "*whole*",
           "via": "model",
-          "state": "error",
+          "state": "passed",
           "owned": true,
           "level": "hitl"
         },
@@ -20071,13 +20090,13 @@
           "target": "//pi/hitl/harness:mesh_effect",
           "selector": "*whole*",
           "via": "model",
-          "state": "error",
+          "state": "passed",
           "owned": true,
           "level": "hitl"
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": null,
+      "provided_level": "hitl",
       "satisfies": [
         "UN-6"
       ],
@@ -20087,7 +20106,8 @@
       "modules": [
         "firmware",
         "pi/hitl"
-      ]
+      ],
+      "pyramid_violation": true
     },
     {
       "id": "PR-53",
@@ -20098,9 +20118,9 @@
       "set": {
         "complete": true,
         "members": 6,
-        "passed": 0,
+        "passed": 2,
         "failed": 0,
-        "error": 6,
+        "error": 4,
         "skipped": 0,
         "missing": 0,
         "not_run": 0,
@@ -20140,7 +20160,7 @@
           "target": "//pi/hitl/harness:mesh_gateway_absent",
           "selector": "*whole*",
           "via": "model",
-          "state": "error",
+          "state": "passed",
           "owned": true,
           "level": "hitl"
         },
@@ -20158,7 +20178,7 @@
           "target": "//pi/hitl/harness:mesh_txpower",
           "selector": "*whole*",
           "via": "model",
-          "state": "error",
+          "state": "passed",
           "owned": true,
           "level": "hitl"
         }
@@ -20176,7 +20196,8 @@
         "firmware",
         "web",
         "pi/hitl"
-      ]
+      ],
+      "pyramid_violation": true
     },
     {
       "id": "PR-54",
@@ -20348,7 +20369,7 @@
     {
       "id": "MIT-1",
       "title": "Bound device allocation pressure and abort unsafe workloads",
-      "status": "PARTIAL",
+      "status": "FAILED",
       "description": "Risk control for RISK-1 (Device heap exhaustion or fragmentation during runtime workloads); FUG-88 prose mitigation, specified as PR-26.",
       "basis": "derived",
       "derived_from": [
@@ -20378,7 +20399,7 @@
     {
       "id": "MIT-2",
       "title": "Calibrate and cover the effect performance model",
-      "status": "PARTIAL",
+      "status": "FAILED",
       "description": "Risk control for RISK-2 (Effect performance model gives false confidence); FUG-88 prose mitigation, specified as PR-27.",
       "basis": "derived",
       "derived_from": [
@@ -20833,7 +20854,7 @@
     {
       "id": "RISK-1",
       "title": "Device heap exhaustion or fragmentation during runtime workloads",
-      "status": "PARTIAL",
+      "status": "FAILED",
       "description": "Undermines UN-5, UN-6, UN-7 by causing disconnects, instability, or inability to complete operations during networking/control workloads.",
       "basis": "derived",
       "derived_from": [
@@ -20852,7 +20873,7 @@
     {
       "id": "RISK-2",
       "title": "Effect performance model gives false confidence",
-      "status": "PARTIAL",
+      "status": "FAILED",
       "description": "The model allows effects that exceed realistic runtime budget, undermining UN-6 and indirectly threatening UN-7.",
       "basis": "derived",
       "derived_from": [
@@ -21131,7 +21152,7 @@
     "pi/mesh_radio": "FAILED",
     "pi/provisioning": "UNVERIFIED",
     "pi/reconstruction": "UNVERIFIED",
-    "pi/server": "PARTIAL",
+    "pi/server": "FAILED",
     "requirements": "PARTIAL",
     "shared/protocol": "UNVERIFIED",
     "shared/simulator": "UNVERIFIED",
@@ -21150,7 +21171,6 @@
     "RISK-14"
   ],
   "pyramid_violations": [
-    "PR-12",
     "PR-13",
     "PR-14",
     "PR-17",
@@ -21165,8 +21185,10 @@
     "PR-35",
     "PR-38",
     "PR-39",
+    "PR-40",
     "PR-41",
-    "PR-42",
+    "PR-52",
+    "PR-53",
     "PR-54",
     "PR-55"
   ],
@@ -21262,21 +21284,11 @@
       "lane_hint": "out of lane"
     },
     {
-      "kind": "incomplete",
+      "kind": "failed",
       "entity": "PR-12",
-      "message": "1/19 passed; 18 not run (//pi/reconstruction:reconstruct_test, //pi/server:server_test, //web:largeInstallation_test)",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl",
-      "lane_hint": "out of lane"
-    },
-    {
-      "kind": "pyramid",
-      "entity": "PR-12",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "message": "failing evidence: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -21331,7 +21343,7 @@
     {
       "kind": "failed",
       "entity": "PR-17",
-      "message": "failing evidence: [target], [target], [target]",
+      "message": "failing evidence: [target], [target]",
       "route": "human-gate",
       "demanded_level": "hil"
     },
@@ -21417,38 +21429,18 @@
       "lane_hint": "out of lane"
     },
     {
-      "kind": "incomplete",
+      "kind": "failed",
       "entity": "PR-26",
-      "message": "3/12 passed; 9 not run (//firmware/player_app:memory_bounds_test)",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl",
-      "lane_hint": "out of lane"
+      "message": "failing evidence: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl"
     },
     {
-      "kind": "pyramid",
-      "entity": "PR-26",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "incomplete",
+      "kind": "failed",
       "entity": "PR-27",
-      "message": "3/68 passed; 65 not run (//firmware/player_app:perf_cost_counters_test, //pi/hitl/tests:hitl_test, //web:costModel_test, //web:perfModelCalibration_test, //web:perfModelValidation_test)",
-      "route": "autonomous",
-      "demanded_level": "hil",
-      "provided_level": "hitl",
-      "lane_hint": "out of lane"
-    },
-    {
-      "kind": "pyramid",
-      "entity": "PR-27",
-      "message": "demands hil but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hil",
-      "provided_level": "hitl"
+      "message": "failing evidence: [target], [target]",
+      "route": "human-gate",
+      "demanded_level": "hil"
     },
     {
       "kind": "incomplete",
@@ -21601,45 +21593,35 @@
       "provided_level": "hitl"
     },
     {
-      "kind": "failed",
+      "kind": "incomplete",
       "entity": "PR-40",
+      "message": "1/4 passed; 3 not run (//pi/hitl/tests:hitl_test)",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl",
+      "lane_hint": "out of lane"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-40",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "failed",
+      "entity": "PR-41",
       "message": "failing evidence: [target]",
       "route": "human-gate",
       "demanded_level": "hitl"
     },
     {
-      "kind": "incomplete",
-      "entity": "PR-41",
-      "message": "2/8 passed; 6 not run (//firmware/player_app:fs_write_queue_test, //pi/hitl/tests:hitl_test)",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl",
-      "lane_hint": "out of lane"
-    },
-    {
-      "kind": "pyramid",
-      "entity": "PR-41",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "incomplete",
+      "kind": "failed",
       "entity": "PR-42",
-      "message": "1/8 passed; 7 not run (//firmware/fps:fps_test, //pi/hitl/tests:hitl_test)",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl",
-      "lane_hint": "out of lane"
-    },
-    {
-      "kind": "pyramid",
-      "entity": "PR-42",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "message": "failing evidence: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl"
     },
     {
       "kind": "unverified",
@@ -21694,16 +21676,17 @@
       "lane_hint": "out of lane"
     },
     {
-      "kind": "failed",
+      "kind": "pyramid",
       "entity": "PR-52",
-      "message": "failing evidence: [target], [target], [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl"
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "failed",
       "entity": "PR-53",
-      "message": "failing evidence: [target], [target], [target], [target], [target], [target]",
+      "message": "failing evidence: [target], [target], [target], [target]",
       "route": "human-gate",
       "demanded_level": "hitl"
     },
@@ -21739,6 +21722,48 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack failed and is owned by no requirement",
       "route": "autonomous"
     },
@@ -21757,6 +21782,24 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_agent_tools failed and is owned by no requirement",
       "route": "autonomous"
     },
@@ -21769,31 +21812,7 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_proof failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_relay failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -21805,25 +21824,7 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -21841,12 +21842,6 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_scene failed and is owned by no requirement",
       "route": "autonomous"
     },
@@ -21859,19 +21854,25 @@
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
       "kind": "unattributed-failure",
       "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower failed and is owned by no requirement",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:relock_force_netstack failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:safe_start_gate failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -21888,14 +21889,38 @@
     },
     {
       "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:ble_capture_e2e_netstack",
+      "message": "//pi/hitl/harness:ble_capture_e2e_netstack#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:ble_player_e2e_netstack",
+      "message": "//pi/hitl/harness:ble_player_e2e_netstack#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:clock_rtc_absent_netstack",
+      "message": "//pi/hitl/harness:clock_rtc_absent_netstack#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:lamp_power_netstack",
+      "message": "//pi/hitl/harness:lamp_power_netstack#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
       "entity": "//pi/hitl/harness:led_latch_gate",
       "message": "//pi/hitl/harness:led_latch_gate#[target] error and is owned by no requirement",
       "route": "autonomous"
     },
     {
       "kind": "unattributed-failure",
-      "entity": "//pi/hitl/harness:mesh_ble_proof",
-      "message": "//pi/hitl/harness:mesh_ble_proof#[target] error and is owned by no requirement",
+      "entity": "//pi/hitl/harness:live_latency_netstack",
+      "message": "//pi/hitl/harness:live_latency_netstack#[target] error and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -21906,20 +21931,20 @@
     },
     {
       "kind": "unattributed-failure",
-      "entity": "//pi/hitl/harness:mesh_range",
-      "message": "//pi/hitl/harness:mesh_range#[target] error and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
       "entity": "//pi/hitl/harness:mesh_scene",
       "message": "//pi/hitl/harness:mesh_scene#[target] error and is owned by no requirement",
       "route": "autonomous"
     },
     {
       "kind": "unattributed-failure",
-      "entity": "//pi/hitl/harness:mesh_spike",
-      "message": "//pi/hitl/harness:mesh_spike#[target] error and is owned by no requirement",
+      "entity": "//pi/hitl/harness:safe_start_gate",
+      "message": "//pi/hitl/harness:safe_start_gate#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:wide_uniforms_netstack",
+      "message": "//pi/hitl/harness:wide_uniforms_netstack#[target] error and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -22207,6 +22232,12 @@
     {
       "kind": "unclaimed-tag",
       "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
@@ -22423,13 +22454,13 @@
     {
       "kind": "high-risk-open",
       "entity": "RISK-1",
-      "message": "high risk; mitigation is PARTIAL",
+      "message": "high risk; mitigation is FAILED",
       "route": "human-gate"
     },
     {
       "kind": "high-risk-open",
       "entity": "RISK-2",
-      "message": "high risk; mitigation is PARTIAL",
+      "message": "high risk; mitigation is FAILED",
       "route": "human-gate"
     },
     {
