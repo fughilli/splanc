@@ -234,7 +234,9 @@ const GROUP_SCENE_MS: u32 = 500;
 const CLOCK_SLACK_S: u32 = 2;
 /// Kept look times are judged only on a mesh time at least this old (#2401): lamps that restarted
 /// together found one near 0 and share it at once, for the seconds until the link to a running
-/// group comes up (8 to 15 s on boards).
+/// group comes up (8 to 15 s on boards). A link that takes longer (the group on another channel)
+/// meets kept times already judged against the lamps' own fresh time: a newer change of theirs can
+/// then lose to the group's.
 const FRESH_S: u32 = 30;
 const LOOK_POLL_US: i64 = 1_000_000;
 
@@ -775,6 +777,12 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         m.bs.group_scene = m.blobs.held(&msg.blobs[0].0).filter(|&i| client_arm(m.blobs.s[i].bytes()).is_none_or(|(a, _)| a != arm::SUBMIT_EFFECT)).map(|_| (((now_us / 1000) as u32).max(1), msg.apply_at));
     }
     let catch_up = msg.flags & SceneMsg::CATCH_UP != 0 && !visitor;
+    // A catch-up's change time later than now is from before a power cut to every lamp: the
+    // gateway's kept times wait up to FRESH_S to be judged (#2401). Unknown, not newer than all.
+    let change_at = match look_now_s(m, now_us) {
+        n if catch_up && n != 0 && msg.apply_at > n.saturating_add(CLOCK_SLACK_S) => 0,
+        _ => msg.apply_at,
+    };
     if catch_up && keeps_group_look(m, msg) {
         m.bs.group_scene = None;
         m.bs.applied += 1;
@@ -834,7 +842,7 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         } else if client_arm(bytes).is_some_and(|(a, _)| a == arm::SUBMIT_EFFECT) {
             if catch_up && fxpb && msg.flags & SceneMsg::GROUP != 0 {
                 // It shows the group's look already: note that it is that, and since when.
-                set_group(m, GroupLook { id: GroupLook::id_of(bytes), at_s: msg.apply_at });
+                set_group(m, GroupLook { id: GroupLook::id_of(bytes), at_s: change_at });
             }
             if catch_up && (fxpb || unsafe { lm_loop_owns(ptr as *const u8, len) }) {
                 skipped += 1;
@@ -847,7 +855,7 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
                 let all = matches!(msg.targets, Targets::All);
                 m.bs.mesh_fx = (catch_up || all).then_some(MeshFx {
                     hash: m.blobs.s[i].hash,
-                    change_s: if catch_up { Some(msg.apply_at) } else { Some(m.stack.share_time(&m.blobs.s[i].hash)).filter(|&s| s != 0) },
+                    change_s: if catch_up { Some(change_at) } else { Some(m.stack.share_time(&m.blobs.s[i].hash)).filter(|&s| s != 0) },
                     group: !catch_up || msg.flags & SceneMsg::GROUP != 0,
                 });
             }
@@ -2886,6 +2894,26 @@ mod tests {
             }
             assert_eq!(b.shows(), &e2[..], "link at {link_s} s: the gateway saw {v:?}");
         }
+    }
+
+    /// #2401, aa28's review: while every lamp's kept times still wait (a power cut to all), a new
+    /// member's catch-up carries the gateway's time from before the cut. It counts as unknown.
+    #[test]
+    fn a_catch_up_from_before_a_power_cut_to_all_counts_as_unknown() {
+        let (e1, _, _) = effects();
+        let mut a = Lamp::new();
+        a.pick_for_all(900_000, &e1);
+        a.off();
+        a.now_us = 0;
+        a.idle(0);
+        test_fx::SHARED.with(|c| c.set(true));
+        a.idle(10);
+        assert_eq!(a.m.as_mut().unwrap().m().bs.group.at_s, 900_000, "still waiting");
+        let mut c = Lamp::new();
+        c.idle(14);
+        c.caught_up_by(15, &mut a);
+        assert_eq!(c.shows(), &e1[..]);
+        assert_eq!(c.m.as_mut().unwrap().m().bs.group.at_s, 0, "unknown, not later than every change");
     }
 
     /// #2401: a jump reported while the kept times still wait does not move them (they were never
