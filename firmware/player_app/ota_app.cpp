@@ -346,6 +346,13 @@ void ota_app_to_loader() {
     lm_trial::note_hand_over(w, g_pending >= kTrial);
     w.end();
   }
+  // setup() calls this before it opens the console: without a drain the line above would die
+  // with this start. Last, so that a crash in here still ends in the loader.
+  if (!log_drain_running()) {
+    Serial.begin(115200);
+    Serial.setTxTimeoutMs(100);
+    log_drain_start();
+  }
   delay(100);
   esp_restart();  // in setup(): nothing runs yet that would have to stop
 }
