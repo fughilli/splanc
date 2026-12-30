@@ -7226,6 +7226,9 @@ enum SafeFault : uint8_t {
   kSafeFaultHang = 3,        // interrupts off until the watchdog
   kSafeFaultNoWayOut = 4,    // neither Bluetooth nor the network stack starts
   kSafeFaultAlways = 5,      // crash early, in a safe start too
+  kSafeFaultAlwaysLate = 6,  // crash 30 s after setup in every start, safe ones too, while the LED
+                             // count is the armed one: Bluetooth is up by then, and a new count
+                             // sent over it is the rescue
 };
 static bool safe_fault_armed(uint8_t kind) {
   Preferences p;
@@ -7234,6 +7237,7 @@ static bool safe_fault_armed(uint8_t kind) {
   const bool same = p.getInt("sf_len", -1) == p.getInt("hw_len0", 0);
   p.end();
   if (k == kSafeFaultAlways) return kind == kSafeFaultCrashEarly;
+  if (k == kSafeFaultAlwaysLate) return kind == kSafeFaultAlwaysLate && same;
   return k == kind && same && !safe_start_active();
 }
 static void safe_fault_at(uint8_t kind) {
@@ -7260,9 +7264,22 @@ static void safe_console(const char *a, size_t n) {
     sscanf(a + 6, "%u %u %u", &why, &starts, &on_ms);
     prefs.putUInt("pwr_sims", (why & 0xff) | (starts & 0xff) << 8 | (on_ms & 0xffff) << 16);
     lm_planned_restart();
+  } else if (n > 5 && strncasecmp(a, "WIFI ", 5) == 0) {
+    // "WIFI <ssid> <pass>": stored as the app stores a network it joined, without joining it,
+    // so a test can leave a lamp with a stored network that is out of reach (#1974).
+    String ssid(a + 5, n - 5), pass;
+    const int sp = ssid.indexOf(' ');
+    if (sp > 0) {
+      pass = ssid.substring(sp + 1);
+      ssid = ssid.substring(0, sp);
+    }
+    prefs.putString("ssid", ssid);
+    prefs.putString("pass", pass);
+    Serial.printf("[safe] stored network set (%u chars)\n", (unsigned)ssid.length());
   }
   if (strncasecmp(a, "SSID ", 5) == 0) prefs.putString("ssid", a + 5);
-  Serial.printf("[safe] active=%d fault=%u\n", (int)safe_start_active(), (unsigned)prefs.getUChar("sf_kind", 0));
+  Serial.printf("[safe] active=%d fault=%u len=%d\n", (int)safe_start_active(),
+                (unsigned)prefs.getUChar("sf_kind", 0), (int)prefs.getInt("hw_len0", 0));
 }
 #endif
 
@@ -8105,7 +8122,10 @@ void setup() {
     safe_start_left_off("tracker");
   }
 #else
-  if (safe_start_boot(true, ota_app_has_loader()) == lm_safestart::Start::kLoader) ota_app_to_loader();
+  // The loader only if it can be reached there (stored Wi-Fi): else a crash loop stays in the
+  // app, reachable over Bluetooth between crashes (ota_app.h ota_app_loader_reachable).
+  const bool loader = ota_app_has_loader() && ota_app_loader_reachable();
+  if (safe_start_boot(true, loader) == lm_safestart::Start::kLoader) ota_app_to_loader();
 #endif
 #if defined(LM_MESH_DEVKEY)
   safe_fault_at(kSafeFaultCrashEarly);
@@ -8823,14 +8843,16 @@ void loop() {
 #else
     // A healthy lamp's Bluetooth is up whatever the router does.
 #if defined(LM_NETSTACK)
-    safe_start_poll(improv_ble_up() || netstack_leased(), render_alive);
+    safe_start_poll(improv_ble_up() || netstack_leased(), render_alive, improv_ble_up());
 #else
-    safe_start_poll(improv_ble_up() || softap_up, render_alive);
+    safe_start_poll(improv_ble_up() || softap_up, render_alive, improv_ble_up());
 #endif
 #endif
 #if defined(LM_MESH_DEVKEY)
     static const bool s_late = safe_fault_armed(kSafeFaultCrashLate), s_hang = safe_fault_armed(kSafeFaultHang);
     if ((s_late || s_hang) && now_ms > 8000) safe_fault_at(s_late ? kSafeFaultCrashLate : kSafeFaultHang);
+    static const bool s_always_late = safe_fault_armed(kSafeFaultAlwaysLate);
+    if (s_always_late && now_ms > 30000) safe_fault_at(kSafeFaultAlwaysLate);
 #endif
 #if defined(LM_NETSTACK)
     // Offline / manual (outside a join window): the board isn't supposed to reach a

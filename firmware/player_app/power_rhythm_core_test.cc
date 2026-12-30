@@ -445,6 +445,51 @@ int main() {
         CHECK(start(kPanic, lm_safestart::Reset::kCrash, 3000) == lm_safestart::Start::kSafe);
       }
 
+  // The same with a crash streak that has reached the update loader (its last step, noted in NVS
+  // as safe_start.cpp does): the six short starts never go to the loader, with or without
+  // Bluetooth, and clear the note. The next real streak gets its visit again.
+  for (int bt = 0; bt < 2; bt++)
+    for (int more = 0; more <= 8; more++) {
+      using lm_safestart::Start;
+      constexpr auto crash = lm_safestart::Reset::kCrash;
+      lm_safestart::Kept k{};
+      lm_safestart::clear(k);
+      Lamp l;
+      bool noted = false;
+      int notes = 0;
+      auto start = [&](int reason, lm_safestart::Reset reset, uint32_t on_ms) {
+        if (noted && reset == cut) noted = false, notes++;
+        lm_safestart::SafeStart s;
+        const Start how = s.begin(k, reset, false, true, true, noted);
+        if (how == Start::kLoader) {  // the app doesn't run in this start: the loader does
+          if (!noted) noted = true, notes++;
+          return how;
+        }
+        for (uint32_t t = 0; t < on_ms; t += 500)
+          CHECK(s.poll(k, t, t > 1000, true, bt != 0) == lm_safestart::Act::kNone);
+        l.run(reason, on_ms);
+        return how;
+      };
+      auto streak = [&] {  // how many crashes until the loader
+        for (int c = 1; c <= 20; c++)
+          if (start(kPanic, crash, 25000) == Start::kLoader) return c;
+        return 0;
+      };
+      const int first = streak();
+      CHECK(first > 0 && noted && notes == 1);
+      for (int c = 0; c < more; c++) start(kPanic, crash, 25000);  // back from it, still crashing
+      CHECK(l.writes == 0 && l.opened == 0);
+      for (int i = 0; i < 6; i++) {
+        CHECK(start(kRstPowerOn, cut, i == 5 ? 30000 : 3000) == Start::kNormal);
+        CHECK(!noted && k.fails == 0 && k.given_up == 0);
+      }
+      CHECK(notes == 2);  // one write for the visit, one to clear it; none per short start
+      CHECK(l.opened == 1 && l.locked);
+      CHECK(start(kRstPowerOn, cut, 3000) == Start::kNormal);
+      CHECK(!l.locked);
+      CHECK(streak() == first && noted);
+    }
+
   for (uint32_t t = 0; t < 4000; t++) CHECK(glow_at(t) <= kGlow);
   CHECK(glow_at(0) == 0 && glow_at(1000) == kGlow);
   std::printf("ok\n");
