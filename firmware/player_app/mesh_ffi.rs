@@ -2468,8 +2468,12 @@ pub(crate) mod test_fx {
         pub static CHOSE: Cell<[i64; 2]> = const { Cell::new([i64::MIN; 2]) };
         /// The `since_us` lm_mesh_stage was last given.
         pub static STAGE_SINCE: Cell<Option<i64>> = const { Cell::new(None) };
+        /// main.cpp's queued fx.pb waits for its record (lm_mesh_effect_held).
+        pub static HELD: Cell<bool> = const { Cell::new(false) };
         /// lm_mesh_effect_file calls (each one costs the loop when memory is short).
         pub static READS: Cell<u32> = const { Cell::new(0) };
+        /// The next this many whole-file copies fail (no heap for the copy).
+        pub static COPY_FAILS: Cell<u32> = const { Cell::new(0) };
     }
     /// fx.pb is written (the counter moves); `known`: the mesh can read it now.
     pub fn write(bytes: &[u8], known: bool) {
@@ -2504,8 +2508,26 @@ mod stubs {
         100_000
     }
     #[no_mangle]
+    extern "C" fn lm_mesh_effect_held() -> u32 {
+        crate::test_fx::HELD.with(|u| u.get()) as u32
+    }
+    #[no_mangle]
     extern "C" fn lm_mesh_effect_unread() -> u32 {
         crate::test_fx::UNREAD.with(|u| u.get()) as u32
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_effect_file_at(off: u32, buf: *mut u8, cap: u32) -> u32 {
+        use crate::test_fx::{FILE, KNOWN};
+        if !KNOWN.with(|k| k.get()) {
+            return 0;
+        }
+        FILE.with(|f| {
+            let f = f.borrow();
+            let off = (off as usize).min(f.len());
+            let n = (f.len() - off).min(cap as usize);
+            unsafe { core::ptr::copy_nonoverlapping(f.as_ptr().add(off), buf, n) };
+            n as u32
+        })
     }
     #[no_mangle]
     extern "C" fn lm_mesh_effect_file(buf: *mut u8, cap: u32) -> u32 {
@@ -2518,6 +2540,9 @@ mod stubs {
             let f = f.borrow();
             if buf.is_null() {
                 return f.len() as u32;
+            }
+            if crate::test_fx::COPY_FAILS.with(|c| c.replace(c.get().saturating_sub(1))) > 0 {
+                return 0;
             }
             let n = f.len().min(cap as usize);
             unsafe { core::ptr::copy_nonoverlapping(f.as_ptr(), buf, n) };

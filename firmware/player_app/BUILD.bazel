@@ -894,6 +894,24 @@ rust_test(
     ],
 )
 
+# The FX aux region's one-owner rule (upload, read-back, deck B, video): every pair.
+rust_test(
+    name = "aux_region_test",
+    srcs = ["tests/aux_region.rs"],
+    edition = "2021",
+    # Process-global FFI state: run the cases one after another.
+    env = {
+        "RUST_MIN_STACK": "100663296",
+        "RUST_TEST_THREADS": "1",
+    },
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Video present-at scheduling (SetTexture.seq/present_at_ms -> TextureAck, the
 # jitter buffer + lm_tex_present). Own binary: fresh process-global FFI state.
 rust_test(
@@ -1267,7 +1285,30 @@ cc_test(
     deps = ["@rules_requirements//cc:case"],
 )
 
+# The power-loss-safe save (fs_write_core.h): every way out of it clears the flash-op timing
+# owner (#2181).
+cc_test(
+    name = "fs_write_core_test",
+    srcs = [
+        "fs_write_core.h",
+        "fs_write_core_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
+)
+
 # When mesh discovery pauses for a BLE central (#1360; mesh_glue.h discovery_central).
+# The RAM upload reassembly (upload_ram.h): sized to the upload, refusals answered.
+cc_test(
+    name = "upload_ram_test",
+    srcs = [
+        "upload_ram.h",
+        "upload_ram_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
+)
+
 cc_test(
     name = "mesh_disc_pause_test",
     srcs = [
@@ -1303,6 +1344,25 @@ cc_test(
         ":task_stacks_hdr",
         "@rules_requirements//cc:case",
     ],
+)
+
+# Diagnostic: littlefs's flash erases and programs timed for the fs writer ("[fs] wrote ... er= pr=").
+cc_library(
+    name = "fs_flash_time",
+    srcs = [
+        "fs_flash_time.cpp",
+        "fs_write_core.h",
+    ],
+    linkopts = [
+        "-Wl,--wrap=esp_partition_erase_range",
+        "-Wl,--wrap=esp_partition_write",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
 )
 
 cc_library(
@@ -2172,12 +2232,14 @@ cc_library(
         "safe_start.cpp",
         "safe_start.h",
         "safe_start_core.h",
+        "upload_ram.h",
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "boot_mark.h",
         "pdm.h",
         "unmapped_layout.h",
         "fs_write_queue.h",
+        "fs_write_core.h",
         "fx_sel_tag.h",
         "planned_restart.h",
         "restart_quiesce.h",
@@ -2267,6 +2329,7 @@ cc_library(
         # The mesh (the C6 players and the P4's C6 front end: the backhaul is the C6 MAC's).
         "@embedded//platforms:is_esp32c6": [
             ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459)
+            ":fs_flash_time",  # diagnostic: littlefs flash op times in "[fs] wrote"
             ":incident",  # the incident ring (docs/design/device-log.md)
             ":mesh_ffi",
             ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
@@ -2890,6 +2953,7 @@ P4_PLAYER_MODULES = select({
         "devlog_wire.h",
         "eth_p4.cpp",
         "eth_p4.h",
+        "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "improv_ble.h",
@@ -2927,6 +2991,7 @@ P4_PLAYER_MODULES = select({
         "telemetry_record.h",
         "tls_region.h",
         "unmapped_layout.h",
+        "upload_ram.h",
         "wled_discovery.cpp",
         "wled_discovery.h",
         ":agent_bundle_h",
@@ -3150,6 +3215,7 @@ cc_binary(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "improv_ble.cpp",
@@ -3171,6 +3237,7 @@ cc_binary(
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "unmapped_layout.h",
+        "upload_ram.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -3255,6 +3322,7 @@ cc_binary(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "improv_ble.cpp",
@@ -3276,6 +3344,7 @@ cc_binary(
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "unmapped_layout.h",
+        "upload_ram.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -4342,6 +4411,7 @@ py_test(
         "devlog_keep.h",
         "devlog_wire.h",
         "eth_p4.cpp",
+        "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "link_transport.cpp",
@@ -4359,6 +4429,7 @@ py_test(
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "unmapped_layout.h",
+        "upload_ram.h",
         "wled_discovery.cpp",
         ":esp32p4_player_c6_elf_released",
         "//firmware/p4/tracker:tracker_service.cpp",  # the tracker's stacks (psram_stack roots)
@@ -4387,9 +4458,11 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "main.cpp",
+        "mesh_glue.h",  # the mesh tick stack (#2126)
         "mini_board.cpp",
         "mini_board.h",
         "mini_power.h",
@@ -4407,6 +4480,7 @@ py_test(
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "unmapped_layout.h",
+        "upload_ram.h",
         ":esp32c6_netstack_elf",
         "@embedded//tools:riscv_objdump",
     ],
