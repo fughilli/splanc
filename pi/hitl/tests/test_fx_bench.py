@@ -17,6 +17,7 @@ from fx_bench_core import (
     frame_gate_rule,
     golden_report_lines,
     intended_led_count,
+    lock_by_program,
     lock_summary,
     lock_summary_line,
     run_health_failure,
@@ -452,3 +453,24 @@ def test_lock_summary_counts_final_verdicts_and_bad_tries():
 
 def test_lock_summary_without_verdicts():
     assert lock_summary_line(lock_summary("")) == "[cachelock] no verdicts in the serial log"
+
+
+def test_lock_by_program_takes_the_last_programs_in_order():
+    log = "\n".join(
+        [
+            "[cachelock] gen=1 keep u=9 l=8 best=8 r=9 try=2",  # the effect before the bench
+            "[cachelock] gen=2 retry u=621542 l=573979 best=573979 r=648462 try=1",
+            "[cachelock] gen=2 keep u=621542 l=573390 best=573390 r=647634 try=2",
+            "[cachelock] gen=3 keep-last u=436348 l=406805 best=406138 r=446894 try=5",
+            "[cachelock] gen=4 reject u=589554 l=661136 best=557960 r=628776 try=4",
+        ]
+    )
+    assert lock_by_program(log, 3) == [
+        {"kept": True, "unlocked": 621542},
+        {"kept": True, "unlocked": 436348},
+        {"kept": False, "unlocked": 589554},
+    ]
+    # Fewer programs in the log than were loaded, or one without a line: no pairing.
+    assert lock_by_program(log, 5) is None
+    assert lock_by_program(log.replace("gen=3", "gen=9"), 3) is None
+    assert lock_by_program("", 0) is None

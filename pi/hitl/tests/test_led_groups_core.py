@@ -258,3 +258,28 @@ def test_groups_acceptance_missing_sample_fails():
     assert not acc["ok"]
     assert acc["gates"][1] == {"gate": "G2", "ok": False, "why": "missing grp_helper"}
     assert core.per_led({"ledCount": 0, "measuredFrameCycles": 5}) is None
+
+
+def _locked(label, frame, kept, unlocked):
+    return {**_s(label, frame / 256), "lockKept": kept, "unlockedFrameCycles": unlocked}
+
+
+def test_groups_acceptance_compares_like_with_like():
+    """Board figures: the lamp kept the lock for grp_helper_base and dropped it for grp_helper."""
+    base = [_locked("grp_base", 406495, True, 436348), _locked("grp_memo", 397534, True, 430762)]
+    mixed = [
+        _locked("grp_helper_base", 573394, True, 621542),
+        _locked("grp_helper", 614304, False, 589554),
+    ]
+    acc = core.groups_acceptance(base + mixed)
+    assert acc["ok"]
+    assert [g["unlocked"] for g in acc["gates"]] == [False, True]
+    assert "without the cache lock" in core.acceptance_lines(acc)[1]
+    # A helper that costs more still fails, locked or not.
+    slow = [mixed[0], _locked("grp_helper", 640000, False, 640000)]
+    assert not core.groups_acceptance(base + slow)["ok"]
+    slow = [mixed[0], _locked("grp_helper", 600000, True, 640000)]
+    assert not core.groups_acceptance(base + slow)["ok"]
+    # Without the lock's own figures the measured ones are compared, as before.
+    plain = [{k: v for k, v in s.items() if k[:4] != "unlo"} for s in base + mixed]
+    assert not core.groups_acceptance(plain)["ok"]

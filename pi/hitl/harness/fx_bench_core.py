@@ -351,6 +351,20 @@ def lock_summary(text: str) -> dict[str, int]:
     return out
 
 
+def lock_by_program(text: str, n: int) -> list[dict] | None:
+    """How the cache lock ended for each of the `n` programs a bench loaded, in order, from the
+    DUT's serial log: `kept`, and `unlocked`, the frame the lock measured without it. The lock
+    reports one generation per loaded program; an earlier one belongs to the effect that ran
+    before the bench. None unless the log shows at least one line for each of the `n`."""
+    final: dict[int, dict] = {}
+    for m in _LOCK_LINE.finditer(text):
+        final[int(m[1])] = {"kept": m[2].startswith("keep"), "unlocked": int(m[3])}
+    gens = sorted(final)[-n:]
+    if n < 1 or len(gens) < n or gens != list(range(gens[0], gens[0] + n)):
+        return None
+    return [final[g] for g in gens]
+
+
 def lock_summary_line(s: dict[str, int]) -> str:
     if not s["gens"]:
         return "[cachelock] no verdicts in the serial log"

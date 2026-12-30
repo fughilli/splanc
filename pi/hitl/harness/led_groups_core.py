@@ -364,15 +364,26 @@ def per_led(sample: dict) -> float | None:
 def groups_acceptance(samples: Sequence[dict]) -> dict:
     """The groups bench verdict from its samples (by label grp_base, grp_memo,
     grp_helper_base, grp_helper): G1 = grp_memo <= grp_base + max(3%, 15 cycles) per LED;
-    G2 = grp_helper <= grp_helper_base + 60 cycles per LED. A missing sample FAILS."""
-    by = {s.get("label"): per_led(s) for s in samples}
+    G2 = grp_helper <= grp_helper_base + 60 cycles per LED. A missing sample FAILS.
+
+    A C6 frame costs about 8 % less with the cache lock, and the lamp may drop the lock for one
+    program of a pair and keep it for the other. That difference is the lock's, not the
+    groups', so a pair of which not both kept it is judged by `unlockedFrameCycles`, the frame
+    the lamp measured without the lock (fx_bench_core.lock_by_program). Same limits."""
+    raw = {s.get("label"): s for s in samples}
     rows = []
     ok = True
     for name, test, base, allow in (
         ("G1", "grp_memo", "grp_base", lambda b: max(G1_PCT * b, G1_MIN_CYCLES)),
         ("G2", "grp_helper", "grp_helper_base", lambda b: G2_CYCLES),
     ):
-        t, b = by.get(test), by.get(base)
+        pair = [raw.get(test) or {}, raw.get(base) or {}]
+        unlocked = all(p.get("unlockedFrameCycles") for p in pair) and not all(
+            p.get("lockKept") for p in pair
+        )
+        if unlocked:
+            pair = [{**p, "measuredFrameCycles": p["unlockedFrameCycles"]} for p in pair]
+        t, b = per_led(pair[0]), per_led(pair[1])
         if t is None or b is None:
             rows.append(
                 {"gate": name, "ok": False, "why": f"missing {test if t is None else base}"}
@@ -392,6 +403,7 @@ def groups_acceptance(samples: Sequence[dict]) -> dict:
                 "base_per_led": round(b, 1),
                 "delta": round(t - b, 1),
                 "limit_per_led": round(limit, 1),
+                "unlocked": unlocked,
             }
         )
     return {"ok": ok, "gates": rows}
@@ -406,7 +418,8 @@ def acceptance_lines(acc: dict) -> list[str]:
         out.append(
             f"[groups] {r['gate']} {'PASS' if r['ok'] else 'FAIL'}: {r['test']} "
             f"{r['test_per_led']} cy/LED vs {r['base']} {r['base_per_led']} "
-            f"(+{r['delta']}, limit {r['limit_per_led']})"
+            f"({r['delta']:+}, limit {r['limit_per_led']})"
+            + (", both without the cache lock" if r.get("unlocked") else "")
         )
     out.append(f"RESULT fx_bench_groups verdict={'PASS' if acc['ok'] else 'FAIL'}")
     return out
