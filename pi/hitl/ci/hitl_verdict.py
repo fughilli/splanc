@@ -43,6 +43,7 @@ def main(argv=None) -> int:
     p.add_argument("--bep", action="append", default=[], help="--build_event_json_file, in order")
     p.add_argument("--bazel-exit", action="append", type=int, default=[])
     p.add_argument("--quarantine", default=_DEFAULT_Q)
+    p.add_argument("--carry", help="results of an earlier attempt that stand (repeat_run.py)")
     p.add_argument("--json-out")
     p.add_argument("--summary")
     p.add_argument("--flakes-out", help="write the run's flakes (FLAKY tests) as JSON")
@@ -81,7 +82,13 @@ def main(argv=None) -> int:
             runs.append(vc.parse_bep(_read(b).splitlines()))
         except OSError:
             runs.append({})
-    results = vc.verdict(requested, runs, quarantine, _read)
+    carry = {}
+    if a.carry:
+        try:
+            carry = {r["label"]: vc.Result(**r) for r in json.loads(_read(a.carry))}
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"::warning title=HITL earlier verdict unreadable::{e}")  # its tests then fail
+    results = vc.verdict(requested, runs, quarantine, _read, carry)
 
     md = vc.summary_markdown(results, quarantine, dt.date.today())
     suspended, ap_down = [], []
@@ -108,6 +115,8 @@ def main(argv=None) -> int:
     if starved := vc.never_got_a_board(results):
         print(f"::error title=HITL out of boards::{vc.starved_text(results, starved)}")
     for r in results:
+        if r.carried:
+            continue
         if r.verdict == vc.FAIL:
             print(f"::error title=HITL FAIL {r.label}::{r.why}")
         elif r.verdict == vc.RIG_DOWN:

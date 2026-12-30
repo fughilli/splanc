@@ -1185,7 +1185,7 @@ def test_the_workflow_verdict_command_line_runs_against_the_script(tmp_path, cap
     # "unrecognized arguments: --fleet-health"). Run the exact line, fixture inputs.
     wf = _repo_file(".github/workflows/hitl.yaml").read_text()
     argv = _workflow_verdict_argv(wf, tmp_path)
-    (tmp_path / "hitl-targets.txt").write_text(E2E + "\n")
+    (tmp_path / "hitl-selected.txt").write_text(E2E + "\n")
     (tmp_path / "hitl-bep-1.json").write_text(
         json.dumps(
             {
