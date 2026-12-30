@@ -1,0 +1,192 @@
+diff --git a/MODULE.bazel b/MODULE.bazel
+index 77648eb..0900ce0 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -120,6 +120,16 @@ nix_pkg.file(
+     build_file = "//nix:mbedtls_src.BUILD",
+ )
+ 
++# esp_littlefs 1.22.1 + littlefs v2.11.3 (the prebuilt SDK's own pins), built FROM SOURCE
++# per chip in place of libjoltwallet__littlefs.a (nix/esp_littlefs_src.nix + .BUILD).
++nix_pkg.file(
++    name = "esp_littlefs_src",
++    file = "//nix:esp_littlefs_src.nix",
++    attr = "esp-littlefs-src",
++    repo = "@nixpkgs",
++    build_file = "//nix:esp_littlefs_src.BUILD",
++)
++
+ # ESP-IDF v5.5.4 component sources (nix/idf_src.nix + nix/idf_src.BUILD): single
+ # components rebuilt FROM SOURCE against the sdkconfig overlay (arduino_esp32.BUILD).
+ nix_pkg.file(
+@@ -257,6 +267,7 @@ use_repo(
+     "esp32c5_sdk",
+     "mbedtls_src",
+     "idf_src",
++    "esp_littlefs_src",
+     "libusb",
+     "unicorn",
+ )
+diff --git a/libs/board/BUILD.bazel b/libs/board/BUILD.bazel
+index c20a9d3..e6356eb 100644
+--- a/libs/board/BUILD.bazel
++++ b/libs/board/BUILD.bazel
+@@ -26,6 +26,14 @@ cc_library(
+         "//platforms:is_esp32c3": ["@arduino_esp32//:core_esp32c3"],
+         "//platforms:is_esp32p4": ["@arduino_esp32//:core_esp32p4"],
+         "//platforms:is_esp32": ["@arduino_esp32//:core_esp32"],
++    }) + select({
++        # The storage library (esp_littlefs) built from source in place of the SDK's
++        # libjoltwallet__littlefs.a (nix/esp_littlefs_src.BUILD): linked ahead of the
++        # SDK's archives, so theirs is never pulled.
++        "//platforms:is_esp32c6": ["@esp_littlefs_src//:esp_littlefs_esp32c6"],
++        "//platforms:is_esp32c3": ["@esp_littlefs_src//:esp_littlefs_esp32c3"],
++        "//platforms:is_esp32p4": ["@esp_littlefs_src//:esp_littlefs_esp32p4"],
++        "//conditions:default": [],
+     }),
+ )
+ 
+diff --git a/nix/BUILD.bazel b/nix/BUILD.bazel
+index a0360f8..3093947 100644
+--- a/nix/BUILD.bazel
++++ b/nix/BUILD.bazel
+@@ -23,6 +23,9 @@ exports_files([
+     "idf_src.nix",
+     "idf_src.BUILD",
+     "idf_glue/esp_psram_ext_bss_init.c",
++    # esp_littlefs + littlefs from source (the storage library, per chip)
++    "esp_littlefs_src.nix",
++    "esp_littlefs_src.BUILD",
+     # ESP32 classic / WROOM (Xtensa LX6)
+     "xtensa_gcc.BUILD",
+     "esp_xtensa_gcc.nix",
+diff --git a/nix/esp_littlefs_src.BUILD b/nix/esp_littlefs_src.BUILD
+new file mode 100644
+index 0000000..27cab7a
+--- /dev/null
++++ b/nix/esp_littlefs_src.BUILD
+@@ -0,0 +1,84 @@
++# The storage library (esp_littlefs 1.22.1 + littlefs v2.11.3, nix/esp_littlefs_src.nix)
++# built FROM SOURCE, one library per chip, in place of the prebuilt
++# libjoltwallet__littlefs.a. Linked always, ahead of the SDK's --start-group
++# (libs/board:arduino_core), so the archive's members are never pulled (the same way as
++# @idf_src's components); -Wl,--gc-sections drops what an image doesn't call.
++#
++# Compile flags: each chip's SDK flags/c_flags plus -Os (CONFIG_COMPILER_OPTIMIZATION_SIZE;
++# the flags/ files carry no -O), -DLFS_CONFIG=lfs_config.h and the src/ include dir (the
++# component's CMakeLists.txt), against that chip's SDK headers and defines (:sdk_hdrs*).
++# -fmacro-prefix-map gives __FILE__ (assert messages) the component path the SDK was built
++# with. Built with the SDK's settings alone, every object's code and loaded bytes equal the
++# prebuilt archive's (only debug sections differ), on each chip.
++# Settings: the SDK's frozen sdkconfig.h, unchanged.
++package(default_visibility = ["//visibility:public"])
++
++licenses(["notice"])  # esp_littlefs: MIT; littlefs: BSD-3-Clause
++
++_SRCS = [
++    "src/esp_littlefs.c",
++    "src/littlefs_esp_part.c",
++    "src/lfs_config.c",
++    "src/littlefs/lfs.c",
++    "src/littlefs/lfs_util.c",
++]
++
++_HDRS = glob(["include/*.h", "src/*.h", "src/littlefs/*.h"])
++
++_COMMON = [
++    "-ffunction-sections",
++    "-fdata-sections",
++    "-Wno-error=unused-function",
++    "-Wno-error=unused-variable",
++    "-Wno-error=unused-but-set-variable",
++    "-Wno-error=deprecated-declarations",
++    "-Wno-error=extra",
++    "-Wno-unused-parameter",
++    "-Wno-sign-compare",
++    "-Wno-enum-conversion",
++    "-gdwarf-4",
++    "-ggdb",
++    "-freorder-blocks",
++    "-Wwrite-strings",
++    "-fstack-protector",
++    "-fstrict-volatile-bitfields",
++    "-fno-jump-tables",
++    "-fno-tree-switch-conversion",
++    "-std=gnu17",
++    "-Wno-old-style-declaration",
++    "-Os",
++    "-DLFS_CONFIG=lfs_config.h",
++] + ["-fmacro-prefix-map=$(execpath %s)=./managed_components/joltwallet__littlefs/%s" % (f, f) for f in _SRCS]
++
++# flags/c_flags of the C6 and C3 SDKs end with these two; the P4's has neither.
++_RV_TAIL = ["-DCHIP_HAVE_CONFIG_H", "-Wno-strict-prototypes"]
++
++cc_library(
++    name = "esp_littlefs_esp32c6",
++    srcs = _SRCS,
++    hdrs = _HDRS,
++    copts = ["-march=rv32imac_zicsr_zifencei"] + _COMMON + _RV_TAIL,
++    includes = ["include", "src"],
++    alwayslink = True,
++    implementation_deps = ["@arduino_esp32//:sdk_hdrs"],
++)
++
++cc_library(
++    name = "esp_littlefs_esp32c3",
++    srcs = _SRCS,
++    hdrs = _HDRS,
++    copts = ["-march=rv32imc_zicsr_zifencei"] + _COMMON + _RV_TAIL,
++    includes = ["include", "src"],
++    alwayslink = True,
++    implementation_deps = ["@arduino_esp32//:sdk_hdrs_esp32c3"],
++)
++
++cc_library(
++    name = "esp_littlefs_esp32p4",
++    srcs = _SRCS,
++    hdrs = _HDRS,
++    copts = ["-mabi=ilp32f", "-march=rv32imafc_zicsr_zifencei_xesploop_xespv"] + _COMMON,
++    includes = ["include", "src"],
++    alwayslink = True,
++    implementation_deps = ["@arduino_esp32//:sdk_hdrs_esp32p4"],
++)
+diff --git a/nix/esp_littlefs_src.nix b/nix/esp_littlefs_src.nix
+new file mode 100644
+index 0000000..5205909
+--- /dev/null
++++ b/nix/esp_littlefs_src.nix
+@@ -0,0 +1,34 @@
++# esp_littlefs 1.22.1 (the ESP-IDF VFS port) + littlefs v2.11.3 (its src/littlefs
++# submodule at that tag), assembled into one tree so @embedded can build the
++# storage library FROM SOURCE (nix/esp_littlefs_src.BUILD) in place of the prebuilt
++# libjoltwallet__littlefs.a. Pins match the prebuilt esp32-arduino-libs SDK exactly
++# (sdk/<chip>/dependencies.lock: joltwallet/littlefs 1.22.1; its submodule is
++# littlefs 6cb4e865 = v2.11.3), so with the SDK's own sdkconfig the objects are the
++# prebuilt ones byte for byte (code, data, symbols); an option changed in
++# esp_littlefs_sdkconfig.h then changes only what it says.
++let
++  pkgs = import <nixpkgs> { };
++  esp_littlefs = pkgs.fetchFromGitHub {
++    owner = "joltwallet";
++    repo = "esp_littlefs";
++    rev = "v1.22.1";
++    hash = "sha256-1CYwEJNjaFFCRoFTuWp+HkUXHgskHDTaZ4p7VRVTqQE=";
++  };
++  littlefs = pkgs.fetchFromGitHub {
++    owner = "littlefs-project";
++    repo = "littlefs";
++    rev = "v2.11.3";
++    hash = "sha256-m+9w903LYwBwZHEQGFknALjA/GKty66/VVkjdFEY/Fw=";
++  };
++in
++{
++  esp-littlefs-src = pkgs.runCommand "esp-littlefs-src" { } ''
++    mkdir -p $out/src/littlefs
++    cp -r ${esp_littlefs}/include $out/include
++    cp ${esp_littlefs}/src/*.c ${esp_littlefs}/src/*.h $out/src/
++    cp ${littlefs}/lfs.c ${littlefs}/lfs.h ${littlefs}/lfs_util.c ${littlefs}/lfs_util.h $out/src/littlefs/
++    cp ${esp_littlefs}/LICENSE $out/LICENSE
++    cp ${littlefs}/LICENSE.md $out/src/littlefs/LICENSE.md
++    chmod -R u+w $out
++  '';
++}

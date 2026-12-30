@@ -689,6 +689,7 @@ archive_override(
         # __register_frame_info reads the zero and stops, and a crash decodes with the ELF.
         # Upstream next.
         "//patches:embedded-image-zero-sections.patch",
+        "//patches:embedded-littlefs-src.patch",
     ],
     strip_prefix = "embedded-ef9ba302d1c2def669eed62e42664945e7514cf2",
     urls = ["https://github.com/fughilli/embedded/archive/ef9ba302d1c2def669eed62e42664945e7514cf2.tar.gz"],
