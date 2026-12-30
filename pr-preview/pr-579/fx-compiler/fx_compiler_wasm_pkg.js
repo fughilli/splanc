@@ -124,6 +124,21 @@ export class CompileResult {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
     }
+    /**
+     * @returns {string}
+     */
+    get watches() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.compileresult_watches(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
 }
 if (Symbol.dispose) CompileResult.prototype[Symbol.dispose] = CompileResult.prototype.free;
 
@@ -219,6 +234,25 @@ export function fx_compile_no_memo(src) {
     const ptr0 = passStringToWasm0(src, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.fx_compile_no_memo(ptr0, len0);
+    return CompileResult.__wrap(ret);
+}
+
+/**
+ * The Watch pane's host build (D-541, host preview only per D-550): `src`
+ * instrumented to copy each watched sub-expression's value into hidden
+ * state / per-LED buffers, optimizer and variance pass off. `ranges` is flat
+ * (start, end) pairs in UTF-16 code units (textarea selection offsets). The
+ * `.fxb` is for the watch VM only, never for a device.
+ * @param {string} src
+ * @param {Uint32Array} ranges
+ * @returns {CompileResult}
+ */
+export function fx_compile_watch(src, ranges) {
+    const ptr0 = passStringToWasm0(src, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray32ToWasm0(ranges, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.fx_compile_watch(ptr0, len0, ptr1, len1);
     return CompileResult.__wrap(ret);
 }
 
@@ -399,12 +433,27 @@ function getStringFromWasm0(ptr, len) {
     return decodeText(ptr >>> 0, len);
 }
 
+let cachedUint32ArrayMemory0 = null;
+function getUint32ArrayMemory0() {
+    if (cachedUint32ArrayMemory0 === null || cachedUint32ArrayMemory0.byteLength === 0) {
+        cachedUint32ArrayMemory0 = new Uint32Array(wasm.memory.buffer);
+    }
+    return cachedUint32ArrayMemory0;
+}
+
 let cachedUint8ArrayMemory0 = null;
 function getUint8ArrayMemory0() {
     if (cachedUint8ArrayMemory0 === null || cachedUint8ArrayMemory0.byteLength === 0) {
         cachedUint8ArrayMemory0 = new Uint8Array(wasm.memory.buffer);
     }
     return cachedUint8ArrayMemory0;
+}
+
+function passArray32ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 4, 4) >>> 0;
+    getUint32ArrayMemory0().set(arg, ptr / 4);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
 }
 
 function passArray8ToWasm0(arg, malloc) {
@@ -486,6 +535,7 @@ function __wbg_finalize_init(instance, module) {
     wasm = instance.exports;
     wasmModule = module;
     cachedInt32ArrayMemory0 = null;
+    cachedUint32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();
     return wasm;
@@ -558,8 +608,8 @@ async function __wbg_init(module_or_path) {
         }
     }
 
-    {
-        module_or_path = new URL('../../shared/files/e33ba4272cbb113461c0.wasm', import.meta.url);
+    if (module_or_path === undefined) {
+        module_or_path = new URL('fx_compiler_wasm_pkg_bg.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports();
 

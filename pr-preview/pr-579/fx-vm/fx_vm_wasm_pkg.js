@@ -12,6 +12,29 @@ export class FxPreview {
         wasm.__wbg_fxpreview_free(ptr, 0);
     }
     /**
+     * The buffer arena, raw (as sized by the last update()).
+     * @returns {Uint8Array}
+     */
+    arena() {
+        const ret = wasm.fxpreview_arena(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Buffer `id`'s region of the arena for `led_count` LEDs, raw bytes
+     * (empty when there is no such buffer or the arena is not sized yet).
+     * @param {number} id
+     * @param {number} led_count
+     * @returns {Uint8Array}
+     */
+    buffer(id, led_count) {
+        const ret = wasm.fxpreview_buffer(this.__wbg_ptr, id, led_count);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
      * Unbind the group module: every group query reads its default.
      */
     clear_link() {
@@ -79,6 +102,23 @@ export class FxPreview {
         return this;
     }
     /**
+     * Put the effect clock at `ticks` (Q16.16 seconds, wrapping), so a preview that joins a
+     * running show has the show's [`Frame::ticks`] and a `phase_sync()` phase lands in step.
+     * @param {number} ticks
+     */
+    seek(ticks) {
+        wasm.fxpreview_seek(this.__wbg_ptr, ticks);
+    }
+    /**
+     * Restore an arena from [`Self::arena`] (rebound on the next update()).
+     * @param {Uint8Array} bytes
+     */
+    set_arena(bytes) {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.fxpreview_set_arena(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * Provide the topology graph (per-segment length + endpoint node ids) so the
      * graph-query intrinsics (seg_len/node_seg/…) work in the preview — the
      * browser mirror of the device's set_graph. Pass empty slices to clear.
@@ -94,6 +134,33 @@ export class FxPreview {
         const ptr2 = passArray32ToWasm0(seg_b, wasm.__wbindgen_malloc);
         const len2 = WASM_VECTOR_LEN;
         wasm.fxpreview_set_graph(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+    }
+    /**
+     * Where the fixture is in the room, as the device works it out from its FixturePose
+     * (fx_rebuild_room): `pose` is translation xyz, rotation quaternion xyzw and scale (0 =
+     * 1), or empty for an unposed fixture; `bounds` is the room's box, min xyz then max xyz,
+     * or empty for the fixture's own. `positions` is flat xyz, as for shade_all.
+     * @param {Float32Array} positions
+     * @param {Float32Array} pose
+     * @param {Float32Array} bounds
+     */
+    set_room(positions, pose, bounds) {
+        const ptr0 = passArrayF32ToWasm0(positions, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF32ToWasm0(pose, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF32ToWasm0(bounds, wasm.__wbindgen_malloc);
+        const len2 = WASM_VECTOR_LEN;
+        wasm.fxpreview_set_room(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+    }
+    /**
+     * Restore [`Self::state`]'s words.
+     * @param {Uint32Array} words
+     */
+    set_state(words) {
+        const ptr0 = passArray32ToWasm0(words, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.fxpreview_set_state(this.__wbg_ptr, ptr0, len0);
     }
     /**
      * Stream a full-resolution RGBA frame into texture `tex_index`'s arena
@@ -160,6 +227,17 @@ export class FxPreview {
         var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v2;
+    }
+    /**
+     * The state words (SECTION_STATE layout: `state` slots, then the
+     * flood_from field), raw bits.
+     * @returns {Uint32Array}
+     */
+    state() {
+        const ret = wasm.fxpreview_state(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * Advance one frame: sets time/dt/frame and runs update().
@@ -588,8 +666,8 @@ async function __wbg_init(module_or_path) {
         }
     }
 
-    {
-        module_or_path = new URL('../../shared/files/2a02c8d5986d512b28a6.wasm', import.meta.url);
+    if (module_or_path === undefined) {
+        module_or_path = new URL('fx_vm_wasm_pkg_bg.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports();
 
