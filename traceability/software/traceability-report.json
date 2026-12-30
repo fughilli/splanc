@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6513,
+    "test_cases": 6532,
     "test_cases_owned": 1103,
-    "test_cases_unowned": 5410,
+    "test_cases_unowned": 5429,
     "test_cases_quarantined": 0,
     "gaps": 175
   },
@@ -1146,7 +1146,7 @@
         "in_lane": true
       },
       "//firmware/p4/frontend_area:frontend_area_test": {
-        "cases": 6,
+        "cases": 7,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -1916,7 +1916,7 @@
         "in_lane": true
       },
       "//firmware/player_app:link_sim_test": {
-        "cases": 33,
+        "cases": 51,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -11268,6 +11268,15 @@
       "declared": []
     },
     {
+      "case": "//firmware/p4/frontend_area:frontend_area_test#frontend_area::bundle_in_a_slot",
+      "target": "//firmware/p4/frontend_area:frontend_area_test",
+      "path": "frontend_area::bundle_in_a_slot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/p4/frontend_area:frontend_area_test#frontend_area::chunks",
       "target": "//firmware/p4/frontend_area:frontend_area_test",
       "path": "frontend_area::chunks",
@@ -13323,6 +13332,26 @@
       "file": "firmware/player_app/link_sim/link_sim_test.cc"
     },
     {
+      "case": "//firmware/player_app:link_sim_test#link_sim::a_wired_board_cut_before_the_wire_was_found_is_updated_at_the_next_boot",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::a_wired_board_cut_before_the_wire_was_found_is_updated_at_the_next_boot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::an_update_the_user_installs_tries_the_front_end_again",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::an_update_the_user_installs_tries_the_front_end_again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
       "case": "//firmware/player_app:link_sim_test#link_sim::boots",
       "target": "//firmware/player_app:link_sim_test",
       "path": "link_sim::boots",
@@ -13423,9 +13452,109 @@
       "file": "firmware/player_app/link_sim/link_sim_test.cc"
     },
     {
+      "case": "//firmware/player_app:link_sim_test#link_sim::missed_rom_entries_are_repeated_in_the_same_search",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::missed_rom_entries_are_repeated_in_the_same_search",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::no_wire_cut_after_the_confirmation_the_same_image_gets_the_radio_back",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::no_wire_cut_after_the_confirmation_the_same_image_gets_the_radio_back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::no_wire_cut_on_trial_the_release_brought_back_gets_the_radio_back",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::no_wire_cut_on_trial_the_release_brought_back_gets_the_radio_back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::no_wire_cut_three_times_in_a_row",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::no_wire_cut_three_times_in_a_row",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::no_wire_new_front_end_that_does_not_run_is_replaced_by_the_previous_one",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::no_wire_new_front_end_that_does_not_run_is_replaced_by_the_previous_one",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::no_wire_over_an_older_release_the_c6_waits_for_the_confirmation",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::no_wire_over_an_older_release_the_c6_waits_for_the_confirmation",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::no_wire_slow_tries_begin_soon_after_a_power_cut",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::no_wire_slow_tries_begin_soon_after_a_power_cut",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::no_wire_update_runs_from_the_loop",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::no_wire_update_runs_from_the_loop",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::no_wire_without_a_previous_front_end_it_keeps_trying_slowly",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::no_wire_without_a_previous_front_end_it_keeps_trying_slowly",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
       "case": "//firmware/player_app:link_sim_test#link_sim::older_front_end_already_tried_is_left_alone",
       "target": "//firmware/player_app:link_sim_test",
       "path": "link_sim::older_front_end_already_tried_is_left_alone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::older_front_end_is_updated_only_once_the_lamp_runs",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::older_front_end_is_updated_only_once_the_lamp_runs",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -13453,9 +13582,49 @@
       "file": "firmware/player_app/link_sim/link_sim_test.cc"
     },
     {
-      "case": "//firmware/player_app:link_sim_test#link_sim::older_front_end_with_no_way_in_is_tried_once_and_used_as_is",
+      "case": "//firmware/player_app:link_sim_test#link_sim::older_front_end_only_usb_can_update_is_reported",
       "target": "//firmware/player_app:link_sim_test",
-      "path": "link_sim::older_front_end_with_no_way_in_is_tried_once_and_used_as_is",
+      "path": "link_sim::older_front_end_only_usb_can_update_is_reported",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::older_front_end_waits_for_an_app_during_one_start_only",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::older_front_end_waits_for_an_app_during_one_start_only",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::older_front_end_waits_for_the_app_to_leave_and_for_the_schedule",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::older_front_end_waits_for_the_app_to_leave_and_for_the_schedule",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::older_front_end_whose_tries_were_cut_off_is_not_reported_as_usb_only",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::older_front_end_whose_tries_were_cut_off_is_not_reported_as_usb_only",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::older_front_end_with_no_way_in_is_tried_and_used_as_is",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::older_front_end_with_no_way_in_is_tried_and_used_as_is",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -13583,6 +13752,16 @@
       "file": "firmware/player_app/link_sim/link_sim_test.cc"
     },
     {
+      "case": "//firmware/player_app:link_sim_test#link_sim::tries_of_another_image_pair_do_not_count",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::tries_of_another_image_pair_do_not_count",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
       "case": "//firmware/player_app:link_sim_test#link_sim::unflushable_reset_answers_busy",
       "target": "//firmware/player_app:link_sim_test",
       "path": "link_sim::unflushable_reset_answers_busy",
@@ -13606,6 +13785,16 @@
       "case": "//firmware/player_app:link_sim_test#link_sim::wedged_front_end_is_reset_and_the_link_recovers",
       "target": "//firmware/player_app:link_sim_test",
       "path": "link_sim::wedged_front_end_is_reset_and_the_link_recovers",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::wired_new_front_end_that_does_not_run_is_replaced_by_the_previous_one",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::wired_new_front_end_that_does_not_run_is_replaced_by_the_previous_one",
       "owner": null,
       "via": null,
       "status": "passed",
