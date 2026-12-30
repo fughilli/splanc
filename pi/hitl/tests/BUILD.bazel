@@ -299,8 +299,11 @@ py_test(
     size = "medium",
     srcs = ["test_p4_bare_start.py"],
     data = [
+        "//firmware/blehost:ble_frame.h",
         "//firmware/ota:keys/test.key",
+        "//firmware/ota:ota_ffi.h",
         "//firmware/ota:ota_sign",
+        "//firmware/ota:src/session.rs",
         "//firmware/player_app:main.cpp",
     ],
     main = "test_p4_bare_start.py",

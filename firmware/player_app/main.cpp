@@ -861,6 +861,7 @@ static const char *kPowerOffFxPath = "/lfs/pw_off.pb";
 // The connection the message being dispatched came in on (unlock is per connection):
 // BLE while lm_player_ble_reply runs, else the wss / ws session.
 static uint8_t g_kiosk_src = LM_KIOSK_SRC_WSS;
+bool lm_dispatch_over_ble() { return g_kiosk_src == LM_KIOSK_SRC_BLE; }  // ota_app.h
 static bool fs_ok = false;
 // Protobuf envelope arm numbers (ledmapper.proto oneofs) used to classify
 // frames for persistence — see lm_envelope_arm.

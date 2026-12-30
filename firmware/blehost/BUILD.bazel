@@ -8,6 +8,7 @@ radio link. Validate with `hitl ble scan` / `hitl ble gatt`. tags=manual.
 load("@embedded//rules:firmware.bzl", "firmware_binary")
 load("@embedded//rules:flash.bzl", "esptool_flash")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_static_library")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 
@@ -21,9 +22,19 @@ _C6 = select({
     "//conditions:default": ["@platforms//:incompatible"],
 })
 
+# The Bluetooth player link's frame limits (ble_frame.h): ble_ffi.rs reads them at compile
+# time, the update code reports max_chunk from them, the HITL fake reads them.
+cc_library(
+    name = "ble_frame",
+    hdrs = ["ble_frame.h"],
+)
+
+exports_files(["ble_frame.h"])
+
 rust_static_library(
     name = "ble_ffi",
     srcs = ["ble_ffi.rs"],
+    compile_data = ["ble_frame.h"],
     crate_name = "ble_ffi",
     edition = "2021",
     target_compatible_with = _C6,

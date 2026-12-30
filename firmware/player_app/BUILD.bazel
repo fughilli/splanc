@@ -2536,6 +2536,7 @@ cc_library(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = [
+        "//firmware/blehost:ble_frame",  # max_chunk on a Bluetooth link
         "//firmware/ota:ota_ffi_hdr",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
@@ -2669,6 +2670,7 @@ cc_library(
     deps = [
         ":improv_codec",
         "//firmware/blehost:ble_ffi",  # heapless BLE host (GAP/GATT/ATT/Improv), no Bluedroid
+        "//firmware/blehost:ble_frame",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:ble",
     ],
@@ -3039,6 +3041,7 @@ P4_PLAYER_MODULES = select({
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":wifi_creds",
         ":ws_codec",
+        "//firmware/blehost:ble_frame",  # max_chunk on a Bluetooth link
         "//firmware/landing:landing_page",
         "//firmware/netout:netout_ffi_hdr",
         "//firmware/ota:ota_ffi_hdr",

@@ -78,7 +78,7 @@ enum Flag : uint8_t {
   kWasSafe = 1 << 1,  // the last start was a safe one
   kBtUsable = 1 << 2,  // since the last loader decision, a start had Bluetooth up for kBtUsableMs
   kTrialNext = 1 << 3,  // the bare start's pause ran out: the next start is a normal trial
-  kNoWayStreak = 1 << 4,  // a failure in this streak was no way out: never a bare start
+  kNoWayStreak = 1 << 4,  // a start of this streak had no way out, none since did: no bare start
   kWasTrial = 1 << 5,   // the last start was a trial out of the bare stage
 };
 
@@ -158,6 +158,11 @@ class SafeStart {
           start_ = Start::kBare;
           watch_ = false;
           return start_;
+        } else {
+          // Not a bare start this time: the next decision looks at the starts after this one
+          // only, so an old start without a way out doesn't block it for good (it would, with
+          // every later start crashing before the front end is up).
+          k.flags &= (uint8_t)~kNoWayStreak;
         }
       } else {
         start_ = Start::kSafe;
@@ -186,7 +191,16 @@ class SafeStart {
     started_ = true;
     last_ms_ = now_ms;
     if (start_ == Start::kBare) return bare_poll(k, now_ms, busy, active);
-    if (way_out) had_way_ = true;
+    if (way_out) {
+      // A way out in a later start of the streak: the front end is there after all (it was
+      // late, not gone), so a crash from here may still lead to the bare start. Without this, a
+      // late C6 in the first start of a crash loop kept the lamp crashing until a power cut.
+      if (!had_way_ && (k.flags & kNoWayStreak)) {
+        k.flags &= (uint8_t)~kNoWayStreak;
+        seal(k);
+      }
+      had_way_ = true;
+    }
     bt_ms_ = bt_up ? bt_ms_ + step : 0;
     if (bt_ms_ >= kBtUsableMs && !(k.flags & kBtUsable)) {
       k.flags |= kBtUsable;
