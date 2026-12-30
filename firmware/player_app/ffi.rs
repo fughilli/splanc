@@ -5260,6 +5260,9 @@ macro_rules! features {
         "storage",
         // reset_storage: clear a storage that couldn't be read at boot (fs_mount.h).
         "storage_reset",
+        // get_saved_looks / remove_saved_looks (look_cleanup.h), and a save refused for room
+        // answers keypoint_no_space.
+        "look_cleanup",
         // Rolling stride (docs/design/rolling-stride.md): start_mapping
         // strideMode "rolling" masks with stride_lit_rolling at the ABSOLUTE
         // pattern frame, which main.cpp passes to lm_pattern_color.
@@ -6479,7 +6482,9 @@ unsafe fn handle_list_effects() -> pb::ServerMessage {
 // written power-loss-safe by the C++ side (temp + fsync + rename).
 
 type KpRead = unsafe extern "C" fn(name: *const u8, name_len: usize, buf: *mut u8, cap: usize) -> i32;
-type KpWrite = unsafe extern "C" fn(name: *const u8, name_len: usize, buf: *const u8, len: usize) -> bool;
+/// Returns [`effect_store::WRITE_OK`], [`effect_store::WRITE_NO_SPACE`] (a new look would take the
+/// room kept for the lamp's own files) or anything else for a failed write.
+type KpWrite = unsafe extern "C" fn(name: *const u8, name_len: usize, buf: *const u8, len: usize) -> i32;
 type KpRemove = unsafe extern "C" fn(name: *const u8, name_len: usize);
 
 static mut KP_READ: Option<KpRead> = None;
@@ -6541,6 +6546,38 @@ pub unsafe extern "C" fn lm_kp_key(frame: *const u8, len: usize) -> u32 {
         _ => return 0,
     };
     kp_target(d, id).map_or(0, |(k, _)| k)
+}
+
+/// Which of the effects `keys` (kp_file's) this lamp holds: loaded on a deck, or in the effect
+/// store. A bit per key. main.cpp asks before it lists or removes looks (look_cleanup.h).
+///
+/// # Safety
+/// `keys` valid for `n` values (at most 32); player mutex held.
+#[no_mangle]
+pub unsafe extern "C" fn lm_looks_in_use(keys: *const u32, n: usize) -> u32 {
+    let keys = core::slice::from_raw_parts(keys, n.min(32));
+    let mut used = 0;
+    let mut mark = |id: &[u8]| {
+        let k = kp::fnv1a(id);
+        used |= keys.iter().enumerate().filter(|(_, &x)| x == k).fold(0, |m, (i, _)| m | 1 << i);
+    };
+    for d in 0..N_DECKS {
+        if let Some(p) = deck(d).filter(|p| (**p).loaded()) {
+            mark((*p).effect_id().as_bytes());
+        }
+    }
+    effect_store::for_each_id(mark);
+    used
+}
+
+/// The error a look message (look_cleanup.h) answers with, encoded into `out`.
+///
+/// # Safety
+/// `code` NUL-terminated, `out` valid for `cap` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_looks_error(code: *const core::ffi::c_char, out: *mut u8, cap: usize) -> i32 {
+    let code = core::ffi::CStr::from_ptr(code).to_str().unwrap_or("no_store");
+    reply_msg(&fx_error(code, "saved looks: the request or the storage can't be read"), out, cap)
 }
 
 /// Read record `n` of effect `key` into KP_IO; its length, if it exists.
@@ -6685,9 +6722,12 @@ unsafe fn handle_save_keypoint(frame: &[u8], out: *mut u8, cap: usize) -> i32 {
         Err(_) => return reply_msg(&fx_error("bad_keypoint", "keypoint does not encode"), out, cap),
     };
     let (f, fl) = kp_file(key, n);
-    let ok = KP_WRITE.is_some_and(|w| w(f.as_ptr(), fl, io.as_ptr(), len));
-    if !ok {
-        return reply_msg(&fx_error("no_store", "keypoint write failed"), out, cap);
+    match KP_WRITE.map_or(-1, |w| w(f.as_ptr(), fl, io.as_ptr(), len)) {
+        effect_store::WRITE_OK => {}
+        effect_store::WRITE_NO_SPACE => {
+            return reply_msg(&fx_error("keypoint_no_space", "the lamp's storage is too full for another look"), out, cap);
+        }
+        _ => return reply_msg(&fx_error("no_store", "keypoint write failed"), out, cap),
     }
     (*p).morph.invalidate();
     let id = (*p).effect_id();

@@ -861,6 +861,17 @@ http_archive(
     urls = ["https://github.com/TouchDesigner/CustomOperatorSamples/archive/refs/heads/main.tar.gz"],
 )
 
+# littlefs (BSD-3-Clause), for HOST tests only: the device's comes with its SDK, and this is the
+# same version (joltwallet/littlefs 1.22.1's submodule). Bump the two together.
+# //firmware/player_app:look_storage_test.
+http_archive(
+    name = "littlefs_host",
+    build_file = "//third_party/littlefs:littlefs.BUILD",
+    sha256 = "15521be8aaed133c453e7337714e029a9f62480ab41f59c4ba5d18297a076207",
+    strip_prefix = "littlefs-2.11.3",
+    urls = ["https://github.com/littlefs-project/littlefs/archive/refs/tags/v2.11.3.tar.gz"],
+)
+
 # ---------------------------------------------------------------------------
 # ibazel (bazel-watcher) — the file watcher that drives `//web:dev`'s live
 # reload. Fetched as a standalone Go binary per host platform so the dev loop

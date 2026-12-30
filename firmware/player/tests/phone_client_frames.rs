@@ -95,6 +95,8 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::GetTlsInfo(_)
         | CMsg::GetStorage(_)
         | CMsg::ResetStorage(_)
+        | CMsg::GetSavedLooks(_)
+        | CMsg::RemoveSavedLooks(_)
         | CMsg::SetFps(_)
         | CMsg::GetSensors(_)
         | CMsg::CalibrateSensors(_)
@@ -224,6 +226,8 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::GetTlsInfo(_) => "get_tls_info",
         CMsg::GetStorage(_) => "get_storage",
         CMsg::ResetStorage(_) => "reset_storage",
+        CMsg::GetSavedLooks(_) => "get_saved_looks",
+        CMsg::RemoveSavedLooks(_) => "remove_saved_looks",
         CMsg::SetFps(_) => "set_fps",
         CMsg::GetSensors(_) => "get_sensors",
         CMsg::CalibrateSensors(_) => "calibrate_sensors",

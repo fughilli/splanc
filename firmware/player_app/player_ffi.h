@@ -207,11 +207,15 @@ uint32_t lm_fx_frame_deck_b(const uint8_t *frame, size_t len);
 // Uniform keypoints. The fx layer owns the record format; the app hands it a
 // littlefs store at boot. `name` is a short file name ("kp_<effect>.<n>"), not
 // NUL-terminated. read: bytes read into buf (cap), -1 when missing. write: an
-// atomic (power-loss-safe) whole-file write. remove: delete (missing is fine).
+// atomic (power-loss-safe) whole-file write: 0, -2 when it would take the room kept for the
+// lamp's own files, else failed. remove: delete (missing is fine).
 typedef int32_t (*lm_kp_read_fn)(const uint8_t *name, size_t name_len, uint8_t *buf, size_t cap);
-typedef bool (*lm_kp_write_fn)(const uint8_t *name, size_t name_len, const uint8_t *buf, size_t len);
+typedef int32_t (*lm_kp_write_fn)(const uint8_t *name, size_t name_len, const uint8_t *buf, size_t len);
 typedef void (*lm_kp_remove_fn)(const uint8_t *name, size_t name_len);
 void lm_kp_set_store(lm_kp_read_fn read, lm_kp_write_fn write, lm_kp_remove_fn remove);
+// A bit per key: the effects this lamp holds (on a deck or stored). Player mutex held.
+uint32_t lm_looks_in_use(const uint32_t *keys, size_t n);
+int32_t lm_looks_error(const char *code, uint8_t *out, size_t cap);
 // Whether the blend_keypoints just handled asked to persist its target (deck A),
 // and that target encoded as a set_uniforms ClientMessage frame (length, or <0).
 bool lm_kp_commit(void);
