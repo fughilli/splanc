@@ -308,7 +308,7 @@ def phase_crash(h: Hold, a, r) -> None:
     import ota_core as oc
 
     try:
-        asyncio.run(oc.push(h.link(), open(a.app_ota, "rb").read(), allow_downgrade=True))
+        asyncio.run(refused_push(h, a.app_ota))
         h.check(False, "an app update with no loader in place is refused")
     except oc.OtaError as e:
         h.check(
@@ -431,6 +431,19 @@ def ft_window(h: Hold, t_from: float, t_to: float) -> list[tuple[int, int, int]]
 
 
 WALK = re.compile(r"\[ldrw\] head walk of (\d+) B (begins|done|failed)")
+
+
+async def refused_push(h: Hold, pkg: str) -> None:
+    """An update expected to be refused: its link is closed after the refusal. The lamp's
+    server serves one session; one left open holds the next client off until it times out
+    (a status right after a refusal failed its handshake that way)."""
+    import ota_core as oc
+
+    link = h.link()
+    try:
+        await oc.push(link, open(pkg, "rb").read(), allow_downgrade=True)
+    finally:
+        await link.close()
 
 
 def ft_timed(h: Hold, t_from: float, t_to: float) -> list[tuple[float, int, int, int]]:
@@ -626,7 +639,7 @@ def phase_handover(h: Hold, a, r) -> None:
     time.sleep(20)
     t4 = time.monotonic()
     try:
-        asyncio.run(oc.push(h.link(), open(a.app_ota, "rb").read(), allow_downgrade=True))
+        asyncio.run(refused_push(h, a.app_ota))
         h.check(False, "an update over a damaged loader is refused before the hand-over")
     except oc.OtaError as e:
         h.check(
