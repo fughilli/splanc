@@ -1023,3 +1023,26 @@ fn a_plain_start_reads_no_head() {
     sess.proven(&mut nvs).unwrap();
     assert!(!start_reads_head(nvs.get().as_ref()), "Proven: a normal restart reads nothing");
 }
+
+// -- the head read a block at a time (a loop pass each), never a second at once ----------
+
+#[test]
+fn a_head_walked_a_block_at_a_time_is_the_whole_read() {
+    for size in [1u32, BLOCK as u32, BLOCK as u32 * 3 + 7, BLOCK as u32 * 9] {
+        let img = image(size as usize, 5);
+        let whole = head_of_by(size, |i, h| h.update(block(&img, i)));
+        for step in [1u32, 2, 4] {
+            let mut w = HeadWalk::new(size);
+            let mut calls = 0;
+            let got = loop {
+                calls += 1;
+                if let Some(h) = w.step(step, |i, h| h.update(block(&img, i))) {
+                    break h;
+                }
+                assert!(calls < 100);
+            };
+            assert_eq!(got, whole, "size {size} step {step}");
+            assert_eq!(calls, blocks(size).div_ceil(step).max(1));
+        }
+    }
+}
