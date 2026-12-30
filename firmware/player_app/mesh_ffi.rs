@@ -2460,6 +2460,8 @@ pub(crate) mod test_fx {
         pub static GEN: Cell<u32> = const { Cell::new(0) };
         pub static LOOK: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         pub static MESH_S: Cell<Option<u32>> = const { Cell::new(None) };
+        /// Mesh time is shared with another lamp (look_time_shared); false: a lone founder's.
+        pub static SHARED: Cell<bool> = const { Cell::new(true) };
         /// The scene cued (lm_mesh_scene_cued's frames).
         pub static CUED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         /// fx.pb is there but lm_mesh_effect_file can't read it (no heap).
