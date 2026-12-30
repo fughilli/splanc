@@ -463,6 +463,18 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # A repeated job of a PR (a merge train above all) runs only what is still open; what
+      # an earlier attempt passed on this commit stands (pi/hitl/ci/repeat_run.py). Any
+      # doubt runs the whole selection. Runs on main always run everything: their evidence
+      # feeds the traceability site and the drift dashboards.
+      - name: On a repeat, leave out the tests that already passed
+        if: github.event_name == 'pull_request' && github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 pi/hitl/ci/repeat_run.py --selected "$RUNNER_TEMP/hitl-selected.txt" \
+            --out-run "$RUNNER_TEMP/hitl-run.txt" --out-carry "$RUNNER_TEMP/hitl-carry.json"
+
       # Decide whether this run exercises the Android phone-HITL journeys
       # (//pi/hitl/phone:android_journeys, the `hitl_android`-tagged lane). There are
       # only a few Android units, so running it on every PR would bottleneck the whole
@@ -641,8 +653,13 @@ jobs:
           fi
           # The selected pool tests (the select step discovered the `hitl`-tagged set and
           # kept those this change can affect; push/dispatch keep all of them).
+          # On a repeat of a PR's job only the open ones ("On a repeat, leave out ...").
           all=$(cat "$RUNNER_TEMP/hitl-selected.txt")
           echo "selected HITL tests (${{ steps.select.outputs.mode }}):"; echo "$all"
+          if [ -f "$RUNNER_TEMP/hitl-run.txt" ]; then
+            all=$(cat "$RUNNER_TEMP/hitl-run.txt")
+            echo "still open, run in this repeat:"; echo "$all"
+          fi
           # Every HITL-tagged test GATES CI and they run together in ONE pass — no
           # name-based lane split. (The old netstack-vs-vendor grep split existed only
           # to keep the ALLOW-FAIL vendor lane separate from the gating netstack lane;
@@ -902,14 +919,15 @@ jobs:
           fi
           echo "::group::HITL tests (GATING)"
           if [ -n "$all" ]; then
-            echo "$all" | tr ' ' '\n' | sed '/^$/d' > "$t/hitl-targets.txt"
             BEP="$t/hitl-bep-1.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$all" && e1=0 || e1=$?
-            verdict_args=(--targets "$t/hitl-targets.txt" --bep "$t/hitl-bep-1.json" --bazel-exit "$e1")
+            verdict_args=(--targets "$t/hitl-selected.txt" --bep "$t/hitl-bep-1.json" --bazel-exit "$e1")
           else
-            echo "No pool test can be affected by this change: none run (see the step summary)."
+            echo "No pool test to run (see the step summary)."
+            verdict_args=(--targets "$t/hitl-selected.txt")
           fi
+          if [ -f "$t/hitl-carry.json" ]; then verdict_args+=(--carry "$t/hitl-carry.json"); fi
           echo "::endgroup::"
-          if [ -n "$all" ]; then
+          if grep -q . "$t/hitl-selected.txt"; then
             # The rigs' suspended units (hitl-reserve health checks), named in the
             # verdict with why and since when. Best effort: an unreachable rig shows
             # as such, and the tests that needed it already failed as rig down.
