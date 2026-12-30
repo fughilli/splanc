@@ -922,6 +922,8 @@ export interface SetKioskConfigMessage {
   visitorMesh?: boolean;
   visitorMeshGroup?: number;
   visitorAi?: boolean;
+  /** Switching the lamp off and on in a set rhythm turns kiosk mode off (default true). */
+  powerUnlock?: boolean;
 }
 
 /** Owner-unlock this connection until it drops (proto KioskUnlock). Reply:
@@ -977,6 +979,8 @@ export interface KioskStatusMessage {
   visitorMesh?: boolean;
   visitorMeshGroup?: number;
   visitorAi?: boolean;
+  /** The set_kiosk_config field; absent = firmware without the rhythm. */
+  powerUnlock?: boolean;
 }
 
 // -- Lamp power (docs/design/lamp-power.md; the "power" feature) --------------

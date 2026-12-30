@@ -346,6 +346,7 @@ test("kiosk arms round-trip (get_kiosk_status / set_kiosk_config / kiosk_unlock 
     visitorMesh: true,
     visitorMeshGroup: 0,
     visitorAi: false,
+    powerUnlock: false,
   } as const;
   assert.deepEqual(decodeClient(encodeClient(pass as unknown as CMsg)), pass);
   const every = { type: "set_kiosk_config", captureAttractFromCurrent: false, rotateGuestPass: false, kioskEffects: { effectIds: [] } };
@@ -380,6 +381,7 @@ test("kiosk arms round-trip (get_kiosk_status / set_kiosk_config / kiosk_unlock 
     visitorMesh: true,
     visitorMeshGroup: 0,
     visitorAi: true,
+    powerUnlock: false,
   } as const;
   assert.deepEqual(decodeServer(encodeServer(st as unknown as SMsg)), st);
 });

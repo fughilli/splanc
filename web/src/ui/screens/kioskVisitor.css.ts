@@ -200,7 +200,7 @@ const CSS = `
   left: 50%;
   bottom: max(12px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  z-index: 900;
+  z-index: 290; /* below an open sheet (300): it covered the sheet's last lines on a phone */
   padding: 8px 14px;
   border-radius: 999px;
   background: rgba(20, 10, 26, 0.92);
@@ -218,6 +218,7 @@ const CSS = `
 .kiosk-chip[hidden] { display: none; }
 /* Acid Mode owns the bottom (its big mic): sit under its top bar instead. */
 .kiosk-chip--top {
+  z-index: 900;
   bottom: auto;
   top: calc(max(12px, env(safe-area-inset-top)) + 6px);
   padding: 6px 10px;
