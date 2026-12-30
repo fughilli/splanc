@@ -382,6 +382,39 @@ pub fn app_update_way(state: Loader) -> UpdateWay {
     }
 }
 
+/// A user's explicit "restart into the updater" (ota_reboot target=1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryWay {
+    /// Hand over to the loader in place and stay in it.
+    Stay,
+    /// A written loader not started here yet: the user asked for the dark time, so the visit
+    /// proves it and the lamp stays in it. If it doesn't prove itself the loader goes back to the
+    /// app by itself (idle return, or its failed-start count), and the app says why
+    /// ([`after_stay_visit`]).
+    ProveAndStay,
+    /// No loader to stay in (`loader_unproven`: one has to be written first).
+    Refuse,
+}
+
+pub fn recovery_way(state: Loader) -> RecoveryWay {
+    match state {
+        Loader::Usable => RecoveryWay::Stay,
+        Loader::Unproven => RecoveryWay::ProveAndStay,
+        Loader::Failed | Loader::Broken => RecoveryWay::Refuse,
+    }
+}
+
+/// Back in the app after a [`RecoveryWay::ProveAndStay`] visit: None if the loader proved itself
+/// (the user's stay simply ended), else why it didn't.
+pub fn after_stay_visit(state: Loader) -> Option<&'static str> {
+    match state {
+        Loader::Usable => None,
+        Loader::Unproven => Some("loader_not_proven"),
+        Loader::Failed => Some("loader_failed_here"),
+        Loader::Broken => Some("loader_broken"),
+    }
+}
+
 /// May a loader write begin (or resume) now? With a loader in place: [`may_write`] (proven app,
 /// good starts; Wi-Fi only on 4 MB). Without one (Failed, Broken) there is nothing left to
 /// protect: any link, Bluetooth included, so a lamp whose Wi-Fi never comes back still gets
@@ -735,6 +768,27 @@ pub unsafe extern "C" fn ota_ldrw_loader_state(io: *const OtaLdrIo, factory_veri
 #[no_mangle]
 pub extern "C" fn ota_ldrw_update_way(state: u8) -> u8 {
     app_update_way(state_of(state)) as u8
+}
+
+/// [`recovery_way`]: 0 stay, 1 prove and stay, 2 refuse.
+#[no_mangle]
+pub extern "C" fn ota_ldrw_recovery_way(state: u8) -> u8 {
+    match recovery_way(state_of(state)) {
+        RecoveryWay::Stay => 0,
+        RecoveryWay::ProveAndStay => 1,
+        RecoveryWay::Refuse => 2,
+    }
+}
+
+/// [`after_stay_visit`]: null if proven, else a static NUL-terminated reason.
+#[no_mangle]
+pub extern "C" fn ota_ldrw_after_stay_visit(state: u8) -> *const core::ffi::c_char {
+    match after_stay_visit(state_of(state)) {
+        None => core::ptr::null(),
+        Some("loader_not_proven") => c"loader_not_proven".as_ptr(),
+        Some("loader_failed_here") => c"loader_failed_here".as_ptr(),
+        Some(_) => c"loader_broken".as_ptr(),
+    }
 }
 
 /// [`may_write_loader`]: 0 may, 1 not proven, 2 Wi-Fi only. `link`: 0 Wi-Fi, 1 Bluetooth, 2 staged.

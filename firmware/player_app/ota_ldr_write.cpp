@@ -95,6 +95,7 @@ void note_own() {
 uint8_t g_good = 0;          // starts in a row without a crash, this one once stable
 bool g_counted = false;      // this start counted
 bool g_probed = false;       // a proving visit asked for in this start
+const char *g_stay_why = nullptr;  // a prove-and-stay visit came back unproven: why
 bool g_session = false;
 uint8_t *g_buf = nullptr;    // the record being assembled (heap, only during a session)
 uint32_t g_fill = 0;         // bytes of it so far
@@ -287,6 +288,15 @@ void boot(const esp_partition_t *factory, const esp_partition_t *app) {
     }
   }
   judge();
+  if (p.begin(kNs, false)) {
+    if (p.getUChar("stayv", 0) != 0) {
+      p.remove("stayv");
+      g_stay_why = ota_ldrw_after_stay_visit(g_loader);
+      Log().printf("[ldrw] restart into the updater with loader v%lu: %s\n",
+                   (unsigned long)g_state.version, g_stay_why ? g_stay_why : "proven, stay ended");
+    }
+    p.end();
+  }
   if (g_state.stage != 0) {
     Log().printf("[ldrw] record: stage=%u v%lu block %lu/%lu loader=%u good=%u\n", g_state.stage,
                  (unsigned long)g_state.version, (unsigned long)g_state.next_block,
@@ -462,6 +472,32 @@ uint8_t update_way() {
 }
 
 bool loader_ok() { return g_loader == OTA_LDRW_USABLE; }
+
+uint8_t recovery_way() {
+  judge();
+  const uint8_t w = ota_ldrw_recovery_way(g_loader);
+  if (w == OTA_LDRW_RECOVERY_PROVE_AND_STAY) {
+    Preferences p;
+    if (p.begin(kNs, false)) {
+      p.putUChar("stayv", 1);
+      p.end();
+    }
+    g_probed = true;
+    Log().printf("[ldrw] restart into the updater proves loader v%lu and stays\n",
+                 (unsigned long)g_state.version);
+  }
+  return w;
+}
+
+const char *stay_visit_why() { return g_stay_why; }
+
+void cancel_stay() {
+  Preferences p;
+  if (p.begin(kNs, false)) {
+    if (p.isKey("stayv")) p.remove("stayv");
+    p.end();
+  }
+}
 
 bool forget_waits() { return ota_ldrw_forget_waits(g_loader); }
 
