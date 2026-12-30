@@ -92,6 +92,11 @@ public class SpeechBridge: CAPPlugin, CAPBridgedPlugin {
 
             self.recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
             self.recognitionRequest?.shouldReportPartialResults = partialResults
+            // Keep the audio on the device whenever this language can be recognized
+            // there. Otherwise iOS sends it to Apple (the privacy notice says so).
+            let onDevice = self.speechRecognizer?.supportsOnDeviceRecognition ?? false
+            self.recognitionRequest?.requiresOnDeviceRecognition = onDevice
+            slog("on-device recognition: \(onDevice)")
 
             let inputNode = self.audioEngine!.inputNode
             let format = inputNode.outputFormat(forBus: 0)
