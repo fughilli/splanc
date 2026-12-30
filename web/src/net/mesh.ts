@@ -241,6 +241,19 @@ export interface MeshStateInfo {
   /** The invites this gateway sent lately; it repeats one until the fixture has joined, for
    * 90 s (absent on older firmware). */
   invites?: MeshInviteInfo[];
+  /** A member knows a newer change of the group's look than this fixture (absent: none known,
+   * or older firmware). */
+  newerLook?: MeshNewerLookInfo;
+}
+
+/** MeshNewerLook. `own`: `node` shows an effect of its own since, so it can't pass it on. */
+export interface MeshNewerLookInfo {
+  node?: number;
+  /** Base64 of 8 bytes: only compared. */
+  id?: string;
+  atS?: number;
+  scene?: boolean;
+  own?: boolean;
 }
 
 /** MeshListen: why a fixture in no mesh is or isn't listening for an open mesh to join. */

@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+from rules_requirements.hooks.pytest_runner import main
 
 SCRIPT = Path(__file__).absolute().parents[1] / "scripts" / "rig-keys.sh"
 SSHD = shutil.which("sshd") or shutil.which("sshd", path="/usr/sbin:/usr/local/sbin")
@@ -48,7 +49,8 @@ class Host:
         conf.write_text(base + "PerSourcePenalties no\n")
         if subprocess.run([SSHD, "-t", "-f", str(conf)], capture_output=True).returncode:
             conf.write_text(base)
-        self.proc = subprocess.Popen([SSHD, "-D", "-e", "-f", str(conf)], stderr=subprocess.DEVNULL)
+        # Its log goes to this test's stderr: pytest shows it when something fails.
+        self.proc = subprocess.Popen([SSHD, "-D", "-e", "-f", str(conf)])
         for _ in range(100):
             with socket.socket() as s:
                 if s.connect_ex(("127.0.0.1", self.port)) == 0:
@@ -82,7 +84,16 @@ class Host:
 
 
 @pytest.fixture
-def host(tmp_path):
+def host(tmp_path, monkeypatch):
+    # The script's ssh, but this sshd's host key stays out of the real ~/.ssh/known_hosts
+    # (the target runs unsandboxed, see BUILD.bazel).
+    ssh = tmp_path / "wrap" / "ssh"
+    ssh.parent.mkdir()
+    ssh.write_text(
+        f'#!/bin/sh\nexec {shutil.which("ssh")} -o UserKnownHostsFile={tmp_path}/known_hosts "$@"\n'
+    )
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{ssh.parent}:{os.environ['PATH']}")
     h = Host(tmp_path)
     yield h
     h.proc.terminate()
@@ -141,3 +152,9 @@ def test_a_host_that_lets_anyone_in_proves_nothing(host, tmp_path):
     finally:
         os.environ["PATH"] = path
     assert code != 0 and "proves nothing" in out
+
+
+# Not pytest_main.py: hitl_test compiles that one inside the sandbox, and Bazel refuses the
+# same file with two different sets of tags.
+if __name__ == "__main__":
+    raise SystemExit(main(__file__))

@@ -44,6 +44,9 @@
  *                (docs/design/mesh-discovery-invite.md; one can't join until power-cycled).
  *   meshrecheck — (with `meshnearby`) one of them was not heard lately enough to invite it,
  *                and the first invite to Stair Rail comes too late: it is checked again.
+ *   mesholdkey — `meshadmin` without the joiner: the connected lamp was off while the mesh
+ *                changed its key and is alone on the old one; after a minute the Mesh section
+ *                says so and offers to remove it. `meshrejoin`: it is still asking to get in.
  *   meshp4     — (with `meshall`) the connected lamp is an ESP32-P4 on firmware that can't
  *                be the mesh's gateway (no "mesh_gw"): the Mesh section says so instead of
  *                offering "Control the whole mesh".
@@ -57,6 +60,8 @@
  *   safestart  — (with `device`) a lamp that kept crashing with its saved settings and started
  *                with safe ones (Welcome.safe_start): why, what is off, the way to the setting.
  *   trackeroff — (with `device`) a P4 lamp without memory for its tracker (feature "tracker_off").
+ *   chipdue    — (with `device`) a P4 lamp about to update its Wi-Fi chip by itself; `chipstale`:
+ *                it couldn't; `chipusb`: only USB can. With `meshall,meshp4`, the mesh hint too.
  *   meshlow    — (with `device`) a mesh-variant lamp of 1024 LEDs that was in a mesh before an
  *                update: it rejoined, short of memory (MeshState.listen state 7), so the Mesh
  *                section and Device information say so and what to do.
@@ -65,6 +70,7 @@
  *                address, so the lists show "On this network".
  *   stale      — a known "Bedroom" that was looked for and not found (a fixture
  *                moved to another Wi-Fi), so its row shows what to do about it.
+ *   chipupdate — a known "Bedroom" that is away while it updates its Wi-Fi chip.
  *   newfixture — (with `device`) the controller answers the new-fixture flow's
  *                hardware reads/writes: two outputs (GPIO 20, 21), nothing
  *                counted, GRB, and accepts rename / probe / config nudges.
@@ -164,9 +170,13 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("meshleds")) setupMeshTooManyLeds();
   if (scenarios.has("safestart")) setupSafeStart();
   if (scenarios.has("trackeroff")) setupTrackerOff();
+  if (scenarios.has("chipdue")) setupOldWifiChip("fe_update");
+  if (scenarios.has("chipstale")) setupOldWifiChip("fe_stale");
+  if (scenarios.has("chipusb")) setupOldWifiChip("fe_stale", "fe_usb");
   if (scenarios.has("meshlow")) setupMeshMemberLowMemory();
   if (scenarios.has("discovered")) void setupDiscovered();
   if (scenarios.has("stale")) void setupStale();
+  if (scenarios.has("chipupdate")) void setupChipUpdate();
   if (scenarios.has("nousb")) setupNoUsb();
   if (scenarios.has("newfixture")) setupNewFixture();
   if (scenarios.has("ledroom")) setupNewFixture([1024, 1024], 1650);
@@ -185,10 +195,11 @@ export function initDemoMode(scenarios: Set<string>): void {
   }
   // Last: it wraps the (possibly fxstub'd) effect upload for whole-mesh control.
   const joinBridge = [...scenarios].find((s) => s === "meshjoinbridge" || s.startsWith("meshjoinbridge-"));
-  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || joinBridge) {
-    const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!joinBridge;
+  const away = scenarios.has("mesholdkey") ? "oldkey" : scenarios.has("meshrejoin") ? "joining" : null;
+  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || away || joinBridge) {
+    const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!away || !!joinBridge;
     const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), recheck: scenarios.has("meshrecheck"), lowMemory: scenarios.has("meshjoinlow") }));
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), away, bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), recheck: scenarios.has("meshrecheck"), lowMemory: scenarios.has("meshjoinlow") }));
   }
 }
 
@@ -402,6 +413,15 @@ function setupTrackerOff(): void {
   if (!client) return;
   const base = client.welcome;
   const welcome = { ...base, features: [...(base?.features ?? []), "tracker_off"] };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+}
+
+/** A P4 lamp whose Wi-Fi chip runs older firmware (net/frontEnd.ts); `state`: what it says about that. */
+function setupOldWifiChip(...state: string[]): void {
+  const client = appState.client;
+  if (!client) return;
+  const base = client.welcome;
+  const welcome = { ...base, features: [...(base?.features ?? []), "ota_inapp", "fe:e360d973", ...state] };
   Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
 }
 
@@ -647,6 +667,18 @@ async function setupStale(): Promise<void> {
   const { deviceProber } = await import("../net/deviceProber");
   const dev = deviceStore.upsert("wss://192.168.1.77/ws", "Bedroom");
   deviceStore.applyWelcome(dev.id, { mac: "AA:BB:CC:99:00:77", deviceName: "Bedroom" });
+  deviceProber.noteUnreachable(dev.id);
+}
+
+/** A known lamp that is away while it updates its Wi-Fi chip (net/chipUpdate.ts). */
+async function setupChipUpdate(): Promise<void> {
+  const { deviceProber } = await import("../net/deviceProber");
+  const { chipUpdates } = await import("../net/chipUpdate");
+  const mac = "AA:BB:CC:99:00:78";
+  const dev = deviceStore.upsert("wss://192.168.1.78/ws", "Bedroom");
+  deviceStore.applyWelcome(dev.id, { mac, deviceName: "Bedroom" });
+  chipUpdates.seen({ mac, features: ["fe_update"] });
+  chipUpdates.lost(mac);
   deviceProber.noteUnreachable(dev.id);
 }
 

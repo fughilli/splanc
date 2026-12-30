@@ -73,6 +73,11 @@ Cloud agents (docs/guides/cloud-agent.md; docs/design/cloud-relay.md):
   bridge-ctl new-code|revoke-all|identify|status|matter-pair|matter-reset   control a running bridge (its unix socket)
   relay [--port 8787] [--listen 127.0.0.1] [--public-url https://...] [--data-dir d] [--trust-proxy]
                                        host the relay yourself (e.g. behind tailscale funnel)
+  relay-erase <bridge id> --relay <url> [--code ABCD-EFGH] [--yes]
+                                       for whoever runs the relay: delete everything it stores for
+                                       one bridge. Only counts without --yes. --code: the pairing
+                                       code the bridge shows now. Needs SPLANC_BRIDGE_ADMIN_TOKEN
+                                       (the relay's BRIDGE_ADMIN_TOKEN)
 
 Agent feedback triage, for the Splanc team (docs/design/agent-feedback.md):
   feedback list [--signature s] [--status s] [--file f ...] [--json]   reports grouped by signature
@@ -155,6 +160,7 @@ const BOOL = new Set([
   "lan",
   "no-open",
   "no-matter",
+  "yes",
 ]);
 
 export function parseArgs(argv: string[]): Parsed {

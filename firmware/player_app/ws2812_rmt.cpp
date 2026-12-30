@@ -1,4 +1,5 @@
 #include "firmware/player_app/ws2812.h"
+#include "firmware/player_app/ws2812_latch.h"
 
 #include <driver/rmt_encoder.h>
 #include <driver/rmt_tx.h>
@@ -17,7 +18,7 @@ constexpr uint16_t kT0H = 4, kT0L = 8, kT1H = 8, kT1L = 4;
 // WS2815 need >= 280 us), sent as one symbol queued behind the frame on the same
 // channel, so the next frame can't start inside it even when it was rendered back to
 // back with this one. rmt_tx_wait_all_done sleeps through it (no spin).
-constexpr uint16_t kLatchHalf = 1500;  // ticks per half-symbol: 2 x 150 us
+constexpr uint16_t kLatchHalf = (ws2812_latch_ticks(kResolutionHz) + 1) / 2;  // ticks per half-symbol: 2 x 150 us
 const rmt_symbol_word_t kLatchSymbol = {{kLatchHalf, 0, kLatchHalf, 0}};
 constexpr int kMaxChannels = 2;
 

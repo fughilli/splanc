@@ -30,8 +30,9 @@ void safe_start_publish(void);
 void safe_start_left_off(const char *what);
 
 // Every loop pass. way_out: the lamp can be reached as far as it can tell by itself (never a
-// router, an address or a client). May restart the chip.
-void safe_start_poll(bool way_out, bool rendering);
+// router, an address or a client). bt_up: Bluetooth is up (it counts towards "Bluetooth was a
+// way in" for the loader decision, safe_start_core.h kBtUsableMs). May restart the chip.
+void safe_start_poll(bool way_out, bool rendering, bool bt_up = false);
 
 // A setting that a safe start leaves off was saved: the next start is a normal one, and a safe
 // start restarts for it in a moment. Any task.

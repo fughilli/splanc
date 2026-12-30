@@ -6,6 +6,9 @@ pull request's code unless the job is guarded, and every workflow without a
 declared GITHUB_TOKEN scope is a known, listed exception (a ratchet): each
 credential stays scoped to its role.
 
+workflow_gh_cli_test: a job that calls gh after the disk clean-up tells the clean-up
+to keep it.
+
 rig_deploy_keys_test: which deploy key deploys each HITL rig host, read from
 the rig deploy config (pi/hitl BUILD, the fleet catalog, sbc-deploy's key
 rule). Every rig host has one, and no key deploys two hosts (a strict expected
@@ -25,6 +28,24 @@ py_test(
     srcs = [
         "pytest_main.py",
         "test_workflow_secrets.py",
+    ],
+    data = ["//:github_workflows"],
+    env = {"GITHUB_WORKFLOWS": "$(rootpaths //:github_workflows)"},
+    legacy_create_init = False,
+    main = "pytest_main.py",
+    deps = [
+        "@rules_requirements//python",
+        requirement("pytest"),
+        requirement("pyyaml"),
+    ],
+)
+
+py_test(
+    name = "workflow_gh_cli_test",
+    size = "small",
+    srcs = [
+        "pytest_main.py",
+        "test_workflow_gh_cli.py",
     ],
     data = ["//:github_workflows"],
     env = {"GITHUB_WORKFLOWS": "$(rootpaths //:github_workflows)"},

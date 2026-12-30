@@ -58,14 +58,14 @@ Sounding conformance.
 
 amd-rig (`http://amd-rig:8087`, unit `c6-sdr`). Measured, not read from a parts list:
 
-| Item              | What we found                                                                                                                                                                                                                                            |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DUT A             | C6 `58:E6:C5:11:FC:B0` = catalog `c6-0`, host `/dev/ttyACM0`                                                                                                                                                                                             |
-| DUT B             | C6 `8C:FD:49:11:32:18`, host tty varies (`ttyACM1`, `ttyACM5` after a re-enumeration). **Not in any catalog**: the phone catalog calls it the "spare". The privileged `c6-sdr` env sees every `/dev/ttyACM*`, so it is reachable while holding `c6-sdr`. |
-| HackRF            | sees A's transmissions strongly (CW at the strongest power: ~54 dB over the floor at LNA 8 / VGA 10) and **none of B's**, at any power. This matches #166's "directional TX tap": the HackRF hangs off a coupler on A's port.                            |
-| A ↔ B            | strong conducted coupling both ways (vendor CW at max power gives rms 35–51 LSB at RX gain index 20). B→A is ~4 dB weaker than A→B.                                                                                                                      |
-| Leakage           | the rig AP (`amd-rig-ap`, ch 6, 2437 MHz, 20 dBm) leaks into the conducted path: visible near −3 MHz at LO 2440, and enough to fire a plain power trigger.                                                                                               |
-| Not on this bench | the other two C6s (`c6-a` …FC:D8, `c6-b` …83:C8) belong to the phone bench (`:8088`); we don't touch them.                                                                                                                                               |
+| Item              | What we found                                                                                                                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| DUT A             | ESP32-C6, catalog `c6-0`, host `/dev/ttyACM0`                                                                                                                                                                                              |
+| DUT B             | ESP32-C6, host tty varies (`ttyACM1`, `ttyACM5` after a re-enumeration). **Not in any catalog**: the phone catalog calls it the "spare". The privileged `c6-sdr` env sees every `/dev/ttyACM*`, so it is reachable while holding `c6-sdr`. |
+| HackRF            | sees A's transmissions strongly (CW at the strongest power: ~54 dB over the floor at LNA 8 / VGA 10) and **none of B's**, at any power. This matches #166's "directional TX tap": the HackRF hangs off a coupler on A's port.              |
+| A ↔ B            | strong conducted coupling both ways (vendor CW at max power gives rms 35–51 LSB at RX gain index 20). B→A is ~4 dB weaker than A→B.                                                                                                        |
+| Leakage           | the rig AP (`amd-rig-ap`, ch 6, 2437 MHz, 20 dBm) leaks into the conducted path: visible near −3 MHz at LO 2440, and enough to fire a plain power trigger.                                                                                 |
+| Not on this bench | the other two C6s (`c6-a`, `c6-b`) belong to the phone bench (`:8088`); we don't touch them.                                                                                                                                               |
 
 Open: the attenuator values and whether there is a splitter or a coupler. Ask the owner (§11).
 
@@ -649,7 +649,7 @@ The constraints from the measurements:
 1. Exact rig wiring between A, B and the HackRF (attenuator values, coupler or splitter)?
    Can someone add a switchable cable or attenuator step (for example 0.5 m and 3 m) for a
    physical-delay check, and/or a second HackRF tap on B?
-2. Add DUT B (`8C:FD:49:11:32:18`) to the `c6-sdr` composite in `catalog-sdr.json`, so the
+2. Add DUT B to the `c6-sdr` composite in `catalog-sdr.json`, so the
    ranging bench is a proper reservable unit?
 3. Is the target a P4+C6 front end (fits as is) or a C6 player (needs an SRAM layout change
    and a ranging mode)?
