@@ -736,10 +736,14 @@ void player_ble_poll() {
   while ((n = ns_ble_player_frame_peek(&frame)) > 0) {
     g_player_used = true;
     if (n == UINT32_MAX) {  // longer than any request: skipped whole (ble_ffi.rs), say so
+      static uint32_t s_seen = 0;
       uint32_t len = 0;
       const uint32_t seen = ns_ble_player_oversize(&len);
-      Log().printf("[ble] player frame of %u B skipped: over the %u B limit (%u so far)\n", (unsigned)len,
-                   (unsigned)BLE_PLAYER_FRAME_MAX, (unsigned)seen);
+      if (seen != s_seen) {  // a skipped frame (a bad length is only resynced, not counted)
+        s_seen = seen;
+        Log().printf("[ble] player frame of %u B skipped: over the %u B limit (%u so far)\n", (unsigned)len,
+                     (unsigned)BLE_PLAYER_FRAME_MAX, (unsigned)seen);
+      }
       player_reply(kBleTooLarge, sizeof kBleTooLarge);
       continue;
     }
