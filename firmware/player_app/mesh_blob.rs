@@ -772,10 +772,6 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         return;
     }
     m.bs.dq_visitor = visitor;
-    if msg.flags & SceneMsg::CATCH_UP != 0 && msg.flags & SceneMsg::GROUP != 0 && msg.n == 1 {
-        // The group's scene (its frames alone): this lamp's own entry loads from it.
-        m.bs.group_scene = m.blobs.held(&msg.blobs[0].0).filter(|&i| client_arm(m.blobs.s[i].bytes()).is_none_or(|(a, _)| a != arm::SUBMIT_EFFECT)).map(|_| (((now_us / 1000) as u32).max(1), msg.apply_at));
-    }
     let catch_up = msg.flags & SceneMsg::CATCH_UP != 0 && !visitor;
     // A catch-up's change time later than now is from before a power cut to every lamp: the
     // gateway's kept times wait up to FRESH_S to be judged (#2401). Unknown, not newer than all.
@@ -783,6 +779,10 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         n if catch_up && n != 0 && msg.apply_at > n.saturating_add(CLOCK_SLACK_S) => 0,
         _ => msg.apply_at,
     };
+    if msg.flags & SceneMsg::CATCH_UP != 0 && msg.flags & SceneMsg::GROUP != 0 && msg.n == 1 {
+        // The group's scene (its frames alone): this lamp's own entry loads from it.
+        m.bs.group_scene = m.blobs.held(&msg.blobs[0].0).filter(|&i| client_arm(m.blobs.s[i].bytes()).is_none_or(|(a, _)| a != arm::SUBMIT_EFFECT)).map(|_| (((now_us / 1000) as u32).max(1), change_at));
+    }
     if catch_up && keeps_group_look(m, msg) {
         m.bs.group_scene = None;
         m.bs.applied += 1;
@@ -2914,6 +2914,24 @@ mod tests {
         c.caught_up_by(15, &mut a);
         assert_eq!(c.shows(), &e1[..]);
         assert_eq!(c.m.as_mut().unwrap().m().bs.group.at_s, 0, "unknown, not later than every change");
+    }
+
+    /// The same for the group's scene (aa28's review): its time, set on the group's look once the
+    /// scene is cued, counts as unknown when it is later than now; a time from before now stays.
+    #[test]
+    fn a_scene_catch_up_from_before_a_power_cut_to_all_counts_as_unknown() {
+        for (change_s, want) in [(900_000u32, 0u32), (12, 12)] {
+            reset_fx();
+            test_fx::MESH_S.with(|c| c.set(Some(15)));
+            test_fx::KNOWN.with(|k| k.set(true)); // (this fixture's effect known: no wait)
+            let mut b = Member::boot();
+            b.tick(500_000);
+            // The group's scene: its frames alone, not an effect.
+            b.catch_up(&scene(b"the group's", b"x"), change_s, 0x73);
+            b.m().bs.work.scene.as_mut().unwrap().1.flags |= SceneMsg::GROUP;
+            b.tick(1_000_000);
+            assert_eq!(b.m().bs.group_scene.map(|(_, at)| at), Some(want), "change_s {change_s}");
+        }
     }
 
     /// #2401: a jump reported while the kept times still wait does not move them (they were never
