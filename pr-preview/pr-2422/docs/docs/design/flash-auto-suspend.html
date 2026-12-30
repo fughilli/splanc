@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Flash auto-suspend: flash writes never stall the render task - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -1034,12 +1034,23 @@ few fixed levels, so two bad relocks can agree. How often it happens depends on 
 the relocks on main, with 0-3 bad locks kept per run of 100; 8 % and 3-7 on train 1229-629.</p>
 <p>One relock says nothing about the next: after a bad first one, 5 of 104 second ones were bad,
 after a good one 63 of 1718. So the best of several is a good lock. A light effect (unlocked frame
-at most <code class="docutils literal notranslate"><span class="pre">kBoostMaxCycles</span></code>) relocks at least <code class="docutils literal notranslate"><span class="pre">kConfirm</span></code> = 4 times and keeps a lock that is within
-1/40 of the best and that one more relock agrees with. A best from lighter frames is outvoted when
-<code class="docutils literal notranslate"><span class="pre">kOutvote</span></code> = 4 relocks agree with the slower one. There are at most <code class="docutils literal notranslate"><span class="pre">kLightTries</span></code> = 8 relock
-frames, about 12 ms of boosted time in single frames at least 8 frames apart; usually 4. Drawn from
-the logged costs, that keeps a bad lock in 0.01 % of the generations on train 1229-629’s image
-(two agreeing relocks: 1.9 %). A heavy effect keeps the two-relock rule.</p>
+at most <code class="docutils literal notranslate"><span class="pre">kBoostMaxCycles</span></code>) relocks at least <code class="docutils literal notranslate"><span class="pre">kConfirm</span></code> = 5 times and keeps a lock that is within
+1/40 of the best once <code class="docutils literal notranslate"><span class="pre">kMatches</span></code> = 3 earlier relocks agree with it. A best from lighter frames is
+outvoted when <code class="docutils literal notranslate"><span class="pre">kOutvote</span></code> = 6 relocks agree with the slower one. There are at most <code class="docutils literal notranslate"><span class="pre">kLightTries</span></code> = 16
+relock frames, about 20 ms of boosted time in single frames at least 8 frames apart; usually 5 to 8.
+If none of the first <code class="docutils literal notranslate"><span class="pre">kRejectTries</span></code> = 8 is faster than unlocked, it stops there. A heavy effect keeps
+the two-relock rule.</p>
+<p>The first version of this rule (four relocks, one other agreeing) was sized for 8 % bad relocks. On
+30 December 26-29 % were bad (trains 1230-654 and 655, four boards), and 2 of the 4 runs kept a bad
+lock, 5 % slow. Each relock was still independent of the one before. Drawn from those runs’ costs,
+the old rule keeps a bad lock in 0.48 % of the generations, the new one in 0.05 %, for 5.9 relocks on
+average instead of 4.4.</p>
+<p>On a board (c6-70c6bc, one hold, the image shifted by 1, 2, 4 and 6 KB): 20 to 35 % of the relocks
+were bad, 26 % over all four, and none of 347 kept locks. The old rule, applied to the same relocks,
+keeps 2 bad ones. The relock frame is as long as before (median 203 k cycles, worst 237.5 k; before
+237.2 k). A lock is kept a median of 1.2 s after the first relock’s result instead of 0.8 to 1.0 s,
+at worst after 2.6 s instead of 1.6 s; in between the effect runs locked, except for the relock
+frames.</p>
 <p><strong>A kept lock is rechecked.</strong> <code class="docutils literal notranslate"><span class="pre">kRecheckFrames</span></code> = 240 frames after a light effect’s lock was kept,
 in a quiet stretch with no flash write in progress, one more relock frame runs. As fast as the old
 lock: done. Faster by more than 1/40: the old one was bad, and is now repaired (<code class="docutils literal notranslate"><span class="pre">recheck-repaired</span></code>
