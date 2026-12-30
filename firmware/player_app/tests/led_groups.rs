@@ -342,7 +342,7 @@ fn led_groups_store_and_echo() {
         };
         ch.r#payload.extend_from_slice(w).unwrap();
         let f = encode(CMsg::UploadChunk(ch));
-        let mut v = LmUploadChunk { upload_id: 0, seq: 0, payload_off: 0, payload_len: 0, kind: 0, last: 0 };
+        let mut v = LmUploadChunk { upload_id: 0, seq: 0, payload_off: 0, payload_len: 0, kind: 0, last: 0, total: 0 };
         assert_eq!(unsafe { lm_parse_upload_chunk(f.as_ptr(), f.len(), &mut v) }, 1);
         assert_eq!(v.kind, 3, "kind GROUPS");
         reassembled.extend_from_slice(&f[v.payload_off as usize..(v.payload_off + v.payload_len) as usize]);
