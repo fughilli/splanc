@@ -70,20 +70,99 @@ BOOT_RE = re.compile(r"\[boot\] reset_reason=(\w+)")
 KIND_RE = re.compile(r"\[safe\] start=(\w+)")
 
 
+# The ROM's reset line: every start has it, except one whose first output went by before
+# the port was open (the start right after hitl-flash's reset).
+ROM_RE = re.compile(r"rst:0x[0-9a-f]+ \((\w+)\)")
+ROM_REASON = {"POWERON": "POWERON", "SW_CPU_RESET": "PANIC"}  # what the app's line says
+ROM_TO_APP_CHARS = 3000  # the app's reset_reason line follows the ROM's within this
+
+
 def starts(text: str) -> list[tuple[str, str]]:
-    """(reset reason, start kind) for every start on a console, in order. The kind is
-    normal / safe / bare from the "[safe] start=" line (none on a fresh start, which has
-    nothing to remember: "first"), "+crash" when the test image crashed in it."""
+    """(reset reason, start kind) for every start on a console, in order. A start is the
+    ROM's reset line, or the app's "[boot] reset_reason=" line with no ROM line just
+    before it; the app's reason wins when its line is whole (a C6 line can land in the
+    middle of it: "[boot] res[c6] ..."). The kind is normal / safe / bare from the
+    "[safe] start=" line (none on a fresh start: "first"), "+crash" when the test image
+    crashed in it."""
+    text = text or ""
+    marks: list[tuple[int, str]] = []  # (where the start begins, its reason)
+    rom_at = -(10**9)
+    app = {m.start(): m.group(1) for m in BOOT_RE.finditer(text)}
+    for m in sorted(
+        list(ROM_RE.finditer(text)) + list(BOOT_RE.finditer(text)), key=lambda m: m.start()
+    ):
+        if m.re is ROM_RE:
+            rom_at = m.start()
+            marks.append((m.start(), ROM_REASON.get(m.group(1), m.group(1))))
+        elif m.start() - rom_at <= ROM_TO_APP_CHARS and marks and marks[-1][0] == rom_at:
+            marks[-1] = (rom_at, app[m.start()])  # the same start: the app's own word
+        else:
+            marks.append((m.start(), m.group(1)))
     out = []
-    marks = list(BOOT_RE.finditer(text or ""))
-    for i, m in enumerate(marks):
-        seg = text[m.end() : marks[i + 1].start() if i + 1 < len(marks) else len(text)]
+    for i, (at, reason) in enumerate(marks):
+        seg = text[at : marks[i + 1][0] if i + 1 < len(marks) else len(text)]
         k = KIND_RE.search(seg)
         kind = "bare" if BARE_RE.search(seg) else (k.group(1) if k else "first")
         if CRASH_RE.search(seg):
             kind += "+crash"
-        out.append((m.group(1), kind))
+        out.append((reason, kind))
     return out
+
+
+# The OTA keyring the P4 app trusts is chosen at build time (--//firmware/ota:trust): the
+# update packages here are test-signed, so the images must trust the TEST ring. Both public
+# keys (firmware/ota/keys/*.pub) sit in the app image as raw SEC1 bytes; a release-trust
+# build carries release.pub (hold 4: every update refused "bad_signature").
+TEST_PUB = bytes.fromhex(
+    "0441aab9c6c47e247f73c98e1c356ab1166f5674bca117896755cb7ec42c63fb"
+    "d17c0f701df8e3ec99322b2a27db01aa62c6078b04d8ba7eb939f77744d602060d"
+)
+RELEASE_PUB = bytes.fromhex(
+    "04f746f3c2e2ddbd47de75ca4affed3f6a896294fa2198e14aee3c828872cce8"
+    "3d9da32103af68e80a19839669e128d950f5accb8fca402814953c4851d31c6d2e"
+)
+
+
+def trust_problems(tar: str) -> list[str]:
+    """Why this bundle's P4 app would refuse a test-signed update (empty: it would not)."""
+    import tarfile
+
+    with tarfile.open(tar) as t:
+        apps = [
+            m
+            for m in t.getmembers()
+            if m.isfile() and m.name.startswith("esp32p4_player") and m.name.endswith(".bin")
+        ]
+        if not apps:
+            return [f"{os.path.basename(tar)}: no P4 app image"]
+        out = []
+        for m in apps:
+            b = t.extractfile(m).read()
+            if RELEASE_PUB in b:
+                out.append(
+                    f"{m.name}: trusts the RELEASE ring (build with --//firmware/ota:trust=test)"
+                )
+            elif TEST_PUB not in b:
+                out.append(f"{m.name}: no TEST key in it")
+        return out
+
+
+def split_at_pause(text: str, tool: str) -> tuple[str, str]:
+    """The capture around the LAST time `tool` took the port: (what it read before the pause,
+    what it read after it started again). Without such a pause: ("", text)."""
+    at = text.rfind(f"[capture] paused for: {tool}")
+    if at < 0:
+        return "", text
+    back = text.find("[capture] started on", at)
+    after = (
+        ""
+        if back < 0
+        else text[text.find("\n", back) + 1 if text.find("\n", back) >= 0 else len(text) :]
+    )
+    return text[:at], after
+
+
+ABORT_RE = re.compile(r"abort\(\) was called")
 
 
 def starts_text(st: list[tuple[str, str]]) -> str:
@@ -223,16 +302,30 @@ class BareGate(Gate):
         t_pulse = time.monotonic()
         pst = starts(pulse)
         ph.note(f"after the deliberate EN pulse: {starts_text(pst)}")
-        looping = bool(pst) and pst[0][0] == "POWERON" and not any(k == "bare" for _, k in pst)
-        self.console_since("usb-before-second-flash")  # bare reads the capture from here on
+        # The capture since the pulse, up to the flash (bare reads the capture from here on;
+        # what came between the pulse's read and the flash taking the port, bare reads).
+        _, before = split_at_pause(self.console_since("usb-before-second-flash"), "hitl-monitor")
+        t_flash = time.monotonic()
         rc2, flog2 = self.flash_tar(
             ph, self.args.crash_tar, "crash-again", erase_fs=False, monitor=False, copy=False
         )
-        ph.note(f"second flash began {time.monotonic() - t_pulse:.0f} s after the pulse (wall)")
+        seen = pst + starts(before)
+        crashes_before = len(CRASH_RE.findall(pulse)) + len(ABORT_RE.findall(before))
+        looping = (
+            bool(pst)
+            and pst[0][0] == "POWERON"
+            and not any(k.startswith("bare") for _, k in seen)
+            and crashes_before >= 1
+        )
+        ph.note(
+            f"second flash called {t_flash - t_pulse:.0f} s after the pulse, took "
+            f"{time.monotonic() - t_flash:.0f} s; before it: {starts_text(seen)}, "
+            f"{crashes_before} crash(es), no bare start"
+        )
         ph.check(
             "usb_flash_while_looping",
             rc2 == 0 and looping,
-            f"rc={rc2}; at the pulse: {starts_text(pst)}",
+            f"rc={rc2}; from the pulse to the flash: {starts_text(seen)}",
         )
         st2 = starts(flog2)
         ph.note(f"starts after the second flash: {starts_text(st2)}")
@@ -246,9 +339,20 @@ class BareGate(Gate):
         ph = Phase("bare")
         text = getattr(self, "usb_loop_text", "")
         deadline = time.monotonic() + 300
+        first = True
         while time.monotonic() < deadline and not BARE_RE.search(text):
             time.sleep(10)
-            text += self.console_since(f"bare-wait-{int(time.monotonic())}")
+            got = self.console_since(f"bare-wait-{int(time.monotonic())}")
+            if first:
+                # Lines from just before the second flash took the port belong to the loop
+                # it flashed over, not to the starts after it.
+                tail, got = split_at_pause(got, "hitl-flash")
+                ph.note(
+                    f"until the second flash took the port: {len(ABORT_RE.findall(tail))} more "
+                    f"crash(es), starts {starts_text(starts(tail))}"
+                )
+                first = False
+            text += got
         st = starts(text)
         ph.note(f"starts up to the bare start: {starts_text(st)}")
         m = BARE_RE.search(text)
@@ -549,8 +653,29 @@ class BareGate(Gate):
         finally:
             await self._drop()
 
+    def preflight(self) -> list[str]:
+        """Offline, before any reservation: what would make the hold fail on the test side."""
+        out = []
+        for tar in (self.args.normal_tar, self.args.crash_tar):
+            out += trust_problems(tar)
+        for pkg in (self.args.update_pkg, self.args.older_pkg):
+            if pkg:
+                try:
+                    oc.split_package(open(pkg, "rb").read())
+                except (OSError, oc.OtaError) as e:
+                    out.append(f"{os.path.basename(pkg)}: {e}")
+        return out
+
     def run(self) -> int:
         a = self.args
+        bad = self.preflight()
+        if bad:
+            ph = Phase("preflight")
+            for b in bad:
+                ph.check("bundles", False, b)
+            log(ph.line())
+            log("[bare] nothing reserved: fix the bundles first")
+            return 1
         try:
             self.res.acquire()
             log(f"[bare] reserved {self.res.id} on {self.res.host} unit {self.res._unit}")
