@@ -303,3 +303,11 @@ py_test(
         requirement("websockets"),
     ],
 )
+
+# hitl_loader_write.py on fakes (#2501 review): the factory-sector check and the restore's report.
+py_test(
+    name = "loader_write_test",
+    srcs = ["test_loader_write.py"],
+    main = "test_loader_write.py",
+    deps = ["//pi/hitl/harness:loader_write"],
+)

@@ -2576,6 +2576,8 @@ cc_library(
         "devlog_keep.h",
         "devlog_wire.h",
         "ota_app.cpp",
+        "ota_ldr_write.cpp",
+        "ota_ldr_write.h",
         "serial_log.h",
         "trial.h",
         ":build_info_h",
@@ -2594,6 +2596,7 @@ cc_library(
     deps = [
         "//firmware/loader:loader_marker",
         "//firmware/ota:ota_ffi_hdr",
+        "//firmware/ota:ota_key",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
     ],
