@@ -8552,22 +8552,22 @@ void setup() {
   // TEST IMAGE (#2435 board proof): every normal and safe start crashes here, 4 s in, as a
   // confirmed image that crashes early would. Never shipped. The loop ends by itself even
   // if the bare start never came: after 16 crashes in a row (an RTC count of its own,
-  // cleared by a power cut) it stops crashing and runs on.
+  // started again at a power-on reset like the safe-start streak; a host's port open
+  // pulses EN) it stops crashing and runs on. Logged where the [safe] lines go.
   {
     static RTC_NOINIT_ATTR uint32_t crash_magic, crash_n;
-    if (crash_magic != 0xC4A5B00Fu) {
+    if (crash_magic != 0xC4A5B00Fu || esp_reset_reason() == ESP_RST_POWERON) {
       crash_magic = 0xC4A5B00Fu;
       crash_n = 0;
     }
     if (crash_n < 16) {
       crash_n++;
-      Serial.printf("[safe] test image: crashing on purpose in 4 s (start=%s, crash %u of 16)\n",
-                    safe_start_active() ? "safe" : "normal", (unsigned)crash_n);
-      Serial.flush();
+      Log().printf("[safe] test image: crashing on purpose in 4 s (start=%s, crash %u of 16)\n",
+                   safe_start_active() ? "safe" : "normal", (unsigned)crash_n);
       vTaskDelay(pdMS_TO_TICKS(4000));
       abort();
     }
-    Serial.printf("[safe] test image: 16 crashes, no bare start: running on\n");
+    Log().printf("[safe] test image: 16 crashes, no bare start: running on\n");
   }
 #endif
   if (safe_start_active() && g_n_modules > 0) {

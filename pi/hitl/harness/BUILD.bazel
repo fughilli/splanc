@@ -4964,6 +4964,13 @@ py_binary(
 # P4 bare start (#2435): a P4 whose confirmed image also crashes in safe start waits for an
 # update. USB flash while it loops, the bare start's refusals over Wi-Fi and Bluetooth, the
 # update out of it, clean-up to the release (hitl_p4_bare_start.py).
+py_library(
+    name = "p4_bare_start_lib",
+    srcs = ["hitl_p4_bare_start.py"],
+    imports = ["."],
+    deps = [":p4_release_gate_lib"],
+)
+
 py_binary(
     name = "p4_bare_start",
     srcs = ["hitl_p4_bare_start.py"],

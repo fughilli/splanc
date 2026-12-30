@@ -3,10 +3,14 @@
   setup    USB-flash this branch's normal bundle (--erase-fs), Improv-provision, turn the
            kiosk on with a throwaway owner secret (it must still hold after the update).
   usb      USB-flash the CRASH image (crashes in normal and safe starts, never in the bare
-           one; --keep-fs so kiosk.cfg stays), watch it restart-loop, then USB-flash it again
-           while it loops: USB flashing must work on a looping P4. If this fails, nothing
-           after it runs (the board is cleaned up).
-  bare     after 3 + 3 crashes the P4 is in its bare start: the console says so, Welcome
+           one; --keep-fs so kiosk.cfg stays) and watch it restart-loop on the flash's own
+           console read (no --monitor: hitl-monitor reopens the port, which pulses EN, a
+           POWERON that clears the start streak). Then ONE deliberate EN pulse (a fresh
+           loop) and at once the second USB flash while it loops: USB flashing must work on
+           a looping P4.
+  bare     from the second flash on, nothing touches the port or EN: the console is read
+           only from the reservation's capture (which never resets). After 3 + 3 crashes
+           the P4 is in its bare start: the console says so, Welcome
            carries safe_start.waiting_for_update, set_brightness / kiosk_unlock / ota_reboot /
            a rename come back Error "bare_start", get_ota_status answers, and over Wi-Fi (the
            C6's) a signed update begins and takes 4 chunks, then is aborted.
@@ -16,7 +20,11 @@
   cleanup  kiosk unlock + off, then USB-flash the published 1.19.5 bundle (--erase-fs) and read
            back its version and commit.
 
-Prints one `RESULT phase=<p> verdict=PASS|FAIL ...` per phase and exits 1 on any FAIL.
+Every phase runs, whatever the one before it found (a failed check is recorded and the
+next independent phase still runs: usb failing does not stop ble); only a welcome from
+another board stops the run (straight to clean-up). Every start the console shows is noted
+with its reset reason. Prints one `RESULT phase=<p> verdict=PASS|FAIL ...` per phase and
+exits 1 on any FAIL.
 """
 
 from __future__ import annotations
@@ -57,20 +65,61 @@ SECRET = "bare-start-test-0"  # a throwaway kiosk owner secret, only on this boa
 BARE_RE = re.compile(r"\[safe\] bare start \(try (\d+)\)")
 CRASH_RE = re.compile(r"\[safe\] test image: crashing on purpose")
 START_RE = re.compile(r"\[safe\] start=(\w+) failed=(\d+)")
+BOOT_RE = re.compile(r"\[boot\] reset_reason=(\w+)")
+# The start kind only: the C6's own lines can land in the middle of the P4's line.
+KIND_RE = re.compile(r"\[safe\] start=(\w+)")
+
+
+def starts(text: str) -> list[tuple[str, str]]:
+    """(reset reason, start kind) for every start on a console, in order. The kind is
+    normal / safe / bare from the "[safe] start=" line (none on a fresh start, which has
+    nothing to remember: "first"), "+crash" when the test image crashed in it."""
+    out = []
+    marks = list(BOOT_RE.finditer(text or ""))
+    for i, m in enumerate(marks):
+        seg = text[m.end() : marks[i + 1].start() if i + 1 < len(marks) else len(text)]
+        k = KIND_RE.search(seg)
+        kind = "bare" if BARE_RE.search(seg) else (k.group(1) if k else "first")
+        if CRASH_RE.search(seg):
+            kind += "+crash"
+        out.append((m.group(1), kind))
+    return out
+
+
+def starts_text(st: list[tuple[str, str]]) -> str:
+    return ", ".join(f"{r}:{k}" for r, k in st) or "none"
+
+
+def poweron_count(st: list[tuple[str, str]]) -> int:
+    return sum(1 for r, _ in st if r == "POWERON")
 
 
 class BareGate(Gate):
     def __init__(self, args, res=None) -> None:
         super().__init__(args, res)
+        self.ble_addr: str | None = None
+        self.usb_loop_text = ""
 
     def flash_tar(
-        self, ph: Phase, tar: str, tag: str, erase_fs: bool, seconds: int = 75
+        self,
+        ph: Phase,
+        tar: str,
+        tag: str,
+        erase_fs: bool,
+        seconds: int = 75,
+        monitor: bool = True,
+        copy: bool = True,
     ) -> tuple[int, str]:
+        """hitl-flash. monitor=False: only the flash's own console read after its reset
+        (hitl-flash reads the boot while it sets the board name; that open never resets),
+        no hitl-monitor after it (that open pulses EN: a POWERON)."""
         remote = f"{self.res.tmp}/{os.path.basename(tar)}"
-        self.res.scp_to([tar])
+        if copy:
+            self.res.scp_to([tar])
         flags = "--erase-fs " if erase_fs else ""
+        mon = f"--monitor --monitor-seconds {seconds}" if monitor else ""
         p = self.res.ssh_serialized(
-            f"hitl-flash {remote} {flags}--monitor --monitor-seconds {seconds}",
+            f"hitl-flash {remote} {flags}{mon}".rstrip(),
             capture=True,
             timeout=600,
         )
@@ -155,28 +204,60 @@ class BareGate(Gate):
     # --- USB flashing while the P4 loops --------------------------------------------
     def usb(self) -> Phase:
         ph = Phase("usb")
-        rc, flog = self.flash_tar(ph, self.args.crash_tar, "crash", erase_fs=False, seconds=25)
-        if rc != 0:
-            return ph
+        self.usb_loop_text = ""
+        rc, flog = self.flash_tar(ph, self.args.crash_tar, "crash", erase_fs=False, monitor=False)
+        st = starts(flog)
+        ph.note(f"starts after the first flash: {starts_text(st)}")
         n = len(CRASH_RE.findall(flog))
-        ph.check("loops", n >= 2, f"{n} test-image crashes in the 25 s after the flash")
-        # The second flash starts while it still loops (6 crashes, ~8 s each, before the bare
-        # start; the image stops crashing by itself after 16 in any case).
-        rc, flog2 = self.flash_tar(
-            ph, self.args.crash_tar, "crash-again", erase_fs=False, seconds=20
+        ph.check("loops", rc == 0 and n >= 2, f"{n} test-image crashes on the flash's console")
+        # Only the flash's own reset (one POWERON); the loop's restarts are its own panics.
+        ph.check(
+            "no_reset_but_the_flash_1",
+            poweron_count(st) == 1,
+            f"{poweron_count(st)} POWERON starts (want 1: the flash's reset)",
         )
-        ph.note(f"after the second flash: {len(CRASH_RE.findall(flog2))} crashes in 20 s")
-        ph.check("usb_flash_while_looping", rc == 0, f"rc={rc}")
+        # The loop reaches its bare start ~35 s after a reset, about when hitl-flash ends:
+        # one deliberate EN pulse starts a fresh loop, and the second flash follows at once
+        # (the bundle is on the rig already), well inside it.
+        pulse = self.console(4, "usb-pulse", reset=True)
+        t_pulse = time.monotonic()
+        pst = starts(pulse)
+        ph.note(f"after the deliberate EN pulse: {starts_text(pst)}")
+        looping = bool(pst) and pst[0][0] == "POWERON" and not any(k == "bare" for _, k in pst)
+        self.console_since("usb-before-second-flash")  # bare reads the capture from here on
+        rc2, flog2 = self.flash_tar(
+            ph, self.args.crash_tar, "crash-again", erase_fs=False, monitor=False, copy=False
+        )
+        ph.note(f"second flash began {time.monotonic() - t_pulse:.0f} s after the pulse (wall)")
+        ph.check(
+            "usb_flash_while_looping",
+            rc2 == 0 and looping,
+            f"rc={rc2}; at the pulse: {starts_text(pst)}",
+        )
+        st2 = starts(flog2)
+        ph.note(f"starts after the second flash: {starts_text(st2)}")
+        self.usb_loop_text = flog2
         return ph
 
     # --- the bare start ------------------------------------------------------------
     def bare(self) -> Phase:
+        """From the second flash's reset on, nothing reopens the port or pulses EN: the
+        console comes from the reservation's capture only (it never resets the board)."""
         ph = Phase("bare")
-        text, deadline = "", time.monotonic() + 300
+        text = getattr(self, "usb_loop_text", "")
+        deadline = time.monotonic() + 300
         while time.monotonic() < deadline and not BARE_RE.search(text):
-            text += self.console(20, f"bare-wait-{int(time.monotonic())}")
+            time.sleep(10)
+            text += self.console_since(f"bare-wait-{int(time.monotonic())}")
+        st = starts(text)
+        ph.note(f"starts up to the bare start: {starts_text(st)}")
         m = BARE_RE.search(text)
-        ph.check("bare_start", bool(m), f"starts seen {START_RE.findall(text)[-8:]}")
+        ph.check("bare_start", bool(m), f"starts {starts_text(st)}")
+        ph.check(
+            "no_reset_but_the_flash_2",
+            poweron_count(st) <= 1,
+            f"{poweron_count(st)} POWERON starts since the second flash (want 1: its reset)",
+        )
         self.save("console-bare.log", text)
         if not m:
             return ph
@@ -184,6 +265,9 @@ class BareGate(Gate):
             ln for ln in text[m.start() :].splitlines() if "littlefs" in ln.lower() or "/lfs" in ln
         ]
         ph.note(f"file-system lines after the bare start: {fs[:5] or 'none'}")
+        if self.host is None:
+            ph.check("network_checks", False, "no provisioned address (setup did not provision)")
+            return ph
         r = asyncio.run(self._bare_checks())
         for k, (ok, detail) in r.items():
             ph.check(k, ok, detail)
@@ -270,6 +354,9 @@ class BareGate(Gate):
         from server import proto_wire
 
         ph = Phase("ble")
+        if not self.ble_addr:
+            ph.check("ble_address", False, "no Bluetooth address (setup never saw the identity)")
+            return ph
         pkg = open(self.args.update_pkg, "rb").read()
         manifest, image, m = oc.split_package(pkg)
         frames = [
@@ -350,6 +437,9 @@ class BareGate(Gate):
         )
         if ph.verdict != "PASS":
             return ph
+        if self.host is None:
+            ph.check("locked_checks", False, "no provisioned address (setup did not provision)")
+            return ph
         res = asyncio.run(self._locked_checks())
         for k, (ok, detail) in res.items():
             ph.check(k, ok, detail)
@@ -398,6 +488,8 @@ class BareGate(Gate):
     def cleanup(self) -> Phase:
         ph = Phase("cleanup")
         try:
+            if self.host is None:
+                raise HarnessError("no provisioned address")
             asyncio.run(self._kiosk_off())
         except Exception as e:  # noqa: BLE001
             ph.note(f"kiosk off over the network failed ({type(e).__name__}); --erase-fs clears it")
@@ -462,22 +554,26 @@ class BareGate(Gate):
         try:
             self.res.acquire()
             log(f"[bare] reserved {self.res.id} on {self.res.host} unit {self.res._unit}")
-            try:
-                for step in (self.setup, self.usb, self.bare, self.ble):
+            for step in (self.setup, self.usb, self.bare, self.ble):
+                try:
                     ph = step()
+                except IdentityMismatch as e:
+                    ph = Phase("identity")
+                    ph.check("same_board", False, str(e))
                     self.phases.append(ph)
-                    if ph.verdict != "PASS":
-                        log(f"[bare] {ph.name} did not pass: stopping before the next phase")
-                        break
-            except IdentityMismatch as e:
-                ph = Phase("identity")
-                ph.check("same_board", False, str(e))
+                    break  # never talk to another board: straight to clean-up
+                except (HarnessError, ReserveError, Exception) as e:  # noqa: BLE001
+                    ph = Phase(step.__name__)
+                    ph.check("ran", False, f"{type(e).__name__}: {e}")
                 self.phases.append(ph)
-            except (HarnessError, ReserveError, Exception) as e:  # noqa: BLE001
-                ph = Phase("harness")
+                if ph.verdict != "PASS":
+                    log(f"[bare] {ph.name} did not pass: recorded; the next phase still runs")
+            try:
+                self.phases.append(self.cleanup())
+            except Exception as e:  # noqa: BLE001
+                ph = Phase("cleanup")
                 ph.check("ran", False, f"{type(e).__name__}: {e}")
                 self.phases.append(ph)
-            self.phases.append(self.cleanup())
         finally:
             self._close_forward()
             os.environ.setdefault("HITL_SERIAL_LOG_DIR", a.log_dir)
