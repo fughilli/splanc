@@ -533,6 +533,10 @@ void task(void *) {
         Log().printf("[mini] BUS: back: expander released\n");
       }
     }
+#if defined(LM_MINI_BUS_TEST)
+    // While the lines are held no transfer reaches the simulated ports: look at the reset pin here.
+    if (mini_bus_test::active()) mini_bus_test::ports_now(!mini_bus_test::pin_high(kGpioExpReset));
+#endif
     // Faults (expander inputs).
     bool exp_fresh = false;
     if (g_exp_up) {
