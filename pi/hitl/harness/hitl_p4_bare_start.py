@@ -385,6 +385,7 @@ class BareGate(Gate):
         super().__init__(args, res)
         self.real = res is None  # a rig reservation (not the host test's fake)
         self.minimal = getattr(args, "part", "all") == "C"
+        self.cleanup_line = ""
         self.ble_addr: str | None = None
         self.usb_loop_text = ""
         self.deadline: float | None = None  # monotonic end of the hold (set once reserved)
@@ -1117,14 +1118,50 @@ class BareGate(Gate):
 
     # --- clean-up ----------------------------------------------------------------------
     def cleanup(self) -> Phase:
+        """Back to the published 1.19.5, read back. Copy, flash and read-back get a second try
+        when the first raises or fails; the run's last line says how it ended either way
+        (PUBLISHED BACK <device>, or CLEANUP INCOMPLETE <device> <why>)."""
         ph = Phase("cleanup")
-        try:
-            if self.host is None:
-                raise HarnessError("no provisioned address")
-            asyncio.run(asyncio.wait_for(self._kiosk_off(), CLEANUP_NET_S))
-        except Exception as e:  # noqa: BLE001
-            ph.note(f"kiosk off over the network failed ({type(e).__name__}); --erase-fs clears it")
-        rc, flog = self.flash_tar(ph, self.args.cleanup_tar, "cleanup", erase_fs=True, seconds=60)
+        if not self.minimal:  # part C sets no kiosk
+            try:
+                if self.host is None:
+                    raise HarnessError("no provisioned address")
+                asyncio.run(asyncio.wait_for(self._kiosk_off(), CLEANUP_NET_S))
+            except Exception as e:  # noqa: BLE001
+                ph.note(
+                    f"kiosk off over the network failed ({type(e).__name__}); --erase-fs clears it"
+                )
+        why = "not run"
+        for attempt in (1, 2):
+            tp = Phase("cleanup")
+            try:
+                self._cleanup_once(tp, attempt)
+            except Exception as e:  # noqa: BLE001
+                tp.check("ran", False, f"{type(e).__name__}: {e}")
+            bad = [f"{w}({d})" for w, ok, d in tp.checks if not ok]
+            if not bad and tp.checks:
+                ph.checks.extend(tp.checks)
+                ph.notes.extend(tp.notes)
+                if attempt > 1:
+                    ph.note(f"the first try failed ({why}); the second passed")
+                why = ""
+                break
+            why = "; ".join(bad) or "nothing checked"
+            ph.note(f"clean-up try {attempt} failed: {why}")
+            if attempt == 2:
+                ph.checks.extend(tp.checks)
+        dev = getattr(self.args, "device", None) or self.res._unit
+        self.cleanup_line = (
+            f"PUBLISHED BACK {dev}" if not why else f"CLEANUP INCOMPLETE {dev} {why}"
+        )
+        ph.check("cleanup_complete", not why, self.cleanup_line)
+        return ph
+
+    def _cleanup_once(self, ph: Phase, attempt: int) -> None:
+        tag = "cleanup" if attempt == 1 else f"cleanup-{attempt}"
+        rc, flog = self.flash_tar(ph, self.args.cleanup_tar, tag, erase_fs=True, seconds=60)
+        if rc != 0:
+            return
         flog = ensure_booted(self.res, flog, 60)
         ok = f"build {self.args.cleanup_commit[:8]}" in flog or self.args.cleanup_commit[:8] in flog
         ph.check("read_back_p4", ok, f"want build {self.args.cleanup_commit[:8]} on the console")
@@ -1139,7 +1176,6 @@ class BareGate(Gate):
                 st is not None and st.app_version == 0,
                 f"app_version {st.app_version if st is not None else '?'}",
             )
-        return ph
 
     def _ble_ota_status(self):
         from server import proto_wire
@@ -1290,6 +1326,9 @@ class BareGate(Gate):
                 ph = Phase("cleanup")
                 ph.check("ran", False, f"{type(e).__name__}: {e}")
                 self.phases.append(ph)
+                self.cleanup_line = (
+                    f"CLEANUP INCOMPLETE {a.device or self.res._unit} {type(e).__name__}: {e}"
+                )
         finally:
             self._close_forward()
             os.environ.setdefault("HITL_SERIAL_LOG_DIR", a.log_dir)
@@ -1304,6 +1343,11 @@ class BareGate(Gate):
                 [{"phase": p.name, "verdict": p.verdict, "checks": p.checks} for p in self.phases],
                 indent=1,
             ),
+        )
+        # Always the last line, whatever happened before (a reservation was held).
+        log(
+            self.cleanup_line
+            or f"CLEANUP INCOMPLETE {a.device or self.res._unit} the clean-up never ran"
         )
         return 0 if all(p.verdict == "PASS" for p in self.phases) else 1
 

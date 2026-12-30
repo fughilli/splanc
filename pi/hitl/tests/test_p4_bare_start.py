@@ -30,6 +30,7 @@ import base64
 import contextlib
 import hashlib
 import heapq
+import io
 import json
 import os
 import re
@@ -721,12 +722,15 @@ class BareStartDryRun(unittest.TestCase):
         crash_logged: bool,
         normal_key: bytes = b.TEST_PUB,
         extra=("--usb-repeat", "--bare-wifi-checks"),
+        res_hook=None,
     ):
         d = tempfile.mkdtemp()
         serial = os.path.join(d, "serial")
         os.makedirs(serial)
         lamp = Lamp(serial, crash_logged)
         res = FakeReservation(lamp, serial)
+        if res_hook is not None:
+            res_hook(res)
         tars = {
             "esp32p4_player_c6_flashbundle.tar": bundle(
                 d, "esp32p4_player_c6_flashbundle.tar", "esp32p4_player_c6.bin", normal_key
@@ -880,6 +884,66 @@ class BareStartDryRun(unittest.TestCase):
         ]
         self.assertEqual(arms[:2], ["hello", "ota_begin"])
         self.assertEqual(set(arms[2:]), {"ota_chunk"})
+
+    def cleanup_run(self, hook):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc, gate, lamp, res = self.run_script(
+                crash_logged=True, extra=("--part", "C"), res_hook=hook
+            )
+        lines = [x for x in out.getvalue().splitlines() if x.strip()]
+        return rc, gate, lamp, lines
+
+    def test_cleanup_copy_fails_once_then_publishes_back(self):
+        """The clean-up's copy raises once (a dropped connection): the second try copies,
+        flashes and reads back, and the run's last line says the board is back."""
+
+        def hook(res):
+            plain = res.scp_to
+            failed = []
+
+            def scp_to(paths):
+                if not failed and any(
+                    os.path.basename(p) == "esp32p4-player-1.19.5.tar" for p in paths
+                ):
+                    failed.append(paths)
+                    raise subprocess.TimeoutExpired("scp", 60)
+                return plain(paths)
+
+            res.scp_to = scp_to
+
+        rc, gate, lamp, lines = self.cleanup_run(hook)
+        clean = next(p for p in gate.phases if p.name == "cleanup")
+        self.assertEqual(clean.verdict, "PASS", clean.checks)
+        self.assertTrue(any("the second passed" in n for n in clean.notes), clean.notes)
+        self.assertEqual(lamp.app_version, 0)
+        self.assertEqual(lines[-1], "PUBLISHED BACK p4-e")
+        self.assertEqual(rc, 0)
+
+    def test_cleanup_flash_always_fails_says_incomplete(self):
+        """Every clean-up flash ends with an error: two tries, then the last line says the
+        board was not put back, and why."""
+
+        def hook(res):
+            plain = res.ssh_serialized
+
+            def ssh_serialized(cmd, *a, **kw):
+                if cmd.startswith("hitl-flash") and "esp32p4-player-1.19.5.tar" in cmd:
+                    res.cleanup_flashes = getattr(res, "cleanup_flashes", 0) + 1
+                    return subprocess.CompletedProcess(cmd, 2, "A fatal error occurred", "")
+                return plain(cmd, *a, **kw)
+
+            res.ssh_serialized = ssh_serialized
+
+        rc, gate, lamp, lines = self.cleanup_run(hook)
+        clean = next(p for p in gate.phases if p.name == "cleanup")
+        self.assertEqual(clean.verdict, "FAIL")
+        self.assertEqual(gate.res.cleanup_flashes, 2)
+        self.assertTrue(
+            lines[-1].startswith("CLEANUP INCOMPLETE p4-e usb_flash_cleanup-2(hitl-flash rc=2)"),
+            lines[-1],
+        )
+        self.assertEqual(rc, 1)
 
     def test_a_rig_run_refuses_the_fakes_scheme(self):
         """Hold 6A: --scheme ws (the fake board's plain ws) went into a rig run and sent plain
