@@ -247,9 +247,9 @@ int tear() {
 // The C6's MD5 over the bundle's image at `off`, next to the bundle's: 1 same, 0 different,
 // < 0 an error. `hex` (33 bytes) gets the C6's.
 int same_as_bundle(const char* name, uint32_t off, char* hex) {
-  uint32_t size = 0, zsize = 0;
-  const uint8_t *z = nullptr, *want = nullptr;
-  if (!c6_bundle_image(kFull, off, &size, &z, &zsize) || !c6_bundle_md5(kFull, off, &want)) return C6DFU_R_BUNDLE;
+  uint32_t size = 0;
+  const uint8_t* want = nullptr;
+  if (!c6_bundle_image(kFull, off, &size) || !c6_bundle_md5(kFull, off, &want)) return C6DFU_R_BUNDLE;
   uint8_t have[16];
   if (const int rc = c6dfu_md5(off, size, have, printf)) return rc;
   for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", have[i]);
