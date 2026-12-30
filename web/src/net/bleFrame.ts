@@ -10,6 +10,10 @@
  * Pure + transport-free so it can be unit-tested without Web Bluetooth.
  */
 
+/** What one upload window or update chunk carries over Bluetooth (see bleTransport.ts): it has to
+ * fit, with its envelope, into the device's frame buffer (firmware ble_ffi.rs PLAYER_FRAME_MAX). */
+export const BLE_UPLOAD_CHUNK_BYTES = 1024;
+
 /** Prefix `payload` with its u32 big-endian length, ready to be chunked out. */
 export function frameWithLength(payload: Uint8Array): Uint8Array {
   const n = payload.length;

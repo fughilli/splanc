@@ -35,6 +35,7 @@
 import type { WifiLink } from "./wifiPolicy";
 import type { WelcomeMessage } from "@ledmapper/protocol";
 import type { OtaStatusFlat } from "./proto";
+import { BLE_UPLOAD_CHUNK_BYTES } from "./bleFrame";
 import { waitsForUpdate } from "./safeStart";
 
 export const MANIFEST_LEN = 108;
@@ -45,6 +46,8 @@ export interface OtaDevice {
   /** Its connection is up; absent: as long as there is a welcome. */
   readonly isConnected?: boolean;
   getOtaStatus(): Promise<OtaStatusFlat>;
+  /** The connection runs over Bluetooth: small chunks, one at a time. */
+  readonly overBluetooth?: boolean;
   /** How the device is reached, and whether it is on its own Wi-Fi (updateWifiProblem). */
   updateLink(): Promise<UpdateLink>;
   otaBegin(manifest: Uint8Array, allowDowngrade?: boolean, keyEpoch?: Uint8Array, sourceUrl?: string): Promise<OtaStatusFlat>;
@@ -371,8 +374,12 @@ export function keepPoweredText(board: DeviceBoard): string {
  * only (it has no Bluetooth), and its app slot is partly rewritten. If that Wi-Fi doesn't
  * work, an interrupted update leaves a lamp nobody can reach without a cable. So the lamp
  * has to be on that Wi-Fi now, and this connection has to run over it.
+ *
+ * `waiting`: a P4 that only waits for an update (safeStart.ts waitsForUpdate). It takes the
+ * update where it is and has nothing to lose, so Bluetooth will do, slow as it is.
  */
-export function updateWifiProblem(link: UpdateLink): string | null {
+export function updateWifiProblem(link: UpdateLink, waiting = false): string | null {
+  if (waiting && link.bluetooth) return null;
   if (link.wifi === "unprovisioned") {
     return (
       "This lamp has no Wi-Fi network set up, and an update needs one. Set up its Wi-Fi over Bluetooth, connect to it " +
@@ -423,6 +430,17 @@ const HANDOFF_RECOVERY_TEXT =
  * is partly rewritten) until an update completes. */
 const TRANSFER_RECOVERY_TEXT =
   `${RECOVERY_TEXT} It stays in its updater until an update completes; its settings are kept.`;
+
+/** The same over Bluetooth, on a lamp that takes the update where it is. */
+const BLE_RECOVERY_TEXT =
+  "Stay near the lamp, connect to it over Bluetooth again and start the update again. Its settings are kept.";
+
+/** How long the rest takes at the speed measured so far, once there is enough to go by. */
+export function timeLeftText(sent: number, left: number, ms: number): string {
+  if (ms < 10_000 || sent <= 0 || left <= 0) return "";
+  const min = Math.ceil((left / sent) * (ms / 60_000));
+  return min <= 1 ? "less than a minute left" : `about ${min} minutes left`;
+}
 
 /** Wait for the device's next handshake (`pred`), reporting the elapsed seconds once
  * a second so the UI never shows a silent spinner. A timeout becomes an OtaError
@@ -590,7 +608,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   };
   let handoffs = 0;
   const inApp = updatesInApp(dev.welcome);
-  const lostText = inApp ? TRANSFER_RECOVERY_TEXT : `${TRANSFER_RECOVERY_TEXT} ${SAME_NETWORK_TEXT}`;
+  const lostText = dev.overBluetooth ? BLE_RECOVERY_TEXT : inApp ? TRANSFER_RECOVERY_TEXT : `${TRANSFER_RECOVERY_TEXT} ${SAME_NETWORK_TEXT}`;
 
   /** From the app: ask it to restart into the loader and wait for the loader. An
    * in-app device takes the image where it is. */
@@ -619,7 +637,9 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
     if (st.error === "legacy_layout") {
       throw new OtaError("legacy_layout", "This device needs a one-time USB update before it can update over Wi-Fi.");
     }
-    if (inApp) return;
+    // A device that updates in its app keeps running it until the image is complete, whatever the
+    // network does; but in normal operation Bluetooth is far too slow for it.
+    if (inApp && (!dev.overBluetooth || waitsForUpdate(dev.welcome))) return;
     // Here, so that no way to start an update can skip it (the app, the agent, the bridge).
     let link: UpdateLink;
     try {
@@ -694,6 +714,8 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
         if (failed(st)) throw new OtaError(st.error, refusalText(st.error, "The updater refused the image"));
         offset = st.offset;
         chunk = Math.min(opts.chunkBytes ?? st.maxChunk ?? 4096, st.maxChunk || 4096);
+        // Older lamps report 4096 over Bluetooth too, and drop a frame that big unanswered.
+        if (dev.overBluetooth) chunk = Math.min(chunk, BLE_UPLOAD_CHUNK_BYTES);
         report("transfer", offset);
       }
       // Pipelined by default only where it pays: a device whose welcome says so
@@ -705,7 +727,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       // merges queued messages into one TLS record of up to 16 KB. A C6 drops a record
       // over 6 KB: four 4 KB chunks in one record wedged the session (the ota_status
       // timeout) and two or three closed it ("socket closed"), on the P4's front end.
-      const deflt = hasFeature(dev.welcome, "ota_pipeline") && hasFeature(dev.welcome, "tls_rx16k") ? 4 : 1;
+      const deflt = !dev.overBluetooth && hasFeature(dev.welcome, "ota_pipeline") && hasFeature(dev.welcome, "tls_rx16k") ? 4 : 1;
       const window = dev.otaPipelined ? Math.max(1, Math.floor(opts.window ?? deflt)) : 1;
       const flight: Promise<OtaStatusFlat>[] = [];
       let next = offset;
@@ -791,7 +813,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   if (installed) await restarting();
   await awaitDevice(dev, () => true, restartMs, waiting("Waiting for the new firmware", total),
     "reboot_timeout",
-    "The image was sent and verified, but the device didn't come back on Wi-Fi after restarting into it. " +
+    `The image was sent and verified, but the device didn't come back ${dev.overBluetooth ? "over Bluetooth" : "on Wi-Fi"} after restarting into it. ` +
       (inApp ? "It keeps trying and may still come back by itself: leave it switched on. " : "") +
       "Reload this page and reconnect to check which version it runs.",
     backAfterInstall);

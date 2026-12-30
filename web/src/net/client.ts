@@ -2055,9 +2055,14 @@ export class LedMapperClient {
     return this.ota({ type: "get_ota_status" });
   }
 
+  /** This connection runs over Bluetooth. */
+  get overBluetooth(): boolean {
+    return this.url.startsWith("ble:");
+  }
+
   /** For the update's Wi-Fi check (net/otaUpdate.ts updateWifiProblem). */
   async updateLink(): Promise<UpdateLink> {
-    const bluetooth = this.url.startsWith("ble:");
+    const bluetooth = this.overBluetooth;
     if (!(this.welcome?.features ?? []).includes("wifi_policy")) return { bluetooth, wifi: null };
     try {
       const p = await this.getWifiPolicy();

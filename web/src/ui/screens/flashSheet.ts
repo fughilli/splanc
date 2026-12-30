@@ -73,6 +73,7 @@ import {
   OtaError,
   pullsImage,
   startInstalled,
+  timeLeftText,
   unsteadyWifiText,
   awaitConnected,
   updateFirmware,
@@ -82,6 +83,7 @@ import {
   type OtaProgress,
 } from "../../net/otaUpdate";
 import { prepareUpdater } from "../../net/loaderWrite";
+import { keepAwake } from "../app/keepAwake";
 import { waitsForUpdate, WAITING_TEXT } from "../../net/safeStart";
 
 let openHandle: SheetHandle | null = null;
@@ -392,10 +394,11 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
           return;
         }
         slot.replaceChildren(
-          note(keepPoweredText(board)),
+          ...(target.overBluetooth ? [note(BLE_SLOW_TEXT)] : []),
+          note(powerText(target)),
           Button({
-            label: `Update ${name} over Wi-Fi`,
-            icon: "chip",
+            label: `Update ${name} over ${target.overBluetooth ? "Bluetooth" : "Wi-Fi"}`,
+            icon: target.overBluetooth ? "bluetooth" : "chip",
             variant: "primary",
             block: true,
             onClick: () => void startOtaUpdate(sheet, index, otaEntry, target),
@@ -416,11 +419,12 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
           slot.replaceChildren(note(legacyLayoutText(name)));
           return;
         }
-        // Only a lamp with a separate updater depends on its Wi-Fi during the update. The
+        // Only a lamp with a separate updater depends on its Wi-Fi during the update; any other
+        // still needs it for speed, unless it only waits for an update (updateWifiProblem). The
         // update asks again when it starts, so an unanswered question still offers the button.
         const problem =
-          board === "esp32c6"
-            ? await target.updateLink().then(updateWifiProblem, () => null)
+          board === "esp32c6" || (updatesInApp(w) && target.overBluetooth)
+            ? await target.updateLink().then((l) => updateWifiProblem(l, waiting), () => null)
             : null;
         if (!problem) return offer();
         slot.replaceChildren(
@@ -827,8 +831,20 @@ async function wifiGoesOn(sheet: SheetHandle, index: FirmwareIndex, entry: Firmw
 /** After this long without the lamp, the update also offers the steps to bring it back. */
 const OFFER_RECOVERY_MS = 180_000;
 
+/** Offered over Bluetooth only to a lamp that waits for an update (updateWifiProblem). */
+const BLE_SLOW_TEXT =
+  "Over Bluetooth this takes much longer than over Wi-Fi. If the lamp is on your Wi-Fi network, connect to it over Wi-Fi instead.";
+
+/** What the user does while the update runs. */
+function powerText(client: LedMapperClient): string {
+  return client.overBluetooth
+    ? "Keep the lamp switched on and stay near it. Leave this page open until the update is done."
+    : keepPoweredText(deviceBoard(client.welcome));
+}
+
 /** While the transfer is stopped: what the user does, and what happens by itself. */
-export function stoppedText(ssid: string): string {
+export function stoppedText(ssid: string, bluetooth = false): string {
+  if (bluetooth) return "Keep the lamp switched on, stay near it and leave this page open. It continues by itself once the connection is back.";
   return `Keep the lamp switched on and this page open. It continues by itself once it's back on ${ssid ? `“${ssid}”` : "its Wi-Fi network"}.`;
 }
 
@@ -851,7 +867,7 @@ async function startOtaUpdate(
   bar.append(fill);
   const log = document.createElement("pre");
   log.className = "flash-log";
-  const keepOn = note(keepPoweredText(deviceBoard(client.welcome)));
+  const keepOn = note(powerText(client));
   sheet.body.append(status, bar, keepOn, log);
   const appendLog = (line: string): void => {
     log.textContent += line + "\n";
@@ -877,14 +893,14 @@ async function startOtaUpdate(
     if (!stopped) {
       if (stoppedAt === null) return;
       stoppedAt = null;
-      keepOn.textContent = keepPoweredText(deviceBoard(client.welcome));
+      keepOn.textContent = powerText(client);
       help.el?.remove();
       help.el = null;
       return;
     }
     stoppedAt ??= Date.now();
     const lamp = lampId ? deviceStore.get(lampId) : undefined;
-    keepOn.textContent = stoppedText(lamp?.unfinishedUpdate?.ssid ?? "");
+    keepOn.textContent = stoppedText(lamp?.unfinishedUpdate?.ssid ?? "", client.overBluetooth);
     if (!help.el && lamp?.unfinishedUpdate && Date.now() - stoppedAt >= OFFER_RECOVERY_MS) {
       help.el = bringBack(lamp.id);
       keepOn.after(help.el);
@@ -893,6 +909,9 @@ async function startOtaUpdate(
   const settled = (): void => {
     if (lampId && client.isConnected && !inLoader(client.welcome)) deviceStore.setUnfinishedUpdate(lampId, null);
   };
+  /** The first bytes of this run, for the time left. */
+  let began: { at: number; sent: number } | null = null;
+  const sleepAgain = keepAwake();
   try {
     // The connection may be down right now, above all after "Update anyway" on unsteady Wi-Fi.
     await awaitConnected(client, {
@@ -902,7 +921,7 @@ async function startOtaUpdate(
       },
       stillWanted: () => appState.client === client,
     });
-    keepOn.textContent = keepPoweredText(deviceBoard(client.welcome));
+    keepOn.textContent = powerText(client);
     status.textContent = "Downloading firmware…";
     const { pkg, keyEpoch } = pullsImage(client.welcome)
       ? await maxPackage(client, entry)
@@ -928,13 +947,15 @@ async function startOtaUpdate(
         const pct = p.total > 0 ? Math.min(100, Math.round((p.sent / p.total) * 100)) : 0;
         fill.style.width = `${pct}%`;
         const text = OTA_PHASE_TEXT[p.phase];
+        if (p.phase === "transfer") began ??= { at: Date.now(), sent: p.sent };
+        const left = client.overBluetooth && began ? timeLeftText(p.sent - began.sent, p.total - p.sent, Date.now() - began.at) : "";
         if (p.phase === "resume" || (p.phase === "wait" && stoppedAt !== null)) showStopped(true);
         else showStopped(false);
         // While waiting on the device the message carries the elapsed seconds
         // ("Waiting for the updater (12 s)") — show it, so it never looks hung.
         status.textContent =
           p.phase === "transfer" || p.phase === "download"
-            ? `${text}… ${pct}% (${fmtKB(p.sent)} / ${fmtKB(p.total)})`
+            ? `${text}… ${pct}% (${fmtKB(p.sent)} / ${fmtKB(p.total)})${left ? `, ${left}` : ""}`
             : p.message && p.phase !== "done" && p.phase !== "rolled_back" && p.phase !== "resume"
               ? p.message
               : `${text}…`;
@@ -974,6 +995,8 @@ async function startOtaUpdate(
     }
     sheet.body.append(Button({ label: "Back", block: true, onClick: () => renderIdle(sheet, index, entry) }));
     toast(msg, { error: true });
+  } finally {
+    sleepAgain();
   }
 }
 
