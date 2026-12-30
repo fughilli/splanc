@@ -2464,7 +2464,7 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     // Off the dispatch, through the write queue (#2142: 1.1 s in place at 560+560).
     fs_write_async(kDriverPath, req, req_len);
   } else if (reply_arm == kArmDriverState && req_arm == kArmRemoveDriver) {
-    remove(kDriverPath);
+    fs_remove(kDriverPath);  // (its upload may still be queued: it must not land after)
     safe_start_file_written(kDriverPath);
   } else if (reply_arm == kArmWelcome && req_arm == kArmSetFixturePose) {
     // A validated room pose (or a clear): persist the frame unless commit=false.
@@ -2831,6 +2831,7 @@ static void poll_device_rename() {
   // so the new name survives one.
   if (!fs_wq_put(kNvsNameOp, reinterpret_cast<const uint8_t *>(g_device_name), strlen(g_device_name),
                  nullptr, 0, false)) {
+    fs_wq_supersede(kNvsNameOp);  // (an older name still queued must not land after)
     LOOP_TIMED("rename_nvs", prefs.putString("name", g_device_name));
   }
   LOOP_TIMED("rename_ble", improv_ble_set_name(g_device_name));
@@ -9831,15 +9832,7 @@ static void fs_wq_on_restart() { fs_wq_drain_here(); }
 // so the older queued data never lands after it.
 static void fs_wq_supersede(const char *path) {
   if (g_fs_wq_mtx == nullptr) return;
-  for (int i = 0; i < 2000; i++) {
-    fs_wq_lock();
-    fs_wq::Op *gone = g_fs_wq.drop(path);
-    const bool flying = g_fs_wq.in_flight(path);
-    fs_wq_unlock();
-    free(gone);
-    if (!flying) return;
-    vTaskDelay(1);
-  }
+  fs_wq::supersede(g_fs_wq, path, fs_wq_lock, fs_wq_unlock, fs_wq_free, [] { vTaskDelay(1); }, 2000);
 }
 
 // remove() for a path that may have a write queued.

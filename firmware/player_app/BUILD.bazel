@@ -1450,6 +1450,14 @@ cc_test(
     copts = ["-UNDEBUG"],
 )
 
+# main.cpp removes a file that may have a save queued only through the queue.
+py_test(
+    name = "fs_queued_paths_test",
+    size = "small",
+    srcs = ["fs_queued_paths_test.py"],
+    data = ["main.cpp"],
+)
+
 # A stored selection is replayed only onto the effect it was made for (fx_sel_tag.h): every
 # power-cut point of an effect save, in either write order.
 cc_test(
