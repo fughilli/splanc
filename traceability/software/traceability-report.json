@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6494,
+    "test_cases": 6513,
     "test_cases_owned": 1103,
-    "test_cases_unowned": 5391,
+    "test_cases_unowned": 5410,
     "test_cases_quarantined": 0,
-    "gaps": 166
+    "gaps": 175
   },
   "attribution": {
     "mode": "model",
@@ -369,6 +369,15 @@
         "in_lane": true
       },
       "//agent:loops_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//agent:manyControls_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4618,7 +4627,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1894,
+        "cases": 1912,
         "owned": 231,
         "quarantined": 0,
         "owners": [
@@ -8580,6 +8589,114 @@
       {
         "code": "unclaimed-tag",
         "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_refused_rig_is_unchanged declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_refused_rig_is_unchanged",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_slow_answer_succeeds_with_one_booking[20.0] declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_slow_answer_succeeds_with_one_booking[20.0]",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_slow_answer_succeeds_with_one_booking[45.0] declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_slow_answer_succeeds_with_one_booking[45.0]",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_an_unreachable_rig_fails_at_the_short_limit_without_booking declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_an_unreachable_rig_fails_at_the_short_limit_without_booking",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_limits_are_60s_for_the_answer_and_15s_to_reach_the_rig declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_limits_are_60s_for_the_answer_and_15s_to_reach_the_rig",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_no_answer_in_time_raises_without_a_second_booking[60.5] declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_no_answer_in_time_raises_without_a_second_booking[60.5]",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_no_answer_in_time_raises_without_a_second_booking[inf] declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_no_answer_in_time_raises_without_a_second_booking[inf]",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_other_requests_keep_one_short_limit declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_other_requests_keep_one_short_limit",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_the_booking_step_does_not_book_again_after_a_timeout declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_the_booking_step_does_not_book_again_after_a_timeout",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
         "message": "//web:chipUpdate_test#chipUpdate::a dropped connection that is back at once never says it declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
         "case": "//web:chipUpdate_test#chipUpdate::a dropped connection that is back at once never says it",
         "entities": [
@@ -9800,6 +9917,16 @@
     {
       "case": "//agent:loops_test#[target]",
       "target": "//agent:loops_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//agent:manyControls_test#[target]",
+      "target": "//agent:manyControls_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -38339,6 +38466,96 @@
       "file": "pi/hitl/tests/test_rejoin_loop_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_a_result_of_this_attempt_beats_a_carried_one",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_repeat_run::test_a_result_of_this_attempt_beats_a_carried_one",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_repeat_run.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_a_test_that_is_still_open_after_the_repeat_is_red",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_repeat_run::test_a_test_that_is_still_open_after_the_repeat_is_red",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_repeat_run.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_an_unreadable_carry_file_never_passes_a_test",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_repeat_run::test_an_unreadable_carry_file_never_passes_a_test",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_repeat_run.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_only_open_tests_run_again",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_repeat_run::test_only_open_tests_run_again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_repeat_run.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_the_new_verdict_holds_both_and_files_no_flake_twice",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_repeat_run::test_the_new_verdict_holds_both_and_files_no_flake_twice",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_repeat_run.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_without_a_usable_earlier_verdict_everything_runs[_empty]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_repeat_run::test_without_a_usable_earlier_verdict_everything_runs[_empty]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_repeat_run.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_without_a_usable_earlier_verdict_everything_runs[_gone]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_repeat_run::test_without_a_usable_earlier_verdict_everything_runs[_gone]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_repeat_run.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_without_a_usable_earlier_verdict_everything_runs[api0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_repeat_run::test_without_a_usable_earlier_verdict_everything_runs[api0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_repeat_run.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_without_a_usable_earlier_verdict_everything_runs[api1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_repeat_run::test_without_a_usable_earlier_verdict_everything_runs[api1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_repeat_run.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc0]",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc0]",
@@ -39256,6 +39473,114 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_reservation_scratch.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_refused_rig_is_unchanged",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reserve_timeout::test_a_refused_rig_is_unchanged",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reserve_timeout.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_slow_answer_succeeds_with_one_booking[20.0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reserve_timeout::test_a_slow_answer_succeeds_with_one_booking[20.0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reserve_timeout.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_slow_answer_succeeds_with_one_booking[45.0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reserve_timeout::test_a_slow_answer_succeeds_with_one_booking[45.0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reserve_timeout.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_an_unreachable_rig_fails_at_the_short_limit_without_booking",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reserve_timeout::test_an_unreachable_rig_fails_at_the_short_limit_without_booking",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reserve_timeout.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_limits_are_60s_for_the_answer_and_15s_to_reach_the_rig",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reserve_timeout::test_limits_are_60s_for_the_answer_and_15s_to_reach_the_rig",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reserve_timeout.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_no_answer_in_time_raises_without_a_second_booking[60.5]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reserve_timeout::test_no_answer_in_time_raises_without_a_second_booking[60.5]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reserve_timeout.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_no_answer_in_time_raises_without_a_second_booking[inf]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reserve_timeout::test_no_answer_in_time_raises_without_a_second_booking[inf]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reserve_timeout.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_other_requests_keep_one_short_limit",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reserve_timeout::test_other_requests_keep_one_short_limit",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reserve_timeout.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_the_booking_step_does_not_book_again_after_a_timeout",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reserve_timeout::test_the_booking_step_does_not_book_again_after_a_timeout",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reserve_timeout.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_ap_routing::test_a_pinned_unit_still_reaches_a_rig_without_an_ap",
@@ -90288,6 +90613,14 @@
             "PR-36"
           ],
           "relation": "verifies",
+          "path": "pi/hitl/tests/test_reserve_timeout.py",
+          "line": 23
+        },
+        {
+          "ids": [
+            "PR-36"
+          ],
+          "relation": "verifies",
           "path": "pi/hitl/tests/test_wifi_stations.py",
           "line": 14
         }
@@ -94154,6 +94487,60 @@
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_the_timeout_check_sees_a_short_pool_test declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_refused_rig_is_unchanged declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_slow_answer_succeeds_with_one_booking[20.0] declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_a_slow_answer_succeeds_with_one_booking[45.0] declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_an_unreachable_rig_fails_at_the_short_limit_without_booking declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_limits_are_60s_for_the_answer_and_15s_to_reach_the_rig declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_no_answer_in_time_raises_without_a_second_booking[60.5] declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_no_answer_in_time_raises_without_a_second_booking[inf] declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_other_requests_keep_one_short_limit declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reserve_timeout::test_the_booking_step_does_not_book_again_after_a_timeout declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
