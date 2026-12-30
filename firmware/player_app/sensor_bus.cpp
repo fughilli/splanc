@@ -837,10 +837,10 @@ static bool drv_task_lp() {
 }
 #endif
 
-void drv_started() {
-  if (g_drv_task) return;
+bool drv_started() {
+  if (g_drv_task) return true;
 #if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
-  if (drv_task_lp()) return;
+  if (drv_task_lp()) return true;
 #endif
 #if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
   g_drv_main_heap_bytes += kDrvTaskStack + sizeof(StaticTask_t);  // the heap task (#2225);
@@ -848,8 +848,13 @@ void drv_started() {
 #endif
   if (xTaskCreate(drv_task, "drv", kDrvTaskStack, nullptr, kDrvTaskPrio, &g_drv_task) != pdPASS) {
     g_drv_task = nullptr;
-    Log().print("[drv] driver task create FAILED (heap): the driver will not poll\n");
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
+    g_drv_main_heap_bytes -= kDrvTaskStack + sizeof(StaticTask_t);
+#endif
+    Log().print("[drv] driver task create FAILED (heap): driver refused\n");
+    return false;
   }
+  return true;
 }
 
 const LmDrvHost kDrvHost = {drv_alloc,     drv_free,      drv_bus_ensure, drv_scan,       cycles,
