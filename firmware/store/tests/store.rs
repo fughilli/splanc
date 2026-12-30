@@ -614,6 +614,22 @@ fn parse_upload_chunk_classifies_and_guards() {
 }
 
 #[test]
+fn parse_upload_chunk_reads_the_frame_total() {
+    // An older app sends no total: 0. A newer one names the whole frame's length on
+    // the first window, so the player can take one block of exactly that size.
+    let old = upload_chunk_frame(7, 0, false, pb::UploadChunk_::Kind::Effect, &[9; 32]);
+    assert_eq!(parse_upload_chunk(&old).unwrap().unwrap().total, 0);
+    let mut c = pb::UploadChunk::default();
+    c.r#upload_id = 7;
+    c.r#kind = pb::UploadChunk_::Kind::Effect;
+    c.r#payload.extend_from_slice(&[9; 32]).unwrap();
+    c.r#total = 1990;
+    let new = encode_client(pb::ClientMessage_::Msg::UploadChunk(c));
+    let v = parse_upload_chunk(&new).unwrap().unwrap();
+    assert_eq!((v.upload_id, v.total, v.payload.len()), (7, 1990, 32));
+}
+
+#[test]
 fn oom_at_capacity_plus_one_is_clean_and_rolls_back() {
     // Arena sized for exactly 512 stored LEDs.
     let led_size = core::mem::size_of::<StoredLed>();
