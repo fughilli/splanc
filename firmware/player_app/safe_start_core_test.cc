@@ -19,8 +19,12 @@ struct Lamp {
   uint32_t settings_crash_ms = 0;         // the saved settings crash this long after boot
   uint32_t always_crash_ms = 0;           // it crashes whatever the settings
   uint32_t way_ms = 3000;                 // a healthy way out needs this long
+  bool bare_ok = false;                   // a P4 with a confirmed image (#2435)
+  uint32_t bare_crash_ms = 0;             // even a bare start crashes this long after boot
+  bool client = false;                    // a client stays connected in bare starts, idle
   Reset why = Reset::kPower;
-  int starts = 0, safe = 0;
+  int starts = 0, safe = 0, bare = 0, trials = 0;
+  uint64_t last_trial_ms = 0;
   uint64_t ms = 0;
   SafeStart s;
 
@@ -34,7 +38,27 @@ struct Lamp {
   bool start(uint32_t run_ms = 10 * 60 * 1000) {
     s = SafeStart();
     starts++;
-    if (s.begin(rtc, why, remembered, watch, has_loader, loader_tried) == Start::kLoader) {
+    const Start st = s.begin(rtc, why, remembered, watch, has_loader, loader_tried, bare_ok);
+    if (st == Start::kBare) {
+      bare++;
+      for (uint32_t t = 0; t < run_ms; t += 1000, ms += 1000) {
+        if (bare_crash_ms && t >= bare_crash_ms) {
+          why = Reset::kCrash;
+          return false;
+        }
+        if (s.poll(rtc, t, true, false, true, client, false) == Act::kTrial) {
+          why = Reset::kPlanned;
+          return false;
+        }
+      }
+      why = Reset::kPlanned;
+      return true;
+    }
+    if (s.trial()) {
+      trials++;
+      last_trial_ms = ms;
+    }
+    if (st == Start::kLoader) {
       loader_tried = !note_broken;  // the glue's note, written at the hand-over
       loader_visits++;
       ms += 5 * 60 * 1000;  // no update comes: back to the app (a software reset)
@@ -241,5 +265,151 @@ int main() {
   for (const char *p : {"/lfs/tls_id.bin", "/lfs/mesh_ctr.bin", "/lfs/mesh_look.bin", "/lfs/pose.pb",
                         "/lfs/power.cfg", "/lfs/kiosk.cfg", "/lfs/colorcorr.lut", "/lfs/kp_a.0"})
     assert(!holds_setting(p));
+  // -- #2435: the P4's bare start --------------------------------------------------------
+  {  // Crashes in normal and safe starts, a confirmed image: a bare start after 3 + 3, and it
+     // stays there (the step that crashed is not run in it).
+    Lamp l;
+    l.bare_ok = true;
+    l.always_crash_ms = 2000;
+    for (int i = 0; i < 6; i++) assert(!l.start() && l.bare == 0);
+    l.start(60 * 1000);
+    assert(l.s.bare() && l.bare == 1 && l.s.cause() == Cause::kCrash);
+  }
+  {  // The same lamp before: the loop goes on for ever, no bare start (bare_ok false: a C6 or
+     // C3, or an image not confirmed yet, whose rollback decides).
+    Lamp l;
+    l.always_crash_ms = 2000;
+    for (int i = 0; i < 40; i++) assert(!l.start());
+    assert(l.bare == 0);
+  }
+  {  // A loader board keeps its loader: never a bare start.
+    Lamp l;
+    l.bare_ok = true;
+    l.has_loader = true;
+    l.always_crash_ms = 2000;
+    for (int i = 0; i < 40; i++) l.start();
+    assert(l.bare == 0 && l.loader_visits > 0);
+  }
+  {  // No way out (a dead C6), with or without crashes in between: never a bare start.
+    Lamp l;
+    l.bare_ok = true;
+    l.radio_dead = true;
+    for (int i = 0; i < 40; i++) l.start(5 * 60 * 1000);
+    assert(l.bare == 0);
+    Lamp m;
+    m.bare_ok = true;
+    m.radio_dead = true;
+    for (int i = 0; i < 40; i++) {
+      m.always_crash_ms = i % 2 ? 2000 : 0;
+      m.start(5 * 60 * 1000);
+    }
+    assert(m.bare == 0);
+  }
+  {  // A power cut at every step of the streak, and in the bare stage: the count starts again.
+    for (int cut_at = 0; cut_at < 8; cut_at++) {
+      Lamp l;
+      l.bare_ok = true;
+      l.always_crash_ms = 2000;
+      for (int i = 0; i < cut_at; i++) l.start(60 * 1000);
+      l.cut();
+      for (int i = 0; i < 6; i++) assert(!l.start() && !l.s.bare());
+      l.start(60 * 1000);
+      assert(l.s.bare());
+    }
+  }
+  {  // A crash in a bare start, and a planned restart (not a trial): still bare.
+    Lamp l;
+    l.bare_ok = true;
+    l.always_crash_ms = 2000;
+    for (int i = 0; i < 6; i++) l.start();
+    l.start(60 * 1000);
+    assert(l.s.bare());
+    l.bare_crash_ms = 3000;
+    assert(!l.start() && l.s.bare());
+    assert(!l.start() && l.s.bare());
+    l.bare_crash_ms = 0;
+    l.why = Reset::kPlanned;
+    l.start(60 * 1000);
+    assert(l.s.bare() && l.trials == 0);
+  }
+  {  // The way back without hands: a trial normal start after 10, 20, 40, then every 120
+     // minutes of nothing going on; each crashes, and it is straight back in the bare stage.
+    Lamp l;
+    l.bare_ok = true;
+    l.always_crash_ms = 2000;
+    for (int i = 0; i < 6; i++) l.start();
+    const uint32_t want_min[] = {10, 20, 40, 120, 120, 120};
+    for (uint32_t w : want_min) {
+      const uint64_t t0 = l.ms;
+      assert(!l.start(200 * 60 * 1000) && l.s.bare());  // the bare start, until its pause is over
+      assert((l.ms - t0) / 60000 == w);
+      const int trials = l.trials;
+      assert(!l.start() && l.trials == trials + 1);  // the trial crashes
+      assert(l.bare >= 1);
+    }
+  }
+  {  // A trial that lasts kStableMs ends the streak; one that crashes just before doesn't.
+    for (uint32_t crash : {kStableMs - 1000, kStableMs + 10000}) {
+      Lamp l;
+      l.bare_ok = true;
+      l.always_crash_ms = 2000;
+      for (int i = 0; i < 6; i++) l.start();
+      l.start(200 * 60 * 1000);  // bare, until the trial
+      l.always_crash_ms = crash;
+      assert(!l.start() && l.trials == 1);  // the trial, crashing at `crash`
+      const bool lasted = crash > kStableMs;
+      l.start(60 * 1000);
+      assert(l.s.bare() == !lasted);
+      if (lasted) assert(l.s.failed() == 1 && !l.s.safe());  // a crash count of 1, as any lamp
+    }
+  }
+  {  // A trial without a way out for kNoWayMs goes back to the bare stage too.
+    Lamp l;
+    l.bare_ok = true;
+    l.always_crash_ms = 2000;
+    for (int i = 0; i < 6; i++) l.start();
+    l.start(200 * 60 * 1000);
+    l.always_crash_ms = 0;
+    l.radio_dead = true;
+    assert(!l.start() && l.trials == 1);
+    l.start(60 * 1000);
+    assert(l.s.bare());
+  }
+  {  // A client or an update starts the pause again; an idle client holds it off for at most
+     // kBareHoldMs (a forgotten browser tab doesn't keep the lamp dark).
+    Kept k;
+    memset(&k, 0, sizeof k);
+    clear(k);
+    k.bare = 1;
+    seal(k);
+    SafeStart s;
+    assert(s.begin(k, Reset::kCrash, false, true, false, false, true) == Start::kBare);
+    uint32_t t = 0;
+    const uint32_t min = 60 * 1000;
+    for (; t < 9 * min; t += 1000) assert(s.poll(k, t, true, false, true, false, false) == Act::kNone);
+    // An update begins at 9 min and moves on for 15 min: no trial while it runs, nor 10 min after.
+    for (; t < 24 * min; t += 1000) assert(s.poll(k, t, true, false, true, true, true) == Act::kNone);
+    for (; t < 34 * min - 1000; t += 1000) assert(s.poll(k, t, true, false, true, false, false) == Act::kNone);
+    // A client connects at ~34 min and stays, idle: the pause (10) is over, the hold (30) isn't.
+    assert(s.poll(k, t, true, false, true, true, true) == Act::kNone);
+    const uint32_t c = t;
+    for (t += 1000; t < c + kBareHoldMs; t += 1000) assert(s.poll(k, t, true, false, true, true, false) == Act::kNone);
+    assert(s.poll(k, t, true, false, true, true, false) == Act::kTrial);
+    assert(k.flags & kTrialNext);
+    SafeStart n;
+    assert(n.begin(k, Reset::kPlanned, false, true, false, false, true) == Start::kNormal && n.trial());
+  }
+  {  // A confirmed new image installed from the bare stage (bare_ok false while it is pending):
+     // it starts normally and its health check decides; nothing of the bare stage is left.
+    Kept k;
+    memset(&k, 0, sizeof k);
+    clear(k);
+    k.bare = 1;
+    k.tries = 2;
+    seal(k);
+    SafeStart s;
+    assert(s.begin(k, Reset::kPlanned, false, true, false, false, false) == Start::kNormal);
+    assert(!s.trial() && k.bare == 0 && k.tries == 0);
+  }
   puts("safe_start_core_test: ok");
 }

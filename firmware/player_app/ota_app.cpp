@@ -429,6 +429,7 @@ void ota_app_restore_version() {
 }
 
 bool ota_app_pending() { return g_pending != kNotPending; }
+bool ota_app_receiving() { return false; }  // the loader receives it, not the app
 
 uint32_t ota_app_forget_wifi_wait_ms() {
   constexpr uint32_t kBleFinishMs = 12u * 60u * 1000u;  // a 4 MB loader over Bluetooth

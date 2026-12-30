@@ -34,6 +34,7 @@
 
 #include "firmware/loader/ota_kat.h"
 #include "carried_bundle.h"
+#include "firmware/player_app/safe_start.h"
 #include "firmware/p4/frontend_area/frontend_area.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/ota/ota_key.h"
@@ -455,8 +456,12 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
   // Room for the payload: the slot for the image, the slot's area for the front end after it.
   const uint32_t room =
       g_next->size + (frontend_areas_usable() && fe_area::area_for_slot(g_next->address) ? fe_area::kAreaSize : 0);
+  // A bare start (#2435) takes the same version or newer only: allow_downgrade is ignored, the
+  // floor is this image's version as NVS records it (app_version; 0 when it was USB-flashed,
+  // as today), and the key epoch above holds as ever.
+  const bool downgrade_ok = m.allow_downgrade && !safe_start_bare();
   const char *err = ota_session_begin(mf, m.manifest_len, key_err == nullptr, room, OTA_CHIP_ESP32P4,
-                                      app_version(), m.allow_downgrade, resume ? rec : nullptr,
+                                      app_version(), downgrade_ok, resume ? rec : nullptr,
                                       resume ? sizeof rec : 0);
   if (err != nullptr) return refuse(err, out, cap);
   // Persist the session before the first erase, so a dropped link or a power cut resumes.
@@ -770,6 +775,7 @@ void ota_app_boot() {
 bool ota_app_pending() { return g_pending; }
 // This image is confirmed and nothing is being installed: the C6 may be updated now.
 bool ota_app_idle() { return !g_pending && !ota_session_active() && g_restart_at == 0; }
+bool ota_app_receiving() { return ota_session_active(); }
 
 void ota_app_poll(bool render_alive, bool, bool, bool) {
   work_release_idle();
@@ -840,6 +846,7 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
       return reply_status(OTA_STATE_IDLE, out, cap);
     case OTA_ARM_REBOOT:
       if (m.target == 1) return refuse("no_loader", out, cap);  // the P4 has none (§5.1)
+      if (safe_start_bare()) return refuse("bare_start", out, cap);  // (lm_bare_start_gate too)
       g_restart_at = millis() + 400;
       return reply_status(OTA_STATE_REBOOTING, out, cap);
     default:

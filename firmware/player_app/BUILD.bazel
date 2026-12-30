@@ -3141,6 +3141,12 @@ P4_PLAYER_MODULES = select({
         ["LM_FXDG"],
         [":fxdg_fxb_res"],
     ),
+    # The bare start's test image (below).
+    (
+        "player_app_link_sdio_crash",
+        ["LM_P4_CRASH_UNLESS_BARE"],
+        [],
+    ),
 ]]
 
 firmware_binary(
@@ -3213,6 +3219,39 @@ p4_flash(
     partitions = "//firmware/p4:partitions_p4_ota_bin",
     tags = ["manual"],
     tool_from = ":flash_esp32c6_frontend",
+)
+
+# TEST IMAGE (-DLM_P4_CRASH_UNLESS_BARE, #2435): the P4 player crashing in every normal and
+# safe start, so that it reaches its bare start; pi/hitl/harness/hitl_p4_bare_start.py.
+# Never shipped.
+firmware_binary(
+    name = "esp32p4_player_c6_crash",
+    binary = ":player_app_link_sdio_crash",
+    board = "esp32p4",
+    flash_size = "16MB",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+p4_flash(
+    name = "flash_esp32p4_player_c6_crash",
+    app = ":esp32p4_player_c6_crash",
+    baud = P4_FLASH_BAUD,
+    extra_images = {"//firmware/p4/c6flash:c6_bundle_frontend": "0x700000"},
+    partitions = "//firmware/p4:partitions_p4_ota_bin",
+    tags = ["manual"],
+    tool_from = ":flash_esp32c6_frontend",
+)
+
+flash_bundle(
+    name = "esp32p4_player_c6_crash_flashbundle",
+    extra_json = json.encode({"chip_rev": {
+        "max": 399,
+        "min": 301,
+    }}),
+    flash = ":flash_esp32p4_player_c6_crash",
+    tags = ["manual"],
 )
 
 # The same flash as a bundle (flash.json + bins), for the app's USB flasher and the
