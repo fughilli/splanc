@@ -257,6 +257,38 @@ export async function leaveMesh(c: MeshAdminClient, provisionerToken?: Uint8Arra
   await admin(c, { leave: provisionerToken ? { provisionerToken } : {} });
 }
 
+/** leaveMesh by whichever right this app holds: the fixture's provisioner token, or else a grant
+ * signed with the mesh's admin key. The grant also works while the fixture is still joining,
+ * when ensureUnlocked leaves the connection locked. */
+export async function leaveMeshAsAdmin(
+  c: MeshAdminClient,
+  meshId: number,
+  provisionerToken: Uint8Array | null,
+  lookup: (meshId: number) => Promise<{ signer: MeshAdminSigner; delegation?: Uint8Array | null } | null>,
+): Promise<void> {
+  try {
+    return await leaveMesh(c, provisionerToken);
+  } catch (e) {
+    // No token, or one from an earlier time in the mesh.
+    if (!(e instanceof MeshAdminFailure) || !LOCKED_CODES.has(e.code)) throw e;
+    const k = await lookup(meshId);
+    if (!k) throw e;
+    await unlockFixture(c, k.signer, meshId, undefined, { delegation: k.delegation ?? null });
+  }
+  await leaveMesh(c);
+}
+
+/** MeshAdminResult.error "locked" (as a name, or as its number). */
+const LOCKED_CODES = new Set(["MESH_ADMIN_LOCKED", "2"]);
+
+/** Whether a fixture's key number is from before the mesh's. It is one byte and wraps (255 is
+ * followed by 1; 0: no key yet), so the nearer way round counts. */
+export function keyEpochOlder(fixture: number | undefined, mesh: number | undefined): boolean {
+  if (!fixture || !mesh) return false;
+  const ahead = (mesh - fixture + 255) % 255;
+  return ahead > 0 && ahead < 128;
+}
+
 export interface Rotation {
   keyEpoch: number;
   revVersion: number;

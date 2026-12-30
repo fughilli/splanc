@@ -47,4 +47,5 @@ const CSS = `
 }
 .stored-effect-sheet { display: flex; flex-direction: column; gap: var(--sp-3); }
 .stored-effect-controls-cap { margin-top: var(--sp-2); }
+.stored-effect-note { margin: 0; }
 `;

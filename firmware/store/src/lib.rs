@@ -149,6 +149,8 @@ pub struct UploadChunkView<'a> {
     /// 3 = GROUPS, 4 = MODULE (`UPLOAD_KIND_*`).
     pub kind: u32,
     pub payload: &'a [u8],
+    /// The whole frame's length (UploadChunk.total; 0 = not sent).
+    pub total: u32,
 }
 
 /// Read a base-128 varint out of `buf` at `*p`, advancing `*p`.
@@ -189,7 +191,7 @@ pub fn parse_upload_chunk(frame: &[u8]) -> Result<Option<UploadChunkView<'_>>, S
         return Err(StoreError::Decode);
     }
 
-    let mut v = UploadChunkView { upload_id: 0, seq: 0, last: false, kind: 0, payload: &[] };
+    let mut v = UploadChunkView { upload_id: 0, seq: 0, last: false, kind: 0, payload: &[], total: 0 };
     while p < inner_end {
         let tag = read_varint(frame, &mut p)?;
         let field = (tag >> 3) as u32;
@@ -199,6 +201,7 @@ pub fn parse_upload_chunk(frame: &[u8]) -> Result<Option<UploadChunkView<'_>>, S
             (2, 0) => v.seq = read_varint(frame, &mut p)? as u32,
             (3, 0) => v.last = read_varint(frame, &mut p)? != 0,
             (4, 0) => v.kind = read_varint(frame, &mut p)? as u32,
+            (6, 0) => v.total = read_varint(frame, &mut p)? as u32,
             (5, wt) if wt == WIRE_TYPE_LEN => {
                 let n = read_varint(frame, &mut p)? as usize;
                 let end = p.checked_add(n).ok_or(StoreError::Decode)?;

@@ -19,6 +19,7 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_requirements//rr:defs.bzl", "rr_rust_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 load("//firmware/loader:ota_flash.bzl", "ota_flash", "ota_package")
 load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
@@ -69,7 +70,10 @@ config_setting(
     flag_values = {":heap_census_enabled": "True"},
 )
 
-WS2812_SRCS = ["ws2812.h"] + select({
+WS2812_SRCS = [
+    "ws2812.h",
+    "ws2812_latch.h",
+] + select({
     "@embedded//platforms:is_esp32c3": ["ws2812_rmt.cpp"],
     ":ws2812_rmt_forced": ["ws2812_rmt.cpp"],
     "//conditions:default": ["ws2812_parlio.cpp"],
@@ -859,6 +863,22 @@ rust_test(
     ],
 )
 
+# The user's newer choice (a direct load, a scene cue) stays when an older mesh share comes
+# late, also after a restart. Own binary (FFI globals).
+rust_test(
+    name = "later_choice_vs_share_test",
+    srcs = ["tests/later_choice_vs_share.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/schedule",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # D-684 phase_sync() through the C ABI render loop: a fixture that boots an
 # hour into the show lights what the early one does. Own binary (FFI globals).
 rust_test(
@@ -1450,6 +1470,24 @@ cc_test(
     copts = ["-UNDEBUG"],
 )
 
+# The C6's LED driver against a made-up PARLIO peripheral: the frame, the latch low after it, and
+# that two full channels stay inside the transmit buffer.
+cc_test(
+    name = "ws2812_parlio_test",
+    srcs = [
+        "ws2812.h",
+        "ws2812_latch.h",
+        "ws2812_parlio.cpp",
+        "ws2812_parlio_test.cc",
+    ] + glob(["fake_parlio/**/*.h"]),
+    copts = [
+        "-UNDEBUG",
+        "-std=c++17",
+    ],
+    includes = ["fake_parlio"],
+    local_defines = ["LM_MAX_LEDS=1024"],
+)
+
 # Session takeover policy (#444): when a new client may take over the netstack player's
 # one wss session (an idle one), host-tested. Header-only; netstack_transport includes it.
 cc_test(
@@ -1963,11 +2001,17 @@ rust_test(
         "mesh_ffi.rs",
         "mesh_gw.rs",
         "mesh_heap.rs",
+        "mesh_release_files.rs",
         "mesh_topic.rs",
     ],
     crate_name = "mesh_ffi",
     crate_root = "mesh_ffi.rs",
+    data = [
+        "testdata/release_files/1.19.5/mesh.bin",
+        "testdata/release_files/1.19.5/mesh_look.bin",
+    ],
     edition = "2021",
+    env = {"RELEASE_MESH": "$(rootpath testdata/release_files/1.19.5/mesh.bin)"},
     deps = [
         "//firmware/mesh",
         "//firmware/mesh/swarm:swarm_net",
@@ -4445,5 +4489,58 @@ rust_test(
         "//fx_compiler",
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
+    ],
+)
+
+# The files the published 1.19.5 wrote (made-up values; how: tests/release_files.rs).
+filegroup(
+    name = "release_files_1_19_5",
+    srcs = glob(["testdata/release_files/1.19.5/*"]),
+)
+
+[
+    # A start on them keeps the map, effect, looks, schedule, loops, pose, power and kiosk;
+    # a start goes on whatever a damaged one holds. One process each: global FFI state.
+    rust_test(
+        name = name,
+        srcs = ["tests/release_files.rs"],
+        args = [
+            "--exact",
+            case,
+        ],
+        data = [
+            "testdata/release_files/1.19.5/map.pb",
+            ":release_files_1_19_5",
+        ],
+        edition = "2021",
+        env = {
+            "RELEASE_FILE": "$(rootpath testdata/release_files/1.19.5/map.pb)",
+            "RUST_MIN_STACK": "100663296",
+        },
+        deps = [
+            ":player_ffi_host",
+            "//fx_compiler",
+            "//shared/protocol/rust:ledmapper_pb",
+            "@crates//:micropb",
+        ],
+    )
+    for name, case in [
+        ("release_files_test", "a_start_on_the_files_keeps_everything"),
+        ("release_files_damaged_test", "a_start_goes_on_with_a_damaged_file"),
+        ("release_files_write_test", "write_the_files"),
+    ]
+]
+
+sh_test(
+    name = "release_files_listed_test",
+    size = "small",
+    srcs = ["tests/release_files_listed.sh"],
+    args = [
+        "$(rootpath :mesh_ffi_test)",
+        "$(rootpath :release_files_test)",
+    ],
+    data = [
+        ":mesh_ffi_test",
+        ":release_files_test",
     ],
 )

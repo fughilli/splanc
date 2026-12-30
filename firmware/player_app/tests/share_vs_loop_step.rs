@@ -296,7 +296,7 @@ fn a_group_share_pauses_a_running_loop_at_its_switch() {
     let a = share_frame("a", "void update() {}\nvec3 shade(Led led) { return vec3(0.5); }\n");
     let mut replaced: *const u8 = core::ptr::null();
     unsafe { lm_clock_test_set_mono_us(18_000_000) };
-    assert_eq!(unsafe { lm_fx_stage(a.as_ptr(), a.len(), 20_500, 18_000, &mut replaced) }, 1);
+    assert_eq!(unsafe { lm_fx_stage(a.as_ptr(), a.len(), 20_500, 18_000, 18_000_000, &mut replaced) }, 1);
     let mut log = Vec::new();
     let mut t = 18_000;
     let mut loaded = false;

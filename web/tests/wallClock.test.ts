@@ -234,3 +234,8 @@ test("set_clock_config encodes the override", () => {
   assert.deepEqual(back.ntpServers, ["time.cloudflare.com"]);
   assert.equal(back.ntpEnabled, true);
 });
+
+test("a set by a tap or the agent is not called \"by hand\": that names a chosen time server or chip", () => {
+  const st = state({ valid: true, source: "push", pushedBy: "manual", ageS: 70, errMs: 29 });
+  assert.equal(clockDetail(st), "Set from a phone or computer 1 min ago · ±29 ms");
+});

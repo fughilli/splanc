@@ -114,6 +114,7 @@ import type { SceneStateMessage } from "./proto";
 import { LiveControl, applyAt } from "./liveControl";
 import { fxbFormatProblem } from "./fxbFormat";
 import { fxbSizeProblem, meshMemberSizeProblem } from "./fxbSize";
+import { CLOSE_AFTER_ASK_MS, forgetUniforms, UniformsGate, type RunningEffect } from "./uniformsGate";
 import {
   meshAdminMessage,
   meshTopologyRequest,
@@ -237,6 +238,9 @@ export const UPLOAD_HELP_TOAST_MS = 12_000;
  * pass NO timeout and keep the wait-forever behavior. Sized to comfortably clear
  * a heap-tight C6's worst-case post-welcome round trip. */
 const REQUEST_TIMEOUT_MS = 8000;
+
+/** Messages that may start another effect (see net/uniformsGate.ts). */
+const EFFECT_CHANGE_TYPES = new Set(["set_effect", "submit_effect", "load_stored_effect", "loop_control", "cue_scene"]);
 
 /** Deadline for a sensor driver setup or removal (submit_driver / remove_driver ->
  * driver_state), after which the app says the lamp didn't answer and offers "Try again".
@@ -369,6 +373,14 @@ export const OTA_TRANSFER_TIMEOUT_MS = 30_000;
  * drew only the first 32. A pattern REPLACES the previous one, so a bigger set
  * can't be split across calls — callers send several frames instead. */
 export const MAX_COUNTING_BLOCKS = 32;
+
+/** The connection ended while a request was waiting for its answer. */
+export class SocketClosedError extends Error {
+  constructor() {
+    super("socket closed");
+    this.name = "SocketClosedError";
+  }
+}
 
 /** set_counting_pattern was handed more than MAX_COUNTING_BLOCKS blocks. Thrown
  * before anything is sent, so older firmware can't truncate it silently. */
@@ -1102,7 +1114,7 @@ export class LedMapperClient {
         }
         this.welcome_ = null;
         this.live.onDisconnect();
-        this.failWaiters(new Error("socket closed"));
+        this.failWaiters(new SocketClosedError());
         if (hadWelcome) this.events.onDisconnected?.();
         const kind: ConnectFailureKind = timedOut ? "timeout" : "failed";
         if (!hadWelcome && !this.closed) this.events.onAttemptFailed?.(kind, this.attempt);
@@ -2869,18 +2881,81 @@ export class LedMapperClient {
 
   /** Fetch an effect's uniform manifest + current live values for UI
    * hydration. Omit `effectId` for the active effect. `deck` (FUG-110) targets
-   * deck A (0, default) or B (1). A deadline releases the reply slot if a
-   * background poll gets no answer. */
+   * deck A (0, default) or B (1). Without `timeoutMs` the usual request deadline
+   * applies. An effect with too many controls for the lamp's firmware comes back
+   * with its id, no controls and `unavailable` set (net/uniformsGate.ts). */
   async getEffectUniforms(effectId?: string, deck = 0, timeoutMs = 0): Promise<EffectUniformsMessage> {
-    return (await this.request(
-      {
-        type: "get_effect_uniforms",
-        ...(effectId !== undefined ? { effectId } : {}),
-        deck,
-      } as unknown as ClientMessage,
-      "effect_uniforms",
-      timeoutMs,
-    )) as unknown as EffectUniformsMessage;
+    const w = this.welcome_;
+    const gate = new UniformsGate(this.url, `${w?.fwVersion ?? ""}|${w?.fwGitCommit ?? ""}`, deck);
+    const wait = timeoutMs > 0 ? timeoutMs : this.requestTimeoutMs;
+    const unavailable = (id: string, fxbBytes = 0): EffectUniformsMessage =>
+      ({ type: "effect_uniforms", effectId: id, manifest: new Uint8Array(), current: [], deck, unavailable: { fxbBytes } });
+    const suspicious = gate.suspicious;
+    const running = suspicious ? await this.runningEffect(deck, wait) : null;
+    // Another effect, asked for by name: nothing is known about that one.
+    const other = effectId !== undefined && running !== null && effectId !== running.effectId;
+    if (!other && gate.blocks(running)) return unavailable(running?.effectId ?? gate.effectId, running?.fxbBytes);
+    const askedAt = this.now();
+    try {
+      const r = (await this.request(
+        {
+          type: "get_effect_uniforms",
+          ...(effectId !== undefined ? { effectId } : {}),
+          deck,
+        } as unknown as ClientMessage,
+        "effect_uniforms",
+        wait,
+      )) as unknown as EffectUniformsMessage;
+      if (!other) gate.clear();
+      return r;
+    } catch (e) {
+      if (other) throw e;
+      if (e instanceof ServerErrorReply) {
+        if (e.code !== "too_large") throw e;
+        const now = running ?? (await this.runningEffect(deck, wait));
+        gate.block(now);
+        return unavailable(now?.effectId ?? effectId ?? "", now?.fxbBytes);
+      }
+      if (e instanceof RequestTimeoutError) {
+        if (!this.url.startsWith("ble:")) throw e;
+        // Bluetooth delivers in order: if a later question is answered and this one still
+        // isn't, no answer to it is coming.
+        const late: { reply: EffectUniformsMessage | null } = { reply: null };
+        const waiter = {
+          resolve: (m: ServerMessage) => {
+            late.reply = m as unknown as EffectUniformsMessage;
+          },
+          reject: () => undefined,
+        };
+        if (this.waiters.has("effect_uniforms")) throw e;
+        this.waiters.set("effect_uniforms", waiter);
+        let now: RunningEffect | null;
+        try {
+          now = await this.runningEffect(deck, wait);
+        } finally {
+          if (this.waiters.get("effect_uniforms") === waiter) this.waiters.delete("effect_uniforms");
+        }
+        if (late.reply !== null) return late.reply;
+        if (now === null) throw e;
+        gate.block(now);
+        return unavailable(now.effectId, now.fxbBytes);
+      }
+      if (e instanceof SocketClosedError && this.now() - askedAt <= CLOSE_AFTER_ASK_MS) gate.closed(running);
+      throw e;
+    }
+  }
+
+  /** The effect loaded on `deck`, or null if the lamp can't say. */
+  private async runningEffect(deck: number, timeoutMs: number): Promise<RunningEffect | null> {
+    if (!(this.welcome_?.features ?? []).includes("list_effects")) return null;
+    try {
+      const r = (await this.request({ type: "list_effects" } as unknown as ClientMessage, "effect_list", timeoutMs)) as unknown as EffectListMessage;
+      const on = (r.effects ?? []).find((x) => (x.deck ?? 0) === deck);
+      return { effectId: on?.effectId ?? "", fxbBytes: on?.fxbBytes ?? 0 };
+    } catch (e) {
+      if (e instanceof ServerErrorReply) return null;
+      throw e;
+    }
   }
 
   /** Configure effect perf instrumentation (perf-monitoring.md). `mode` picks
@@ -3116,6 +3191,8 @@ export class LedMapperClient {
       this.sock.send(bytes);
       this.bytesQueued += bytes.length;
       this.noteSent(msg.type as string);
+      // A lamp that can't name its running effect: this may start another one.
+      if (EFFECT_CHANGE_TYPES.has(msg.type as string) && !(this.welcome_?.features ?? []).includes("list_effects")) forgetUniforms(this.url);
       this.noteAwaitingReply(msg.type as string);
       if (route.kind === "large") meshLargeSender()?.share(this, msg, route.inner);
       if (KIOSK_ACTIVITY_TYPES.has(msg.type as string)) for (const fn of this.activitySubs) fn();
@@ -3232,7 +3309,10 @@ export class LedMapperClient {
           this.events.onServerError?.("mesh", err);
         }
         for (const fn of this.meshSubs) fn(info.result);
-        if (!this.waiters.has("mesh")) return;
+        // Never the answer to a get_mesh or mesh_admin in flight: those get a state or an
+        // admin answer. Taken as one, it emptied meshState, and the next whole-mesh change
+        // went to the connected fixture alone.
+        return;
       }
     }
     if ((msg.type as string) === "kiosk_status") {
@@ -3581,6 +3661,7 @@ export class LedMapperClient {
           // A copy: encodeClient's bytes-field path base64s the payload, and a subarray
           // view would keep the whole frame's backing buffer alive.
           payload: frame.slice(off, end),
+          ...(seq === 0 ? { total: frame.length } : {}),
         } as unknown as ClientMessage;
         if (depth > 1) {
           if (last) {
