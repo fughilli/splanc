@@ -494,7 +494,7 @@ pub unsafe extern "C" fn lm_fxs_load(
     let Some(CArm::LoadStoredEffect(m)) = client_arm(frame) else {
         return encode_reply(&fx_error("not_found", "no stored effect with that effect_id"), out, cap);
     };
-    let d = super::deck_index(m.deck());
+    let d = super::deck_or_cut(super::deck_index(m.deck()));
     FX_LAST_DECK = d as u32;
     super::loop_ffi::note_frame(frame);
     super::kiosk_ffi::note_frame(frame, 0);
