@@ -79,9 +79,13 @@ static mut L2CAP: L2capReassembler = L2capReassembler::new();
 /// frame is one window + envelope; this also bounds a non-sharded control
 /// message (rename/set_effect/…). A frame past this is dropped (use WS instead).
 const PLAYER_FRAME_MAX: usize = 1536;
-/// A partial frame plus everything one ring drain can push before the next take: the
-/// HCI ring (improv_ble_netstack.cpp s_rbuf) holds at most RING_BYTES of packets.
-const PLAYER_RX_CAP: usize = PLAYER_FRAME_MAX + 4 + RING_BYTES as usize;
+/// One whole frame plus one more write: while a whole frame waits to be taken, the ring
+/// drain (improv_ble_netstack.cpp) moves ACL data out of the HCI ring only if a whole
+/// write still fits here (ns_ble_player_rx_room), so the rest waits in the ring, which
+/// the write credits already size. A write can carry the end of one frame and the start
+/// of the next, hence the extra write. A write's value is at most our ATT MTU - 3.
+const PLAYER_WRITE_MAX: usize = ledmapper_netstack::gatt::ATT_MTU as usize - 3;
+const PLAYER_RX_CAP: usize = PLAYER_FRAME_MAX + 4 + PLAYER_WRITE_MAX;
 /// Largest reply (matches the firmware's tx buffer); notified back in MTU chunks.
 const PLAYER_REPLY_MAX: usize = 2048;
 /// Notify chunk on a link that never exchanged MTUs (the vendor + legacy app write unit);
@@ -181,10 +185,21 @@ struct HeapBuf {
     ptr: *mut u8,
     len: usize,
     cap: usize,
+    /// Static memory set aside at build time (attach): never freed, never refused.
+    fixed: bool,
 }
 impl HeapBuf {
     const fn new() -> Self {
-        HeapBuf { ptr: core::ptr::null_mut(), len: 0, cap: 0 }
+        HeapBuf { ptr: core::ptr::null_mut(), len: 0, cap: 0, fixed: false }
+    }
+    /// Back this buffer with memory set aside for it (D-962: an essential function's memory
+    /// is never asked for at the moment it is needed).
+    fn attach(&mut self, mem: *mut u8, cap: usize) {
+        self.free();
+        self.ptr = mem;
+        self.cap = cap;
+        self.len = 0;
+        self.fixed = true;
     }
     fn alloc(&mut self, cap: usize) {
         self.free();
@@ -196,6 +211,10 @@ impl HeapBuf {
         }
     }
     fn free(&mut self) {
+        if self.fixed {
+            self.len = 0; // set-aside memory stays attached
+            return;
+        }
         if !self.ptr.is_null() {
             unsafe { free(self.ptr) };
         }
@@ -251,9 +270,12 @@ impl PlayerRx {
     const fn new() -> Self {
         PlayerRx { buf: HeapBuf::new() }
     }
-    /// (Re)allocate the reassembly buffer for a new BLE session.
+    /// The reassembly buffer for a new BLE session: the memory set aside for it.
     fn alloc(&mut self) {
-        self.buf.alloc(PLAYER_RX_CAP);
+        if !self.buf.ready() {
+            self.buf.attach(core::ptr::addr_of_mut!(PLAYER_RX_MEM) as *mut u8, PLAYER_RX_CAP);
+        }
+        self.buf.clear();
     }
     /// Release the reassembly buffer back to the heap (session ended).
     fn release(&mut self) {
@@ -300,6 +322,11 @@ impl PlayerRx {
 }
 
 static mut PLAYER_RX: PlayerRx = PlayerRx::new();
+// The player transport's receive memory, set aside at build time (.bss): the phone's way back into
+// a lamp, and the path that finishes an interrupted recovery replacement, so it must never
+// depend on what is free when a phone connects (a refused 3,844 B buffer silently dropped
+// every request at 550+ LEDs per channel with driver, mesh and Wi-Fi up).
+static mut PLAYER_RX_MEM: [u8; PLAYER_RX_CAP] = [0; PLAYER_RX_CAP];
 // The current reply, length-prefixed, drained to the central in MTU chunks.
 // Heap-backed (see HeapBuf): allocated on connect, freed on disconnect.
 static mut PLAYER_TX: ReplyDrain = ReplyDrain::new();
@@ -902,6 +929,54 @@ pub extern "C" fn ns_ble_mesh_stats(out: *mut u32) {
         None => (0, 23, unsafe { MESH_STATS }),
     };
     o.copy_from_slice(&[flags, mtu, st.frames_tx, st.writes, st.notifies, st.credit_waits]);
+}
+
+/// Bytes the reassembler can still take: the ring drain moves a packet only when its
+/// payload fits (the rest waits in the ring, within the write credits).
+#[no_mangle]
+pub extern "C" fn ns_ble_player_rx_room() -> u32 {
+    unsafe {
+        // Hold packets back only while a whole frame waits for the player loop (it will be
+        // taken, so the room comes back); otherwise the old overflow resync applies, so a
+        // frame nobody takes can never stall the ring.
+        let s = PLAYER_RX.buf.as_slice();
+        let waiting = blemesh::frame_head(s).is_some_and(|(_, flen)| s.len() >= 4 + flen);
+        if !PLAYER_RX.buf.ready() || !waiting {
+            return u32::MAX;
+        }
+        (PLAYER_RX.buf.cap - PLAYER_RX.buf.len()) as u32
+    }
+}
+
+/// The next complete player frame, in place (no copy): its payload pointer in `*out` and
+/// its length; 0 if none. Pass the length to ns_ble_player_frame_done once handled.
+#[no_mangle]
+pub extern "C" fn ns_ble_player_frame_peek(out: *mut *const u8) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    unsafe {
+        let s = PLAYER_RX.buf.as_slice();
+        let Some((is_mesh, flen)) = blemesh::frame_head(s) else { return 0 };
+        if is_mesh {
+            return 0;
+        }
+        if flen == 0 || flen > PLAYER_FRAME_MAX {
+            PLAYER_RX.buf.clear(); // bad length: resync (the caller answers too_large)
+            return u32::MAX;
+        }
+        if s.len() < 4 + flen {
+            return 0;
+        }
+        *out = s.as_ptr().add(4);
+        flen as u32
+    }
+}
+
+/// Drop the frame ns_ble_player_frame_peek returned.
+#[no_mangle]
+pub extern "C" fn ns_ble_player_frame_done(len: u32) {
+    unsafe { PLAYER_RX.buf.drain_front(4 + len as usize) };
 }
 
 #[no_mangle]

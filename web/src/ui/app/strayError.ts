@@ -23,6 +23,8 @@ export interface StrayErrorNotice {
 export function strayErrorNotice(code: string, message: string, now: number, lastToastAt: number): StrayErrorNotice {
   if (now - lastToastAt < STRAY_ERROR_TOAST_MS) return { toast: null, toastAt: lastToastAt };
   const why = message || code;
+  // A lamp that couldn't take the request just now (its fixed Bluetooth answer, D-962).
+  if (code === "busy") return { toast: "The lamp is busy, try again.", toastAt: now };
   const text = code === "mesh" ? `That change didn't go through: ${why}` : `The lamp didn't apply that change: ${why}`;
   return { toast: text, toastAt: now };
 }

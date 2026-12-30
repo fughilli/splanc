@@ -27,7 +27,7 @@ use core::convert::Infallible;
 use core::ffi::c_void;
 use core::ptr::{addr_of, addr_of_mut};
 
-use core::sync::atomic::AtomicBool;
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering as AtOrd};
 
 use ledmapper_arena::Arena;
 use ledmapper_bss::BssOption;
@@ -665,15 +665,272 @@ union FxAux {
     deck_b: core::mem::ManuallyDrop<DeckState>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AuxOwner {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum AuxOwner {
     Free,
     Video,
     DeckB,
+    /// Split in two halves, each holding one whole frame (see [`Half`]): an effect upload
+    /// arriving, a frame read back from flash for its dispatch, or a frame lent to the
+    /// littlefs writer until it is saved. Two halves let a new upload arrive while the last
+    /// one is still being saved (someone editing live pushes every second or two; a save takes
+    /// up to 1.5 s at 560+560). The frame is decoded in one piece without a heap block of its
+    /// size, which a fragmented heap often lacks (a 4,011 B effect at 560+560 with the mesh
+    /// on: 9.5 KB free, largest block 2.5 KB; HITL 12-28).
+    Halves,
+}
+
+/// What one half of the aux region holds (Halves).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub(crate) enum Half {
+    Free = 0,
+    /// An effect upload arriving (lm_upload_stage .. lm_upload_unstage).
+    Upload = 1,
+    /// A frame read back from flash (boot replay, a stored effect's load), for its dispatch.
+    Stage = 2,
+    /// Lent to the write queue (lm_aux_lend): the writer task saves it, then gives it back
+    /// (lm_aux_return, from the writer task: the only transition another task makes).
+    Save = 3,
+}
+
+/// One half: the largest frame an upload or a read-back holds there.
+pub(crate) const AUX_HALF: usize = core::mem::size_of::<FxAux>() / 2;
+// Both halves hold the largest frame the transports take (upload_ram.h kRxCap: the effect
+// limit 4,096 B + 512 B of envelope).
+const _: () = assert!(AUX_HALF >= 4096 + 512);
+
+/// An upload that sent no window for this long is stuck: anyone else may take its half (its
+/// next window is answered no_memory). A scheduled effect, a crossfade or a video stream
+/// never waits on an abandoned upload for more than this (main.cpp frees its other state
+/// after 15 s).
+pub(crate) const AUX_UPLOAD_STALE_MS: u32 = 3000;
+
+/// THE rule for who may take the aux region from whom: every change of its owner goes
+/// through [`aux_claim`] / [`aux_half_claim`] / [`aux_release`], which apply it. `owner` is
+/// the region's owner, `who` the requester (Halves: a half for an upload or a read-back);
+/// for Halves owners, `halves` = what the two halves hold, `stale`: the holding upload is
+/// stuck, `video_idle`: no video frame is queued. A half lent to the writer is never taken:
+/// its frame is being saved (main.cpp may cancel a save still queued, a newer effect's save
+/// replaces it).
+pub(crate) fn aux_rule(owner: AuxOwner, who: AuxOwner, halves: [Half; 2], stale: bool, video_idle: bool) -> bool {
+    use AuxOwner::*;
+    // A half that is free now, or held by a stuck upload (it is taken from it).
+    let gone = |h: Half| h == Half::Free || (h == Half::Upload && stale);
+    match (owner, who) {
+        (Free, _) => true,
+        (Video, Video) | (DeckB, DeckB) => true,
+        // Deck B evicts a video stream (set_texture is dropped while deck B is loaded).
+        (Video, DeckB) => true,
+        // A half from a video stream with nothing queued (the next set_texture starts from
+        // black, as any fresh claim does).
+        (Video, Halves) => video_idle,
+        // A free half (or a stuck upload's).
+        (Halves, Halves) => gone(halves[0]) || gone(halves[1]),
+        // The whole region only when neither half holds anything live: a live upload, a
+        // read-back in dispatch or a save in progress keeps it (a deck-B load then cuts onto
+        // deck A, a video frame is dropped).
+        (Halves, DeckB | Video) => gone(halves[0]) && gone(halves[1]),
+        // Nothing takes a loaded deck B; video doesn't.
+        _ => false,
+    }
 }
 
 static mut FX_AUX: FxAux = FxAux { video: [0; FX_TEX_PREV_MAX] };
 static mut FX_AUX_OWNER: AuxOwner = AuxOwner::Free;
+/// The halves (Halves): written by the loop task, except Save -> Free by the writer.
+static AUX_HALF_STATE: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0)];
+/// The half the upload holds, and when it last sent a window (main.cpp's millis(), from
+/// lm_upload_stage / lm_upload_touch / lm_aux_stage / lm_player_handle).
+static mut AUX_UPLOAD_HALF: Option<usize> = None;
+static mut AUX_STAGE_HALF: Option<usize> = None;
+static mut AUX_UPLOAD_MS: u32 = 0;
+static mut AUX_NOW_MS: u32 = 0;
+/// A crossfade target loaded onto deck A without the fade (the region was busy): main.cpp
+/// logs it (lm_fx_take_cut_note).
+static mut FX_CUT_NOTE: bool = false;
+
+fn half_of(v: u8) -> Half {
+    match v {
+        1 => Half::Upload,
+        2 => Half::Stage,
+        3 => Half::Save,
+        _ => Half::Free,
+    }
+}
+
+unsafe fn halves() -> [Half; 2] {
+    [
+        half_of(AUX_HALF_STATE[0].load(AtOrd::Acquire)),
+        half_of(AUX_HALF_STATE[1].load(AtOrd::Acquire)),
+    ]
+}
+
+unsafe fn upload_stale() -> bool {
+    AUX_NOW_MS.wrapping_sub(AUX_UPLOAD_MS) >= AUX_UPLOAD_STALE_MS
+}
+
+/// Halves with both halves given back (the writer returns a half on its own task): Free.
+unsafe fn aux_settle() {
+    if FX_AUX_OWNER == AuxOwner::Halves && halves() == [Half::Free, Half::Free] {
+        FX_AUX_OWNER = AuxOwner::Free;
+        AUX_UPLOAD_HALF = None;
+        AUX_STAGE_HALF = None;
+    }
+}
+
+/// A stuck upload's half, taken from it (its next window learns so: lm_upload_touch).
+unsafe fn aux_drop_stale_upload() {
+    if let Some(i) = AUX_UPLOAD_HALF {
+        if upload_stale() && half_of(AUX_HALF_STATE[i].load(AtOrd::Acquire)) == Half::Upload {
+            AUX_HALF_STATE[i].store(Half::Free as u8, AtOrd::Release);
+            AUX_UPLOAD_HALF = None;
+        }
+    }
+}
+
+/// Take the whole region for deck B or video, by [`aux_rule`]. Taking it from video resets
+/// the queue.
+unsafe fn aux_claim(who: AuxOwner) -> bool {
+    aux_settle();
+    let owner = FX_AUX_OWNER;
+    if !aux_rule(owner, who, halves(), upload_stale(), TEX_Q.len == 0) {
+        return false;
+    }
+    if owner == AuxOwner::Halves {
+        aux_drop_stale_upload();
+        aux_settle();
+    }
+    if FX_AUX_OWNER != who {
+        if FX_AUX_OWNER == AuxOwner::Video {
+            tex_queue_reset();
+        }
+        FX_AUX_OWNER = who;
+    }
+    true
+}
+
+/// A half for an upload or a read-back (`what`), by [`aux_rule`]: its index.
+unsafe fn aux_half_claim(what: Half) -> Option<usize> {
+    aux_settle();
+    let owner = FX_AUX_OWNER;
+    if !aux_rule(owner, AuxOwner::Halves, halves(), upload_stale(), TEX_Q.len == 0) {
+        return None;
+    }
+    if owner == AuxOwner::Video {
+        tex_queue_reset();
+    }
+    if owner != AuxOwner::Halves {
+        FX_AUX_OWNER = AuxOwner::Halves;
+        AUX_HALF_STATE[0].store(0, AtOrd::Release);
+        AUX_HALF_STATE[1].store(0, AtOrd::Release);
+    }
+    let h = halves();
+    let i = if h[0] == Half::Free {
+        0
+    } else if h[1] == Half::Free {
+        1
+    } else {
+        aux_drop_stale_upload();
+        let h = halves();
+        if h[0] == Half::Free {
+            0
+        } else if h[1] == Half::Free {
+            1
+        } else {
+            return None;
+        }
+    };
+    AUX_HALF_STATE[i].store(what as u8, AtOrd::Release);
+    Some(i)
+}
+
+unsafe fn aux_half_ptr(i: usize) -> *mut u8 {
+    (addr_of_mut!(FX_AUX) as *mut u8).add(i * AUX_HALF)
+}
+
+/// Give a half back, if it still holds `what`.
+unsafe fn aux_half_release(i: usize, what: Half) {
+    let _ = AUX_HALF_STATE[i].compare_exchange(what as u8, 0, AtOrd::AcqRel, AtOrd::Acquire);
+    aux_settle();
+}
+
+/// Give the whole region back, if `who` still holds it.
+unsafe fn aux_release(who: AuxOwner) {
+    if FX_AUX_OWNER == who {
+        FX_AUX_OWNER = AuxOwner::Free;
+    }
+}
+
+/// Deck `d` as it can load now: a deck-B (crossfade) load onto deck A, without the fade,
+/// while a half holds a live upload, a read-back or a save. The user asked for the effect;
+/// a cut beats "too busy" (logged by main.cpp).
+unsafe fn deck_or_cut(d: usize) -> usize {
+    aux_settle();
+    if d != DECK_B_IDX || FX_AUX_OWNER == AuxOwner::DeckB {
+        return d;
+    }
+    if aux_rule(FX_AUX_OWNER, AuxOwner::DeckB, halves(), upload_stale(), TEX_Q.len == 0) {
+        return d;
+    }
+    FX_CUT_NOTE = true;
+    DECK_A_IDX
+}
+
+/// The aux region's owner (0 free, 1 video, 2 deck B, 3 halves): logs, tests.
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_owner() -> u32 {
+    aux_settle();
+    match FX_AUX_OWNER {
+        AuxOwner::Free => 0,
+        AuxOwner::Video => 1,
+        AuxOwner::DeckB => 2,
+        AuxOwner::Halves => 3,
+    }
+}
+
+/// What half `i` holds (0 free, 1 upload, 2 read-back, 3 lent to the writer): logs, tests.
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_half(i: u32) -> u32 {
+    if FX_AUX_OWNER != AuxOwner::Halves || i > 1 {
+        return 0;
+    }
+    AUX_HALF_STATE[i as usize].load(AtOrd::Acquire) as u32
+}
+
+fn aux_owner_of(v: u32) -> AuxOwner {
+    match v {
+        1 => AuxOwner::Video,
+        2 => AuxOwner::DeckB,
+        3 => AuxOwner::Halves,
+        _ => AuxOwner::Free,
+    }
+}
+
+/// [`aux_rule`] through the C ABI (owner/requester as lm_aux_owner numbers, halves as
+/// lm_aux_half numbers): host tests.
+#[no_mangle]
+pub extern "C" fn lm_aux_rule(owner: u32, who: u32, h0: u32, h1: u32, stale: u32, video_idle: u32) -> u32 {
+    aux_rule(
+        aux_owner_of(owner),
+        aux_owner_of(who),
+        [half_of(h0 as u8), half_of(h1 as u8)],
+        stale != 0,
+        video_idle != 0,
+    ) as u32
+}
+
+/// Unload deck B (gives the aux region back): host tests.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_clear_deck_b() {
+    fx_clear(DECK_B_IDX);
+}
+
+/// 1 once after a crossfade target was loaded without the fade (deck_or_cut).
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_take_cut_note() -> u32 {
+    core::mem::replace(&mut FX_CUT_NOTE, false) as u32
+}
 
 /// The deck at `d`, if it exists (deck B only while it owns the aux region).
 unsafe fn deck(d: usize) -> Option<*mut DeckState> {
@@ -689,18 +946,22 @@ unsafe fn deck(d: usize) -> Option<*mut DeckState> {
 /// Deck B's storage, claimed from the aux region (evicting a video stream).
 /// Initialised IN PLACE (zeroed, then the non-zero fields) so the ~11 KB deck
 /// never passes through a stack temporary.
-unsafe fn deck_b_claim() -> *mut DeckState {
+/// None: the region is held by a live upload or a read-back (fx_load's callers resolve the
+/// deck with deck_or_cut first, so this is the last guard).
+unsafe fn deck_b_claim() -> Option<*mut DeckState> {
     let p = addr_of_mut!(FX_AUX.deck_b) as *mut DeckState;
     if FX_AUX_OWNER != AuxOwner::DeckB {
+        if !aux_claim(AuxOwner::DeckB) {
+            return None;
+        }
         core::ptr::write_bytes(p as *mut u8, 0, core::mem::size_of::<DeckState>());
         addr_of_mut!((*p).vm).write(BssOption::NONE);
         addr_of_mut!((*p).prog).write(None);
         addr_of_mut!((*p).shade_led).write(BssOption::NONE);
         (*p).morph.clear();
-        FX_AUX_OWNER = AuxOwner::DeckB;
         tex_queue_reset();
     }
-    p
+    Some(p)
 }
 
 /// Video jitter buffer (SetTexture.present_at_ms): decoded frames waiting for
@@ -927,15 +1188,188 @@ pub unsafe extern "C" fn lm_tex_present(now_ms: u32) {
 /// The video delta buffer, claimed from the aux region; None while deck B owns
 /// it (set_texture is then dropped). A fresh claim starts from black.
 unsafe fn tex_prev() -> Option<&'static mut [u8; FX_TEX_PREV_MAX]> {
-    match FX_AUX_OWNER {
-        AuxOwner::DeckB => None,
-        AuxOwner::Free => {
-            FX_AUX.video = [0; FX_TEX_PREV_MAX];
-            FX_AUX_OWNER = AuxOwner::Video;
-            tex_queue_reset();
-            Some(&mut *addr_of_mut!(FX_AUX.video))
+    if FX_AUX_OWNER == AuxOwner::Video {
+        return Some(&mut *addr_of_mut!(FX_AUX.video));
+    }
+    // Deck B, an upload or a read-back holds it: this frame is dropped.
+    if !aux_claim(AuxOwner::Video) {
+        return None;
+    }
+    FX_AUX.video = [0; FX_TEX_PREV_MAX];
+    tex_queue_reset();
+    Some(&mut *addr_of_mut!(FX_AUX.video))
+}
+
+/// A half of the aux region for an upload's frame of up to `n` bytes, or null (deck B owns
+/// the region, a video stream has frames queued, both halves are busy, or an upload holds
+/// one already). It is the upload's until lm_upload_unstage, or until its frame is lent to
+/// the writer (lm_aux_lend). Taking it from an idle video stream ends that stream's delta
+/// chain (the next set_texture starts from black, as any fresh claim does).
+#[no_mangle]
+pub unsafe extern "C" fn lm_upload_stage(n: usize, now_ms: u32) -> *mut u8 {
+    AUX_NOW_MS = now_ms;
+    aux_settle();
+    if n > AUX_HALF {
+        return core::ptr::null_mut();
+    }
+    if let Some(i) = AUX_UPLOAD_HALF {
+        if FX_AUX_OWNER == AuxOwner::Halves && half_of(AUX_HALF_STATE[i].load(AtOrd::Acquire)) == Half::Upload {
+            return core::ptr::null_mut(); // one upload at a time (main.cpp releases the old first)
         }
-        AuxOwner::Video => Some(&mut *addr_of_mut!(FX_AUX.video)),
+    }
+    match aux_half_claim(Half::Upload) {
+        Some(i) => {
+            AUX_UPLOAD_HALF = Some(i);
+            AUX_UPLOAD_MS = now_ms;
+            aux_half_ptr(i)
+        }
+        None => core::ptr::null_mut(),
+    }
+}
+
+/// The staged upload sent a window at `now_ms` (it is not stuck). 1: it still holds its
+/// half; 0: someone took it from it while it was stuck.
+#[no_mangle]
+pub unsafe extern "C" fn lm_upload_touch(now_ms: u32) -> u32 {
+    AUX_NOW_MS = now_ms;
+    match AUX_UPLOAD_HALF {
+        Some(i) if FX_AUX_OWNER == AuxOwner::Halves
+            && half_of(AUX_HALF_STATE[i].load(AtOrd::Acquire)) == Half::Upload =>
+        {
+            AUX_UPLOAD_MS = now_ms;
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// Give the upload's half back after lm_upload_stage (nothing, if it was taken from it or
+/// its frame was lent to the writer).
+#[no_mangle]
+pub unsafe extern "C" fn lm_upload_unstage() {
+    if let Some(i) = AUX_UPLOAD_HALF.take() {
+        if FX_AUX_OWNER == AuxOwner::Halves {
+            aux_half_release(i, Half::Upload);
+        }
+    }
+}
+
+/// A half for a frame of `n` bytes read back from flash, for its dispatch, or null (deck B,
+/// both halves busy, a video frame queued). lm_aux_unstage gives it back.
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_stage(n: usize, now_ms: u32) -> *mut u8 {
+    AUX_NOW_MS = now_ms;
+    aux_settle();
+    if n > AUX_HALF || AUX_STAGE_HALF.is_some() {
+        return core::ptr::null_mut();
+    }
+    match aux_half_claim(Half::Stage) {
+        Some(i) => {
+            AUX_STAGE_HALF = Some(i);
+            aux_half_ptr(i)
+        }
+        None => core::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_unstage() {
+    if let Some(i) = AUX_STAGE_HALF.take() {
+        if FX_AUX_OWNER == AuxOwner::Halves {
+            aux_half_release(i, Half::Stage);
+        }
+    }
+}
+
+/// Lend the frame at `p` (`len` bytes, inside a half that holds an upload or a read-back) to
+/// the write queue instead of copying it: the half is the writer's until lm_aux_return.
+/// Returns the half's tag (1 or 2) for that call, or 0 (not in a half: copy it).
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_lend(p: *const u8, len: usize) -> u32 {
+    if FX_AUX_OWNER != AuxOwner::Halves || p.is_null() {
+        return 0;
+    }
+    let base = addr_of_mut!(FX_AUX) as *const u8 as usize;
+    let a = p as usize;
+    for i in 0..2 {
+        let lo = base + i * AUX_HALF;
+        if a < lo || a + len > lo + AUX_HALF {
+            continue;
+        }
+        let h = half_of(AUX_HALF_STATE[i].load(AtOrd::Acquire));
+        if h != Half::Upload && h != Half::Stage {
+            return 0;
+        }
+        AUX_HALF_STATE[i].store(Half::Save as u8, AtOrd::Release);
+        if AUX_UPLOAD_HALF == Some(i) {
+            AUX_UPLOAD_HALF = None;
+        }
+        if AUX_STAGE_HALF == Some(i) {
+            AUX_STAGE_HALF = None;
+        }
+        return i as u32 + 1;
+    }
+    0
+}
+
+/// The writer saved (or the queue dropped) the frame lent under `tag`: its half is free.
+/// Safe from any task (one atomic step; the loop task folds the region back to Free).
+#[no_mangle]
+pub extern "C" fn lm_aux_return(tag: u32) {
+    if tag == 1 || tag == 2 {
+        let _ = AUX_HALF_STATE[tag as usize - 1].compare_exchange(
+            Half::Save as u8,
+            Half::Free as u8,
+            AtOrd::AcqRel,
+            AtOrd::Acquire,
+        );
+    }
+}
+
+/// The halves lent to the writer, as a bit mask (bit 0: tag 1): main.cpp drops a save still
+/// queued when a new upload finds no free half and no heap block (its save replaces it).
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_lent() -> u32 {
+    if FX_AUX_OWNER != AuxOwner::Halves {
+        return 0;
+    }
+    let h = halves();
+    (h[0] == Half::Save) as u32 | (((h[1] == Half::Save) as u32) << 1)
+}
+
+/// Both halves free (the region in halves, neither staged, uploading nor lent): a save that
+/// isn't an upload's own may then take one and still leave one for the next upload.
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_both_free() -> bool {
+    aux_settle();
+    match FX_AUX_OWNER {
+        AuxOwner::Free => true,
+        AuxOwner::Halves => {
+            let h = halves();
+            h[0] == Half::Free && h[1] == Half::Free
+        }
+        _ => false,
+    }
+}
+
+/// A half's size: the most an upload or a read-back staged there can hold.
+#[no_mangle]
+pub extern "C" fn lm_upload_stage_size() -> usize {
+    AUX_HALF
+}
+
+/// Whether handling `frame` would claim the aux region for deck B (a submit_effect or a
+/// stored effect's load onto deck B, or a transition effect's replay): such a frame can't be
+/// dispatched from the aux region itself.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_frame_deck_b(frame: *const u8, len: usize) -> u32 {
+    if power_ffi::loading() {
+        return 1;
+    }
+    match client_arm(core::slice::from_raw_parts(frame, len)) {
+        Some(CArm::SubmitEffect(m)) => (!m.store() && deck_index(m.deck()) == DECK_B_IDX) as u32,
+        Some(CArm::LoadStoredEffect(m)) => (deck_index(m.deck()) == DECK_B_IDX) as u32,
+        _ => 0,
     }
 }
 /// Wall-time cancel flag, raised by the C++ hardware-timer callback at a
@@ -2236,6 +2670,7 @@ pub unsafe extern "C" fn lm_player_handle(
     if data.is_null() || out.is_null() || len == 0 {
         return -1;
     }
+    AUX_NOW_MS = recv_ms as u32;
     let frame = core::slice::from_raw_parts(data, len);
     note_live_control(frame, recv_ms);
     loop_ffi::note_frame(frame);
@@ -5021,6 +5456,7 @@ unsafe fn handle_submit_effect(frame: &[u8]) -> pb::ServerMessage {
 /// The submit_effect load: `m`'s fxb onto deck `d`, activated or parked. Also how
 /// a stored effect loads (effect_store.rs, its own frame with the request's deck).
 unsafe fn submit_effect_view(m: &pv::SubmitEffectView<'_>, d: usize, activate: bool) -> pb::ServerMessage {
+    let d = deck_or_cut(d);
     let fxb = pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_FXB).then(|| m.fxb());
     FX_LAST_DECK = d as u32;
     let Some(fxb) = fxb else {
@@ -7471,7 +7907,16 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
         let cache = (ledmapper_fx_vm::led_cache_bytes(words, FX_MEMO_LEDS) + 3) & !3;
         (FX_ARENA_BYTES - need - cache, need + cache)
     };
-    let p = if d == DECK_A_IDX { addr_of_mut!(DECK_A) } else { deck_b_claim() };
+    // The source may live in the aux region (a staged upload or read-back): deck B is never
+    // claimed under it (callers cut onto deck A first: deck_or_cut).
+    let p = if d == DECK_A_IDX {
+        addr_of_mut!(DECK_A)
+    } else {
+        match deck_b_claim() {
+            Some(p) => p,
+            None => return Err(FxLoadError::ArenaFull),
+        }
+    };
     if d == OSC_TABLE_DECK {
         // OSC drives this deck: build the name->slot table for the fresh effect
         // (once, off the render path); datagrams waiting for the old effect go
@@ -7628,7 +8073,7 @@ unsafe fn fx_clear(d: usize) {
         (*p).prog = None;
         (*p).len = 0;
         (*p).link = gm::DeckLink::EMPTY;
-        FX_AUX_OWNER = AuxOwner::Free;
+        aux_release(AuxOwner::DeckB);
         DECK_A.arena_off = 0;
         DECK_A.arena_len = FX_ARENA_BYTES;
         bind_arena(addr_of_mut!(DECK_A));
