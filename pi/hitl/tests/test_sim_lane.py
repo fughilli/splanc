@@ -8,6 +8,7 @@ real rig's and only calls a difference where both ran.
 
 import asyncio
 import importlib.util
+import json
 import os
 import re
 import socket
@@ -16,6 +17,7 @@ import sys
 import threading
 from pathlib import Path
 
+import board_caps
 import dut_console
 import hitl_client
 import provision
@@ -116,12 +118,12 @@ def test_named_tests_run_once_whatever_their_mark(tmp_path):
 def test_report_shows_known_failures_as_failing_and_calls_out_a_pass():
     tests = [T("//a:k", 1, "known-fail", "gap"), T("//a:n", 1, "not-run", "rig only")]
     md = sim_compare.markdown(sim_compare.compare(tests, {"//a:k": "FAIL"}, None))
-    assert "0 of 2 pass" in md and "1 are left out" in md and "unexpectedly" not in md
+    assert "0 of 1 selected" in md and "1 excluded" in md and "Unexpected passes" not in md
     assert "| `k` | FAIL | NO_RUN |  | gap |" in md
     assert "| `n` | NOT_RUN | NO_RUN |  | rig only |" in md
     rows = sim_compare.compare(tests, {"//a:k": "PASS"}, None)
     assert sim_compare.unexpected_passes(rows) == ["k"]
-    assert "Passed unexpectedly: `k`" in sim_compare.markdown(rows)
+    assert "Unexpected passes include `k`" in sim_compare.markdown(rows)
 
 
 def test_compare_calls_a_difference_only_where_both_ran():
@@ -142,7 +144,8 @@ def test_compare_without_a_rig_run():
     rows = sim_compare.compare([T("//a:x", 1)], {"//a:x": "PASS"}, None)
     assert [(r["sim"], r["rig"], r["agree"]) for r in rows] == [("PASS", "NO_RUN", "")]
     md = sim_compare.markdown(rows)
-    assert "1 of 1 pass" in md and "never gates" in md and "| `x` | PASS | NO_RUN |  |  |" in md
+    assert "1 passed including retries" in md and "informational" in md
+    assert "| `x` | PASS | NO_RUN |  |  |" in md
 
 
 def test_rig_column_names_where_the_verdict_came_from():
@@ -152,6 +155,74 @@ def test_rig_column_names_where_the_verdict_came_from():
         "| simulator | [real rig (main @ abc1234)](https://example.invalid/run/1) | agree |" in md
     )
     assert "| `x` | PASS | FAIL | NO |  |" in md
+
+
+def test_first_attempts_and_hardware_revision(tmp_path, capsys):
+    tests, sim, rig, report = (tmp_path / f for f in ("tests", "sim", "rig", "report"))
+    tests.write_text("//a:x 1\n//a:y 2\n//a:z 3\n//a:rig 4 not-run: rig only\n")
+    sim.write_text(
+        json.dumps(
+            [
+                {"label": "//a:x", "verdict": "PASS", "attempts": [{"status": "PASSED"}]},
+                {
+                    "label": "//a:y",
+                    "verdict": "FLAKY",
+                    "attempts": [{"status": "FAILED"}, {"status": "PASSED"}],
+                },
+            ]
+        )
+    )
+    rig.write_text(
+        json.dumps(
+            [
+                {"label": "//a:x", "verdict": "FAIL"},
+                {"label": "//a:y", "verdict": "RIG_DOWN"},
+            ]
+        )
+    )
+    args = ["--tests", str(tests), "--sim", str(sim), "--rig", str(rig), "--json-out", str(report)]
+    for flags in ([], ["--sim-sha", "a", "--rig-sha", "b"]):
+        assert sim_compare.main(args + flags) == 0
+        x, y = json.loads(report.read_text())[:2]
+        assert x["agree"] == "NO" and y["agree"] == ""
+        assert not x["same_revision"] and not y["same_revision"]
+        md = capsys.readouterr().out
+        assert "1 of 3 selected" in md and "2 passed including retries" in md
+        assert "1 missing, 1 excluded" in md
+        assert "1 of 1 disagree with real rig (a different revision)" in md
+    assert sim_compare.main(args + ["--sim-sha", "a", "--rig-sha", "a", "--only", "x y"]) == 0
+    x, y = json.loads(report.read_text())
+    assert x["same_revision"] and x["agree"] == "NO" and x["first_attempt"] == "PASSED"
+    assert y["agree"] == "" and y["attempt_count"] == 2 and y["first_attempt"] == "FAILED"
+    md = capsys.readouterr().out
+    assert "1 of 2 selected" in md and "1 of 1 disagree with real rig (the same revision)" in md
+    assert sim_compare.main(args + ["--only", "rig"]) == 0
+    assert "0 of 1 selected" in capsys.readouterr().out
+
+
+def test_opt_in_smoke_requires_complete_first_attempts(tmp_path):
+    tests, sim, report = (tmp_path / f for f in ("tests", "sim", "report"))
+    tests.write_text(_ci_tests())
+    args = ["--tests", str(tests), "--sim", str(sim), "--json-out", str(report)]
+    smoke = [
+        {
+            "label": "//pi/hitl/harness:" + name,
+            "verdict": "PASS",
+            "attempts": [{"status": "PASSED"}],
+        }
+        for name in sim_compare.SMOKE
+    ]
+    sim.write_text(json.dumps(smoke))
+    assert sim_compare.main(args + ["--require-smoke"]) == 0
+    for incomplete in (
+        smoke[:-1],
+        [*smoke[:-1], dict(smoke[-1], attempts=[])],
+        [*smoke[:-1], dict(smoke[-1], verdict="FLAKY")],
+    ):
+        sim.write_text(json.dumps(incomplete))
+        assert sim_compare.main(args) == 0
+        assert sim_compare.main(args + ["--require-smoke"]) == 1
+        assert sim_compare.smoke_failures(json.loads(report.read_text())) == [sim_compare.SMOKE[-1]]
 
 
 def test_workflow_falls_back_to_mains_newest_rig_verdict():
@@ -252,6 +323,11 @@ def _backend(tmp_path):
     res = _backend_module().PyriteReservation(server=None)
     res._dir = str(tmp_path)
     return res
+
+
+def test_simulated_board_selects_the_supermini_descriptor_without_a_rig(tmp_path):
+    res = _backend(tmp_path)
+    assert board_caps.descriptor_for_board(res.dut_board()) == "board_caps.textproto"
 
 
 def test_backend_serves_the_pid_file_commands_of_a_console_window(tmp_path):
