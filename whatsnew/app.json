@@ -3,10 +3,467 @@
  "product": "app",
  "releases": [
   {
+   "version": "1.24.0",
+   "tag": "app-v1.24.0",
+   "name": "app-v1.24.0",
+   "date": "2026-12-30T13:16:16Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.24.0",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "p",
+     "c": [
+      "Updates get through on shaky Wi-Fi, and the app helps you more when a lamp was off or got stuck."
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Safer updates"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "The app checks the Wi-Fi before an update."
+         ]
+        },
+        " For 30 seconds it watches whether the lamp's connection holds. If it doesn't, the app says what it saw and what helps. You can check again, skip the check or update anyway. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2279"
+         },
+         "c": [
+          "#2279"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "An update waits for your lamp."
+         ]
+        },
+        " If the lamp is disconnected when you start, the app waits up to 3 minutes for it instead of failing at once. If the transfer stops, it goes on by itself once the lamp is back, for as long as the page is open. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2279"
+         },
+         "c": [
+          "#2279"
+         ]
+        },
+        " ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2343"
+         },
+         "c": [
+          "#2343"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Start without updating."
+         ]
+        },
+        " A lamp that sits in its updater but still has working firmware can simply be started again. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2279"
+         },
+         "c": [
+          "#2279"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "The screens that bring a lamp back work without internet,"
+         ]
+        },
+        " for example when your phone is the lamp's hotspot. Open the app once while you're online so it can store them. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2296"
+         },
+         "c": [
+          "#2296"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "When a lamp was off"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "The app names the lamps that missed a change."
+         ]
+        },
+        " Save a schedule, loop or scene for the whole mesh while a lamp is off, and the app says which one didn't get it. The lamp's Events show it too. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2194"
+         },
+         "c": [
+          "#2194"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Schedules catch up."
+         ]
+        },
+        " Once the lamp is back, its Events offer to send it the rule it missed. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2238"
+         },
+         "c": [
+          "#2238"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Pausing a schedule rule now pauses it on every lamp"
+         ]
+        },
+        " when \"Control the whole mesh\" is on. Before, only the connected lamp stopped. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2194"
+         },
+         "c": [
+          "#2194"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Clock"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "See where a lamp gets its time."
+         ]
+        },
+        " The clock card shows its time servers and its clock chip. \"Use automatic time\" puts both back to automatic. For lamps on firmware 1.18.0 or newer. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2385"
+         },
+         "c": [
+          "#2385"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Splanc AI"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "The app asks before your first request with Splanc AI credits goes to Anthropic,"
+         ]
+        },
+        " and says what is sent. If you already use credits, you're asked once too. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2357"
+         },
+         "c": [
+          "#2357"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Delete problem reports you sent:"
+         ]
+        },
+        " Settings, AI, Sent reports. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2365"
+         },
+         "c": [
+          "#2365"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Sign-in with Apple or Google is only offered while it's available. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2356"
+         },
+         "c": [
+          "#2356"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "The recovery email page now says that a hint of your address is kept too. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2349"
+         },
+         "c": [
+          "#2349"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "iPhone and iPad"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "The app asks when a lamp's certificate changes. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2416"
+         },
+         "c": [
+          "#2416"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "If a public address has no valid certificate, the app says what to do. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2417"
+         },
+         "c": [
+          "#2417"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Fixed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "In the tile view, effects and maps sit side by side again. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2297"
+         },
+         "c": [
+          "#2297"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "On an open foldable or an upright tablet, the column on the right has more room for its sliders. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2314"
+         },
+         "c": [
+          "#2314"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Two diffuse capture settings that no longer did anything are hidden. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2316"
+         },
+         "c": [
+          "#2316"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "If you add a lamp to a Wi-Fi network without a password, the app says that most lamps can't join one yet. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2273"
+         },
+         "c": [
+          "#2273"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "A sensor that doesn't start for lack of memory gets advice that helps: restart the lamp. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2277"
+         },
+         "c": [
+          "#2277"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.23.0",
    "tag": "app-v1.23.0",
    "name": "app-v1.23.0",
-   "date": "2026-12-29T09:26:33Z",
+   "date": "2026-12-29T09:51:08Z",
    "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.23.0",
    "prerelease": false,
    "body": [

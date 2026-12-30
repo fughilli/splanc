@@ -181,8 +181,18 @@ only: nothing in it is shared with other users. Ask the agent to "show my effect
 
 ## Privacy
 
-The relay passes your agent's requests to your bridge and the answers back. It stores no
-passwords, Wi-Fi details or device keys, and keeps only hashes of the access tokens. It does see
-the requests themselves (effect code, the shape of your fixtures, player names and their local
-addresses). If you'd rather nothing leaves your own machines, run your own relay with Tailscale.
+The relay passes your agent's requests to your bridge and the answers back. It sees them (effect
+code, the shape of your fixtures, player names and their local addresses) but doesn't store them,
+apart from the effects library.
+
+What it stores for your bridge:
+
+- the [effects library](#effects-library): every effect your agents saved or deployed, with its
+  code, name, description and settings;
+- the names of the paired agents and apps, when they were paired and last used, and hashes of
+  their access tokens (not the tokens);
+- a random bridge id, the bridge's public key and the list of tools it offers.
+
+It stores no passwords, Wi-Fi details or device keys. If you'd rather nothing leaves your own
+machines, run your own relay with Tailscale.
 The design and threat model are in `docs/design/cloud-relay.md`.

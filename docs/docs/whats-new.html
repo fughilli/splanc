@@ -378,6 +378,76 @@
 it in depth. The full history is in the git log and <a class="reference internal" href="#../WORKLOG.md"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">WORKLOG.md</span></code></span></a>.</p>
 <section id="december-2026">
 <h2>December 2026<a class="headerlink" href="#december-2026" title="Link to this heading">¶</a></h2>
+<section id="app-1-24-0">
+<h3>App 1.24.0<a class="headerlink" href="#app-1-24-0" title="Link to this heading">¶</a></h3>
+<p>Updates get through on shaky Wi-Fi, and the app helps you more when a lamp was off or got
+stuck.</p>
+<section id="safer-updates">
+<h4>Safer updates<a class="headerlink" href="#safer-updates" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p><strong>The app checks the Wi-Fi before an update.</strong> For 30 seconds it watches whether the
+lamp’s connection holds. If it doesn’t, the app says what it saw and what helps. You can
+check again, skip the check or update anyway. (#2279)</p></li>
+<li><p><strong>An update waits for your lamp.</strong> If the lamp is disconnected when you start, the app
+waits up to 3 minutes for it instead of failing at once. If the transfer stops, it goes on
+by itself once the lamp is back, for as long as the page is open. (#2279 #2343)</p></li>
+<li><p><strong>Start without updating.</strong> A lamp that sits in its updater but still has working firmware
+can simply be started again. (#2279)</p></li>
+<li><p><strong>The screens that bring a lamp back work without internet,</strong> for example when your phone
+is the lamp’s hotspot. Open the app once while you’re online so it can store them. (#2296)</p></li>
+</ul>
+</section>
+<section id="when-a-lamp-was-off">
+<h4>When a lamp was off<a class="headerlink" href="#when-a-lamp-was-off" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p><strong>The app names the lamps that missed a change.</strong> Save a schedule, loop or scene for the
+whole mesh while a lamp is off, and the app says which one didn’t get it. The lamp’s
+Events show it too. (#2194)</p></li>
+<li><p><strong>Schedules catch up.</strong> Once the lamp is back, its Events offer to send it the rule it
+missed. (#2238)</p></li>
+<li><p><strong>Pausing a schedule rule now pauses it on every lamp</strong> when “Control the whole mesh” is
+on. Before, only the connected lamp stopped. (#2194)</p></li>
+</ul>
+</section>
+<section id="clock">
+<h4>Clock<a class="headerlink" href="#clock" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p><strong>See where a lamp gets its time.</strong> The clock card shows its time servers and its clock
+chip. “Use automatic time” puts both back to automatic. For lamps on firmware 1.18.0 or
+newer. (#2385)</p></li>
+</ul>
+</section>
+<section id="splanc-ai">
+<h4>Splanc AI<a class="headerlink" href="#splanc-ai" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p><strong>The app asks before your first request with Splanc AI credits goes to Anthropic,</strong> and
+says what is sent. If you already use credits, you’re asked once too. (#2357)</p></li>
+<li><p><strong>Delete problem reports you sent:</strong> Settings, AI, Sent reports. (#2365)</p></li>
+<li><p>Sign-in with Apple or Google is only offered while it’s available. (#2356)</p></li>
+<li><p>The recovery email page now says that a hint of your address is kept too. (#2349)</p></li>
+</ul>
+</section>
+<section id="iphone-and-ipad">
+<h4>iPhone and iPad<a class="headerlink" href="#iphone-and-ipad" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>The app asks when a lamp’s certificate changes. (#2416)</p></li>
+<li><p>If a public address has no valid certificate, the app says what to do. (#2417)</p></li>
+</ul>
+</section>
+<section id="fixed">
+<h4>Fixed<a class="headerlink" href="#fixed" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>In the tile view, effects and maps sit side by side again. (#2297)</p></li>
+<li><p>On an open foldable or an upright tablet, the column on the right has more room for its
+sliders. (#2314)</p></li>
+<li><p>Two diffuse capture settings that no longer did anything are hidden. (#2316)</p></li>
+<li><p>If you add a lamp to a Wi-Fi network without a password, the app says that most lamps
+can’t join one yet. (#2273)</p></li>
+<li><p>A sensor that doesn’t start for lack of memory gets advice that helps: restart the lamp.
+(#2277)</p></li>
+</ul>
+</section>
+</section>
 <section id="agent-deploys-start-in-step">
 <h3>Agent: deploys start in step<a class="headerlink" href="#agent-deploys-start-in-step" title="Link to this heading">¶</a></h3>
 <ul class="simple">
@@ -1185,6 +1255,15 @@ the way it is.</p></li>
             <ul>
 <li><a class="reference internal" href="#">What’s new</a><ul>
 <li><a class="reference internal" href="#december-2026">December 2026</a><ul>
+<li><a class="reference internal" href="#app-1-24-0">App 1.24.0</a><ul>
+<li><a class="reference internal" href="#safer-updates">Safer updates</a></li>
+<li><a class="reference internal" href="#when-a-lamp-was-off">When a lamp was off</a></li>
+<li><a class="reference internal" href="#clock">Clock</a></li>
+<li><a class="reference internal" href="#splanc-ai">Splanc AI</a></li>
+<li><a class="reference internal" href="#iphone-and-ipad">iPhone and iPad</a></li>
+<li><a class="reference internal" href="#fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#agent-deploys-start-in-step">Agent: deploys start in step</a></li>
 </ul>
 </li>

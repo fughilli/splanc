@@ -1070,7 +1070,16 @@ in its updater), the screen offers <strong>“Update ⟨name⟩ over Wi-Fi”</s
 flash. It needs no Web Serial, so it also works on iOS and Android. Progress
 shows handoff, transfer %, verify, reboot and the health check.</p></li>
 <li><p><strong>Device in the updater:</strong> the connection pill reads “in updater” and a toast
-points to the Flash screen.</p></li>
+points to the Flash screen. After <code class="docutils literal notranslate"><span class="pre">update</span></code>, <code class="docutils literal notranslate"><span class="pre">requested</span></code> and <code class="docutils literal notranslate"><span class="pre">crash_loop</span></code> the app slot is
+still whole, so the screen also offers <strong>“Start without updating”</strong>
+(<code class="docutils literal notranslate"><span class="pre">ota_reboot{TARGET_APP}</span></code>, then 30 s of watching: the app is pending verify again, and a
+restart before it is healthy rolls it back). The loader refuses the rest with <code class="docutils literal notranslate"><span class="pre">no_app</span></code>.</p></li>
+<li><p><strong>Wi-Fi check:</strong> before it hands over, the app pings the lamp once a second for 30 s. A
+lost connection, an answer later than 3 s or a lamp off its network counts as unsteady;
+the user can skip the check or update anyway.</p></li>
+<li><p><strong>A stopped transfer:</strong> the app waits for the lamp for as long as its page is open (the
+loader keeps the job and its network without a time limit) and resumes by itself. The
+agent and the bridge keep the 180 s limit.</p></li>
 <li><p><strong>Package source:</strong> the <code class="docutils literal notranslate"><span class="pre">.ota</span></code> comes from the release bundle
 <code class="docutils literal notranslate"><span class="pre">esp32c6-ota-&lt;ver&gt;.tar</span></code>, which carries it inside, or from a cached copy for
 offline use.</p></li>
@@ -1190,7 +1199,9 @@ package resolution and the canary rollout.</p></li>
 <p><strong>Web journey</strong> (<code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:web_ota_journey</span></code>, tags <code class="docutils literal notranslate"><span class="pre">hitl_web</span></code> + <code class="docutils literal notranslate"><span class="pre">manual</span></code>,
 opt-in): the same update through the real web app in headless Chromium, through
 <code class="docutils literal notranslate"><span class="pre">lan_relay.py</span></code> in the reservation container (a phone’s LAN socket semantics; it can
-emulate a slow Wi-Fi rejoin after each restart and a mid-transfer stall). The OTA gate
+emulate a slow Wi-Fi rejoin after each restart, a mid-transfer stall and a lamp that
+stops answering while the app looks at the Wi-Fi). It starts in the updater, with
+“Start without updating”. The OTA gate
 below drives the Python client, which can’t see a bug in the browser path.</p>
 <p><strong>HITL gate</strong> (<code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:ota_gate</span></code>, tags <code class="docutils literal notranslate"><span class="pre">hitl</span></code> + <code class="docutils literal notranslate"><span class="pre">manual</span></code>, one reservation):</p>
 <ol class="arabic simple">

@@ -922,6 +922,30 @@ agent reads: prompt injection, spam, offensive names), per-account quotas, attri
 licensing, and takedown. It would live in its own Durable Object class (not in any bridge’s), with
 publishing as an explicit user action and results marked as third-party content.</p>
 </section>
+<section id="erasing-a-bridge">
+<h2>Erasing a bridge<a class="headerlink" href="#erasing-a-bridge" title="Link to this heading">¶</a></h2>
+<p>Whoever runs the relay can delete everything it stores for one bridge: its id and public
+key, its tool list, the paired clients with their token hashes, a pending pairing code and
+the effects library.</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">export</span> <span class="n">SPLANC_BRIDGE_ADMIN_TOKEN</span><span class="o">=...</span>      <span class="c1"># the relay&#39;s BRIDGE_ADMIN_TOKEN secret</span>
+<span class="n">splanc</span><span class="o">-</span><span class="n">agent</span> <span class="n">relay</span><span class="o">-</span><span class="n">erase</span> <span class="o">&lt;</span><span class="n">bridge</span> <span class="nb">id</span><span class="o">&gt;</span> <span class="o">--</span><span class="n">relay</span> <span class="n">https</span><span class="p">:</span><span class="o">//</span><span class="n">relay</span><span class="o">.</span><span class="n">example</span> <span class="o">--</span><span class="n">code</span> <span class="n">ABCD</span><span class="o">-</span><span class="n">EFGH</span>
+<span class="n">splanc</span><span class="o">-</span><span class="n">agent</span> <span class="n">relay</span><span class="o">-</span><span class="n">erase</span> <span class="o">&lt;</span><span class="n">bridge</span> <span class="nb">id</span><span class="o">&gt;</span> <span class="o">--</span><span class="n">relay</span> <span class="n">https</span><span class="p">:</span><span class="o">//</span><span class="n">relay</span><span class="o">.</span><span class="n">example</span> <span class="o">--</span><span class="n">code</span> <span class="n">ABCD</span><span class="o">-</span><span class="n">EFGH</span> <span class="o">--</span><span class="n">yes</span>
+</pre></div>
+</div>
+<p>The first command only counts; <code class="docutils literal notranslate"><span class="pre">--yes</span></code> deletes, and that can’t be undone with this tool.</p>
+<ul class="simple">
+<li><p><strong>Is it their bridge?</strong> Ask for the pairing code the bridge shows at that moment. With
+<code class="docutils literal notranslate"><span class="pre">--code</span></code> the relay refuses unless it matches.</p></li>
+<li><p><strong>The bridge must be off first,</strong> or point at another relay. One that is still on
+registers again by itself within seconds, under a new id and without the old data.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">POST</span> <span class="pre">/bridge/erase</span></code> answers <code class="docutils literal notranslate"><span class="pre">503</span></code> until <code class="docutils literal notranslate"><span class="pre">BRIDGE_ADMIN_TOKEN</span></code> is set.</p></li>
+<li><p>For the hosted relay, use the Worker’s <code class="docutils literal notranslate"><span class="pre">workers.dev</span></code> address; <code class="docutils literal notranslate"><span class="pre">splanc.pages.dev</span></code> doesn’t
+forward this route.</p></li>
+<li><p>Not covered: reports sent with <code class="docutils literal notranslate"><span class="pre">/feedback</span></code>, issues filed on GitHub, short-lived rate
+counters and the host’s logs. Cloudflare can restore a Durable Object’s storage for up to
+30 days.</p></li>
+</ul>
+</section>
 <section id="free-tier-budget">
 <h2>Free-tier budget<a class="headerlink" href="#free-tier-budget" title="Link to this heading">¶</a></h2>
 <p>Workers Free plan limits (Cloudflare docs, checked 2026-10): Worker requests 100,000/day (10 ms
@@ -1142,6 +1166,8 @@ codes (replacement, single use, expiry, per-IP and global limits), the OAuth flo
 page, PKCE, single-use codes, confidential clients, tampered client ids, CIMD), refresh
 rotation + reuse detection, <code class="docutils literal notranslate"><span class="pre">/pair</span></code>, RFC 7009, revoke-all, offline <code class="docutils literal notranslate"><span class="pre">503</span></code>, <code class="docutils literal notranslate"><span class="pre">405</span></code> GET, in-flight
 requests failing fast when the bridge drops, no token passthrough, hashes-only storage.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">//agent:relay_erase_test</span></code>: erasing one bridge: all its records go, another bridge’s stay,
+operator only, a wrong pairing code refused, and the command.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">//agent:relay_clients_test</span></code>: the paired-client list (in <code class="docutils literal notranslate"><span class="pre">hello</span></code>, <code class="docutils literal notranslate"><span class="pre">grants</span></code> frames only for a
 bridge that asked, labels and kinds for connectors, the app and personal tokens, grants from
 before grant records), last-used throttling (one write per minute, refresh counts, pushes),
@@ -1233,6 +1259,7 @@ fan-out; <code class="docutils literal notranslate"><span class="pre">404</span>
 <li><a class="reference internal" href="#paired-clients">Paired clients</a></li>
 <li><a class="reference internal" href="#display-contract-fixed-the-pi-display-image-codes-against-it">Display contract (fixed; the Pi/display image codes against it)</a></li>
 <li><a class="reference internal" href="#effects-library">Effects library</a></li>
+<li><a class="reference internal" href="#erasing-a-bridge">Erasing a bridge</a></li>
 <li><a class="reference internal" href="#free-tier-budget">Free-tier budget</a></li>
 <li><a class="reference internal" href="#hosting">Hosting</a></li>
 <li><a class="reference internal" href="#threat-model">Threat model</a></li>

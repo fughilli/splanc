@@ -552,6 +552,64 @@ effect) applies as before but teaches a member nothing about the group. For the 
 is one flash write per change, as before, except on a gateway that the app loaded itself
 (<code class="docutils literal notranslate"><span class="pre">skip_gateway</span></code>): one more.</p>
 </section>
+<section id="a-lamp-that-missed-a-change-splanc-mesh-look">
+<h3>A lamp that missed a change (<code class="docutils literal notranslate"><span class="pre">splanc_mesh::look</span></code>)<a class="headerlink" href="#a-lamp-that-missed-a-change-splanc-mesh-look" title="Link to this heading">¶</a></h3>
+<p>A lamp out of reach for a change, with its session intact, neither reboots nor rejoins, so the
+catch-up above never comes. Each lamp therefore announces the group’s last change it knows
+(id, mesh second; and since when it shows an effect of its own) behind its capabilities: on
+a change, and once a minute. 16 bytes; older gateways ignore them. The gateway compares when
+it arrives and keeps nothing per lamp:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>The other lamp</p></th>
+<th class="head"><p>The gateway</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>knows an older change (or one whose time is unknown)</p></td>
+<td><p>sends it a catch-up</p></td>
+</tr>
+<tr class="row-odd"><td><p>shows its own effect, chosen after the group’s last change</p></td>
+<td><p>leaves it; the group’s next change is for it too</p></td>
+</tr>
+<tr class="row-even"><td><p>knows a newer change than the gateway</p></td>
+<td><p>sends nothing; <code class="docutils literal notranslate"><span class="pre">MeshState.newer_look</span></code> tells the app</p></td>
+</tr>
+<tr class="row-odd"><td><p>announces nothing (older firmware), or the gateway’s own time is unknown</p></td>
+<td><p>does nothing</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p><strong>One time for a change.</strong> The first phase of a share carries the gateway’s mesh second
+(<code class="docutils literal notranslate"><span class="pre">apply_at</span></code>, unused without <code class="docutils literal notranslate"><span class="pre">APPLY</span></code> until now), and every lamp stores that. A cue or a
+relayed control is stamped by each lamp when it arrives; changes at most 2 s apart
+can’t be ordered, and the gateway’s wins.</p></li>
+<li><p><strong>Nor the other way round.</strong> A lamp doesn’t take a catch-up of a change older than the one it
+knows (its gateway missed that), nor one stamped later than now: that gateway is on another
+mesh time still, as two parts of a mesh are for some seconds after they meet. Once they share
+one time, the stored times move along and the announcements settle it.</p></li>
+<li><p><strong>Repeats.</strong> Not within 10 s of a change; then at once, and again after 1, 2 and every
+10 minutes for as long as the lamp says it is behind. The next change starts afresh.</p></li>
+<li><p><strong>The power went on every lamp.</strong> Mesh time starts near 0 again, and the stored times are
+from before. At the first sync after a boot, a stored time later than mesh time becomes
+unknown, so any change from then on is newer. An effect picked before that sync gets its
+time at the sync. Left open: a lamp that was away during the cut, and comes back once mesh
+time has passed its old time, looks newer; the app is told, nothing is overwritten.</p></li>
+<li><p><strong>Scenes</strong> are compared by the scene cued and when, never by the entry a lamp shows.</p></li>
+<li><p><strong>A member’s word is not an admin’s.</strong> A lamp that is behind takes the change only from a
+gateway with an admin’s session. With the phone on the lamp that is behind, nothing
+would happen. So once the same <code class="docutils literal notranslate"><span class="pre">newer_look</span></code> has lasted 70 s, the app opens a second
+connection to the lamp it names, unlocks the mesh there and waits up to 150 s: that lamp
+sends the catch-up at the next announcement, and no other lamp reloads anything
+(web/src/store/meshNewerLook.ts). The 70 s are for a phone that is on that lamp already: it
+would have settled this. A second try follows after 10 min, then none until the next change or
+connection. <code class="docutils literal notranslate"><span class="pre">own</span></code> lamps are never asked. What can’t be corrected is one entry in the lamp’s
+Events.</p></li>
+</ul>
+</section>
 <section id="firmware-firmware-player-app-mesh-blob-rs">
 <h3>Firmware (firmware/player_app/mesh_blob.rs)<a class="headerlink" href="#firmware-firmware-player-app-mesh-blob-rs" title="Link to this heading">¶</a></h3>
 <ul class="simple">
@@ -758,6 +816,7 @@ loopTask stack bound 9 360 B (12 020 B with margin, of 12 288 B).</p>
 <li><a class="reference internal" href="#scenes-scene-port-admin-class">Scenes (SCENE port, admin-class)</a></li>
 <li><a class="reference internal" href="#sharing-an-effect-meshstack-distribute">Sharing an effect (<code class="docutils literal notranslate"><span class="pre">MeshStack::distribute</span></code>)</a></li>
 <li><a class="reference internal" href="#catch-up-members-that-join-or-reboot-later">Catch-up (members that join or reboot later)</a></li>
+<li><a class="reference internal" href="#a-lamp-that-missed-a-change-splanc-mesh-look">A lamp that missed a change (<code class="docutils literal notranslate"><span class="pre">splanc_mesh::look</span></code>)</a></li>
 <li><a class="reference internal" href="#firmware-firmware-player-app-mesh-blob-rs">Firmware (firmware/player_app/mesh_blob.rs)</a></li>
 <li><a class="reference internal" href="#cue-then-switch-at-a-given-time-mesh-cue-synced-show-md-deploys">Cue, then switch at a given time (<code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code>, synced-show.md “Deploys”)</a></li>
 </ul>

@@ -567,10 +567,19 @@ the other reconnects within a few minutes.</p></li>
 </section>
 <section id="privacy">
 <h2>Privacy<a class="headerlink" href="#privacy" title="Link to this heading">¶</a></h2>
-<p>The relay passes your agent’s requests to your bridge and the answers back. It stores no
-passwords, Wi-Fi details or device keys, and keeps only hashes of the access tokens. It does see
-the requests themselves (effect code, the shape of your fixtures, player names and their local
-addresses). If you’d rather nothing leaves your own machines, run your own relay with Tailscale.
+<p>The relay passes your agent’s requests to your bridge and the answers back. It sees them (effect
+code, the shape of your fixtures, player names and their local addresses) but doesn’t store them,
+apart from the effects library.</p>
+<p>What it stores for your bridge:</p>
+<ul class="simple">
+<li><p>the <a class="reference internal" href="#effects-library">effects library</a>: every effect your agents saved or deployed, with its
+code, name, description and settings;</p></li>
+<li><p>the names of the paired agents and apps, when they were paired and last used, and hashes of
+their access tokens (not the tokens);</p></li>
+<li><p>a random bridge id, the bridge’s public key and the list of tools it offers.</p></li>
+</ul>
+<p>It stores no passwords, Wi-Fi details or device keys. If you’d rather nothing leaves your own
+machines, run your own relay with Tailscale.
 The design and threat model are in <code class="docutils literal notranslate"><span class="pre">docs/design/cloud-relay.md</span></code>.</p>
 </section>
 </section>
