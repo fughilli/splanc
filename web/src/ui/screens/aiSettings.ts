@@ -40,6 +40,7 @@ import { creditsAccountCard } from "./creditsAccount";
 import { voiceSettingsCard } from "./voiceSettings";
 import { feedbackQueue } from "../../feedback/appFeedback";
 import { openSentReportsSheet } from "./diagnosticsSection";
+import { privacyGroup } from "../privacyLink";
 import {
   isWllamaSupported,
   loadWllamaModel,
@@ -188,7 +189,7 @@ export function aiSettingsPanel(router: Router): HTMLElement {
   globalThis.addEventListener?.(CREDITS_AVAILABILITY_EVENT, onAvailability);
   // Model setup (docs/design/ai-tiers.md): the tier picker, reachable any time.
   // Voice (D-541 PR 8): read-aloud + push-to-talk, whichever provider runs.
-  el.append(sub, modelSetupRow(router), status, body, voiceSettingsCard(group));
+  el.append(sub, modelSetupRow(router), status, body, voiceSettingsCard(group), privacyGroup(group, settingsRow));
   return el;
 }
 

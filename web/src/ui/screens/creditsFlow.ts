@@ -91,6 +91,7 @@ import { selectPaidTier } from "../../effects/ai/tiers";
 import { isIosNative } from "../../net/native";
 import { storeKit, storeKitAvailable, StoreKitError, type StoreProduct } from "../../net/storeKit";
 import { buyCreditPack, deliverUnfinished, loadIapPacks, onIapCredited } from "../../effects/ai/iap";
+import { privacyLink } from "../privacyLink";
 
 const RETURN_KEY = "splanc.aiCredits.flowReturn";
 const PRE_BALANCE_KEY = "splanc.aiCredits.preCheckoutBalance";
@@ -293,6 +294,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
               ["ai", "What a prompt costs", `A typical prompt costs ${TYPICAL_PROMPT_CREDITS.min}–${TYPICAL_PROMPT_CREDITS.max} credits (about ${TYPICAL_PROMPT_CREDITS.min}–${TYPICAL_PROMPT_CREDITS.max}¢). Bigger effects cost more; you see the balance after every prompt.`],
               ["eye-off", "Private", "Your prompts aren't stored. We keep only the numbers: how many credits each request used."],
             ]),
+            privacyLine(),
           ],
           actions: actions(
             primaryBtn("Get started", () => dispatch({ type: "next" })),
@@ -1196,6 +1198,12 @@ function para(text: string, cls: string): HTMLElement {
   const p = document.createElement("p");
   if (cls) p.className = cls;
   p.textContent = text;
+  return p;
+}
+
+function privacyLine(): HTMLElement {
+  const p = para("How we handle your data: ", "cf-note");
+  p.append(privacyLink("privacy notice"), ".");
   return p;
 }
 
