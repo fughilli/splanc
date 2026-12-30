@@ -11,7 +11,13 @@ The fake lamp is as strict as board holds 1 to 3 showed the real one to be:
   only hitl-flash's own read after its reset and the always-on capture never reset;
 - the P4 console carries Log() output only: the test image's crash line shows only if
   main.cpp prints it with Log().printf (Serial never reaches that console);
-- a crashing start answers neither Wi-Fi nor Bluetooth; set_led_count restarts the player.
+- a crashing start answers neither Wi-Fi nor Bluetooth; set_led_count restarts the player;
+- an image built without --//firmware/ota:trust=test refuses every test-signed update
+  ("bad_signature", hold 4); the trust is read from the flashed bundle's P4 app image;
+- the capture notes every pause and restart, and reads on for a moment after a tool is
+  called, before the tool takes the port (the ssh round trip);
+- a C6 line can land in the middle of the P4's "[safe] start=" and "[boot] reset_reason="
+  lines.
 
 The fake runs on its own clock, LAMP_RATE times the wall clock (the loop's 5 s per start,
 the bare start ~30 s after a reset), and records every port open with its reason.
@@ -53,6 +59,7 @@ CRASH_AFTER = 4.0  # the test image crashes 4 s into a normal or safe start
 POST_FLASH_S = 30.0  # hitl-flash reads its own console this long after the reset
 ESPTOOL_CONNECT_S = 3.0  # a flash's first seconds: the board still runs
 FLASH_S = 110.0  # writing a bundle
+SSH_S = 0.5  # from a tool's call to its taking the port: the capture still reads
 
 
 def main_cpp() -> str:
@@ -75,6 +82,36 @@ def crash_line_reaches_console(src: str) -> bool:
         return False
     call = re.search(r"(\w+(?:\(\))?)\.printf\(\s*\"\[safe\] test image: crashing", m.group(1))
     return bool(call) and call.group(1) == "Log()"
+
+
+def image_trust(tar_path: str) -> str:
+    """Which ring the flashed bundle's P4 app trusts, as the board would."""
+    import tarfile
+
+    with tarfile.open(tar_path) as t:
+        for m in t.getmembers():
+            if m.name.startswith("esp32p4_player") and m.name.endswith(".bin"):
+                data = t.extractfile(m).read()
+                return (
+                    "release"
+                    if b.RELEASE_PUB in data
+                    else ("test" if b.TEST_PUB in data else "none")
+                )
+    return "none"
+
+
+def bundle(d: str, name: str, app: str, key: bytes) -> str:
+    """A flash bundle with a P4 app image that carries `key` (the ring it trusts)."""
+    import io
+    import tarfile
+
+    p = os.path.join(d, name)
+    with tarfile.open(p, "w") as t:
+        for n, data in (("flash.json", b"{}"), (app, b"\x00" * 64 + key + b"\x00" * 64)):
+            ti = tarfile.TarInfo(n)
+            ti.size = len(data)
+            t.addfile(ti, io.BytesIO(data))
+    return p
 
 
 def package(version: int, size: int = 6 * 4096 + 100) -> bytes:
@@ -110,6 +147,7 @@ class Lamp:
         self.kinds: list[str] = []  # every start: "<reason>:<kind>"
         self.conns: set = set()
         self.ota = None
+        self.trust = "release"
         self.loop = asyncio.new_event_loop()
         ready = threading.Event()
         threading.Thread(target=self._serve, args=(ready,), daemon=True).start()
@@ -175,8 +213,13 @@ class Lamp:
         app = {"POWERON": "POWERON (1)", "PANIC": "PANIC (4)", "SW": "SW (3)"}
         self.emit(v, "ESP-ROM:esp32p4-eco7-20260109")
         self.emit(v, f"rst:{rom[reason]},boot:0x30f (SPI_FAST_FLASH_BOOT)")
-        self.emit(v, f"[boot] reset_reason={app[reason]}")
         self.i = 0 if reason == "POWERON" else self.i + 1
+        if self.image == "crash" and self.i >= 6:
+            # As on the board (hold 4): the C6's line in the middle of the app's.
+            self.emit(v, "[boot] res[c6] front-end areas: flash 16 MB, 6 partitions: usable")
+            self.emit(v, f"et_reason={app[reason]}")
+        else:
+            self.emit(v, f"[boot] reset_reason={app[reason]}")
         if self.image == "crash":
             i = self.i
             if i >= 6:
@@ -236,10 +279,19 @@ class Lamp:
             return self.state in ("running", "bare")
 
     # --- the rig's tools ------------------------------------------------------------------
-    def flash(self, tar: str, erase: bool, monitor: bool, seconds: float) -> str:
+    def take_port(self, what: str) -> None:
+        self.jump(SSH_S)  # the capture reads on until the tool has the port
+        self.emit(self.t(), f"[capture] paused for: {what}")
+
+    def give_back(self) -> None:
+        self.sink = None
+        self.emit(self.t(), "[capture] started on /dev/ttyACM7 (non-resetting)")
+
+    def flash(self, tar_path: str, erase: bool, monitor: bool, seconds: float) -> str:
+        tar = os.path.basename(tar_path)
         with self.lock:
             self.advance()
-            self.emit(self.now(), f"[capture] paused for: hitl-flash {tar}")
+            self.take_port(f"hitl-flash {tar_path}")
             self.sink = []  # the board runs on while esptool connects; nobody reads it
             self.jump(ESPTOOL_CONNECT_S)
             self.sink = out = ["esptool v5.6.0"]
@@ -249,6 +301,7 @@ class Lamp:
             self.state = "down"
             self.jump(FLASH_S)
             self.image = "crash" if "crash" in tar else ("release" if "1.19.5" in tar else "normal")
+            self.trust = image_trust(tar_path)
             self.app_version = 0  # the record is bound to the slot's hash: a USB flash drops it
             if erase:
                 self.creds, self.effect = False, False
@@ -260,16 +313,17 @@ class Lamp:
             if monitor:
                 self.reset("POWERON", opener="hitl-monitor after hitl-flash")
                 self.jump(seconds)
-            self.sink = None
+            self.give_back()
             return "\n".join(out) + "\n"
 
     def monitor(self, seconds: float, reset: bool) -> str:
         with self.lock:
             self.advance()
+            self.take_port(f"hitl-monitor {'--reset ' if reset else ''}--seconds {seconds:g}")
             self.sink = out = []
             self.reset("POWERON", opener="hitl-monitor --reset" if reset else "hitl-monitor")
             self.jump(seconds)
-            self.sink = None
+            self.give_back()
             return "\n".join(out) + "\n"
 
     def provision(self, address: str) -> str:
@@ -321,6 +375,9 @@ class Lamp:
         c = oc.pb.ClientMessage.FromString(raw)
         arm = c.WhichOneof("msg")
         if arm == "ota_begin":
+            if self.trust != "test":  # the packages here are test-signed
+                st = oc.pb.OtaStatus(state=oc.FAILED, error="bad_signature", mode=oc.MODE_APP)
+                return [oc.pb.ServerMessage(ota_status=st).SerializeToString()]
             man = oc.Manifest.parse(c.ota_begin.manifest)
             floor = BUILT if self.state == "bare" else (0 if c.ota_begin.allow_downgrade else BUILT)
             if man.version < floor:
@@ -452,7 +509,7 @@ class FakeReservation:
         self.unknown: list[str] = []
 
     def acquire(self):
-        pass
+        self.acquired = getattr(self, "acquired", 0) + 1
 
     def release(self):
         pass
@@ -475,7 +532,7 @@ class FakeReservation:
         a = shlex.split(cmd)
         if a[0] == "hitl-flash":
             out = self.lamp.flash(
-                os.path.basename(a[1]),
+                a[1],
                 "--erase-fs" in a,
                 "--monitor" in a,
                 float(a[a.index("--monitor-seconds") + 1]) if "--monitor" in a else 0,
@@ -515,19 +572,25 @@ def write(d: str, name: str, data: bytes) -> str:
 
 
 class BareStartDryRun(unittest.TestCase):
-    def run_script(self, crash_logged: bool):
+    def run_script(self, crash_logged: bool, normal_key: bytes = b.TEST_PUB):
         d = tempfile.mkdtemp()
         serial = os.path.join(d, "serial")
         os.makedirs(serial)
         lamp = Lamp(serial, crash_logged)
         res = FakeReservation(lamp, serial)
         tars = {
-            n: write(d, n, b"tar")
-            for n in (
-                "esp32p4_player_c6_flashbundle.tar",
+            "esp32p4_player_c6_flashbundle.tar": bundle(
+                d, "esp32p4_player_c6_flashbundle.tar", "esp32p4_player_c6.bin", normal_key
+            ),
+            "esp32p4_player_c6_crash_flashbundle.tar": bundle(
+                d,
                 "esp32p4_player_c6_crash_flashbundle.tar",
-                "esp32p4-player-1.19.5.tar",
-            )
+                "esp32p4_player_c6_crash.bin",
+                b.TEST_PUB,
+            ),
+            "esp32p4-player-1.19.5.tar": bundle(
+                d, "esp32p4-player-1.19.5.tar", "esp32p4_player_c6.bin", b.RELEASE_PUB
+            ),
         }
         args = b.parse_args(
             [
@@ -587,6 +650,17 @@ class BareStartDryRun(unittest.TestCase):
         self.assertTrue(
             any("starts after the first flash: POWERON:first+crash" in n for n in usb.notes)
         )
+        bare = next(p for p in gate.phases if p.name == "bare")
+        st = [n for n in bare.notes if n.startswith("starts up to the bare start")][0]
+        self.assertTrue(st.endswith("PANIC:safe+crash, PANIC:bare"), st)  # the split line parsed
+        self.assertNotIn("first", st.split("POWERON:first+crash", 1)[1])
+
+    def test_release_trust_bundle_stops_before_any_reservation(self):
+        """Hold 4: bundles built without --//firmware/ota:trust=test. Caught offline."""
+        rc, gate, lamp, res = self.run_script(crash_logged=True, normal_key=b.RELEASE_PUB)
+        self.assertEqual(rc, 1)
+        self.assertEqual(getattr(res, "acquired", 0), 0)
+        self.assertEqual(lamp.opens, [])
 
     def test_serial_crash_line_fails_usb_and_ble_still_runs(self):
         """Hold 3: no crash line on the console. usb fails; bare and ble still run and pass."""
