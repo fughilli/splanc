@@ -376,6 +376,19 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
       // still has the old layout, say what to do instead of offering a doomed button.
       const slot = document.createElement("div");
       sheet.body.append(slot);
+      const setUpWifi = (): HTMLElement =>
+        Button({
+          label: "Set up Wi-Fi",
+          icon: "bluetooth",
+          variant: "primary",
+          block: true,
+          onClick: () => {
+            // The lamp takes one Bluetooth connection: free it for the set-up.
+            sheet.close();
+            appState.disconnect();
+            void openScreen(() => import("./addDevice"), (m) => m.openAddDevice("ble", undefined, { known: true }));
+          },
+        });
       const offer = (): void => {
         const id = deviceStore.activeId();
         if (id && inLoader(w) && target.url.startsWith("ble:")) {
@@ -393,13 +406,14 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
           );
           return;
         }
+        const ble = target.overBluetooth;
         slot.replaceChildren(
-          ...(target.overBluetooth ? [note(BLE_SLOW_TEXT)] : []),
-          note(powerText(target)),
+          note(ble ? TWO_WAYS_TEXT : powerText(target)),
+          ...(ble ? [setUpWifi()] : []),
           Button({
-            label: `Update ${name} over ${target.overBluetooth ? "Bluetooth" : "Wi-Fi"}`,
-            icon: target.overBluetooth ? "bluetooth" : "chip",
-            variant: "primary",
+            label: `Update ${name} over ${ble ? "Bluetooth" : "Wi-Fi"}`,
+            icon: "chip",
+            variant: ble ? "quiet" : "primary",
             block: true,
             onClick: () => void startOtaUpdate(sheet, index, otaEntry, target),
           }),
@@ -429,19 +443,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
         if (!problem) return offer();
         slot.replaceChildren(
           note(problem),
-          ...(target.url.startsWith("ble:")
-            ? [Button({
-                label: "Set up Wi-Fi",
-                icon: "bluetooth",
-                block: true,
-                onClick: () => {
-                  // The lamp takes one Bluetooth connection: free it for the set-up.
-                  sheet.close();
-                  appState.disconnect();
-                  void openScreen(() => import("./addDevice"), (m) => m.openAddDevice("ble"));
-                },
-              })]
-            : []),
+          ...(target.overBluetooth ? [setUpWifi()] : []),
           Button({ label: "Check again", variant: "quiet", block: true, onClick: () => void check() }),
         );
       };
@@ -831,9 +833,10 @@ async function wifiGoesOn(sheet: SheetHandle, index: FirmwareIndex, entry: Firmw
 /** After this long without the lamp, the update also offers the steps to bring it back. */
 const OFFER_RECOVERY_MS = 180_000;
 
-/** Offered over Bluetooth only to a lamp that waits for an update (updateWifiProblem). */
-const BLE_SLOW_TEXT =
-  "Over Bluetooth this takes much longer than over Wi-Fi. If the lamp is on your Wi-Fi network, connect to it over Wi-Fi instead.";
+/** Over Bluetooth, for a lamp that waits for an update: Wi-Fi first (updateWifiProblem). */
+const TWO_WAYS_TEXT =
+  "Set up its Wi-Fi, then press Update again: over Wi-Fi the update usually takes about 2 minutes. " +
+  "Without Wi-Fi it also works over Bluetooth, but takes much longer.";
 
 /** What the user does while the update runs. */
 function powerText(client: LedMapperClient): string {
