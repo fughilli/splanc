@@ -14,6 +14,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
+import { setCreditsConsentAsker } from "../src/effects/ai/creditsConsent";
 import {
   buyPhases,
   progress,
@@ -67,6 +68,7 @@ class MemStore {
 const g = globalThis as unknown as { localStorage: MemStore; Capacitor?: unknown };
 
 beforeEach(() => {
+  setCreditsConsentAsker(async () => true);
   g.localStorage = new MemStore();
   delete g.Capacitor;
 });

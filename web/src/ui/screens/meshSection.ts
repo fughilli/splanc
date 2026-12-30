@@ -29,7 +29,7 @@ import { deviceHasLog, type DeviceLogClient } from "../../net/deviceLog";
 import { subscribeMeshTelemetry } from "../../net/meshTelemetry";
 import { deviceEvents } from "../../store/deviceEvents";
 import { memberRestartEvent } from "../../store/meshTelemetryEvents";
-import { frontEndOf } from "../../net/frontEnd";
+import { frontEndOf, type FrontEndInfo } from "../../net/frontEnd";
 
 export interface MeshSectionClient {
   getMesh(timeoutMs?: number): Promise<MeshStateInfo>;
@@ -134,7 +134,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     if (m.kind === "joining") return;
     if (m.mode) el.append(h("div", "mesh-row-hint", meshModeLine(m.mode)));
 
-    if (m.canControl) el.append(deviceCanGateway(client.welcome) ? controlRow(m.members.length - 1) : noGatewayRow(!!frontEndOf(client.welcome)?.stale));
+    if (m.canControl) el.append(deviceCanGateway(client.welcome) ? controlRow(m.members.length - 1) : noGatewayRow(frontEndOf(client.welcome)));
 
     el.append(h("div", "mesh-sub", "Fixtures in this mesh"));
     const list = h("ul", "mesh-members");
@@ -543,9 +543,9 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
 
   // A lamp that can't pass changes on (an ESP32-P4 lamp on firmware before "mesh_gw"): no
   // switch that would do nothing; say why, and which lamps can.
-  // `stale`: the lamp's firmware can, but its Wi-Fi chip (the C6 front end, net/frontEnd.ts)
-  // still runs older firmware the lamp couldn't update: say that, not "update the firmware".
-  const noGatewayRow = (stale: boolean): HTMLElement => {
+  // When the lamp's firmware can, but its Wi-Fi chip (the C6 front end, net/frontEnd.ts) still
+  // runs older firmware: say that, and how the chip gets updated, not "update the firmware".
+  const noGatewayRow = (fe: FrontEndInfo | null): HTMLElement => {
     const row = h("div", "mesh-row");
     const text = h("div", "mesh-row-text");
     text.append(
@@ -553,8 +553,13 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       h(
         "span",
         "mesh-row-hint",
-        stale
-          ? "Not from this lamp yet: its Wi-Fi chip runs older firmware that can't pass changes on to the other fixtures, and the lamp couldn't update it over the air. Effects, sliders, brightness and crossfades change this lamp only until the chip is updated once over USB."
+        fe?.stale || fe?.updateDue
+          ? "Not from this lamp yet: its Wi-Fi chip runs older firmware that can't pass changes on to the other fixtures. Effects, sliders, brightness and crossfades change this lamp only" +
+            (fe.updateDue
+              ? " until the chip is updated; the lamp tries that by itself once no phone is connected."
+              : fe.usbOnly
+                ? ". The chip can only be updated over USB."
+                : " until the chip is updated; the lamp tries that again by itself with the next firmware update.")
           : `Not from this lamp: its firmware can't pass changes on to the other fixtures, so effects, sliders, brightness and crossfades change this lamp only. ${MESH_GATEWAY_LAMPS}`,
       ),
     );
@@ -588,8 +593,9 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     // Its own connection (field, 2026-12-23: "once in a mesh it wouldn't let me connect to
     // them individually"): a member is a fixture like any other, and this sheet is where a
     // user looks for it. A member this app saved connects here; the mesh keeps playing.
+    const memberDevice = rec?.members.find((x) => x.node === row.node)?.deviceId ?? "";
     if (!row.self) {
-      const deviceId = rec?.members.find((x) => x.node === row.node)?.deviceId ?? "";
+      const deviceId = memberDevice;
       // A member added over the mesh (Admit, Nearby, an invite) is not saved here, and a
       // browser can't find it on the LAN: it tells the mesh its address (lan_ipv4).
       const connect =
@@ -680,6 +686,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
             }
             else await ejectMember(client, row.node, row.keyHash!);
             await meshStore.dropMember(rec.meshId, row.node);
+            void deviceEvents.dropMissed(memberDevice);
             toast(`${row.name} removed from the mesh`);
             sheet.close();
           });
@@ -709,6 +716,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
               } finally {
                 r.siteSecret.fill(0);
               }
+              void deviceEvents.dropMissed(memberDevice);
               toast(`${row.name} blocked; the mesh has new keys`);
               sheet.close();
             });

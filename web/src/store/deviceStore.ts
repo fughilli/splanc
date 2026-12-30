@@ -513,6 +513,18 @@ class DeviceStore {
     });
   }
 
+  /** Where the lamp saved under its own name is now (it said so itself), or (null) no longer:
+   * another lamp answered at its last address. */
+  setLastAddr(id: string, url: string | null): void {
+    const d = this.get(id);
+    if (!d || !isLocalName(d.wssUrl) || (d.lastAddr ?? null) === url) return;
+    this.mutate(id, (x) => {
+      if (url) x.lastAddr = url;
+      else delete x.lastAddr;
+    });
+    if (this.activeId() === id) this.saveSelection(id);
+  }
+
   /** The id of the record saved at `wssUrl`: its URL id, or the MAC id of a record
    * re-addressed there (readdress). */
   private idAt(wssUrl: string): string {

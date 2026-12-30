@@ -23,6 +23,13 @@
 //   C6 SCRATCH <hex>[,<hex>]  scratch erase/write/MD5 at each offset (a running flasher)
 //   C6 MD5 <off>,<len>[,...]  the flasher's MD5 of each range (a running flasher)
 //   C6 BLIND    recovery: replace a flasher that can't read (see blind())
+//   C6 CHECK    into the flasher, then read only: the layout, and the MD5 of the bootloader,
+//               the table and the flasher against this image's
+//   C6 WIPE [<MD5>[,<MD5>]]  CHECK, then erase all but those three and read it back blank
+//               (c6_wipe.h). Nothing is erased unless the layout and the table are ours. A
+//               flasher or bootloader that isn't this image's (an older migration's flasher,
+//               the factory's bootloader) must be named by its full MD5. The C6 stays in the
+//               flasher
 //   C6 PROBE    D2 held high through a reset, then report each second for 45 s whether the
 //               C6 answers SDIO card init
 #include <Arduino.h>
@@ -38,6 +45,7 @@
 #include "firmware/p4/c6flash/c6_bundle_stuck_res.h"
 #include "firmware/p4/c6flash/c6_bundle_tear_res.h"
 #include "firmware/p4/c6flash/c6_flasher.h"
+#include "firmware/p4/c6flash/c6_wipe.h"
 #include "firmware/p4/c6flash/c6dfu_client.h"
 
 namespace {
@@ -236,6 +244,93 @@ int tear() {
   return rc;
 }
 
+// The C6's MD5 over the bundle's image at `off`, next to the bundle's: 1 same, 0 different,
+// < 0 an error. `hex` (33 bytes) gets the C6's.
+int same_as_bundle(const char* name, uint32_t off, char* hex) {
+  uint32_t size = 0, zsize = 0;
+  const uint8_t *z = nullptr, *want = nullptr;
+  if (!c6_bundle_image(kFull, off, &size, &z, &zsize) || !c6_bundle_md5(kFull, off, &want)) return C6DFU_R_BUNDLE;
+  uint8_t have[16];
+  if (const int rc = c6dfu_md5(off, size, have, printf)) return rc;
+  for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", have[i]);
+  const bool same = memcmp(have, want, 16) == 0;
+  printf("c6migrate: %s 0x%x+%u md5 %s: %s\n", name, (unsigned)off, (unsigned)size, hex,
+         same ? "this image's" : "NOT this image's");
+  return same;
+}
+
+// The session is left open on 0. `named`: MD5s to accept for a flasher or a bootloader that
+// isn't this image's.
+int check(const char* named, bool strict) {
+  C6DfuInfo info = {};
+  const int rc = c6dfu_enter(kPins, &info, printf);
+  if (rc) return rc;
+  if (info.layout != C6DFU_LAYOUT_OURS || info.flash_size != C6_WIPE_FLASH_END) return C6DFU_R_LAYOUT;
+  char table_md5[33] = "", flasher_md5[33] = "", boot_md5[33] = "";
+  const int table = same_as_bundle("table", 0x8000, table_md5);
+  const int flasher = same_as_bundle("flasher", C6_FLASHER_OFFSET, flasher_md5);
+  const int boot = same_as_bundle("bootloader", 0x0, boot_md5);
+  for (int r : {table, flasher, boot})
+    if (r < 0) return r;
+  if (!strict) return 0;
+  return table && (flasher || strstr(named, flasher_md5)) && (boot || strstr(named, boot_md5)) ? 0 : C6DFU_R_VERIFY;
+}
+
+// The MD5 of everything C6 WIPE keeps, whole regions (not only our images' lengths).
+int kept_md5(uint8_t out[3][16]) {
+  static_assert(sizeof kC6WipeKeep / sizeof kC6WipeKeep[0] == 3);
+  for (int k = 0; k < 3; k++) {
+    if (const int rc = c6dfu_md5(kC6WipeKeep[k].off, kC6WipeKeep[k].len, out[k], printf)) return rc;
+    printf("c6migrate: kept %s 0x%x+0x%x md5 ", kC6WipeKeep[k].name, (unsigned)kC6WipeKeep[k].off,
+           (unsigned)kC6WipeKeep[k].len);
+    for (int i = 0; i < 16; i++) printf("%02x", out[k][i]);
+    printf("\n");
+  }
+  return 0;
+}
+
+int wipe(const char* named) {
+  uint8_t before[3][16], after[3][16];
+  int rc = check(named, true);
+  if (rc == 0) rc = kept_md5(before);
+  if (rc) {
+    printf("c6migrate: NOTHING erased\n");
+    return rc;
+  }
+  const C6WipeOps ops = {
+      nullptr,
+      [](void*, uint32_t off, uint32_t len) { return c6dfu_erase(off, len, printf); },
+      [](void*, uint32_t off, uint32_t len, uint8_t out[16]) { return c6dfu_md5(off, len, out, printf); },
+      [](void*, uint32_t len, uint8_t out[16]) {
+        static uint8_t ff[C6DFU_SECTOR];
+        memset(ff, 0xff, sizeof ff);
+        md5_context_t c;
+        esp_rom_md5_init(&c);
+        for (uint32_t at = 0; at < len; at += sizeof ff) esp_rom_md5_update(&c, ff, sizeof ff);
+        esp_rom_md5_final(out, &c);
+      },
+      [](void*) {
+        c6dfu_close();
+        c6_reset_normal(kPins);
+        C6DfuInfo info = {};
+        const int r = c6dfu_open(kPins, 15000, &info, printf);
+        printf("c6migrate: restarted with a blank otadata: %s\n", r ? "NO flasher, stopping here" : "the flasher answers");
+        return r ? r : info.layout == C6DFU_LAYOUT_OURS ? 0 : (int)C6DFU_R_LAYOUT;
+      },
+      [](void*, const C6Range& r) {
+        printf("c6migrate: %s 0x%x+0x%x BLANK\n", r.name, (unsigned)r.off, (unsigned)r.len);
+      },
+  };
+  const int64_t t0 = esp_timer_get_time();
+  rc = c6_wipe(ops);
+  printf("c6migrate: wipe rc %d in %u ms\n", rc, (unsigned)((esp_timer_get_time() - t0) / 1000));
+  if (rc == 0) rc = kept_md5(after);
+  if (rc) return rc;
+  const bool same = memcmp(before, after, sizeof before) == 0;
+  printf("c6migrate: bootloader, table and flasher %s\n", same ? "UNCHANGED" : "CHANGED");
+  return same ? 0 : (int)C6DFU_R_VERIFY;
+}
+
 void command(const char* l) {
   int rc = 0;
   printf(">>> %s\n", l);
@@ -310,6 +405,12 @@ void command(const char* l) {
     rc = blind();
   } else if (is(l, "C6 PEEK")) {
     rc = peek();
+  } else if (is(l, "C6 CHECK")) {
+    rc = check("", false);
+    c6dfu_close();
+  } else if (is(l, "C6 WIPE")) {
+    rc = wipe(strstr(l, "WIPE") + 4);
+    c6dfu_close();
   } else if (is(l, "C6 PROBE")) {
     // D2 driven high through the reset: no strap can be seen.
     const gpio_num_t d2 = (gpio_num_t)kPins.d2;
@@ -326,7 +427,7 @@ void command(const char* l) {
     }
   } else {
     printf("c6migrate: commands: C6 STATUS | C6 MIGRATE | C6 DFU | C6 RECOVER | C6 STUCK | C6 TEAR | C6 BRINGUP |"
-           " C6 ROMERASE | C6 RESET | C6 PEEK | C6 MD5 | C6 SCRATCH | C6 BLIND | C6 PROBE\n");
+           " C6 ROMERASE | C6 RESET | C6 PEEK | C6 MD5 | C6 SCRATCH | C6 BLIND | C6 PROBE | C6 CHECK | C6 WIPE\n");
     return;
   }
   printf("c6migrate: %s -> RESULT %d\n", l, rc);

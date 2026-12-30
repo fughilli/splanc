@@ -214,6 +214,53 @@ def test_classify_attempt(log, kind, why):
     assert vc.classify_attempt(log) == (kind, why)
 
 
+ANALYZER_STOPPED = (
+    "[capture] the logic analyzer returned no samples twice (the broker acquired again itself): "
+    "an analyzer failure, not a finding about the lamp\n"
+)
+ON_RIG2 = "reserved: id=1 on http://hitl-rig-2:8087 unit=c6-003f08 waited=3s\n"
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        ON_RIG2 + ANALYZER_STOPPED,
+        # mesh_lone_gateway reports it inside its own FAIL line, then its verdict
+        ON_RIG2
+        + "[mesh_lone_gateway] run: FAIL RuntimeError('wire a next_before: "
+        + ANALYZER_STOPPED
+        + "[mesh_lone_gateway] RESULT FAIL ['run: RuntimeError(...)']\n",
+        ON_RIG2 + ANALYZER_STOPPED + "verdict=FAIL\n",
+    ],
+)
+def test_an_analyzer_stop_is_a_failure_under_its_own_name(log):
+    assert vc.classify_attempt(log) == ("test", "analyzer stopped without data on hitl-rig-2")
+
+
+def test_a_wrong_lamp_is_never_named_an_analyzer_stop():
+    wrong = "[FAIL] 3 pixel(s) differ (best offset 0): []\nverdict=FAIL\n"
+    assert vc.classify_attempt(ON_RIG2 + wrong) == ("test", "test failure marker")
+    # The lamp was already wrong when the analyzer stopped: the lamp's failure keeps its name.
+    log = ON_RIG2 + wrong + ANALYZER_STOPPED
+    assert vc.classify_attempt(log) == ("test", "test failure marker")
+    step = "[mesh_lone_gateway] back_b: FAIL b shows the wrong pattern {}\n"
+    assert "analyzer" not in vc.classify_attempt(ON_RIG2 + step + ANALYZER_STOPPED)[1]
+    # A trigger that never fired within its time is a finding about the lamp.
+    never = "[capture] hitl-capture failed (rc=1)\ntrigger D0=r never fired after 5s\n"
+    assert vc.classify_attempt(ON_RIG2 + never) == ("test", "failed")
+
+
+def test_an_analyzer_stop_gates_like_any_failure_and_shows_in_the_flake():
+    stop = ON_RIG2 + ANALYZER_STOPPED
+    logs = {"a": stop, "b": stop}
+    att = [vc.Attempt(1, "FAILED", "a"), vc.Attempt(2, "FAILED", "b")]
+    assert vc.judge(vc.Outcome("//x:y", "FAILED", att), logs.get, att)[0] == vc.FAIL
+    att = [vc.Attempt(1, "FAILED", "a"), vc.Attempt(2, "PASSED", "")]
+    v, why, _ = vc.judge(vc.Outcome("//x:y", "FLAKY", att), logs.get, att)
+    assert v == vc.FLAKY
+    assert why == "passed after 1 failing attempt (analyzer stopped without data on hitl-rig-2)"
+
+
 def test_a_rig_without_an_ap_is_rig_down_naming_the_rig():
     # provision.no_ap's line (the ~15 drivers that used to SKIP) and the SystemExit form.
     log = (

@@ -117,7 +117,9 @@ pub const LISTEN_US: i64 = 1_500_000;
 pub const DEFAULT_LATENCY_US: i64 = 0;
 pub const ONE_WAY_ERR_US: i64 = 1_000;
 /// The largest `L` taken for a link with no late packets (measured over Bluetooth: 0.06 to 0.3 ms;
-/// not measured over Wi-Fi). More than that and one direction is late.
+/// over Wi-Fi about 0.1 ms by calculation, the beacons' time on air taken out). More than that and
+/// one direction is late. Never judge a time that still has the time on air in it: that is 0.9 ms with one
+/// neighbour and 80 µs more with each further one (#2221).
 pub const LAT_CLEAN_US: i64 = 1_000;
 /// An `L` beyond this is not a link's delay.
 pub const LAT_MAX_US: i64 = 20_000;
@@ -257,7 +259,8 @@ pub struct TimeBeacon {
     pub err_us: u32,
     pub epoch: Option<ShowEpoch>,
     /// The sender's fit of each neighbour: (neighbour, its clock - the sender's - L), µs, at
-    /// the time the beacon was built.
+    /// the time the beacon was built, plus the time on air of the neighbour's beacons if the
+    /// sender stamps their start.
     pub rev: [(NodeId, i64); REV],
     pub n_rev: u8,
 }
@@ -530,6 +533,9 @@ pub struct Peer {
     pub heard_us: i64,
     /// `L` for this link (µs), from both directions; None until it reports us back.
     pub lat_us: Option<i32>,
+    /// Its newest beacon's time on air if we stamp the start of its frames, else 0
+    /// ([`crate::backhaul::RxMeta::air_us`]).
+    air_us: u16,
     /// The newest `L` from both directions was implausible: one of them is late.
     lat_odd: bool,
     /// It hears others of the mesh besides us.
@@ -629,6 +635,8 @@ pub struct MeshTime {
     pub quality: TimeQuality,
     /// The largest `L` ([`MeshTime::clean_lat_us`]) `quality` was measured with.
     quality_lat_us: u16,
+    /// Our newest beacon's time on air if its receivers stamp its start, else 0.
+    pub air_us: u16,
     /// How far off its peers it was after the last update's correction (µs): still to be slewed.
     to_go_us: i64,
     /// The last update with a quorum (or the start of forming): [`SyncReport::Degraded`].
@@ -685,6 +693,7 @@ impl MeshTime {
             last_adjust: Adjust::Hold,
             quality: TimeQuality { sources: 0, agree: 0, quorum: false, offset_us: 0, err_us: 0, spread_us: 0 },
             quality_lat_us: 0,
+            air_us: 0,
             to_go_us: 0,
             quorum_us: 0,
             last_step: None,
@@ -730,6 +739,7 @@ impl MeshTime {
         f!((*dst).last_adjust).write(Adjust::Hold);
         f!((*dst).quality).write(TimeQuality::default());
         f!((*dst).quality_lat_us).write(0);
+        f!((*dst).air_us).write(0);
         f!((*dst).to_go_us).write(0);
         f!((*dst).quorum_us).write(0);
         f!((*dst).last_step).write(None);
@@ -812,16 +822,35 @@ impl MeshTime {
         self.stamp = Some(Stamp { seq, done_us, err_us: err_us.clamp(0, u16::MAX as i64) as u16 });
     }
 
-    /// A neighbour's beacon, received at `rx_us` (our clock, the hardware RX timestamp).
-    /// Returns the show epoch if this beacon brought a newer one.
+    /// [`MeshTime::on_beacon_air`] for a stamp that marks the end of the frame.
     pub fn on_beacon(&mut self, now_us: i64, from: NodeId, rx_us: i64, b: &TimeBeacon) -> Option<ShowEpoch> {
+        self.on_beacon_air(now_us, from, rx_us, 0, b)
+    }
+
+    /// A neighbour's beacon, received at `rx_us` (our clock, the hardware RX timestamp); `air_us`
+    /// more until its end, which is what its sender stamps.
+    /// Returns the show epoch if this beacon brought a newer one.
+    pub fn on_beacon_air(&mut self, now_us: i64, from: NodeId, rx_us: i64, air_us: u16, b: &TimeBeacon) -> Option<ShowEpoch> {
+        let rx_us = rx_us + i64::from(air_us);
         if from == self.me {
             return None;
         }
         self.stats.beacons_rx += 1;
         let me = self.me;
+        // Our beacons on the medium this one came by: what its fit of us still has in it.
+        let mine_us = if air_us > 0 { i64::from(self.air_us) } else { 0 };
         let p = self.peer_mut(now_us, from);
         p.heard_us = now_us;
+        p.air_us = air_us;
+        // Its offset belongs to the clock it is on now, our fit to the clock it was on: one value.
+        // After its restart, the new offset on the old fit is a time nobody has (a lamp alone with
+        // it stepped there, minutes away). So an offset that jumped waits for a stamp that fits;
+        // until then the old pair stands: the time it did have.
+        let jumped = p.fit.len() > 0 && b.offset_us.saturating_sub(p.off_us).saturating_abs() > OUTLIER_US;
+        // A beacon that comes late has an older offset, and says nothing about a restart.
+        let newest = (0..2).filter(|&k| p.have_rx[k]).max_by_key(|&k| p.last_rx[k]).map(|k| p.last_seq[k]);
+        let late = newest.is_some_and(|n| n.wrapping_sub(b.seq) < crate::replay::WINDOW as u16);
+        let (mut fits, mut odd) = (false, None);
         // 1. Two-step: the stamp of an earlier beacon, paired with its RX time.
         if let Some(st) = b.prev {
             let rx = (0..2).find(|&k| p.have_rx[k] && p.last_seq[k] == st.seq).map(|k| p.last_rx[k]);
@@ -834,30 +863,39 @@ impl MeshTime {
                     match pred {
                         Some(q) if (y - q).abs() > OUTLIER_US => {
                             p.outliers += 1;
-                            p.outlier_run += 1;
-                            if p.outlier_run >= RESET_AFTER {
-                                // Its clock jumped (a reboot): start over.
-                                p.fit.clear();
-                                p.fit.push(r, y);
-                                p.lat_us = None;
-                                p.resets += 1;
-                                p.outlier_run = 0;
-                            }
+                            odd = Some((r, y));
                         }
                         _ => {
                             p.outlier_run = 0;
                             p.fit.push(r, y);
                             p.samples += 1;
+                            fits = true;
                         }
                     }
                 }
+            }
+        }
+        if odd.is_some() || jumped && !fits && !late {
+            p.outlier_run += 1;
+            if p.outlier_run >= RESET_AFTER {
+                // Its clock jumped (a reboot): start over.
+                p.fit.clear();
+                if let Some((r, y)) = odd {
+                    p.fit.push(r, y);
+                }
+                p.lat_us = None;
+                p.resets += 1;
+                p.outlier_run = 0;
+                fits = true;
             }
         }
         // 2. Keep this beacon's RX time for its stamp (in the next beacon).
         let k = if !p.have_rx[0] || (p.have_rx[1] && p.last_rx[0] <= p.last_rx[1]) { 0 } else { 1 };
         (p.last_seq[k], p.last_rx[k]) = (b.seq, rx_us);
         p.have_rx[k] = true;
-        p.off_us = b.offset_us;
+        if (fits || !jumped) && !late {
+            p.off_us = b.offset_us;
+        }
         p.err_us = b.err_us;
         p.state = b.state;
         p.company = b.rev[..(b.n_rev as usize).min(REV)].iter().any(|(id, _)| *id != me);
@@ -865,8 +903,10 @@ impl MeshTime {
         if let Some(&(_, back)) = b.rev[..(b.n_rev as usize).min(REV)].iter().find(|(id, _)| *id == me) {
             if p.fit.len() >= FIT_MIN {
                 if let Some(q) = p.fit.predict(rx_us) {
-                    // q.y = θ - L, back = -θ - L (θ: its clock - ours).
-                    let l = -(q.y + back) / 2;
+                    // q.y = θ - L, back = -θ - L (θ: its clock - ours), and `back` with our
+                    // beacons' time on air (the wire's convention since M4, so that lamps of
+                    // any version fit).
+                    let l = -(q.y + back - mine_us) / 2;
                     p.lat_odd = l.abs() >= LAT_MAX_US;
                     if !p.lat_odd {
                         let l = l as i32; // under LAT_MAX_US
@@ -1322,12 +1362,15 @@ impl MeshTime {
         self.seq = self.seq.wrapping_add(1);
         let mut rev = [(0, 0); REV];
         let mut n = 0;
-        for p in self.peers.iter().flatten() {
+        // From another neighbour each time: with more than REV of them everyone gets its turn (one
+        // that never does can't tell its delay from its clock, and counts for little).
+        let first = usize::from(self.seq as u8) % PEERS;
+        for p in (0..PEERS).filter_map(|i| self.peers[(first + i) % PEERS].as_ref()) {
             if n == REV || now_us - p.heard_us > PEER_STALE_US || p.fit.len() < FIT_MIN {
                 continue;
             }
             if let Some(q) = p.fit.predict(now_us) {
-                rev[n] = (p.id, q.y);
+                rev[n] = (p.id, q.y + i64::from(p.air_us));
                 n += 1;
             }
         }
@@ -1685,9 +1728,8 @@ mod tests {
     /// reboots rejoins the running time instead of resetting it.
     #[test]
     fn founding_joining_and_steady_state() {
-        let offs = [0i64, 37_000_000, -5_000_000];
+        let mut offs = [0i64, 37_000_000, -5_000_000];
         let ppm = [0i64, 25, -15];
-        let local = |i: usize, g: i64| g + offs[i] + g * ppm[i] / 1_000_000;
         let mut t: Vec<MeshTime> = (0..3).map(|i| MeshTime::new(10 + i as u16)).collect();
         let step = 100_000i64;
         let mut next = [0i64, 170_000, 330_000];
@@ -1695,9 +1737,11 @@ mod tests {
         for k in 0..900i64 {
             let g = k * step;
             if k == 600 {
-                t[2] = MeshTime::new(12); // reboot: RAM lost (its clock keeps running)
+                t[2] = MeshTime::new(12); // reboot: RAM lost, and its clock starts again
                 next[2] = g + 50_000;
+                offs[2] = -g;
             }
+            let local = |i: usize, g: i64| g + offs[i] + g * ppm[i] / 1_000_000;
             for i in 0..3 {
                 if g >= next[i] {
                     next[i] = g + BEACON_US - ((k * 7 + i as i64 * 13) % 5) * 20_000;
@@ -1723,6 +1767,7 @@ mod tests {
         assert!(t[2].stats.joined >= 1 && t[2].stats.founded == 0, "{:?}", t[2].stats);
         // The founders took the latest clock (node 1's): nobody's time stepped back.
         let g = 89_000_000;
+        let local = |i: usize, g: i64| g + offs[i] + g * ppm[i] / 1_000_000;
         assert!((t[0].mesh_us(local(0, g)) - local(1, g)).abs() < 2_000_000);
     }
 
@@ -1771,9 +1816,195 @@ mod tests {
                 g += 100_000;
             }
         }
+        /// Node i restarts at global time g: its memory and its clock both start again.
+        fn restart(&mut self, i: usize, g: i64) {
+            self.t[i] = MeshTime::new(10 + i as u16);
+            self.offs[i] = 300_000 - g - g * self.ppm[i] / 1_000_000;
+            self.next[i] = g + 100_000;
+        }
         /// Node i's mesh time minus node j's at global time g.
         fn skew(&self, i: usize, j: usize, g: i64) -> i64 {
             self.t[i].mesh_us(self.local(i, g)) - self.t[j].mesh_us(self.local(j, g))
+        }
+    }
+
+    /// #2337: a restarted lamp's clock starts again at zero, so its offset is another at once. Put
+    /// on the fit of its old clock, that was a time nobody has, and a lamp alone with it stepped
+    /// there (251 s on boards). The lamps that keep running keep their time, whichever restarts
+    /// (the one the time came from too), also two shortly after one another, and the restarted
+    /// ones take it over. With beacons lost at random: with none lost the fault never showed.
+    #[test]
+    fn a_neighbours_restart_never_moves_a_running_lamp() {
+        for (n, lost, runs) in [(2, 0, 4), (2, 10, 60), (2, 30, 60), (3, 30, 60), (4, 30, 60)] {
+            for run in 0..runs {
+                let mut x = 0x9E37_79B9_7F4A_7C15u64 ^ ((run as u64 + 1) << 20 | (n as u64) << 8 | lost);
+                for _ in 0..8 {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                }
+                let hears = |g: i64, i: usize, j: usize| {
+                    let h = (x ^ (g as u64) << 6 ^ (i as u64) << 3 ^ j as u64).wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+                    (h ^ h >> 33).wrapping_mul(0xC4CE_B9FE_1A85_EC53) >> 40 > (lost << 24) / 100 || lost == 0
+                };
+                let mut b = Bench::new(&[0, 37_000_000, -5_000_000, 11_000_000][..n], &[0, 25, -15, 10][..n]);
+                // (Every third run early: its beacons number from 1 again, so just below its last
+                // ones they look late at first.)
+                let (first, g0) = (run % n, if run % 3 == 2 { 14_000_000 } else { 40_000_000 });
+                let second = (n > 2 && run % 2 == 1).then_some((first + 1) % n);
+                b.run(0, g0, &hears);
+                let stays: Vec<usize> = (0..n).filter(|&i| i != first && Some(i) != second).collect();
+                let at = |b: &Bench, i: usize, g: i64| b.t[i].mesh_us(b.local(i, g)) - g;
+                let was = at(&b, stays[0], g0);
+                let back = g0 + 1_000_000 + (x % 40) as i64 * 100_000; // off for 1 to 5 s
+                b.next[first] = i64::MAX;
+                b.run(g0, back, &hears);
+                b.restart(first, back);
+                let mut g = back;
+                while g < back + 40_000_000 {
+                    if let Some(s) = second.filter(|_| g == back + 1_500_000) {
+                        b.restart(s, g);
+                    }
+                    b.run(g, g + 100_000, &hears);
+                    g += 100_000;
+                    for &i in &stays {
+                        let moved = at(&b, i, g) - was;
+                        assert!(moved.abs() < 4_200, "{n} lamps, {lost} % lost, run {run}: lamp {i} moved {moved} us, {} ms after the restart of {first}", (g - back) / 1000);
+                    }
+                }
+                for i in 0..n {
+                    let off = at(&b, i, g) - was;
+                    assert!(off.abs() < 4_200, "{n} lamps, {lost} % lost, run {run}: lamp {i} is {off} us off in the end");
+                }
+            }
+        }
+    }
+
+    /// Only a stamp that fits, or [`RESET_AFTER`] beacons without one, replaces a neighbour's
+    /// offset by one far away; a beacon that comes late, or twice, changes nothing.
+    #[test]
+    fn a_late_beacon_is_not_a_restart() {
+        let mut b = Bench::new(&[0, 37_000_000], &[0, 25]);
+        b.run(0, 30_000_000, &|_, _, _| true);
+        let (now, done) = (b.local(1, 30_000_000), b.local(1, 30_000_300));
+        let old = b.t[1].beacon(now);
+        b.t[1].on_stamp(done, 8);
+        b.run(30_000_000, 33_000_000, &|_, _, _| true);
+        let of = |b: &Bench| {
+            let p = b.t[0].peers.iter().flatten().next().unwrap();
+            (p.off_us, p.fit.len(), p.resets)
+        };
+        let was = of(&b);
+        let r = b.local(0, 33_000_000);
+        for _ in 0..5 {
+            b.t[0].on_beacon(r, 11, r, &old);
+            // (An offset from before a step, with a stamp whose beacon was never heard.)
+            b.t[0].on_beacon(r, 11, r, &TimeBeacon { offset_us: old.offset_us - 250_000_000, prev: None, ..old });
+        }
+        assert_eq!(of(&b), was);
+        b.run(33_000_000, 40_000_000, &|_, _, _| true);
+        assert!(b.skew(0, 1, 40_000_000).abs() < 150);
+        assert_eq!(of(&b).2, was.2, "no reset");
+    }
+
+    /// Beacons with another offset and no stamp: after [`RESET_AFTER`] the fit is empty, and the
+    /// neighbour gives no time at all until a stamp makes a new pair.
+    #[test]
+    fn a_neighbour_without_a_fit_gives_no_time() {
+        let mut b = Bench::new(&[0, 37_000_000], &[0, 25]);
+        b.run(0, 30_000_000, &|_, _, _| true);
+        let r = b.local(0, 30_100_000);
+        let was = b.t[0].mesh_us(r);
+        let now = b.local(1, 30_100_000);
+        let last = b.t[1].beacon(now);
+        for k in 1..=RESET_AFTER as u16 {
+            let theta = |b: &Bench| b.t[0].peers.iter().flatten().next().unwrap().theta_min(r, 1);
+            assert!(theta(&b).is_some(), "the old pair stands, beacon {k}");
+            b.t[0].on_beacon(r, 11, r, &TimeBeacon { seq: last.seq.wrapping_add(500 + k), offset_us: last.offset_us - 250_000_000, prev: None, ..last });
+            assert!((b.t[0].mesh_us(r) - was).abs() < 4_200, "beacon {k}");
+            assert_eq!(theta(&b).is_none(), k == RESET_AFTER as u16, "beacon {k}");
+        }
+    }
+
+    /// Lamps that take the time on air out of their stamps and lamps that don't (up to 1.19.5)
+    /// share one time: what goes over the air is the same, and so is what comes out.
+    #[test]
+    fn lamps_that_do_not_know_the_time_on_air_fit() {
+        for old in [&[][..], &[0], &[0, 1], &[0, 1, 2]] {
+            let (offs, ppm) = ([0i64, 37_000_000, -5_000_000], [0i64, 25, -15]);
+            let local = |i: usize, g: i64| g + offs[i] + g * ppm[i] / 1_000_000;
+            let mut t: Vec<MeshTime> = (0..3).map(|i| MeshTime::new(10 + i as u16)).collect();
+            let mut next = [0i64, 160_000, 320_000];
+            for g in (0..60_000_000i64).step_by(100_000) {
+                for i in 0..3 {
+                    if g < next[i] {
+                        continue;
+                    }
+                    next[i] = g + BEACON_US - ((g / 100_000 * 7 + i as i64 * 13) % 5) * 20_000;
+                    let b = t[i].beacon(local(i, g));
+                    let air = 700 + 80 * i64::from(b.n_rev);
+                    t[i].on_stamp(local(i, g + 300 + air), 8);
+                    t[i].air_us = if old.contains(&i) { 0 } else { air as u16 };
+                    for j in (0..3).filter(|&j| j != i) {
+                        let (now, rx, from) = (local(j, g + 300 + air), local(j, g + 300), t[i].me);
+                        t[j].on_beacon_air(now, from, rx, if old.contains(&j) { 0 } else { air as u16 }, &b);
+                    }
+                }
+                if g > 20_000_000 {
+                    let m: Vec<i64> = (0..3).map(|i| t[i].mesh_us(local(i, g))).collect();
+                    let spread = m.iter().max().unwrap() - m.iter().min().unwrap();
+                    assert!(spread < 150, "old {old:?}: {spread} µs apart at {g}");
+                }
+            }
+            for (i, x) in t.iter().enumerate().filter(|(i, _)| !old.contains(i)) {
+                for p in x.peers.iter().flatten() {
+                    assert!(p.lat_us.unwrap().abs() < 60, "old {old:?}, lamp {i}: L of {} is {:?}", p.id, p.lat_us);
+                }
+            }
+        }
+    }
+
+    /// Three lamps through a night (boards, 2026-12-29): the delay to both neighbours, with the
+    /// time on air in it, was 0.95 ms and now and then just over 1 ms. Each time the lamp trusted
+    /// nobody for a moment (#2221). Without the time on air in it, it never does.
+    #[test]
+    fn delays_just_over_a_millisecond_with_the_time_on_air_are_none() {
+        const AIR_US: i64 = 1_122; // a beacon with two neighbours in it, at 1 Mb/s
+        let pairs = [(950, 950), (1_012, 1_030), (1_013, 888), (1_004, 1_069), (1_021, 1_022), (1_030, 1_009), (1_081, 1_025), (1_073, 1_001)];
+        for (d1, d2) in pairs {
+            for known in [false, true] {
+                let mut b = Bench::new(&[0, 37_000_000, -5_000_000], &[0, 4, -4]);
+                let mut worst = 0;
+                for g in (0..40_000_000i64).step_by(100_000) {
+                    for i in 0..3 {
+                        if g < b.next[i] {
+                            continue;
+                        }
+                        b.next[i] = g + BEACON_US - ((g / 100_000 * 7 + i as i64 * 13) % 5) * 20_000;
+                        let built = b.local(i, g);
+                        let beacon = b.t[i].beacon(built);
+                        let end = g + 300 + AIR_US;
+                        let (sent, air, from) = (b.local(i, end), if known { AIR_US as u16 } else { 0 }, b.t[i].me);
+                        b.t[i].on_stamp(sent, 8);
+                        b.t[i].air_us = air;
+                        for j in (0..3).filter(|&j| j != i) {
+                            let d = match i + j {
+                                1 => d1,
+                                2 => d2,
+                                _ => 950,
+                            };
+                            let (now, rx) = (b.local(j, end), b.local(j, end - d));
+                            b.t[j].on_beacon_air(now, from, rx, air, &beacon);
+                        }
+                    }
+                    if g > 20_000_000 {
+                        worst = worst.max(b.t[0].quality.err_us);
+                    }
+                }
+                let distrusts = !known && d1 > LAT_CLEAN_US && d2 > LAT_CLEAN_US;
+                assert_eq!(worst > 1_000, distrusts, "{d1}, {d2} us, time on air known: {known}: {worst} us");
+                assert!(distrusts || worst < 200, "{d1}, {d2} us, time on air known: {known}: {worst} us");
+            }
         }
     }
 

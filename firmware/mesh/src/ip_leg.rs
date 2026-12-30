@@ -360,7 +360,7 @@ impl WithIp {
         if l2.is_some() {
             q.l2 = l2;
         }
-        let meta = RxMeta { len: p.payload.len(), rssi_dbm: IP_RSSI, rx_us: now_us, src_mac: p.sa, backhaul: IP_BACKHAUL };
+        let meta = RxMeta { len: p.payload.len(), rssi_dbm: IP_RSSI, rx_us: now_us, air_us: 0, src_mac: p.sa, backhaul: IP_BACKHAUL };
         if !self.air.inject(meta, p.payload, AIR_RESERVE) {
             ip.stats.rx_full += 1;
             return false;
@@ -633,7 +633,7 @@ mod tests {
         // datagrams only named this mesh's id in their clear header).
         let mut l = [Link::default(); 4];
         assert_eq!(w.links(0, &mut l), 0);
-        let meta = RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, src_mac: HOST, backhaul: IP_BACKHAUL };
+        let meta = RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, air_us: 0, src_mac: HOST, backhaul: IP_BACKHAUL };
         w.opened(0, &meta, 0x3003);
         assert_eq!(w.links(0, &mut l), 0, "another node's frame proves nothing");
         w.opened(0, &meta, 0x2002);

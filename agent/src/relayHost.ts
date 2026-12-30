@@ -176,6 +176,8 @@ export interface RelayHostOptions {
   /** Direct bug filing (POST /bugs): the Worker secret + overrides
    * (`splanc-agent relay` reads GITHUB_ISSUES_TOKEN from its environment). */
   bugs?: Pick<Env, "GITHUB_ISSUES_TOKEN" | "GITHUB_ISSUES_REPO" | "GITHUB_API_URL" | "FEEDBACK_ADMIN_TOKEN" | "FEEDBACK_RETENTION_DAYS">;
+  /** The operator's token for POST /bridge/erase; off unless set. */
+  bridgeAdminToken?: string;
   /** Clock override (tests). */
   now?: () => number;
   log?: (...a: unknown[]) => void;
@@ -204,6 +206,7 @@ export class RelayHost {
       HOST: hooks,
       ...(opts.publicUrl ? { PUBLIC_URL: opts.publicUrl.replace(/\/+$/, "") } : {}),
       ...(opts.bugs ?? {}),
+      ...(opts.bridgeAdminToken ? { BRIDGE_ADMIN_TOKEN: opts.bridgeAdminToken } : {}),
     };
     this.load();
     this.server = http.createServer((req, res) => void this.onRequest(req, res));

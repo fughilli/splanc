@@ -11,6 +11,8 @@ from __future__ import annotations
 import collections
 import json
 import os
+import subprocess
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -363,6 +365,31 @@ class FitnessTest(unittest.TestCase):
             self.assertIn(key, phone_pool.PROBE_CMD)
         self.assertIn("${HITL_ANDROID_WIFI_PASS:+set}", phone_pool.PROBE_CMD)
         self.assertNotIn('"$HITL_ANDROID_WIFI_PASS"', phone_pool.PROBE_CMD)
+
+    def test_the_network_file_of_a_rig(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "wifi.env")
+            with open(path, "w") as f:
+                f.write("HITL_WIFI_SSID=rig-net\nHITL_WIFI_PASS=s3cret\n")
+            probe = phone_pool.PROBE_CMD.replace(phone_pool.WIFI_FILE, path)
+
+            def run(cmd: str, **env: str) -> str:
+                env = {"PATH": os.environ["PATH"], **env}
+                return subprocess.run(
+                    ["sh", "-c", cmd], env=env, capture_output=True, text=True, check=True
+                ).stdout
+
+            out = run(probe)
+            facts = phone_pool.parse_probe(out)
+            self.assertEqual((facts["wifi_ssid"], facts["wifi_pass"]), ("rig-net", "set"))
+            self.assertNotIn("s3cret", out)
+            read = phone_pool.LOAD_WIFI.replace(phone_pool.WIFI_FILE, path)
+            self.assertEqual(run(read + 'printf %s "$HITL_WIFI_PASS"'), "s3cret")
+            # The session's own network wins; without the file nothing changes.
+            own = phone_pool.parse_probe(run(probe, HITL_WIFI_SSID="bench"))
+            self.assertEqual((own["wifi_ssid"], own["wifi_pass"]), ("bench", ""))
+            os.remove(path)
+            self.assertEqual(phone_pool.parse_probe(run(probe))["wifi_ssid"], "")
 
     def test_resolve_wifi_precedence(self) -> None:
         def no_read():

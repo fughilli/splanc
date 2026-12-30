@@ -67,7 +67,9 @@ pub enum TxClass {
 pub struct TxStamp {
     pub armed_us: i64,
     pub done_us: i64,
-    pub err_us: i64,
+    pub err_us: i32,
+    /// The frame's time on air, if receivers stamp its start ([`RxMeta::air_us`]); else 0.
+    pub air_us: u16,
 }
 
 /// Which mesh packet a frame carries, for a leg that must send each packet once
@@ -97,6 +99,9 @@ pub struct RxMeta {
     pub rssi_dbm: i8,
     /// Hardware RX timestamp, on this node's clock (µs).
     pub rx_us: i64,
+    /// The frame's time on air if `rx_us` marks its start (the 802.11 RX vector does), so
+    /// that `rx_us + air_us` is its end, which is what the sender stamps; else 0.
+    pub air_us: u16,
     /// Link address of the sender, for unicast replies (backhauls without MACs make one up).
     pub src_mac: [u8; 6],
     pub backhaul: BackhaulId,

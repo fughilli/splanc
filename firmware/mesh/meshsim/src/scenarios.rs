@@ -778,6 +778,134 @@ fn mesh_time_and_apply_at_skew() {
     assert!(after < 200, "after the reboot {after} µs");
 }
 
+/// Every further neighbour makes the time beacon 80 µs longer, a show epoch 112 µs. That is time on
+/// air, not a late packet: with 1 to 8 neighbours, with an epoch and without, lamps trust each
+/// other's time and stay together (#2221: from three lamps on they ran almost free).
+#[test]
+fn clocks_stay_together_with_any_number_of_neighbours() {
+    use splanc_mesh::meshtime::SyncState;
+    let mut bad = Vec::new();
+    for n in 2..=9usize {
+        for epoch in [false, true] {
+            let mut w = room(n, 90 + n as u64);
+            as_on_boards(&w);
+            let all: Vec<usize> = (0..n).collect();
+            let c = creds(&w);
+            form(&mut w, &all, &c, 150, 30_000);
+            w.run_ms(20_000);
+            if epoch {
+                w.unlock_and_sync(0, SESSION, &all, 30_000).expect("session");
+                let at = w.nodes[0].stack.time.mesh_us(w.local(0)) + 2_000_000;
+                w.nodes[0].stack.originate_epoch(splanc_mesh::stack::EpochSource::Console, Some(at)).expect("epoch");
+                w.run_ms(15_000);
+            }
+            let (mut apart, mut err, mut delay) = (0, 0, 0);
+            for k in 0..240 {
+                w.run_ms(500);
+                if k == 80 && n > 2 {
+                    w.reboot(n - 1); // it comes back on a crystal up to 64 ppm from the others'
+                }
+                if (80..140).contains(&k) {
+                    continue;
+                }
+                let m: Vec<i64> = all.iter().map(|&i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+                apart = apart.max(m.iter().max().unwrap() - m.iter().min().unwrap());
+                for &i in &all {
+                    let t = &w.nodes[i].stack.time;
+                    assert_eq!(t.state, SyncState::Synced, "{n} lamps, lamp {i}");
+                    err = err.max(t.quality.err_us);
+                    delay = delay.max(t.peers.iter().flatten().filter_map(|p| p.lat_us).map(i32::abs).max().unwrap_or(0));
+                }
+            }
+            println!("{n} lamps, epoch {epoch}: at most {apart} µs apart, measured error at most {err} µs, link delay at most {delay} µs");
+            if apart >= 200 || err >= 500 || delay >= 200 {
+                bad.push((n, epoch, apart, err, delay));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "(lamps, epoch, µs apart, µs measured error, µs delay): {bad:?}");
+}
+
+/// The lamps' beacons over Wi-Fi: sent at 1 Mb/s, and stamped 0.11 ms into the frame, so that a
+/// link's delay with the time on air in it is what boards measured (0.93 ms with one neighbour).
+fn as_on_boards(w: &World) {
+    w.air.0.borrow_mut().m.rate = Rate::Dsss1;
+    for n in &w.nodes {
+        w.air.stamps_late(n.index, 110);
+    }
+}
+
+/// Two lamps away from the others for a minute come back on their own time and are soon with them
+/// again, however many there are. On boards with the fault of #2221 they were not: with one
+/// neighbour a lamp is sure of its time (+-40 us), with three it counted each of them as +-1 ms and
+/// still itself as +-40 us, so it followed nobody and ended up 0.3 to 0.7 ms off.
+#[test]
+fn two_lamps_back_from_a_split_are_soon_in_time() {
+    let mut bad = Vec::new();
+    for n in [3usize, 4, 6, 9] {
+        for ppm in [-10.0, 10.0] {
+            let mut w = room(n, 60 + n as u64);
+            as_on_boards(&w);
+            for i in 0..n {
+                let at = w.nodes[i].index;
+                w.air.0.borrow_mut().st[at].place.clock_ppm = if i >= n - 2 { ppm } else { i as f64 * 0.5 };
+            }
+            let all: Vec<usize> = (0..n).collect();
+            let c = creds(&w);
+            form(&mut w, &all, &c, 150, 30_000);
+            w.run_ms(30_000);
+            let link = |w: &World, l| (0..n - 2).for_each(|i| (n - 2..n).for_each(|j| w.air.link(i, j, l)));
+            link(&w, None);
+            w.run_ms(60_000);
+            let away = skew_us(&w, n - 1);
+            link(&w, Some(0.0));
+            w.run_ms(15_000);
+            let mut apart = 0;
+            for _ in 0..120 {
+                w.run_ms(500);
+                let m: Vec<i64> = all.iter().map(|&i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+                apart = apart.max(m.iter().max().unwrap() - m.iter().min().unwrap());
+            }
+            println!("{n} lamps, {ppm} ppm: {away} us off after the minute, then at most {apart} us apart");
+            if apart >= 150 {
+                bad.push((n, ppm, away, apart));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "(lamps, ppm, us off after the split, us apart later): {bad:?}");
+}
+
+/// One direction that is really late is still no measure of time, over Wi-Fi too: the lamps with
+/// clean links between them keep together, count the late one's time as that uncertain, and the
+/// late one states at least how far off it is.
+#[test]
+fn a_late_direction_over_wifi_is_not_trusted() {
+    for late_us in [3_000i64, 12_000, 30_000] {
+        let mut w = room(4, 77);
+        w.air.0.borrow_mut().m.rate = Rate::Dsss1;
+        let all: Vec<usize> = (0..4).collect();
+        w.air.stamps_late(w.nodes[3].index, late_us);
+        let c = creds(&w);
+        form(&mut w, &all, &c, 150, 30_000);
+        w.run_ms(30_000);
+        let (mut apart, mut off) = (0, 0);
+        for _ in 0..120 {
+            w.run_ms(500);
+            let m: Vec<i64> = (0..3).map(|i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+            apart = apart.max(m.iter().max().unwrap() - m.iter().min().unwrap());
+            let o = skew_us(&w, 3).abs();
+            off = off.max(o);
+            let says = w.nodes[3].stack.time.report_err_us();
+            assert!(o <= says, "{late_us} µs late: {o} µs off, states {says}");
+        }
+        let seen = w.nodes[0].stack.time.peers.iter().flatten().find(|p| p.id == id(3)).unwrap();
+        let (_, err) = seen.theta(w.local(0)).unwrap();
+        println!("{late_us} µs late: the others {apart} µs apart, the late one {off} µs off, its samples count as +-{err} µs");
+        assert!(err >= late_us / 2 - 200, "{late_us} µs late: its samples count as +-{err} µs");
+        assert!(apart < 200, "{late_us} µs late: the others are {apart} µs apart");
+    }
+}
+
 /// #1424 M1: the error a member reports (`StatusMsg.time_err_us`, the app's `timeErrUs`)
 /// tracks how far its mesh time really is from its peers', instead of reading the 40 µs
 /// floor forever. Six members synced; one is pushed off by a skew each second for 8 s (more
@@ -4977,4 +5105,125 @@ fn set_camp_turns_mesh_only_mode_off_and_on() {
     w.nodes[2].stack.leave();
     let t = w.local(2);
     assert!(w.nodes[2].stack.camp_step(t).is_none());
+}
+
+/// Three lamps in a session, all with firmware that announces the group's last change
+/// (docs/design/mesh-m6.md "A lamp that missed a change"), showing effect 1.
+fn looks_room(seed: u64) -> World {
+    let mut w = room(3, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("b, c sync");
+    w.run_until(10_000, |w| (0..3).all(|i| w.nodes[i].stack.time.synced())).expect("mesh time");
+    for n in &mut w.nodes {
+        n.looks = true;
+        n.stack.set_caps(splanc_mesh::gateway::CapsMsg { fx_max: 32_768, ..Default::default() });
+    }
+    w.run_ms(1_000);
+    group_shows(&mut w, 1, &[0, 1, 2]);
+    w
+}
+
+/// The gateway shares effect `k` with the whole mesh; `on` show it.
+fn group_shows(w: &mut World, k: u8, on: &[usize]) {
+    let e = effect_bytes(1_500, k);
+    w.share_effect(GW, 0x100 + u32::from(k), &e, None).expect("share");
+    let h = sha256(&e);
+    w.run_until(20_000, |w| on.iter().all(|&i| w.nodes[i].showing == Some(h))).expect("shown");
+}
+
+fn shows(w: &World, i: usize, k: u8) -> bool {
+    w.nodes[i].showing == Some(sha256(&effect_bytes(1_500, k)))
+}
+
+/// A lamp out of reach for a change, its session intact (no reboot, no rejoin): seen and
+/// caught up from its own announcement, once, and nothing is sent after that.
+#[test]
+fn a_member_that_missed_a_change_catches_up() {
+    let mut w = looks_room(71);
+    let at = w.nodes[GW].stack.look.at_s;
+    assert!((0..3).all(|i| w.nodes[i].stack.look.at_s == at && at != 0), "one time for the change, everywhere");
+    w.run_ms(12_000);
+    w.set_online(2, false);
+    group_shows(&mut w, 2, &[0, 1]);
+    w.run_ms(20_000);
+    assert!(shows(&w, 2, 1));
+    let before = w.nodes[2].applied.len();
+    w.set_online(2, true);
+    let ms = w.run_until(120_000, |w| shows(w, 2, 2)).expect("caught up");
+    assert_eq!(w.nodes[2].stack.look, w.nodes[GW].stack.look);
+    w.run_ms(200_000);
+    assert_eq!(w.nodes[2].applied.len(), before + 1, "once");
+    assert_eq!(w.nodes[1].stack.behind, None);
+    assert_eq!(w.nodes[GW].stack.behind, None);
+    eprintln!("missed change: caught up {ms} ms after it was back");
+}
+
+/// A lamp with a newer change than the gateway: the gateway's older one is not sent to it,
+/// and the gateway can say so to the app.
+#[test]
+fn a_gateway_that_is_behind_sends_nothing_and_says_so() {
+    let mut w = looks_room(72);
+    w.run_ms(12_000);
+    let newer = splanc_mesh::look::LookMsg { id: [7; 8], at_s: w.nodes[GW].stack.look.at_s + 60, own_s: 0 };
+    w.nodes[1].stack.look = newer;
+    w.run_until(3_000, |w| w.nodes[GW].stack.behind.is_some()).expect("a change is announced at once");
+    w.run_ms(80_000);
+    assert_eq!(w.nodes[GW].stack.healed, 0);
+    assert!(shows(&w, 1, 1));
+    assert_eq!(w.nodes[GW].stack.behind, Some((id(1), newer)));
+    // The app sent it again: nothing to say any more.
+    group_shows(&mut w, 3, &[0, 1, 2]);
+    w.run_ms(80_000);
+    assert_eq!(w.nodes[GW].stack.behind, None);
+}
+
+/// Right after a change a lamp may still announce the one before (its share is on the way, or
+/// waits for its instant): no catch-up into that. Later it is one that missed it.
+#[test]
+fn a_catch_up_waits_until_the_change_has_settled() {
+    use splanc_mesh::stack::HEAL_QUIET_S;
+    let mut w = looks_room(75);
+    let old = w.nodes[1].stack.look;
+    w.run_ms(12_000);
+    group_shows(&mut w, 2, &[0, 1, 2]);
+    w.nodes[1].stack.look = old;
+    w.run_ms(1_000 * (HEAL_QUIET_S as i64 - 3));
+    assert_eq!(w.nodes[GW].stack.healed, 0, "not yet");
+    w.run_until(120_000, |w| w.nodes[GW].stack.healed == 1).expect("then it is");
+}
+
+/// A lamp that can't take the catch-up (its player refuses): tried again at growing gaps,
+/// not at every announcement; the next change starts afresh.
+#[test]
+fn a_catch_up_that_fails_is_repeated_ever_less_often() {
+    let mut w = looks_room(73);
+    w.run_ms(12_000);
+    w.set_online(2, false);
+    group_shows(&mut w, 2, &[0, 1]);
+    w.nodes[2].stuck = true;
+    w.set_online(2, true);
+    w.run_ms(15 * 60_000);
+    let n = w.nodes[GW].stack.healed;
+    assert!((3..=5).contains(&n), "0, 1, 2 and 10 minutes apart: {n} in 15 minutes");
+    w.nodes[2].stuck = false;
+    w.run_until(12 * 60_000, |w| w.nodes[2].stack.look == w.nodes[GW].stack.look).expect("never given up");
+}
+
+/// Members with older firmware announce nothing, and an older gateway ignores what follows
+/// the capabilities: both as before.
+#[test]
+fn older_firmware_in_the_mesh_changes_nothing() {
+    for old in [GW, 2] {
+        let mut w = looks_room(74);
+        w.nodes[old].looks = false;
+        w.nodes[old].stack.look = Default::default();
+        w.run_ms(12_000);
+        w.set_online(2, false);
+        group_shows(&mut w, 2, &[0, 1]);
+        w.set_online(2, true);
+        w.run_ms(150_000);
+        assert_eq!(w.nodes[GW].stack.healed, 0, "old={old}");
+        assert_eq!(w.nodes[GW].stack.fanout.member(w.local(GW), id(2)).and_then(|m| m.caps).map(|c| c.fx_max), Some(32_768), "old={old}: capabilities still read");
+    }
 }

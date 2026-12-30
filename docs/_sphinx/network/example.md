@@ -5,7 +5,7 @@ This example uses all three features at once: the {doc}`mesh <mesh>` delivers th
 tell each piece where it stands. The result is a band of light that leaves one piece
 and arrives at the next.
 
-**Works with** firmware 1.19.5 and app 1.22.1, on two or more ESP32-C6 pieces.
+**Works with** firmware 1.19.5 and app 1.23.0, on two or more ESP32-C6 pieces.
 
 ```{mermaid}
 sequenceDiagram
@@ -27,8 +27,8 @@ sequenceDiagram
 2. **Place** them in one room. Use {ref}`Adjust by hand <place-by-hand>` and line them up
    along the x axis. For example, put the first at 0 m, the second at 2 m and the
    third at 4 m.
-3. **Link** them: ⋮ device settings, **Create a mesh**, then turn on **Control the whole
-   mesh**.
+3. **Link** them: in **Devices**, tap a piece, then **Open device details** and **Create a
+   mesh**. Then turn on **Control the whole mesh**.
 
 ## The effect
 

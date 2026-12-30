@@ -834,7 +834,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       {
         heading: "Create a mesh",
         bullets: [
-          "Open a fixture's ⋮ device settings and tap **Create a mesh**.",
+          "On **Devices**, tap a fixture, then **Open device details**, then **Create a mesh**.",
           "Pick the fixtures to link (any you have added to the app), then name the mesh.",
           "The app makes the mesh's admin key and keeps it on this phone or browser, sets each " +
             "fixture up in turn over its Wi-Fi or Bluetooth connection, and shows them joining and " +
@@ -850,6 +850,12 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "that fixture to all of them. Each change lands on every fixture on the same frame; a " +
             "slider being dragged follows within a few milliseconds and settles on the same frame " +
             "when you let go.",
+          "A lamp that is off while you save a schedule rule, a loop or a scene for the whole mesh " +
+            "says so in its **Events**. A missed schedule rule reaches it once it is back on, while " +
+            "the app is open and connected to another lamp of the mesh. If the rule was changed on " +
+            "that lamp in the meantime, its Events ask first.",
+          "The other way round, a lamp that was off while you chose an effect or a scene for the whole " +
+            "mesh catches up by itself, within a few minutes when it is the lamp the app is connected to.",
           "**Add a fixture to this mesh** runs the same set-up for more fixtures.",
           "A fixture asking to join shows up with **Admit**. Admit only your own.",
           "Tap a member to **Remove** it (it leaves and can be added again) or, for a lost or " +
@@ -878,8 +884,8 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       {
         body: [
           "Splanc can flash the player firmware onto a USB-connected board directly from " +
-            "the browser — no toolchain, no command line. The flash sheet (from the Device " +
-            "tab) writes the firmware image this build bundles over Web Serial, with live " +
+            "the browser — no toolchain, no command line. **Flash a new device** on the " +
+            "Devices screen (on a phone, in its menu) writes the firmware image this build bundles over Web Serial, with live " +
             "progress, a log, and a diagnostics panel.",
         ],
       },

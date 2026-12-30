@@ -14,6 +14,10 @@ wss client).
                provisioned by the app), joined; the browser-signed grant unlocks a
                (`[mesh] unlock ... -> ok`), b and c sync the session
   control      "Control the whole mesh" on
+  catch_up     (--catch-up-only, then it ends) b leaves the air; meanwhile a schedule rule is
+               switched off and another deleted for the whole mesh, and a third is changed on
+               both sides. Back again, b gets the first two by itself over the mesh; for the
+               third its Events ask, and one tap sends it
   topology     Mesh ▸ "Show the mesh map": the three fixtures, their radio links, b and c
                at the room poses the setup gave them (RAM only), a placed from its links;
                the "Hops" colouring; a fixture's sheet opened by tapping it on the map
@@ -24,6 +28,8 @@ wss client).
                committed and lands on one frame on every DUT
   brightness   Color correction ▸ Output level: every DUT applies it on one frame
   eject        member c ▸ Remove from mesh; c leaves
+  behind       (--behind-only, then it ends) a leaves the air, the app pushes an effect through
+               b and goes back to a: within minutes a shows it too, b and c untouched
   readd        "Add a fixture to this mesh" ▸ c: provisioned again, joins, catches up
   reboot       b resets (DUT only): it rejoins and catches up
   reload       the page reloads: the app unlocks its new connection by itself
@@ -54,11 +60,14 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import phase_timer
-from hitl_mesh_apply_at_skew import TimeDut, lease_all
+from hitl_mesh_apply_at_skew import TimeDut, _hello
+from hitl_mesh_apply_at_skew import _rpc as _ask
+from hitl_mesh_apply_at_skew import lease_all
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_app_e2e_core import (
@@ -320,6 +329,188 @@ class App:
         ) or {"line": "", "rows": []}
 
 
+class CatchUpDone(Exception):
+    """--catch-up-only: the steps end here."""
+
+
+def rules_of(url: str, send: tuple[dict, ...] = ()) -> dict[int, dict]:
+    """The schedule of the lamp at `url` after sending it `send`, over a connection of its own
+    (in a thread: the browser's loop runs in this one)."""
+
+    async def talk() -> dict[int, dict]:
+        async with await _hello(url) as sock:
+            for m in send:
+                await _ask(sock, m, ("schedule_state",))
+            sc = await _ask(sock, {"type": "get_schedule"}, ("schedule_state",))
+        return {int(x["id"]): x for x in sc.get("rules", [])}
+
+    with ThreadPoolExecutor(1) as pool:
+        return pool.submit(asyncio.run, talk()).result(timeout=60)
+
+
+# Seeded on every lamp before the app connects; twelve hours from the run they never fire.
+CATCH_UP_RULES = {8: "changed", 9: "deleted", 10: "both"}
+
+
+def catch_up_rule(rid: int, label: str) -> dict:
+    minute = (time.gmtime().tm_hour * 60 + 720 + rid) % 1440
+    rule = {"id": rid, "label": label, "minute_of_day": minute, "days_mask": 127}
+    return rule | {"power": {"on": True}}
+
+
+def catch_up(app: App, a, b, b_name: str, timeout: float, s: dict) -> None:
+    """A lamp that was off gets the schedule changes it missed (web/src/store/meshCatchUp.ts)."""
+    page = app.page
+
+    def ok_sheet() -> str:
+        app.wait(":text('Not every fixture took it'), :text('Saved on every fixture')", 20_000)
+        said = app.text(".k-sheet")
+        app.click(".k-sheet button:has-text('OK')")
+        page.wait_for_timeout(800)
+        return said
+
+    def switch_off(name: str) -> None:
+        app.go("#/device/schedule")
+        app.wait(f".sc-rule:has-text('{name}')", 20_000)
+        page.locator(f".sc-rule:has-text('{name}') [role=switch]").first.click()
+
+    def events_of_b() -> str:
+        app.close_sheets()
+        app.go("#/devices")
+        app.click(f".screen--devices-lib button.device-row:has-text('{b_name}')")
+        page.get_by_role("button", name="Open device details", exact=True).click()
+        page.locator("text=/^Events$/").first.click(timeout=8000)
+        page.wait_for_timeout(1500)
+        return app.text(".dev-events")
+
+    m0 = a.mark()
+    app.go("#/device/schedule")
+    app.wait(".sc-rule:has-text('changed')", 20_000)
+    page.wait_for_timeout(4000)  # the app reads the rules' fingerprints
+    b.cmd("MESH OFF", "ok", 8.0)
+    rules_of(b.url, ({"type": "set_schedule", "rules": [catch_up_rule(10, "both, on b")]},))
+    s["said"] = []
+    for name in ("changed", "both"):
+        switch_off(name)
+        s["said"].append(ok_sheet())
+    page.locator(".sc-rule-open:has-text('deleted')").first.click()
+    app.click("button:has-text('Delete this rule')")
+    page.locator(".k-confirm button:has-text('Delete')").last.click()
+    s["said"].append(ok_sheet())
+    s["events_off"] = events_of_b()
+    app.shot("missed-while-off")
+    s["b_before"] = rules_of(b.url)
+    b.cmd("MESH ON", "ok", 8.0)
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        page.wait_for_timeout(5000)
+        got = rules_of(b.url)
+        if 9 not in got and got.get(8, {}).get("disabled"):
+            break
+    s["after_s"] = round(time.monotonic() - t0, 1)
+    s["b_after"] = got
+    page.wait_for_timeout(5000)
+    s["events_back"] = events_of_b()
+    app.shot("missed-asks")
+    kept = got.get(10, {}).get("label") == "both, on b"
+    app.click(".dev-events button:has-text('Send to this lamp')")
+    app.wait(".k-toast:has-text('lamp')", 20_000)
+    s["toast"] = page.locator(".k-toast:has-text('lamp')").all_inner_texts()
+    page.wait_for_timeout(8000)
+    s["events_end"] = app.text(".dev-events")
+    s["b_end"] = got = rules_of(b.url)
+    lost = [t for t in a.since(m0) if "taken over" in t or "[wss] closed" in t]
+    s["a_connection_lost"] = lost
+    checks = {
+        "changed and deleted while off": 9 in s["b_before"]
+        and not s["b_before"][8].get("disabled"),
+        "caught up": 9 not in s["b_after"] and bool(s["b_after"].get(8, {}).get("disabled")),
+        "own version kept until asked": kept,
+        "asked": "different version" in s["events_back"],
+        "sent on the tap": got.get(10, {}).get("label") == "both" and bool(got[10].get("disabled")),
+        "caught-up entries gone": "changed" not in s["events_back"]
+        and "deleted" not in s["events_back"],
+        "said on the tap": any("Sent to this lamp" in x for x in s["toast"]),
+        "entries gone": "Didn't get" not in s["events_end"] and "May still" not in s["events_end"],
+        "the first lamp stayed connected": not lost,
+    }
+    s["checks"] = checks
+    s["ok"] = all(checks.values())
+    if not s["ok"]:
+        s["fail"] = "; ".join(k for k, v in checks.items() if not v)
+
+
+def behind(app: App, duts, label, push, restart, timeout: float, s: dict) -> None:
+    """The connected lamp missed the group's change: the app has a lamp that shows it pass it
+    on (web/src/store/meshNewerLook.ts). b restarts in between: a lamp that keeps
+    the grant of an app connected to it earlier passes the change on without the app."""
+    a, b, c = duts
+    page = app.page
+
+    def connect(x: str) -> None:
+        app.close_sheets()
+        app.go("#/devices")
+        row = f".screen--devices-lib button.device-row:has-text('{label(x)}')"
+        app.click(row)
+        page.locator(":is(.k-sheet, .desktop-detail-panel) button").filter(
+            has_text=re.compile("^(Connect|Try to connect)$")
+        ).first.click(timeout=15_000)
+        app.wait(f"{row}:has(.device-dot[data-state='connected'])", 60_000)
+        page.wait_for_timeout(8000)  # unlocked, "Control the whole mesh" back on
+
+    def applied(d, since: int) -> list[str]:
+        return [t for t in d.since(since) if "[mesh] fx applied" in t or "scene apply" in t]
+
+    s["first"], s["second"] = {}, {}
+    push(s["first"], "behind-first")
+    a.cmd("MESH OFF", "ok", 8.0)
+    connect("b")
+    ma = a.mark()
+    push(s["second"], "behind-second", [b, c])
+    connect("a")
+    s["a_missed_it"] = not applied(a, ma)
+    restart(b)
+    a.cmd("MESH ON", "ok", 8.0)
+    page.wait_for_timeout(20_000)  # a hears the mesh again
+    marks = {d.label: d.mark() for d in duts}
+    page.reload(wait_until="load")
+    s["unlock"] = a.wait_raw(r"\[mesh\] unlock conn=.* -> ok", 40.0, marks["a"])
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout and not applied(a, marks["a"]):
+        page.wait_for_timeout(2000)
+    s["after_s"] = round(time.monotonic() - t0, 1)
+    s["passed_on_by"] = {
+        d.label: [
+            x for x in d.since(marks[d.label]) if "[mesh] unlock conn" in x or "gw catch-up" in x
+        ]
+        for d in (b, c)
+    }
+    page.wait_for_timeout(15_000)
+    s["a"] = applied(a, marks["a"])
+    s["others"] = {d.label: applied(d, marks[d.label]) for d in (b, c)}
+    app.close_sheets()
+    app.go("#/devices")
+    s["still_on_a"] = app.visible(
+        f".screen--devices-lib button.device-row:has-text('{label('a')}')"
+        ":has(.device-dot[data-state='connected'])"
+    )
+    app.shot("behind-corrected")
+    checks = {
+        "both changes landed": all(s["first"]["got"].values()) and all(s["second"]["got"].values()),
+        "a missed the second": s["a_missed_it"],
+        "a got it": bool(s["a"]),
+        "through a second connection of the app": any(
+            "-> ok" in x for v in s["passed_on_by"].values() for x in v
+        ),
+        "the others weren't touched": not any(s["others"].values()),
+        "the app is still on a": s["still_on_a"],
+    }
+    s["checks"] = checks
+    s["ok"] = all(checks.values())
+    if not s["ok"]:
+        s["fail"] = "; ".join(k for k, v in checks.items() if not v)
+
+
 def run(args: argparse.Namespace) -> int:
     os.makedirs(args.out, exist_ok=True)
     shots = Path(args.shots or os.path.join(args.out, "shots"))
@@ -505,6 +696,9 @@ def run(args: argparse.Namespace) -> int:
         t_fx = time.monotonic()
         for d in duts:
             asyncio.run(_load_effect(d.url, tint, args.leds))
+            if args.catch_up_only:
+                seed_rules = [catch_up_rule(i, n) for i, n in CATCH_UP_RULES.items()]
+                rules_of(d.url, ({"type": "set_schedule", "rules": seed_rules},))
             asyncio.run(_set_pose(d.url, POSES.get(d.label)))
         time.sleep(args.settle)  # the harness's own connections closed; slots re-listening
         phase_timer.record("setup/effect", t_fx, time.monotonic())
@@ -718,6 +912,11 @@ def run(args: argparse.Namespace) -> int:
                 s["ok"] = s["switch"] == "true"
 
             need("control")
+            if args.catch_up_only:
+                with step("catch_up") as s:
+                    catch_up(app, a, b, label("b"), args.catch_up_timeout, s)
+                raise CatchUpDone
+
             with step("topology") as s:
                 app.open_device_sheet()
                 app.click(".mesh-section button:has-text('Show the mesh map')")
@@ -775,7 +974,7 @@ def run(args: argparse.Namespace) -> int:
 
             st: dict = {}
 
-            def push_effect(s: dict, name: str) -> None:
+            def push_effect(s: dict, name: str, who=None) -> None:
                 app.close_sheets()
                 app.go("#/effects")
                 app.click("[aria-label='New effect']:visible")
@@ -792,7 +991,7 @@ def run(args: argparse.Namespace) -> int:
                 app.click(".k-actiontile:has-text('Push')")
                 got = {
                     d.label: wait_line(d, r"\[mesh\] fx applied", marks[d.label], 20.0)
-                    for d in duts
+                    for d in who or duts
                 }
                 s["all_ms"] = round((time.monotonic() - t0) * 1000)
                 page.wait_for_timeout(1500)
@@ -801,6 +1000,23 @@ def run(args: argparse.Namespace) -> int:
                 s["frame"] = fx_same_frame(mesh_lines(marks), args.max_skew_us)
                 s["got"] = {k: bool(v) for k, v in got.items()}
                 s["scenes"] = {d.label: scenes(d.since(marks[d.label])) for d in (b, c)}
+
+            def restart(d: TimeDut) -> None:
+                stop_bridge(d)
+                pr = d.res.ssh("hitl-monitor --reset --seconds 20", capture=True, timeout=120)
+                with open(os.path.join(args.out, f"restart-{d.label}.log"), "w") as f:
+                    f.write((pr.stdout or "") + (pr.stderr or ""))
+                m0 = d.mark()
+                d.start(args.bridge_seconds)
+                d.send(f"PROV {ssid} {psk}", secret=True)
+                lease(d, m0)
+                if info(d).get("phase") != "member":
+                    raise RuntimeError(f"{d.label} is not back in the mesh")
+
+            if args.behind_only:
+                with step("behind") as s:
+                    behind(app, duts, label, push_effect, restart, args.behind_timeout, s)
+                raise CatchUpDone
 
             with step("effect") as s:
                 push_effect(s, "effect")
@@ -1238,6 +1454,8 @@ def run(args: argparse.Namespace) -> int:
                     s["fail"] = (
                         f"unlock line {line!r}; admin={admin}; section {s['section'][:300]!r}"
                     )
+        except CatchUpDone:
+            pass
         except RuntimeError as e:
             record.setdefault("errors", {})["run"] = str(e)
         finally:
@@ -1326,6 +1544,12 @@ def main() -> int:
         default=10.0,
         help="an ejected fixture must leave the Mesh section list within this",
     )
+    ap.add_argument(
+        "--catch-up-only", action="store_true", help="connect, create, control, catch_up"
+    )
+    ap.add_argument("--behind-only", action="store_true", help="connect, create, control, behind")
+    ap.add_argument("--behind-timeout", type=float, default=420.0)
+    ap.add_argument("--catch-up-timeout", type=float, default=150.0)
     ap.add_argument("--catchup-timeout", type=float, default=60.0)
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--settle", type=float, default=4.0)

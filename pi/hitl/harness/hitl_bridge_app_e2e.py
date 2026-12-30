@@ -20,11 +20,18 @@ here; the client falls back to the relay by design).
   connect  the app connects to both C6s (seeded as known devices)
   pair     "Live via bridge": the bridge's pairing code (its status file) and the relay
            under Advanced; the app saves its credentials
+  idle     unused for longer than a lamp keeps an idle session, then the devices list: the
+           app still has its own connection to a (the bridge didn't take it)
+  bridge_search  a search by the bridge takes a, unused: the app is back on it without
+           a tap. --search-rounds 5 when the bridge's search itself changes (the second is its
+           own, every 5 minutes)
   create   "Create a mesh" with both C6s: all set up, mesh ready
   offer    a's Mesh section offers "Add bridge to mesh"
   add      the flow: check, "Add bridge", the five stages, "Your bridge is in ..."
   bridge   pimesh on the bridge: a member of the app's mesh
   map      the mesh map lists the bridge ("Splanc bridge")
+  early    a schedule, a loop and a scene for the whole mesh, each sent on the app's connection
+           right behind its unlock: answered by the other C6 too, which then has them
   ai_send  MCP through the relay with the app's token: mesh_send set_brightness answered
            OK by every member (the other C6 and the bridge)
   restore  the bridge leaves; relay, players and Wi-Fi as found; the agent restarted;
@@ -53,15 +60,27 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import bridge_recovery
-from bridge_app_e2e_core import mcp_result, mesh_id_int, route_mesh_id, sse_json, verdict
+from bridge_app_e2e_core import (
+    early_answer,
+    hold_together,
+    lost_and_back,
+    mcp_result,
+    mesh_id_int,
+    route_mesh_id,
+    send_ok,
+    sse_json,
+    verdict,
+)
 from hitl_bridge_mesh_join import KEY, TOKEN, Bridge
-from hitl_client import Reservation
+from hitl_client import Reservation, ReserveError
 from hitl_mesh_app_e2e import DESKTOP, TOPO_ROWS_JS, App, _chromium, _layout
-from hitl_mesh_apply_at_skew import TimeDut, lease_all
+from hitl_mesh_apply_at_skew import TimeDut, _hello, _rpc, lease_all
+from hitl_mesh_gateway import _dec, _enc, mesh_send
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_gang import acquire_gang
@@ -70,6 +89,49 @@ from provision import ble_advertising
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 LABELS = "ab"
+QUIET = "#/about"  # sends the lamp nothing (Effects and Show mode poll it: never idle)
+SEARCH_JS = """([relay, token]) => new Promise((done, fail) => {
+  const w = new WebSocket(relay.replace(/^http/, "ws") + "/live", ["splanc-live.v1", "bearer." + token]);
+  const say = (m) => w.send(JSON.stringify(m));
+  setTimeout(() => { w.close(); fail(new Error("no answer from the bridge")); }, 15000);
+  w.onopen = () => say({ t: "hello", v: 1, client_id: "hitl-bridge-search-01", name: "HITL search" });
+  w.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "welcome") say({ t: "q", id: 1, op: "players", refresh: true });
+    if (m.t === "r" && m.id === 1) { w.close(); done(m.ok); }
+  };
+})"""
+# Sends the armed frame (hex, sessionStorage "early") right behind the app's own unlock
+# (ClientMessage.mesh_admin.unlock), on the app's connection, and keeps what comes back.
+EARLY_JS = """() => {
+  const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const isUnlock = (d) => {
+    const u = ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(0);
+    if (u[0] !== 0xaa || u[1] !== 0x06) return false; // field 101
+    let i = 2;
+    while (u[i] & 0x80) i++;
+    return u[i + 1] === 0x12; // field 2
+  };
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (d) {
+    send.call(this, d);
+    const f = sessionStorage.getItem("early");
+    if (!f || !isUnlock(d)) return;
+    sessionStorage.removeItem("early");
+    window.__early = [];
+    this.addEventListener("message", async (e) => {
+      const b = e.data instanceof Blob ? await e.data.arrayBuffer() : e.data;
+      if (typeof b !== "string") window.__early.push(hex(b));
+    });
+    send.call(this, Uint8Array.from(f.match(/../g), (x) => parseInt(x, 16)));
+  };
+}"""
+SEARCH_WAIT_S = 330  # the bridge searches every 5 minutes (agent/src/bridge/lanBridge.ts)
+PILL_JS = (
+    "() => { const p = document.querySelector('.desktop-connection.k-pill');"
+    " return p ? p.dataset.state + ' ' + p.textContent : ''; }"
+)
+IDLE_S = 20  # over the 15 s of firmware/player_app/session_takeover.h
 BRIDGE_LABEL = "Splanc bridge"  # web/src/ui/screens/meshModel.ts
 STATUS = "/run/splanc-bridge/status.json"
 PLAYERS = "/var/lib/splanc-hitl/players"
@@ -224,6 +286,23 @@ class Mcp:
         return mcp_result(self.rpc("tools/call", {"name": tool, "arguments": args}, timeout))
 
 
+# How long the lamps wait for the bridge before they are let go (hold_together).
+BRIDGE_WAIT_S = 90.0
+
+
+@contextmanager
+def _env(name: str, value: str):
+    old = os.environ.get(name)
+    os.environ[name] = value
+    try:
+        yield
+    finally:
+        if old is None:
+            del os.environ[name]
+        else:
+            os.environ[name] = old
+
+
 def run(args: argparse.Namespace) -> int:
     os.makedirs(args.out, exist_ok=True)
     shots = Path(args.shots or os.path.join(args.out, "shots"))
@@ -268,11 +347,22 @@ def run(args: argparse.Namespace) -> int:
             raise RuntimeError(f"stopped: {name} failed")
 
     with ExitStack() as stack:
+        # -- every board, held only once all are there ------------------------------------
+        units = args.units or [None] * len(LABELS)
+
+        def lamps(held: ExitStack) -> list[Reservation]:
+            return acquire_gang(held, units, args.server, args.owner)
+
+        def bridge(held: ExitStack) -> Reservation:
+            rb = Reservation(
+                server=args.server, owner=args.owner, device=args.bridge_unit, sku="pi-bridge"
+            )
+            with _env("HITL_ACTIVATE_MAX", str(BRIDGE_WAIT_S)):
+                return held.enter_context(rb)
+
+        gang, rb = hold_together(stack, lamps, bridge, ReserveError, _log)
+
         # -- the bridge: precheck, SSH -----------------------------------------------------
-        rb = Reservation(
-            server=args.server, owner=args.owner, device=args.bridge_unit, sku="pi-bridge"
-        )
-        stack.enter_context(rb)
         addr = rb.ssh(
             'printf %s "${HITL_ADDRESS:-$HITL_DUT_ADDR}"', capture=True, timeout=30
         ).stdout.strip()
@@ -289,8 +379,7 @@ def run(args: argparse.Namespace) -> int:
             )
 
         # -- the C6s: one rig's, flashed, on the AP, an effect running ---------------------
-        units = args.units or [None] * len(LABELS)
-        for i, r in enumerate(acquire_gang(stack, units, args.server, args.owner)):
+        for i, r in enumerate(gang):
             _log(f"reserved {r._unit} ({r.id})")
             d = TimeDut(r, LABELS[i], args.out)
             d.url = ""
@@ -492,6 +581,7 @@ def run(args: argparse.Namespace) -> int:
                 viewport=DESKTOP, device_scale_factor=2, ignore_https_errors=True
             )
             ctx.add_init_script(lg.seed_js(seed, args.theme))
+            ctx.add_init_script(f"({EARLY_JS})()")
             page = ctx.new_page()
             app = App(page, shots, args.out, lg)
             ui.append(app)
@@ -501,10 +591,7 @@ def run(args: argparse.Namespace) -> int:
                 end = time.monotonic() + args.connect_timeout
                 pill = ""
                 while time.monotonic() < end:
-                    pill = page.evaluate(
-                        "() => { const p = document.querySelector('.desktop-connection.k-pill');"
-                        " return p ? p.dataset.state + ' ' + p.textContent : ''; }"
-                    )
+                    pill = page.evaluate(PILL_JS)
                     if pill.startswith("connected"):
                         break
                     page.wait_for_timeout(500)
@@ -542,15 +629,53 @@ def run(args: argparse.Namespace) -> int:
                 s["ok"] = bool(st["token"]) and creds.get("relay") == relay.url
             need("pair")
 
+            with step("idle") as s:
+                app.go(QUIET)
+                page.wait_for_timeout(IDLE_S * 1000)  # unused: any newcomer may take the lamp
+                app.go("#/devices")
+                page.wait_for_timeout(8000)
+                s["ok"] = app.visible(
+                    ".screen--devices-lib button.device-row:has(.device-dot[data-state='connected'])"
+                )
+            need("idle")
+
+            with step("bridge_search") as s:
+                # A search by the bridge takes the unused lamp; the app gets it back without
+                # a tap. Round 2 is the bridge's own (every 5 minutes), the others the same
+                # search on request. Losses are over a minute apart: the app doesn't fight
+                # for a lamp taken again sooner (web/src/ui/app/comeBack.ts).
+                app.go(QUIET)
+                s["rounds"] = rounds = []
+                for n in range(args.search_rounds):
+                    page.wait_for_timeout((IDLE_S if n == 0 else 63) * 1000)
+                    m = duts[0].mark()
+                    if n != 1:
+                        page.evaluate(SEARCH_JS, [relay.url, st["token"]])
+                    end = time.monotonic() + (SEARCH_WAIT_S if n == 1 else 15)
+                    while time.monotonic() < end and not lost_and_back(duts[0].since_timed(m)):
+                        page.wait_for_timeout(500)
+                    page.wait_for_timeout(12_000)
+                    r = lost_and_back(duts[0].since_timed(m)) or {}
+                    if not r:
+                        raise RuntimeError(f"round {n + 1}: not lost and served again")
+                    r["own"] = n == 1
+                    r["connected"] = page.evaluate(PILL_JS).startswith("connected")
+                    rounds.append(r)
+                    _log(f"bridge_search round {n + 1}: {json.dumps(r)}")
+                s["ok"] = all(r["connected"] and r.get("back_s") is not None for r in rounds)
+            need("bridge_search")
+
             with step("create") as s:
                 app.open_device_sheet()
                 app.click(".mesh-section button:has-text('Create a mesh')")
                 app.wait(".cf-title:has-text('Create a mesh')")
                 app.click("button:has-text('Get started')")
                 app.wait(".cf-title:has-text('Which fixtures?')")
+                # The app has replaced the seeded names by the lamps' own once it reached them.
+                names = {dv["id"]: dv["label"] for dv in app.devices()}
                 for d in duts[1:]:
                     page.locator(
-                        f".mf-pick-row:has-text('Lamp {d.label.upper()}') input"
+                        f".mf-pick-row:has-text('{names[dev_ids[d.label]]}') input"
                     ).first.check()
                     page.wait_for_timeout(200)
                 app.click("button:has-text('Continue')")
@@ -580,6 +705,83 @@ def run(args: argparse.Namespace) -> int:
                 s["phase"] = phases
                 s["ok"] = all(v == "member" for v in phases.values())
             need("create")
+
+            with step("early") as s:
+                # Saved for the whole mesh right after connecting (#2175): the lamp has the
+                # command before the other lamp is in the session. Each is answered, by the
+                # other lamp too, and is there afterwards.
+                saves = {
+                    "schedule": {
+                        "type": "set_schedule",
+                        "rules": [
+                            {
+                                "id": 7,
+                                "disabled": True,
+                                "label": "early",
+                                "minute_of_day": 60,
+                                "days_mask": 127,
+                                "power": {"on": True},
+                            }
+                        ],
+                    },
+                    "loop": {
+                        "type": "set_loop",
+                        "loop": {
+                            "id": 5,
+                            "name": "early",
+                            "entries": [{"effect_id": "early-fx", "duration_s": 20}],
+                        },
+                    },
+                    "scene": {
+                        "type": "store_scene",
+                        "scene": {
+                            "id": "early",
+                            "name": "early",
+                            "entries": [{"effect_id": "early-fx"}],
+                        },
+                    },
+                }
+                s["saves"] = {}
+                for n, (what, inner) in enumerate(saves.items()):
+                    # The loop's: a number lamps once kept for their own catch-ups (#2195).
+                    op = 0x0CEC3000 if what == "loop" else 0x0E00 + n
+                    frame = _enc(mesh_send(inner, op, timeout_ms=4000)).hex()
+                    app.go(QUIET)
+                    page.evaluate("(f) => sessionStorage.setItem('early', f)", frame)
+                    page.reload(wait_until="load", timeout=30_000)
+                    end = time.monotonic() + args.connect_timeout
+                    while time.monotonic() < end and not page.evaluate("() => !!window.__early"):
+                        page.wait_for_timeout(100)
+                    got = None
+                    end = time.monotonic() + 7.0  # the app's own limit for such a save
+                    while time.monotonic() < end and not got:
+                        page.wait_for_timeout(100)
+                        msgs = [
+                            _dec(bytes.fromhex(h))
+                            for h in page.evaluate("() => window.__early || []")
+                        ]
+                        got = early_answer(msgs, op)
+                    s["saves"][what] = got or {"ok": False, "why": "no answer in 7 s"}
+                    _log(f"early {what}: {json.dumps(s['saves'][what])}")
+
+                async def held() -> dict:
+                    sock = await _hello(duts[1].url)
+                    async with sock:
+                        sc = await _rpc(sock, {"type": "get_schedule"}, ("schedule_state",))
+                        lo = await _rpc(sock, {"type": "get_loops"}, ("loop_state",))
+                        sn = await _rpc(sock, {"type": "get_scenes"}, ("scene_state",))
+                    return {
+                        "schedule": any(r.get("id") == 7 for r in sc.get("rules", [])),
+                        "loop": any(x.get("id") == 5 for x in lo.get("loops", [])),
+                        "scene": "early" in sn.get("ids", []),
+                    }
+
+                # On its own thread: the browser's event loop runs on this one.
+                with ThreadPoolExecutor(1) as pool:
+                    s["other_lamp_has"] = pool.submit(asyncio.run, held()).result(timeout=60)
+                s["ok"] = all(x["ok"] for x in s["saves"].values()) and all(
+                    s["other_lamp_has"].values()
+                )
 
             with step("offer") as s:
                 app.open_device_sheet()
@@ -653,12 +855,21 @@ def run(args: argparse.Namespace) -> int:
                 init = mcp.start()
                 s["server"] = (init.get("result") or {}).get("serverInfo")
                 # The players this bridge may touch: discovery may not have seen them yet.
-                s["add_player"] = {d.label: mcp.call("add_player", {"host": d.ip}) for d in duts}
+                s["add_player"] = {}
+                for d in duts:
+                    got = mcp.call("add_player", {"host": d.ip})
+                    # This run erased the board, so its certificate is new; the bridge may
+                    # remember the one from an earlier run.
+                    new = re.search(r'trust_player \{player: "([0-9A-Fa-f:]{17})"', str(got))
+                    if new:
+                        mcp.call("trust_player", {"player": new[1]})
+                        got = mcp.call("add_player", {"host": d.ip})
+                    s["add_player"][d.label] = got
                 r = mcp.call(
                     "mesh_send", {"message": {"type": "set_brightness", "brightness": 0.5}}
                 )
                 s["result"] = r
-                s["ok"] = not r.get("error") and bool(r.get("members"))
+                s["ok"] = send_ok(r, len(duts))[0]
         finally:
             restore()
 
@@ -700,6 +911,7 @@ def main() -> int:
     ap.add_argument("--connect-timeout", type=float, default=90.0)
     ap.add_argument("--setup-timeout", type=float, default=120.0)
     ap.add_argument("--join-timeout", type=float, default=90.0)
+    ap.add_argument("--search-rounds", type=int, default=1, help="bridge_search losses")
     ap.add_argument("--check-timeout", type=float, default=30.0)
     ap.add_argument("--add-timeout", type=float, default=150.0)
     ap.add_argument("--topology-timeout", type=float, default=40.0)

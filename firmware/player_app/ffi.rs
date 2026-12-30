@@ -104,6 +104,10 @@ pub use gm::*;
 pub mod loop_ffi;
 // Scenes: the mesh's stored scenes and their cues (scene_ffi.rs, mesh-messaging.md §4).
 pub mod scene_ffi;
+// Feature state on the heap while the feature is in use, not in static RAM (ram.rs).
+mod ram;
+#[cfg(not(target_arch = "riscv32"))]
+pub use ram::lm_ram_test_refuse;
 // Live moves: replies the transport may drop on a full send window (live_move.rs, C8).
 pub mod live_move;
 pub use live_move::lm_live_move;
@@ -8123,15 +8127,18 @@ mod fx_lanes {
 
     /// Shade LEDs `idx0 .. idx0 + n` (n <= L) on deck `p` (index `d`) into
     /// `out`: in lanes when the policy says so and the batch runs exactly, else
-    /// per LED on the scalar VM (fx_shade_one, unchanged).
-    pub unsafe fn shade_deck(p: *mut DeckState, d: usize, idx0: u32, n: usize, xyz: *const f32, out: &mut [Option<Rgb8>; L]) {
+    /// per LED on the scalar VM (fx_shade_one, unchanged). One LED alone skips the
+    /// lanes: they compute all 16 either way. Returns how many LEDs are done (with
+    /// `stop`, none after the first one a guard cancelled, long_frame.h) and whether
+    /// `stop` found one.
+    pub unsafe fn shade_deck(p: *mut DeckState, d: usize, idx0: u32, n: usize, xyz: *const f32, stop: bool, out: &mut [Option<Rgb8>; L]) -> (usize, bool) {
         let f: &FxFrame = (*addr_of_mut!(FX_SHADE_FRAME)).get_or_insert_with(FxFrame::default);
         let pol = &mut (*addr_of_mut!(POL))[d];
         if LAST_FRAME[d] != f.frame {
             LAST_FRAME[d] = f.frame;
             pol.begin_frame(1);
         }
-        if ON && PERF_MODE != PERF_FULL && pol.want() && n > 0 {
+        if ON && PERF_MODE != PERF_FULL && pol.want() && n > 1 {
             let u = fx_uses(p);
             if let (Some(vm), Some(prog)) = ((*p).vm.as_mut(), (*p).prog.as_ref()) {
                 let _ = pie_mask();
@@ -8150,7 +8157,7 @@ mod fx_lanes {
                     for j in 0..n {
                         out[j] = Some(rgb[j]);
                     }
-                    return;
+                    return (n, false);
                 }
             }
         }
@@ -8158,7 +8165,11 @@ mod fx_lanes {
         for j in 0..n {
             let q = xyz.add(3 * j);
             out[j] = fx_shade_one(p, idx0 + j as u32, *q, *q.add(1), *q.add(2));
+            if stop && out[j].is_none() {
+                return (j + 1, true);
+            }
         }
+        (n, false)
     }
 }
 
@@ -8168,17 +8179,24 @@ mod fx_lanes {
 /// with the same per-LED meaning as lm_fx_shade's return. Two decks are each
 /// shaded in a batch and blended per LED exactly as fx_shade_decks does.
 ///
+/// Bits 16.. = LEDs at the end of the batch that were NOT shaded (0 = all were): the
+/// call ends after the first LED a guard cancelled, so it lasts one such LED at most
+/// (100,000 steps), not 16 (long_frame.h). The caller comes back for the rest.
+/// Bit 31 = there was such an LED on some deck, even if the other deck gave it a colour.
+///
 /// # Safety
 /// `xyz` must point to 3n floats and `rgb` to 3n writable bytes.
 #[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
 #[no_mangle]
 pub unsafe extern "C" fn lm_fx_shade_batch(idx0: u32, n: u32, xyz: *const f32, rgb: *mut u8) -> u32 {
     use fx_lanes::L;
-    let n = (n as usize).min(L);
+    let all = (n as usize).min(L);
+    let mut n = all;
+    let (mut cut_a, mut cut_b) = (false, false);
     let mut ca: [Option<Rgb8>; L] = [None; L];
     let mut mask = 0u32;
     if FX_AUX_OWNER != AuxOwner::DeckB {
-        fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut ca);
+        (n, cut_a) = fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, true, &mut ca);
         for (j, c) in ca.iter().enumerate().take(n) {
             if let Some((r, g, b)) = *c {
                 *rgb.add(3 * j) = r;
@@ -8187,19 +8205,19 @@ pub unsafe extern "C" fn lm_fx_shade_batch(idx0: u32, n: u32, xyz: *const f32, r
                 mask |= 1 << j;
             }
         }
-        return mask;
+        return mask | (((all - n) as u32) << 16) | (((cut_a | cut_b) as u32) << 31);
     }
     // Two decks: the same choices as fx_shade_decks, per batch.
     let t = FX_XF_POS;
     let a = (*addr_of!(DECK_A)).renders();
     let b = deck_renders(DECK_B_IDX);
     if a && !(b && t >= 1.0) {
-        fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut ca);
+        (n, cut_a) = fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, true, &mut ca);
     }
     let mut cb: [Option<Rgb8>; L] = [None; L];
     if let Some(p) = deck(DECK_B_IDX) {
         if b && !(a && t <= 0.0) {
-            fx_lanes::shade_deck(p, DECK_B_IDX, idx0, n, xyz, &mut cb);
+            (n, cut_b) = fx_lanes::shade_deck(p, DECK_B_IDX, idx0, n, xyz, true, &mut cb);
         }
     }
     for j in 0..n {
@@ -8213,7 +8231,7 @@ pub unsafe extern "C" fn lm_fx_shade_batch(idx0: u32, n: u32, xyz: *const f32, r
         *rgb.add(3 * j + 2) = bl;
         mask |= 1 << j;
     }
-    mask
+    mask | (((all - n) as u32) << 16) | (((cut_a | cut_b) as u32) << 31)
 }
 
 /// EXPERIMENTAL (SetCrossfade.ppa_blend): the PPA's foreground alpha for this
@@ -8246,7 +8264,7 @@ pub unsafe extern "C" fn lm_fx_shade_batch_decks(idx0: u32, n: u32, xyz: *const 
     let n = (n as usize).min(L);
     let mut mask = 0u32;
     let mut c: [Option<Rgb8>; L] = [None; L];
-    fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut c);
+    fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, false, &mut c);
     for (j, v) in c.iter().enumerate().take(n) {
         if let Some((r, g, b)) = *v {
             *rgb_a.add(3 * j) = r;
@@ -8257,7 +8275,7 @@ pub unsafe extern "C" fn lm_fx_shade_batch_decks(idx0: u32, n: u32, xyz: *const 
     }
     if let Some(p) = deck(DECK_B_IDX) {
         c = [None; L];
-        fx_lanes::shade_deck(p, DECK_B_IDX, idx0, n, xyz, &mut c);
+        fx_lanes::shade_deck(p, DECK_B_IDX, idx0, n, xyz, false, &mut c);
         for (j, v) in c.iter().enumerate().take(n) {
             if let Some((r, g, b)) = *v {
                 *rgb_b.add(3 * j) = r;

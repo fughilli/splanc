@@ -1042,7 +1042,9 @@ re-check before signing up.
   e-mail, no device name.
 - **Anthropic.** It keeps API inputs and outputs for up to 30 days (2 years if
   flagged) and doesn't train on them. The app asks for consent before the first
-  credits request (Apple 5.1.2(i)) and the privacy notice says this.
+  credits request (Apple 5.1.2(i)) and the privacy notice says this. The question
+  is in `web/src/effects/ai/creditsConsent.ts`: the credits provider calls it before
+  every request, so no screen can skip it. The answer is kept per account and device.
 - **Stores.** We keep the transaction id, sku and channel, never the receipt
   itself after verification, and never payment details (Apple and Stripe hold
   those).

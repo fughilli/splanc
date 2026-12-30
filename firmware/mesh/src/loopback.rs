@@ -147,7 +147,7 @@ impl Backhaul for Port {
                 m.overflowed += 1;
                 continue;
             }
-            let meta = RxMeta { len: frame.len(), rssi_dbm: rssi, rx_us: m.now_us, src_mac, backhaul: self.backhaul };
+            let meta = RxMeta { len: frame.len(), rssi_dbm: rssi, rx_us: m.now_us, air_us: 0, src_mac, backhaul: self.backhaul };
             m.queues[to].push_back(Frame { bytes: frame.to_vec(), meta });
         }
         Ok(())

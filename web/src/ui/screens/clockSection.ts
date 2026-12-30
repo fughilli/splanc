@@ -2,24 +2,38 @@
  * Device sheet: the lamp's wall clock (firmware feature "wall_clock",
  * docs/design/wall-clock.md). A small card: the lamp's local time in its own
  * zone (computed from the lamp's POSIX rule, so it is what the lamp itself
- * shows), where the time came from and how good it is, and one action, "Set
- * from this phone" (the app also pushes the time on every connect).
+ * shows), where the time came from and how good it is, and "Set from this
+ * phone" (the app also pushes the time on every connect). Under it, on firmware
+ * that has them (features "sntp" / "rtc", 1.18.0 on), the stored time servers and
+ * the clock chip, and "Use automatic time", which puts both back to their
+ * defaults. A kiosk's visitor doesn't see those: they are the owner's.
  */
 
-import { Button, toast } from "../kit";
+import { deviceHasKiosk, kioskFromWelcome, normalizeKioskStatus, type KioskStatus } from "../../net/kiosk";
+import { Button, confirmDialog, toast } from "../kit";
 import {
+  changedClockSettings,
+  clockChipLine,
   clockDetail,
+  deviceHasClockChip,
+  deviceHasTimeServers,
   lampLocalTime,
   ntpDetail,
   lampUtcNow,
   lampZoneLabel,
   pushWallClock,
+  timeServersLine,
+  useAutomaticTime,
   type ClockState,
+  type SetClockConfigMessage,
   type WallClockClient,
 } from "../../net/wallClock";
 
 export interface ClockSectionClient extends WallClockClient {
   getClock(): Promise<ClockState>;
+  setClockConfig(req: Omit<SetClockConfigMessage, "type">): Promise<ClockState>;
+  getKioskStatus?(): Promise<unknown>;
+  onKioskStatus?(fn: (s: unknown) => void): () => void;
 }
 
 let stylesInstalled = false;
@@ -45,6 +59,7 @@ function installClockStyles(): void {
 .clk-time { font-size: var(--f-title); font-weight: 600; font-variant-numeric: tabular-nums; }
 .clk-zone, .clk-detail { font-size: var(--f-caption); color: var(--text-dim); overflow-wrap: anywhere; }
 .clk-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.clk-actions .k-btn[hidden] { display: none; }
 `;
   document.head.appendChild(style);
 }
@@ -67,7 +82,22 @@ export function ClockSection(client: ClockSectionClient): HTMLElement {
   // Network time (firmware feature "sntp"): where the lamp's own sync stands.
   const ntp = document.createElement("span");
   ntp.className = "clk-detail";
-  text.append(cap, time, zone, detail, ntp);
+  // What is stored on the lamp: its time servers and the clock chip (the owner's).
+  const servers = document.createElement("span");
+  servers.className = "clk-detail";
+  const chip = document.createElement("span");
+  chip.className = "clk-detail";
+  text.append(cap, time, zone, detail, ntp, servers, chip);
+
+  const hasServers = deviceHasTimeServers(client.welcome);
+  const hasChip = deviceHasClockChip(client.welcome);
+  // On a kiosk the settings stay hidden until the lamp says this phone unlocked it.
+  let visitor = deviceHasKiosk(client.welcome);
+  const adoptKiosk = (k: KioskStatus | null): void => {
+    if (!k) return;
+    visitor = k.enabled && !k.ownerUnlocked;
+    paint();
+  };
 
   let cur: ClockState | null = null;
   let readAt = 0; // performance.now() of the reading
@@ -80,14 +110,25 @@ export function ClockSection(client: ClockSectionClient): HTMLElement {
   });
   const actions = document.createElement("div");
   actions.className = "clk-actions";
-  actions.append(setBtn);
+  const autoBtn = Button({
+    label: "Use automatic time",
+    variant: "quiet",
+    onClick: () => void useAutomatic(),
+  });
+  actions.append(setBtn, autoBtn);
   el.append(text, actions);
 
   const paint = (): void => {
     el.dataset["valid"] = String(cur?.valid ?? true);
     ntp.textContent = ntpDetail(cur);
     ntp.hidden = ntp.textContent === "";
+    servers.textContent = hasServers && !visitor ? timeServersLine(cur) : "";
+    servers.hidden = servers.textContent === "";
+    chip.textContent = hasChip && !visitor ? clockChipLine(cur) : "";
+    chip.hidden = chip.textContent === "";
     setBtn.disabled = busy;
+    autoBtn.hidden = !hasServers || visitor || !cur;
+    autoBtn.disabled = busy;
     if (!cur || !cur.valid) {
       time.textContent = cur ? "Not set" : "…";
       zone.textContent = cur?.tz ? lampZoneLabel(cur, Date.now()) : "";
@@ -122,16 +163,46 @@ export function ClockSection(client: ClockSectionClient): HTMLElement {
     }
   }
 
+  async function useAutomatic(): Promise<void> {
+    if (busy) return;
+    const changed = changedClockSettings(cur);
+    if (changed.length) {
+      const ok = await confirmDialog({
+        title: "Use automatic time?",
+        message: `Set by hand: ${changed.join(", ")}. This goes back to automatic: the lamp gets the time by itself, starting with this phone's time.`,
+        confirmLabel: "Use automatic time",
+      });
+      if (!ok || busy) return;
+    }
+    busy = true;
+    paint();
+    try {
+      adopt(await useAutomaticTime(client));
+    } catch (e) {
+      toast(`Couldn't switch to automatic time: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+    } finally {
+      busy = false;
+      paint();
+    }
+  }
+
   // Tick the minute display; stop once the sheet has gone.
   const timer = setInterval(() => {
     if (!el.isConnected && cur !== null) {
       clearInterval(timer);
+      stopKiosk?.();
       return;
     }
     paint();
   }, 1000);
 
   paint();
+  let stopKiosk: (() => void) | undefined;
+  if (visitor) {
+    adoptKiosk(kioskFromWelcome(client.welcome));
+    stopKiosk = client.onKioskStatus?.((k) => adoptKiosk(normalizeKioskStatus(k)));
+    void client.getKioskStatus?.().then((k) => adoptKiosk(normalizeKioskStatus(k)), () => undefined);
+  }
   void client
     .getClock()
     .then(adopt)

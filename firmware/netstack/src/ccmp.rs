@@ -646,6 +646,12 @@ pub fn ccmp_encap_in_place(hdr: &[u8], tk: &[u8; 16], pn: u64, keyid: u8, frame:
     body + clen
 }
 
+/// The key id (0..=3) a protected MPDU was encrypted under: bits 6-7 of the CCMP header's
+/// fourth byte. None when the frame is too short to hold the header.
+pub fn ccmp_key_id(frame: &[u8]) -> Option<u8> {
+    frame.get(mac_hdr_len(frame) + 3).map(|b| b >> 6)
+}
+
 /// CCMP-decapsulate: verify + decrypt a protected MPDU in `frame` into `out`.
 /// Returns `Some((plaintext_len, pn))` on a valid MIC, else `None`.
 pub fn ccmp_decap(frame: &[u8], tk: &[u8; 16], out: &mut [u8]) -> Option<(usize, u64)> {

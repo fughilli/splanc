@@ -29,20 +29,21 @@ hear the gateway still gets them.
 
 ## What you need
 
-| Feature                                                                  | Status                                               |
-| ------------------------------------------------------------------------ | ---------------------------------------------------- |
-| Create a mesh, add and remove pieces, control all of them, share effects | Released: firmware 1.19.5, app 1.22.1                |
-| An ESP32-P4 board as the gateway                                         | Released: firmware 1.19.5                            |
-| See nearby pieces and invite them                                        | In firmware 1.19.5; the app has no screen for it yet |
-| Topics (pieces share values) and scenes (each piece plays its own part)  | On `main`, not released                              |
-| Topics and scenes on an ESP32-P4 board                                   | Not built                                            |
-| Pieces that join and then never use your Wi-Fi                           | On `main`, not released                              |
+| Feature                                                                  | Status                                                                   |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| Create a mesh, add and remove pieces, control all of them, share effects | Released: firmware 1.19.5, app 1.23.0                                    |
+| An ESP32-P4 board as the gateway                                         | Released: firmware 1.19.5                                                |
+| See nearby pieces and invite them                                        | Released: firmware 1.19.5, app 1.23.0                                    |
+| Topics (pieces share values)                                             | On `main`, not released                                                  |
+| Scenes (each piece plays its own part)                                   | App 1.23.0 has the screens; the firmware part is on `main`, not released |
+| Topics and scenes on an ESP32-P4 board                                   | Not built                                                                |
+| Pieces that join and then never use your Wi-Fi                           | On `main`, not released                                                  |
 
 ## Try it
 
 You need two or more controllers that you have already set up in the app.
 
-1. Open the ⋮ device settings of one piece and tap **Create a mesh**.
+1. In **Devices**, tap one piece, then **Open device details**, and tap **Create a mesh**.
 2. Pick the other pieces and give the mesh a name. The app sets each one up and
    shows them joining.
 3. In the **Mesh** section, turn on **Control the whole mesh**.
@@ -54,12 +55,18 @@ the mesh. The {doc}`user guide <../docs/user-guide>` describes every button.
 
 ## How a piece joins
 
-| Way           | What happens                                                                                        |
-| ------------- | --------------------------------------------------------------------------------------------------- |
-| **Added**     | The app connects to the piece and gives it the mesh's secret. It joins in about 5 seconds.          |
-| **Admitted**  | A piece without the secret asks to join. The app shows it, and you tap **Admit**.                   |
-| **Invited**   | The gateway sends a signed invitation to a piece nearby that is not in a mesh.                      |
-| **Open mesh** | While **Open mesh (show mode)** is on, any Splanc device nearby that is in no mesh joins by itself. |
+| Way           | What happens                                                                                                         |
+| ------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Added**     | The app connects to the piece and gives it the mesh's secret. It joins in about 5 seconds.                           |
+| **Admitted**  | A piece without the secret asks to join. The app shows it, and you tap **Admit**.                                    |
+| **Invited**   | The app lists pieces nearby that are in no mesh. You tap **Join**, and the mesh sends the piece a signed invitation. |
+| **Open mesh** | While **Open mesh (show mode)** is on, any Splanc device nearby that is in no mesh joins by itself.                  |
+
+To invite a piece, open the **Mesh** section of a piece that is already in the mesh, on
+the phone that created it. **Nearby fixtures** lists what the mesh hears; a new piece
+shows up within a minute. After you tap **Join**, it can take up to a minute and a half
+until the piece is in the mesh. The invitation comes from the mesh, not from your phone.
+If a piece isn't ready to join, its row says what to do, such as switching it off and on.
 
 ```{warning}
 A device that joins an open mesh becomes a **full member**, the same as your own
@@ -131,7 +138,9 @@ no motion sensor.
 ## Scenes: each piece plays its own part
 
 ```{note}
-On `main`, not in firmware 1.19.5. Set up through an agent; the app has no screen for it.
+App 1.23.0 has the screens: **Effects**, then **Scenes**, to make a scene, and
+**Show mode** to start one. The pieces need firmware that is on `main` but not released.
+With firmware 1.19.5, Show mode says that the lamp's firmware doesn't keep scenes yet.
 ```
 
 A **scene** says which piece shows which effect. For example, the rock shows its
