@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6454,
+    "test_cases": 6455,
     "test_cases_owned": 1105,
-    "test_cases_unowned": 5349,
+    "test_cases_unowned": 5350,
     "test_cases_quarantined": 0,
     "gaps": 161
   },
@@ -4728,6 +4728,14 @@
         "ran": true
       },
       "//tools:browser_server_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//tools:firmware_release_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -45633,6 +45641,16 @@
     {
       "case": "//tools:browser_server_test#[target]",
       "target": "//tools:browser_server_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//tools:firmware_release_test#[target]",
+      "target": "//tools:firmware_release_test",
       "path": "[target]",
       "owner": null,
       "via": null,
