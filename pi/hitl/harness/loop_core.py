@@ -27,8 +27,15 @@ CLOCK_SLACK_MS = 10.0
 # (the harness's TLS reconnect after the reset, ~180 ms) once read as a 1150+ ms glide.
 XF_SLACK_MS = FRAME_MS + 20.0
 
+# The device plans a boundary this far ahead.
+PLAN_MS = 2000.0
+# After the soft reset the harness puts the clock right this long before a boundary. The
+# device's clock is ~0.9 s slow by then, so it plans the boundary ~1.1 s before its instant.
+CORRECT_BEFORE_S = 0.5
+
 _BOUNDARY = re.compile(r"\[loop\] boundary id=(\d+) idx=(\d+) late_ms=(-?\d+) unix_ms=(-?\d+)")
 _XF_DONE = re.compile(r"\[loop\] xf_done id=(\d+) idx=(\d+) ms=(-?\d+)")
+_MOVE = re.compile(r"\[loop\] move id=(\d+) idx=(\d+) by_ms=(-?\d+)")
 _PLAY = re.compile(r"\[loop\] play id=(\d+) anchor_ms=(-?\d+) uptime=(\d)")
 
 
@@ -48,6 +55,11 @@ def boundaries(text: str) -> list[Boundary]:
 def xf_done(text: str) -> list[tuple[int, int, int]]:
     """Every `[loop] xf_done` line: (loop id, entry, glide ms)."""
     return [(int(m[1]), int(m[2]), int(m[3])) for m in _XF_DONE.finditer(text)]
+
+
+def moves(text: str) -> list[tuple[int, int, int]]:
+    """Every `[loop] move` line, a planned boundary moved with the clock: (loop id, entry, ms)."""
+    return [(int(m[1]), int(m[2]), int(m[3])) for m in _MOVE.finditer(text)]
 
 
 def plays(text: str) -> list[tuple[int, int, int]]:
@@ -102,6 +114,7 @@ class Report:
     boundary_lines: list[Boundary] = field(default_factory=list)
     xf_lines: list[tuple[int, int, int]] = field(default_factory=list)
     play_lines: list[tuple[int, int, int]] = field(default_factory=list)
+    moves: list[tuple[int, int, int]] = field(default_factory=list)
     # After the soft reset: the entry the device reports and the one the time says.
     after_reset_entry: int = -1
     after_reset_expected: int = -2
@@ -133,11 +146,19 @@ def _match(rep: Report, want: list[tuple[int, float]], why: list[str], tag: str)
 def verdict(rep: Report) -> tuple[str, list[str]]:
     """PASS: every boundary started on time (device clock vs the harness's UTC) on its due
     frame; each glide ran its entry's crossfade; after the soft reset the run resumed from
-    its record at the same anchor, on the entry the time says, and the next boundary was on
-    time; render ran with no late frame in each gated phase."""
+    its record at the same anchor, on the entry the time says, and the next boundary, planned
+    before the clock was put right, moved with it and was on time; render ran with no late
+    frame in each gated phase."""
     why: list[str] = []
     _match(rep, rep.expect_before, why, "loop")
     _match(rep, rep.expect_after, why, "after_reset")
+    if not rep.expect_after:
+        why.append("after_reset: no boundary was waited for")
+    elif not any(m[:2] == (1, rep.expect_after[0][0]) for m in rep.moves):
+        why.append(
+            f"after_reset: the planned boundary to entry {rep.expect_after[0][0]} did not move "
+            f"when the clock was put right ({rep.moves})"
+        )
     for loop_id, idx, ms in rep.xf_lines:
         if loop_id != 1 or not 0 <= idx < len(rep.fades_ms):
             continue

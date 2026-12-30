@@ -284,6 +284,20 @@ fn planner_start_ahead_waits_for_the_anchor() {
 }
 
 #[test]
+fn a_lost_clock_leaves_the_boundaries_where_they_were() {
+    // UTC -> uptime, which reads 5 000 s less: the next boundary comes at the same instant,
+    // and the one after it.
+    let i = info(&[20, 20, 20], false);
+    let mut r = Run::new(i, 6_000 * S);
+    r.plan(6_000 * S, 2 * S).unwrap();
+    r.plan(6_019 * S, 2 * S).unwrap();
+    r.shift(5_000 * S);
+    assert_eq!(r.plan(1_019 * S, 2 * S), None, "handed out already");
+    let s = r.plan(1_038 * S, 2 * S).unwrap();
+    assert_eq!((s.at_us, s.pos.entry), (1_040 * S, 2));
+}
+
+#[test]
 fn reanchor_keeps_the_entry_until_the_next_boundary() {
     // Running on uptime; a wall clock arrives: no step until the wall time line's next
     // boundary, which then lands on the wall position.
