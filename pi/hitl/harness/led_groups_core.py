@@ -364,10 +364,11 @@ def per_led(sample: dict) -> float | None:
 def _same_lock(test: dict, base: dict) -> tuple[list[dict] | None, str]:
     """(test, base) as frames with the same cache-lock state, and how; the first is None when
     they cannot be compared. The program that lost the lock had locked frames before: the best
-    of them (`lockedFrameCycles`) is within 0.5 % of what a kept lock measures. When it never
-    had a good one, the test program's unlocked frame is held against the base's unlocked one,
-    which the lamp reads a little low, so that errs towards a failure. The other way round it
-    would err towards a pass, so there is no verdict."""
+    of them (`lockedFrameCycles`) is within 0.5 % of what a kept lock measures. As the best of
+    several it can favour a test program that lost the lock, by up to 12 cycles per LED. When
+    that one never had a good locked frame, its unlocked frame is held against the base's
+    unlocked one, which the lamp reads a little low, so that errs towards a failure. The other
+    way round it would err towards a pass, so there is no verdict."""
     if "lockKept" not in test or "lockKept" not in base:
         return [test, base], ""
     if test["lockKept"] == base["lockKept"]:
