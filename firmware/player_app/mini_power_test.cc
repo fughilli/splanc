@@ -556,10 +556,14 @@ static void test_lost_reads() {
   assert(a.round(t += 50, true));
   for (int i = 0; i < 9; i++) assert(a.round(t += 50, false));
   assert(!a.round(t += 50, false) && !a.round(t += 50, false) && a.round(t += 50, true));
-  // Transfers that time out make rounds of 0.3 s: still by the clock. One miss is never enough.
-  assert(a.round(t += 300, false) && !a.round(t += 300, false));
-  a.round(t, true);
-  assert(a.round(t += 2000, false) && a.round(t += 50, true));
+  // Lost transfers that time out make rounds of 0.11 s: seven misses are not enough, eight are.
+  for (int i = 0; i < 7; i++) assert(a.round(t += 110, false));
+  assert(!a.round(t += 110, false) && a.round(t += 110, true));
+  // Every transfer timing out makes them 0.3 s: off after 1.2 s, not after eight of them.
+  for (int i = 0; i < 3; i++) assert(a.round(t += 300, false));
+  assert(!a.round(t += 300, false) && a.round(t += 300, true));
+  // A few misses after one very long round are not enough.
+  assert(a.round(t += 2000, false) && a.round(t += 50, false) && a.round(t += 50, false) && a.round(t += 50, true));
   // A line let go in the middle of a read is no 81.9 V.
   assert(!ina_bus_ok(0xFFFF) && ina_bus_ok(4000) && ina_bus_ok(0x7FFF));
   // One low reading and then none: no fault, neither while running nor after the switch.
@@ -630,6 +634,44 @@ static void test_lost_reads_in_bursts() {
   assert(Limiter::over_q8(1600, 1600) == 256 && Limiter::over_q8(51, 0) == 0);
 }
 
+// Lost transfers that take 20 ms each: the rounds get long, and on a rig port 1 went off for 3 s
+// with nothing wrong (15 % lost). Two days with the driver's reads in their order: never.
+static void test_lost_reads_that_time_out() {
+  Lossy bus;
+  bus.percent = 15;
+  uint32_t t = 1000;
+  auto read = [&] {
+    if (bus.read()) return true;
+    t += 20;
+    return false;
+  };
+  auto twice = [&](auto f) { return f() || f(); };
+  Answers chips[5];  // the four monitors (two registers each) and the expander
+  for (auto &c : chips) c.round(t, true);
+  uint32_t longest = 0;
+  for (const uint32_t t0 = t; t - t0 < 48u * 3600 * 1000;) {
+    const uint32_t now = t;
+    for (int i = 0; i < 5; i++) {
+      const bool ok = i < 4 ? twice([&] { return read() && read(); }) : twice(read);
+      assert(chips[i].round(now, ok));
+      if (!ok && i < 4) twice(read), twice(read);  // its set-up is looked at again
+    }
+    longest = t - now > longest ? t - now : longest;
+    t += 50;
+  }
+  assert(longest >= 150);
+  // Port 0's monitor gone on such a bus: off within 1.3 s, and nothing else.
+  const uint32_t t1 = t;
+  while (chips[0].here()) {
+    const uint32_t now = t;
+    t += 40;
+    chips[0].round(now, false);
+    for (int i = 1; i < 5; i++) assert(chips[i].round(now, twice([&] { return read() && read(); })));
+    t += 50;
+  }
+  assert(t - t1 <= 1300);
+}
+
 static void test_slow_readings() {
   Kept k;
   assert(!k.round(false) && !k.lost());  // never read yet: no value, and not lost either
@@ -665,6 +707,7 @@ static void test_heartbeat() {
 int main() {
   test_lost_reads();
   test_lost_reads_in_bursts();
+  test_lost_reads_that_time_out();
   test_bus_fault();
   test_slow_readings();
   test_heartbeat();

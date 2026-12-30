@@ -568,19 +568,23 @@ inline Budget budget(const Contract &c, uint32_t rail_mv, uint32_t logic_mw = kL
 
 // ---------------------------------------------------------------- the power task's own supervision
 // Whether a chip still counts as there. Single lost reads are normal on a loaded board, so it
-// takes kLostMs without one good read (a round tries twice). By the clock and not by rounds:
-// transfers that time out make a round several times as long. One miss after a long round is
-// still only one, so at least two.
+// takes kLostMs without one good read (a round tries twice) and kLostRounds misses in a row:
+// lost transfers that time out make a round 0.1 s and longer, and the four or five of those in
+// 0.5 s all fail by chance a few times a day. When every transfer times out a round takes 0.3 s,
+// so after kLostMaxMs kLostSlowRounds are enough: a chip that is gone is off by then.
 class Answers {
  public:
-  static constexpr uint32_t kLostMs = 500;
+  static constexpr uint32_t kLostMs = 500, kLostMaxMs = 1200;
+  static constexpr uint32_t kLostRounds = 8, kLostSlowRounds = 4;
   bool round(uint32_t now, bool ok) {
     if (ok) {
       here_ = true;
       missed_ = 0;
       good_at_ = now;
-    } else if (here_ && ++missed_ >= 2 && now - good_at_ >= kLostMs) {
-      here_ = false;
+    } else if (here_) {
+      const uint32_t ms = now - good_at_;
+      missed_++;
+      if ((missed_ >= kLostRounds && ms >= kLostMs) || (missed_ >= kLostSlowRounds && ms >= kLostMaxMs)) here_ = false;
     }
     return here_;
   }
