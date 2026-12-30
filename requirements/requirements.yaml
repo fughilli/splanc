@@ -1285,7 +1285,9 @@ requirements:
       render-start interval over 1.5 frame periods) while those writers run
       (//pi/hitl/harness:flash_render_netstack, mesh_join_admin). Desk D-459,
       2026-11-22. The render task's flash-cache lock, which keeps those frames
-      on time, never keeps a disturbed relock (relock_force_netstack).
+      on time, never keeps a disturbed relock (relock_force_netstack). On the
+      C6 player no frame waits for more than one pause of an erase (#867,
+      save_freeze_netstack).
     satisfies: [UN-9, UN-6]
     method: hitl
     modules: [firmware, pi/hitl]
@@ -1299,6 +1301,18 @@ requirements:
       - target: //pi/hitl/tests:hitl_test
         cases:
           - 'pi.hitl.tests.test_flash_render_core.FlashRenderTest::*'
+          - 'pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::*'
+      - {
+          target: //pi/hitl/harness:save_freeze_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //firmware/player_app:lm_pause_test,
+          whole: true,
+          reason: 'a plain cc_test: one Bazel result',
+        }
       - {
           target: //firmware/player_app:fs_write_queue_test,
           whole: true,

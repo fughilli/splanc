@@ -161,6 +161,7 @@ py_test(
         "test_rig_routing.py",
         "test_running_caps.py",
         "test_safe_start_gate_core.py",
+        "test_save_freeze_core.py",
         "test_schedule_core.py",
         "test_serial_capture.py",
         "test_serial_discovery.py",
