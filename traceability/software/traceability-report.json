@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6432,
+    "test_cases": 6434,
     "test_cases_owned": 1100,
-    "test_cases_unowned": 5332,
+    "test_cases_unowned": 5334,
     "test_cases_quarantined": 0,
     "gaps": 159
   },
@@ -4537,7 +4537,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1870,
+        "cases": 1872,
         "owned": 231,
         "quarantined": 0,
         "owners": [
@@ -39810,6 +39810,16 @@
       "file": "pi/hitl/tests/test_running_caps.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_safe_start_gate_core::test_a_failed_flash_shows_its_error_output",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_safe_start_gate_core::test_a_failed_flash_shows_its_error_output",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_safe_start_gate_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_safe_start_gate_core::test_a_safe_start_that_kept_everything_passes",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_safe_start_gate_core::test_a_safe_start_that_kept_everything_passes",
@@ -39833,6 +39843,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_safe_start_gate_core::test_each_thing_lost_or_untold_is_named",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_safe_start_gate_core::test_each_thing_lost_or_untold_is_named",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_safe_start_gate_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_safe_start_gate_core::test_the_flash_command_never_changes_the_bundle_path",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_safe_start_gate_core::test_the_flash_command_never_changes_the_bundle_path",
       "owner": null,
       "via": null,
       "status": "passed",
