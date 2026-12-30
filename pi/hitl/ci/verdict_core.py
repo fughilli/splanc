@@ -339,6 +339,7 @@ class Result:
     why: str
     quarantined_outcome: str = ""  # PASS/FLAKY/FAIL under quarantine
     attempts: list[dict] = dataclasses.field(default_factory=list)
+    carried: bool = False  # from an earlier attempt of the same run (repeat_run.py)
 
 
 def judge(
@@ -386,12 +387,17 @@ def verdict(
     runs: list[Mapping[str, Outcome]],
     quarantine: Mapping[str, Entry],
     read_log: Callable[[str], str],
+    carry: Mapping[str, Result] | None = None,
 ) -> list[Result]:
     """One Result per requested target. `runs` are the BEP outcomes of each bazel
     invocation in order; the last one with the target decides, except that a rig
-    failure in ANY invocation makes it RIG_DOWN."""
+    failure in ANY invocation makes it RIG_DOWN. `carry`: what an earlier attempt of the
+    same run passed; it stands for the targets that no run here holds."""
     results = []
     for label in sorted(set(requested)):
+        if carry and label in carry and not any(label in run for run in runs):
+            results.append(carry[label])
+            continue
         deciding = None
         for run in runs:
             if label in run:
@@ -493,11 +499,12 @@ def gating_failures(results: Iterable[Result]) -> list[Result]:
 
 def flakes(results: Iterable[Result]) -> list[Result]:
     """Tests that passed only on a retry (FLAKY, quarantined or not): each one is a
-    flake to file. They don't gate."""
+    flake to file. They don't gate. A carried one was filed by the attempt that ran it."""
     return [
         r
         for r in results
-        if r.verdict == FLAKY or (r.verdict == QUARANTINED and r.quarantined_outcome == FLAKY)
+        if not r.carried
+        and (r.verdict == FLAKY or (r.verdict == QUARANTINED and r.quarantined_outcome == FLAKY))
     ]
 
 
@@ -666,6 +673,8 @@ def summary_markdown(
         lines += [f"**{starved_text(results, starved)}**", ""]
     lines += ["| test | verdict | bazel | why |", "|---|---|---|---|"]
     for r in results:
+        if r.carried:
+            continue
         v = icon[r.verdict]
         if r.verdict == QUARANTINED:
             v += f" ({r.quarantined_outcome})"
@@ -686,7 +695,16 @@ def summary_markdown(
                 for a in rec["failed_attempts"]
             )
             lines.append(f"- `{r.label}`: passed on attempt {rec['passed_attempt']} after {tries}")
-    q = [quarantine[r.label] for r in results if r.label in quarantine]
+    carried = [r.label for r in results if r.carried]
+    if carried:
+        lines += [
+            "",
+            f"**Not repeated: {len(carried)} test(s) passed in an earlier attempt of this run**, "
+            "on the same commit:",
+            "",
+            *(f"- `{label}`" for label in carried),
+        ]
+    q = [quarantine[r.label] for r in results if r.label in quarantine and not r.carried]
     if q:
         lines += ["", "Quarantined (runs, reports, doesn't gate):", ""]
         for e in q:
