@@ -131,6 +131,35 @@ static void test_chunks() {
   assert(!run(0, len, &fed, &max_n));
 }
 
+// A bundle in the middle of a slot: found by its magic, its length from its own table.
+static void test_bundle_in_a_slot() {
+  std::vector<uint8_t> b(40 + 2 * 28, 0);
+  memcpy(b.data(), "C6B1", 4);
+  b[4] = 2;
+  b[40 + 8] = 100;       // zsize of the first image
+  b[40 + 28 + 9] = 1;    // 256 for the second
+  const size_t len = b.size() + 100 + 256;
+  b.resize(len, 0x11);
+  std::vector<uint8_t> slot(1000, 'C');  // near misses of the magic
+  slot.insert(slot.end(), b.begin(), b.end());
+  slot.insert(slot.end(), 50, 0xFF);
+  const uint8_t *at = find(slot.data(), slot.size(), "C6B1", 4);
+  assert(at == slot.data() + 1000);
+  assert(bundle_length(at, slot.size() - 1000) == len);
+  assert(bundle_length(at, len) == len);
+  assert(bundle_length(at, len - 1) == 0);  // cut off
+  assert(bundle_length(at, 39) == 0);
+  assert(find(slot.data(), 1003, "C6B1", 4) == nullptr);  // the last byte is outside
+  assert(find(slot.data(), 1004, "C6B1", 4) == at);
+  assert(find(slot.data(), 3, "C6B1", 4) == nullptr);
+  slot[1004] = 0;  // no images
+  assert(bundle_length(at, len) == 0);
+  slot[1004] = 17;  // more than a bundle holds
+  assert(bundle_length(at, len) == 0);
+  std::vector<uint8_t> erased(4096, 0xFF);
+  assert(bundle_length(erased.data(), erased.size()) == 0);
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "frontend_area",
                       {
@@ -140,5 +169,6 @@ int main(int argc, char **argv) {
                           {"route", test_route},
                           {"areas_usable", test_areas_usable},
                           {"chunks", test_chunks},
+                          {"bundle_in_a_slot", test_bundle_in_a_slot},
                       });
 }

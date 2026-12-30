@@ -91,11 +91,33 @@ read (rig-5 board A); ESP-Hosted doesn't mind. Only for a C6 of ours does the pl
 - recover it when no front end answers (§2.2, at most every sixth backoff step:
   5 s … 5 min).
 
+The C6 is written from the player's loop, never from its setup, so the lamp shows its effect
+meanwhile.
+
+**A P4 image on trial over a release from before 1.19.4** leaves the C6 alone until it is
+confirmed. A power cut in the trial brings that release back, and it takes the flasher for a
+front end: with the C6 in its flasher the lamp would have no radio. The P4 looks for the
+flasher's log line in its other app slot (`rollback_knows_flasher`), and counts one it can't
+tell as too old. Over 1.19.4 and later the C6 is updated during the trial: the release that a
+rollback brings back finds the flasher and writes its own front end again.
+
+**A new front end that is written whole but never answers** is installed three times
+(`c6dfu/inst`), then the P4 puts back the one that ran before (`c6dfu/prev`), read from its
+other app slot, and leaves this pair of images alone until the next update
+(`c6dfu/gaveup`). In the simulator the lamp is off the network for about 90 s. If the
+previous one isn't there, or six installs in a row broke off, the P4 tries once an hour (and right
+after each start), for
+as long as it takes. An image already in place isn't erased again (MD5).
+
 **The player never migrates a C6.** A factory ESP-Hosted C6 gets one log line pointing at
 c6migrate.
 
 **An older front end** (one whose HELLO has no `LK_FE_DFU`) still gets updated, the way its
-board allows (`c6_update_older`). Every P4 lamp in the field is one of these: firmware
+board allows (`c6_update_older`), 45 s after boot at the earliest: the lamp runs its effect on
+the older front end first, and the P4 image is confirmed, so a power cut can't roll it back as
+well. It waits while an app is connected (for one start at most) or a schedule rule is about
+to fire; the Welcome says `fe_update` meanwhile, and the app announces it. Every P4 lamp in
+the field is one of these: firmware
 1.18.0–1.19.3 wrote the C6 only through the ROM path (IO9 strap), on Arduino's huge_app
 layout, so a P4-only update from a release that lacked this would have left their front
 ends (and every fix in them, such as the #1083 gateway relay) behind for good, quietly.
@@ -104,16 +126,20 @@ ends (and every fix in them, such as the #1083 gateway relay) behind for good, q
    as 1.18/1.19 did. `c6_flash_huge_app` checks the C6's partition table is huge_app (the
    MD5 of its five entries) and writes the front end into huge_app's `app0` at 0x10000.
    Nothing else is written. The table, otadata and the bootloader stay.
-2. **Otherwise, once per (running image, carried image) pair** (`c6dfu/older`, set before
-   trying, so a reset mid-try can't loop):
+2. **Otherwise, one full search per (running image, carried image) pair, up to three if cut off**
+   (`c6dfu/older` and the count `older_n`, written before trying, so resets mid-try can't
+   loop forever, and one cut before the wire was found doesn't leave the C6 behind). An
+   update the user installs starts the count again:
    - the SDIO D2 strap: a bench front end from before the flasher's command still has the
      strap hook, so on our layout the flasher answers and installs the front end (rig-5
      boards A and B, 12-20);
-   - else the ROM path through IO9. If the ROM answers, the board is marked bodged before
-     anything is written, and the front end goes into huge_app's `app0`;
+   - else the ROM path through IO9, entered up to four times (one entry can miss: a rig
+     board with the wire got in 9 times out of 13). If the ROM answers, the board is marked
+     bodged before anything is written, and the front end goes into huge_app's `app0`;
    - else (no flasher, no wire) the front end is used as it is.
 3. **Whatever runs is reported.** The Welcome's features carry `fe:<hex>` (the front end's
-   image) and `fe_stale` when it isn't the one the P4 carries. The app shows the Wi-Fi
+   image) and `fe_stale` when it isn't the one the P4 carries, with `fe_usb` once the search in 2
+   found no way in: only USB updates that one. The app shows the Wi-Fi
    chip's firmware in the device details, warns while it is out of date, and the mesh
    section says why whole-mesh control is off (`web/src/net/frontEnd.ts`).
 

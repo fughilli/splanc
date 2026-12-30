@@ -17,3 +17,12 @@ bool frontend_areas_usable();
 // The bundle, mapped from flash; {nullptr, 0} when this lamp doesn't hold it (the C6 then
 // can't be reflashed, and the log says why).
 C6Bundle carried_bundle();
+
+// The app slot this P4 doesn't run from (what a rollback boots). Both read it, 3 MB, when asked.
+//
+// Whether its image can talk to a C6 in its flasher (firmware 1.19.4 on). An older one takes
+// the flasher for a front end and stays without a radio. False when in doubt.
+bool rollback_knows_flasher();
+// The front end it carries, if that is the one whose ELF SHA-256 starts with these 4 bytes and
+// it unpacks whole; else {nullptr, 0}. Mapped for good, as carried_bundle().
+C6Bundle previous_bundle(uint32_t sha4);
