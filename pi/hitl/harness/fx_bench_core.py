@@ -359,8 +359,8 @@ def lock_by_program(text: str, frames: list[int]) -> list[dict] | None:
 
     The lock reports one generation per loaded program and carries no name, so the last
     generations are taken in order and each must fit its measured frame: a kept lock within 3 % of
-    its best frame, a dropped one from 2 % below to 10 % above the unlocked frame (the lock
-    reads that one early, up to 6 % low). None when one does not fit or has no line: a program
+    its best frame, a dropped one from 5 % below to 10 % above the unlocked frame (the lock
+    reads that one early). None when one does not fit or has no line: a program
     loaded twice would shift the rest."""
     n = len(frames)
     final: dict[int, dict] = {}
@@ -380,7 +380,7 @@ def lock_by_program(text: str, frames: list[int]) -> list[dict] | None:
         if lock["kept"]:
             fits = abs(frame - lock["locked"]) <= 0.03 * lock["locked"]
         else:
-            fits = 0.98 * lock["unlocked"] <= frame <= 1.1 * lock["unlocked"]
+            fits = 0.95 * lock["unlocked"] <= frame <= 1.1 * lock["unlocked"]
         if not fits:
             return None
     return out

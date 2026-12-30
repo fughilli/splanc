@@ -285,7 +285,8 @@ def test_groups_acceptance_compares_like_with_like():
     unlocked_base = _locked("grp_helper_base", 628614, False, 621542, 573390)
     assert not g2(_locked("grp_helper", 557491 + more, True, 589554 + more, 557400 + more))["ok"]
     assert not g2(_locked("grp_helper", 614304 + more, False, 589554 + more, 557960 + more))["ok"]
-    assert not g2(_locked("grp_helper", 613496 + more, False, 1, 1), unlocked_base)["ok"]
+    assert not g2(_locked("grp_helper", 613496 + more, False, 1, 0), unlocked_base)["ok"]
+    assert not g2(_locked("grp_helper", 601328, False, 1, 557400 + more), unlocked_base)["ok"]
     assert not g2(_locked("grp_helper", 557491 + more, True, 1, 1), unlocked_base)["ok"]
     # The test program never had a good locked frame: both without the lock.
     row = g2(_locked("grp_helper", 612436, False, 597144, 0))

@@ -368,8 +368,15 @@ def _same_lock(test: dict, base: dict) -> tuple[list[dict] | None, str]:
     had a good one, the test program's unlocked frame is held against the base's unlocked one,
     which the lamp reads a little low, so that errs towards a failure. The other way round it
     would err towards a pass, so there is no verdict."""
-    if "lockKept" not in test or "lockKept" not in base or test["lockKept"] == base["lockKept"]:
+    if "lockKept" not in test or "lockKept" not in base:
         return [test, base], ""
+    if test["lockKept"] == base["lockKept"]:
+        # Both dropped: a frame without the lock varies by 2 % from build to build and program
+        # to program, the best locked ones do not.
+        if test["lockKept"] or not (test["lockedFrameCycles"] and base["lockedFrameCycles"]):
+            return [test, base], ""
+        pair = [{**p, "measuredFrameCycles": p["lockedFrameCycles"]} for p in (test, base)]
+        return pair, "both by their best locked frame, the locks were dropped"
     lost = base if test["lockKept"] else test
     if lost.get("lockedFrameCycles"):
         locked = {**lost, "measuredFrameCycles": lost["lockedFrameCycles"]}
