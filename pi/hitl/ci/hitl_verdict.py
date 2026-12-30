@@ -105,6 +105,8 @@ def main(argv=None) -> int:
             f"::warning title=HITL unit suspended {u['unit']} on {u['rig']}::"
             f"{u['component']}: {u['reason']} (failing since {u['since']})"
         )
+    if starved := vc.never_got_a_board(results):
+        print(f"::error title=HITL out of boards::{vc.starved_text(results, starved)}")
     for r in results:
         if r.verdict == vc.FAIL:
             print(f"::error title=HITL FAIL {r.label}::{r.why}")

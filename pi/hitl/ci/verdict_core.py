@@ -106,6 +106,7 @@ _RIG_DOWN = [
 # count against the test: a later passing attempt makes it a plain PASS. Only when
 # EVERY attempt lost the rig is it RIG_DOWN (it still gates, like any outage).
 _RIG_LOST = re.compile(r"\brig-lost: ")
+_NEVER_ACTIVATED = re.compile(r"\breservation (?:gang of \d+|\S+) did not activate\b")
 _TEST_FAILURE = re.compile(
     r"AssertionError|verdict=FAIL|^(?:\[[\w-]+\] )?FAIL\b|^PROBLEM:|off-margin", re.M
 )
@@ -173,6 +174,14 @@ def classify_attempt(log: str) -> tuple[str, str]:
         (i for i, ln in enumerate(lines) if any(rx.search(ln) for _, rx in _RIG_DOWN)), len(lines)
     )
     rest = "\n".join(lines[:first_rig])
+    # The mesh drivers print the summary ("RESULT x verdict=FAIL peers=None") just BEFORE the
+    # line that names the reservation. An attempt that never got a board has no failure of its own.
+    if (
+        first_rig < len(lines)
+        and _NEVER_ACTIVATED.search(lines[first_rig])
+        and not re.search(r"(?m)^(?:reserved|rebalanced): ", rest)
+    ):
+        rest = ""
     lost = next((i for i, ln in enumerate(lines) if _RIG_LOST.search(ln)), None)
     if lost is not None and not _TEST_FAILURE.search("\n".join(lines[: min(lost, first_rig)])):
         rig = rig_of(own)
@@ -609,6 +618,36 @@ def suspended_markdown(rows: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+_NO_BOARD = (
+    "ci_deadline",
+    "queue_stalled",
+    "gang_deadline",
+    "reservation_timeout",
+    "killed_while_queued",
+)
+
+
+def never_got_a_board(results: Iterable[Result]) -> list[Result]:
+    """Failed tests whose every attempt ended while still waiting for a board: they tested
+    nothing, so they say nothing about the firmware."""
+    return [
+        r
+        for r in results
+        if r.verdict == RIG_DOWN
+        and r.attempts
+        and all(str(a.get("why", "")).split(" on ")[0] in _NO_BOARD for a in r.attempts)
+    ]
+
+
+def starved_text(results: list[Result], starved: list[Result]) -> str:
+    other = len(gating_failures(results)) - len(starved)
+    n = len(starved)
+    return (
+        f"{n} test{'s' if n != 1 else ''} never got a board and tested nothing: too few boards, "
+        f"not a firmware failure. Failed for another reason: {other}."
+    )
+
+
 def summary_markdown(
     results: list[Result], quarantine: Mapping[str, Entry], today: _dt.date
 ) -> str:
@@ -623,6 +662,8 @@ def summary_markdown(
     rigs = down_rigs(results)
     if rigs:
         lines += [f"**Rig availability failure on: {', '.join(rigs)}**", ""]
+    if starved := never_got_a_board(results):
+        lines += [f"**{starved_text(results, starved)}**", ""]
     lines += ["| test | verdict | bazel | why |", "|---|---|---|---|"]
     for r in results:
         v = icon[r.verdict]
