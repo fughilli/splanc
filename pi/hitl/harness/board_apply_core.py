@@ -1,15 +1,19 @@
 """Pure logic for the `board_apply_gate` HITL: a console "BOARD" change on a fresh install
-must not cost the install its verify window. No hardware here; unit-tested in
+must not cost the install. No hardware here; unit-tested in
 //pi/hitl/tests:test_board_apply_core.
 
 The sequence (rig-4's XIAO C6s, 2026-12-24): hitl-flash erases the chip and writes a
-loader-layout bundle, so the app boots on probation (`[ota] ... pending=1`) until it has
+loader-layout bundle, and the app booted on probation (`[ota] ... pending=1`) until it had
 run healthy for 20 s. hitl-flash then sends `BOARD xiao-c6`, and the next console step
 (the TX-attenuation write) opens the port, which resets the chip over USB. Firmware that
 restarted to apply the board aborted the first probation boot; the loader spent its one
 power-loss retry on the port reset, the next interruption rolled the install back, and the
-DUT sat in recovery ("the device is in its update loader"). Firmware that applies the board
-live survives: one interruption, one retry, then healthy.
+DUT sat in recovery ("the device is in its update loader").
+
+Since #2336 the app marks itself valid at the start of its first boot (trial.h), so a reset no
+longer costs it anything. `pending=0` in a fresh install's boot line shows that (`2` with
+stored Wi-Fi: on trial, but valid too), and `pending=1` that marking valid failed. After the
+port reset the app must start again and still run after 20 s, with the board kept.
 
 The DUT side (board_apply_dut.py) prints the serial log with `=== <PHASE>` markers:
 FLASHED rc=<n>, BOARD SENT, PORT RESET, WATCH END. `verdict(text)` reads it.
@@ -20,8 +24,10 @@ from __future__ import annotations
 import re
 
 _FLASHED = re.compile(r"^=== FLASHED rc=(-?\d+)", re.M)
-_PENDING_BOOT = re.compile(r"\[ota\] layout=loader\+app\b.*\bpending=1\b")
-_HEALTHY = re.compile(r"\[ota\] healthy after \d+ ms: marked valid")
+_APP_BOOT = re.compile(r"\[ota\] layout=loader\+app\b.*\bpending=(\d)")
+# The app's 5 s status line, `t` in ms since its boot.
+_UPTIME = re.compile(r"\[net\] t=(\d+)\b")
+UP_MS = 20_000
 _ROLLED_BACK = re.compile(r"\[loader\] (recovery: reason=rolled_back|status reason=rolled_back)")
 # A crash. The loader's "[loader] app boot died at step N ... pc_from=<src>" is its
 # record of the previous boot ending early; only pc_from=panic is a crash. The port
@@ -43,6 +49,20 @@ def _phase(text: str, start: str, end: str | None) -> str:
     return text[i : j if j >= 0 else len(text)]
 
 
+def _valid_boot(text: str) -> bool:
+    """The last boot of a loader+app image in `text` ran as a valid app."""
+    boots = _APP_BOOT.findall(text)
+    return bool(boots) and boots[-1] != "1"
+
+
+def _up_ms(text: str) -> int:
+    """How long the last app boot in `text` is known to have run."""
+    boots = list(_APP_BOOT.finditer(text))
+    if not boots:
+        return 0
+    return max((int(t) for t in _UPTIME.findall(text[boots[-1].end() :])), default=0)
+
+
 def verdict(text: str, board: str = "xiao-c6") -> tuple[str, str]:
     """("PASS" | "FAIL", why) for one run's marked serial log."""
     m = _FLASHED.search(text)
@@ -51,16 +71,16 @@ def verdict(text: str, board: str = "xiao-c6") -> tuple[str, str]:
     if int(m.group(1)) != 0:
         return "FAIL", f"flash failed rc={m.group(1)}"
     boot = _phase(text, "FLASHED", "BOARD SENT")
-    if not _PENDING_BOOT.search(boot):
+    if not _valid_boot(boot):
         return (
             "FAIL",
-            "the fresh install never booted on probation (no `[ota] layout=loader+app ... pending=1`)",
+            "the fresh install did not start as a valid app (no `[ota] layout=loader+app ... pending=0`)",
         )
     sent = _phase(text, "BOARD SENT", "PORT RESET")
     if f"[board] {board}" not in sent:
         return "FAIL", f"the app never answered BOARD {board}"
     if _RESTART in sent:
-        return "FAIL", "BOARD restarted the app inside its verify window"
+        return "FAIL", "BOARD restarted the app"
     if _CRASH.search(sent):
         return "FAIL", "the app crashed applying BOARD"
     watch = _phase(text, "PORT RESET", "WATCH END")
@@ -68,14 +88,16 @@ def verdict(text: str, board: str = "xiao-c6") -> tuple[str, str]:
         return "FAIL", "the install was rolled back into recovery after the port reset"
     if _CRASH.search(watch):
         return "FAIL", "the app crashed after the port reset"
-    if not _HEALTHY.search(watch):
-        return "FAIL", "the app never proved healthy after the port reset (no `marked valid`)"
+    if not _valid_boot(watch):
+        return "FAIL", "the app did not start as a valid app after the port reset"
+    if _up_ms(watch) < UP_MS:
+        return "FAIL", f"the app did not run for {UP_MS // 1000} s after the port reset"
     if f"[board] {board}: " not in watch:
         return (
             "FAIL",
             f"the board setting did not survive the reset (no `[board] {board}:` at boot)",
         )
-    return "PASS", "BOARD applied live; the install survived the port reset and was marked valid"
+    return "PASS", "BOARD applied live; the install survived the port reset and kept running"
 
 
 def flash_path_verdict(text: str, rc: int, board: str = "xiao-c6") -> tuple[str, str]:
@@ -92,9 +114,9 @@ def flash_path_verdict(text: str, rc: int, board: str = "xiao-c6") -> tuple[str,
         return "FAIL", f"the app never answered BOARD {board} during hitl-flash"
     if _CRASH.search(text):
         return "FAIL", "the app crashed during hitl-flash"
-    if not _HEALTHY.search(text):
-        return "FAIL", "hitl-flash returned before the install was marked valid"
-    return "PASS", "hitl-flash applied the board and held the port until the install was valid"
+    if not _valid_boot(text):
+        return "FAIL", "the install was not a valid app when hitl-flash returned"
+    return "PASS", "hitl-flash applied the board and left a valid install running"
 
 
 def result_line(status: str, why: str) -> str:

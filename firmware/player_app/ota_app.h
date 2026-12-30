@@ -12,13 +12,24 @@
 // fresh install still pending verify, the RTC-watchdog health deadline.
 void ota_app_boot();
 
+// In setup(), once safe start has let this start go on: writes this image's version again if a
+// hand-over to the loader cleared it (trial.h restore_version).
+void ota_app_restore_version();
+
 // From loop(): evaluate health while pending verify (mark valid / roll back), clear
 // the crash counter once the boot is stable, and run a scheduled handoff restart.
 // `render_alive`: the render task advanced in the last couple of seconds.
-void ota_app_poll(bool render_alive, bool tls_ready, bool leased);
+// `reachable`: Bluetooth is up, or a real lease with TLS ready (the app's own trial, trial.h).
+void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable = false);
 
-// This boot is a freshly installed update still awaiting confirmation (pending verify).
+// This boot is a freshly installed update still awaiting confirmation (pending verify, or on
+// the app's own trial).
 bool ota_app_pending();
+
+// This image passed its trial start: no trial is running and the last result is "ok" (not
+// "unconfirmed", which was kept with something missing). "ok" is written at once for a lamp
+// without stored Wi-Fi. False on a legacy layout and before ota_app_boot. Not on the P4.
+bool ota_app_proven();
 
 // For safe start (safe_start.h): there is a loader to fall back to, and the hand-over to it
 // (does not return). Not on the P4 (ota_p4.cpp), which has none.
