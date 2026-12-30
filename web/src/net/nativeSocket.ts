@@ -3,7 +3,7 @@
  *
  * On iOS the device's self-signed `wss://` cert can't be accepted from JS in a
  * WKWebView, so the control socket is opened natively by the `@splanc/wss-bridge`
- * Capacitor plugin (its URLSession delegate trusts the cert). This module adapts
+ * Capacitor plugin, which reports the lamp's certificate (lampCert.ts). This module adapts
  * that plugin to the `SocketLike` seam `LedMapperClient` already injects via
  * `SocketFactory`, so the whole client state machine runs unchanged — only the
  * transport underneath changes, exactly like the BLE Improv path.
@@ -15,7 +15,9 @@
  */
 
 import { isNativePlatform, registerNativePlugin } from "./native";
-import type { SocketFactory, SocketLike } from "./client";
+import type { CertRefusal, SocketFactory, SocketLike } from "./client";
+import { vetLampCert } from "./lampCert";
+import type { WelcomeMessage } from "@ledmapper/protocol";
 
 export interface WssEvent {
   id: string;
@@ -24,6 +26,12 @@ export interface WssEvent {
   binary?: boolean;
   code?: number;
   message?: string;
+  /** With "open": SHA-256 of the certificate the server proved, "" if unknown. */
+  certSha256?: string;
+  /** With "open": a server outside the user's networks, whose certificate iOS accepted. */
+  verified?: boolean;
+  /** With "error": such a server's certificate was refused by iOS. */
+  certRejected?: boolean;
 }
 
 export interface WssBridgePlugin {
@@ -115,7 +123,16 @@ class NativeSocket implements SocketLike {
     return this.inFlightBytes;
   }
 
-  constructor(url: string) {
+  certSha256 = "";
+  certRejected = false;
+  private verified = false;
+
+  refuses(w: WelcomeMessage): CertRefusal | null {
+    // Verified: the certificate belongs to the server's name, not to the lamp.
+    return /^wss:/i.test(this.url) && !this.verified ? vetLampCert(this.url, this.certSha256, w) : null;
+  }
+
+  constructor(private readonly url: string) {
     void (async () => {
       try {
         // URLSession's webSocketTask throws an Objective-C exception (an app
@@ -148,12 +165,15 @@ class NativeSocket implements SocketLike {
     switch (e.type) {
       case "open":
         this.readyState = SOCK_OPEN;
+        this.certSha256 = e.certSha256 ?? "";
+        this.verified = e.verified === true;
         this.onopen?.({});
         break;
       case "message":
         this.onmessage?.({ data: e.binary ? b64ToBytes(e.data ?? "") : (e.data ?? "") });
         break;
       case "error":
+        if (e.certRejected) this.certRejected = true;
         this.onerror?.({ message: e.message });
         break;
       case "close":
