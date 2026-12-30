@@ -395,14 +395,18 @@ def phase_return(h: Hold, a, r) -> None:
     # The return package: taken, read back whole, in place with no visit.
     t0 = time.monotonic()
     h.write(ret_m, ret_s, stop_at=[7])
+    # Straight on, no pause (the order a client uses): an app update through the returned
+    # loader, the published 1.19.5 app (release-signed; the 1.19.5 loader trusts the release
+    # key), allow_downgrade over the test build. The write's own judge runs first.
+    h.update(a.app_1195_ota, "an app update through the returned 1.19.5 loader, offered at once")
     h.check(
-        h.con.ask("", r"written back and read back whole: in place, no visit needed", 30, since=t0)
-        is not None,
-        "the return package is in place after a whole read-back, with no visit",
+        any(
+            "written back and read back whole: in place, no visit needed" in x
+            for at, x in h.con.lines
+            if at >= t0
+        ),
+        "the return package was in place after a whole read-back, with no visit",
     )
-    # An app update through the returned loader: the published 1.19.5 app (release-signed;
-    # the 1.19.5 loader trusts the release key), allow_downgrade over the test build.
-    h.update(a.app_1195_ota, "an app update through the returned 1.19.5 loader")
     times = [
         int(x)
         for x in re.findall(
@@ -426,50 +430,86 @@ def ft_window(h: Hold, t_from: float, t_to: float) -> list[tuple[int, int, int]]
     return out
 
 
+WALK = re.compile(r"\[ldrw\] head walk of (\d+) B (begins|done|failed)")
+
+
+def walk_window(h: Hold, since: float, what: str, timeout: float = 60) -> None:
+    """The head walk that follows `since` (a start, or the end of a write): it ends, and the
+    effect keeps its frames and control its loop while it runs."""
+    end = time.monotonic() + timeout
+    t_begin = t_done = None
+    while time.monotonic() < end and t_done is None:
+        for at, x in h.con.lines:
+            m = WALK.search(x) if at >= since else None
+            if not m:
+                continue
+            if m.group(2) == "begins" and t_begin is None:
+                t_begin = at
+            elif m.group(2) != "begins" and t_begin is not None and at >= t_begin:
+                t_done = at
+        time.sleep(1)
+    h.check(t_begin is not None and t_done is not None, f"the head walk after {what} ends")
+    if t_begin is None or t_done is None:
+        return
+    time.sleep(2)
+    before = ft_window(h, t_begin - 6, t_begin - 0.5)
+    during = ft_window(h, t_begin, t_done + 1.5)
+    _log(f"WALK after {what}: {t_done - t_begin:.1f} s; [ft] before {before}; during {during}")
+    gap = max((x[2] for x in during), default=None)
+    h.check(gap is not None and gap <= 500, f"control waits at most 500 ms during the walk after {what} ({gap} ms)")
+    if before and during:
+        ref = sorted(x[0] for x in before)[len(before) // 2]
+        low = min(x[0] for x in during)
+        h.check(low >= ref * 0.9, f"the effect keeps its frame rate during the walk after {what} ({low} vs {ref})")
+
+
 def phase_handover(h: Hold, a, r) -> None:
     """What the start and hand-over check changes: the start after a proven record reads no
-    head (at most 50 ms more than with no record), an update through the proven loader, a
-    loader changed by cable refused before the hand-over, and the effect's frame rate and the
-    control link while a loader offer reads the whole partition."""
+    head (at most 50 ms more than with no record); the head walk after a write and after a
+    start keeps the effect's frames and the control loop; an offer checks without stopping
+    the loop; an update through the proven loader; after a cable install of a verifying
+    loader the update goes on in the same request; with a damaged loader it is refused."""
     import ota_core as oc
     from hitl_led_timing import _setup
 
     good_m, good_s = a.signed_good
     base = [int(m.group(2)) for _, x in h.con.lines for m in [JUDGED_START.search(x)] if m and m.group(1) == "0"]
     older_first(h, a, r)
-    h.write(good_m, good_s)
-    h.update(a.app_ota, "an update proves the written loader, then installs through it")
-    h.check(
-        h.con.ask("", r"started here and reported back: proven", 5, since=0) is not None,
-        "the written loader is proven",
-    )
-    t0 = time.monotonic()
-    h.restart()
-    h.con.ask("SAFE", r"\[safe\] active=", 60, since=t0)
-    got = h.con.ask("", JUDGED_START.pattern, 5, since=t0)
-    m = JUDGED_START.search(got or "")
-    ms = int(m.group(2)) if m else None
-    b = min(base) if base else 0
-    _log(f"START judge with a proven record: {ms} ms (stage {m.group(1) if m else '?'}); no record: {base} ms")
-    h.check(m is not None and m.group(1) == "3" and ms <= b + 50, f"a start with a proven record reads no head ({ms} ms, no record {b} ms)")
-    h.con.ask("", core.LEASE.pattern, 90, since=t0)
-    time.sleep(10)
-    # The effect running, then a loader offer (the proven one again: the whole check, then
-    # "written already").
+    # The effect running for everything that follows (it resumes at each start).
     port = h.tunnel()
     asyncio.run(_setup(f"wss://localhost:{port}/ws", base64.b64encode(open(a.fxb, "rb").read()).decode(), 64, 0))
     time.sleep(8)
+    t0 = time.monotonic()
+    h.write(good_m, good_s)
+    walk_window(h, t0, "a write")
+    h.update(a.app_ota, "an update proves the written loader, then installs through it")
+    h.check(
+        any("started here and reported back: proven" in x for _, x in h.con.lines),
+        "the written loader is proven",
+    )
     t1 = time.monotonic()
-    st = asyncio.run(h._begin(good_m))
+    h.restart()
+    h.con.ask("SAFE", r"\[safe\] active=", 60, since=t1)
+    m = h.con.ask("", JUDGED_START.pattern, 5, since=t1)
+    ms = int(m.group(2)) if m else None
+    b = min(base) if base else 0
+    _log(f"START judge with a proven record: {ms} ms (stage {m.group(1) if m else '?'}); no record: {base} ms")
+    h.check(
+        m is not None and m.group(1) == "3" and ms <= b + 50,
+        f"a start with a proven record reads no head ({ms} ms, no record {b} ms)",
+    )
+    h.con.ask("", core.LEASE.pattern, 90, since=t1)
+    walk_window(h, t1, "a start")
+    # An offer (the proven loader again: checked, "written already"), the loop measured.
     t2 = time.monotonic()
+    st = asyncio.run(h._begin(good_m))
+    t3 = time.monotonic()
     time.sleep(4)
     stat = h.status()
-    before = ft_window(h, t1 - 6, t1 - 0.5)
-    during = ft_window(h, t1 - 0.5, t2 + 1.5)
-    _log(f"OFFER reply {t2 - t1:.2f} s ({st.state}/{st.error or '-'}); [ft] before {before}; during {during}")
+    before = ft_window(h, t2 - 6, t2 - 0.5)
+    during = ft_window(h, t2 - 0.5, t3 + 1.5)
+    _log(f"OFFER reply {t3 - t2:.2f} s ({st.state}/{st.error or '-'}); [ft] before {before}; during {during}")
     h.check(stat is not None, "the control link answers right after the offer")
-    # loopTask serves control and status: its longest gap in the windows around the offer
-    # ([ft] lp=, ms) bounds how long a control message or a status answer waited.
     gap = max((x[2] for x in during), default=None)
     h.check(gap is not None and gap <= 500, f"control waits at most 500 ms during the offer (longest loop gap {gap} ms)")
     if before and during:
@@ -480,25 +520,38 @@ def phase_handover(h: Hold, a, r) -> None:
         h.check(False, f"frame rate during the offer measured ([ft] lines: {len(before)} before, {len(during)} during)")
     # An app update through the proven loader.
     h.update(a.app_ota, "an app update through the proven loader")
-    # The loader changed by cable: noticed before the hand-over, the app keeps running.
+    # A damaged loader by cable: refused before the hand-over, the app keeps running.
+    data = bytearray(open(a.old_loader, "rb").read())
+    data[0x2000] ^= 0x5A
+    with tempfile.TemporaryDirectory() as d:
+        bad = os.path.join(d, "damaged_loader.bin")
+        open(bad, "wb").write(bytes(data))
+        cable_loader(h, r, bad, os.path.getsize(a.loader))
+    h.con.ask("SAFE", r"\[safe\] active=0", 90)
+    h.con.ask("", core.LEASE.pattern, 90, since=0)
+    time.sleep(20)
+    t4 = time.monotonic()
+    try:
+        asyncio.run(oc.push(h.link(), open(a.app_ota, "rb").read(), allow_downgrade=True))
+        h.check(False, "an update over a damaged loader is refused before the hand-over")
+    except oc.OtaError as e:
+        h.check(e.code == "loader_unproven", f"an update over a damaged loader is refused before the hand-over ({e.code})")
+    h.check(not any("restarting into the loader" in x for at, x in h.con.lines if at >= t4), "no hand-over")
+    h.check(h.status() is not None, "the app keeps running")
+    # A verifying loader by cable (the published 1.18.1, release key only): over the proven
+    # record of the written one, the update goes on in the same request (the published,
+    # release-signed 1.19.5 app; the lamp ends on it, the clean-up follows).
     cable_loader(h, r, a.old_loader, os.path.getsize(a.loader))
     h.con.ask("SAFE", r"\[safe\] active=0", 90)
     h.con.ask("", core.LEASE.pattern, 90, since=0)
     time.sleep(20)
-    t3 = time.monotonic()
-    try:
-        asyncio.run(oc.push(h.link(), open(a.app_ota, "rb").read(), allow_downgrade=True))
-        h.check(False, "an update over a loader changed by cable is refused before the hand-over")
-    except oc.OtaError as e:
-        h.check(e.code == "loader_changed", f"an update over a loader changed by cable is refused before the hand-over ({e.code})")
-    h.check(h.con.ask("", r"restarting into the loader", 3, since=t3) is None, "no hand-over")
-    h.check(h.status() is not None, "the app keeps running")
+    h.update(a.app_1195_ota, "after a cable install of a verifying loader the update goes on at once")
 
 
 def phase_stay(h: Hold, a, r) -> None:
-    older_first(h, a, r)
     """A user's "restart into the updater" with a written loader not started here yet: the visit
     proves it and the lamp stays in the loader; nothing going on, it comes back by itself."""
+    older_first(h, a, r)
     good_m, good_s = a.signed_good
     import ota_core as oc
 
@@ -754,8 +807,8 @@ def main() -> int:
     a = ap.parse_args()
     if "return" in a.phases and not (a.old_loader and a.return_loader and a.app_1195_ota):
         ap.error("the return phase needs --old-loader, --return-loader and --app-1195-ota")
-    if "handover" in a.phases and not a.old_loader:
-        ap.error("the handover phase needs --old-loader")
+    if "handover" in a.phases and not (a.old_loader and a.app_1195_ota):
+        ap.error("the handover phase needs --old-loader and --app-1195-ota")
     a.fxb = _runfile(a.fxb) or a.fxb
     for f in (
         "bundle",

@@ -516,14 +516,15 @@ pub fn start_reads_head(rec: Option<&Record>) -> bool {
 
 /// Right before an app update hands over to the loader (for the update, or for a proving
 /// visit within it): the record was just checked against the whole partition, `fix` the
-/// first change that check made. A loader changed since the record or the own note (a cable
-/// install) or one that doesn't verify: no hand-over; the app keeps running. Unchanged: the
-/// way goes by the loader's state as always ([`app_update_way`]).
+/// first change that check made. No loader that verifies: no hand-over (loader_unproven), the
+/// app keeps running. A verifying loader put on by cable since (the record dropped, or noted
+/// as the lamp's own) is a lamp that never had one written over the air: the update goes on
+/// in the same request. Otherwise the way goes by the loader's state as always
+/// ([`app_update_way`]): this never makes an unproven, torn or failed record trusted.
 pub fn handover_check(fix: Fix) -> Result<(), &'static str> {
     match fix {
-        Fix::Keep => Ok(()),
         Fix::Torn => Err("loader_unproven"),
-        Fix::Forget | Fix::NoteOwn | Fix::Written => Err("loader_changed"),
+        Fix::Keep | Fix::Forget | Fix::NoteOwn | Fix::Written => Ok(()),
     }
 }
 
@@ -1098,7 +1099,6 @@ pub extern "C" fn ota_ldrw_handover(fix: u8) -> *const core::ffi::c_char {
     };
     match handover_check(f) {
         Ok(()) => core::ptr::null(),
-        Err("loader_changed") => c"loader_changed".as_ptr(),
         Err(_) => c"loader_unproven".as_ptr(),
     }
 }

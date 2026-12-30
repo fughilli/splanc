@@ -239,10 +239,14 @@ partition by chain head (`reconcile`, about 1 s for a whole loader on a C6) befo
 loader write, at a start after a write (a Writing or Written record), and right before every
 app update hands over to the loader (the lamp is about to go dark anyway). A start with no
 record or a proven one reads nothing (`start_reads_head`): nothing over the air changed the
-partition since, and a cable install is caught before the next hand-over, where a loader that
-changed since the record or the own note answers `loader_changed` (no hand-over, the app keeps
-running; it is noted as the lamp's own, so the next offer goes) and one that doesn't verify
-answers `loader_unproven`. So that no check stops the app's loop for a second (control and
+partition since, and a cable install is caught before the next hand-over. There a loader
+that doesn't verify answers `loader_unproven` (no hand-over, the app keeps running). One that
+verifies but isn't the record's or the own note's (the lamp was reinstalled by cable after a
+loader write over the air) drops the record and is noted as the lamp's own, as for a lamp
+that never had one written, and the update goes on in the same request. An unproven, torn or
+failed record keeps its rules: this never makes one of them trusted (a written loader still
+proves itself first). A power cut between dropping the record and the hand-over leaves no
+record and the old own note: the next offer does the same again. So that no check stops the app's loop for a second (control and
 status answers wait on it), the heads for the sizes the record and the own note name are read
 a block per loop pass after each start and after each write (`HeadWalk`); a check finds them
 there, and reads the partition itself only when they aren't ready yet. Any write to the

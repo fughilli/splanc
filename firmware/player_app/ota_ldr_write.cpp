@@ -59,10 +59,13 @@ OtaLdrwHeads g_heads = {};
 OtaLdrwWalk g_walk = {};
 bool g_walking = false;
 bool g_judge_after_walk = false;  // a write ended: judge once its head is read
+bool g_walk_failed = false;       // a read failed: no more walks until the next write or start
+uint32_t g_walk_t0 = 0;
 
 void heads_drop() {
   g_heads.n = 0;
   g_walking = false;
+  g_walk_failed = false;
 }
 
 bool io_write(uint32_t sector, const uint8_t *data, size_t len) {
@@ -524,7 +527,7 @@ uint32_t warm_next() {
 void warm_step() {
   if (g_session) return;
   if (!g_walking) {
-    const uint32_t w = warm_next();
+    const uint32_t w = g_walk_failed ? 0 : warm_next();
     if (w == 0) {
       if (g_judge_after_walk) {
         g_judge_after_walk = false;
@@ -534,17 +537,21 @@ void warm_step() {
     }
     ota_ldrw_walk_begin(&g_walk, w);
     g_walking = true;
+    g_walk_t0 = millis();
+    Log().printf("[ldrw] head walk of %lu B begins\n", (unsigned long)w);
   }
   uint8_t h[32];
   const int32_t r = ota_ldrw_head_step(&kIo, &g_walk, 1, h);
   if (r == 0) return;
   g_walking = false;
+  Log().printf("[ldrw] head walk of %lu B %s in %lu ms\n", (unsigned long)g_walk.size,
+               r == 1 ? "done" : "failed", (unsigned long)(millis() - g_walk_t0));
   if (r == 1 && g_heads.n < 2) {
     g_heads.size[g_heads.n] = g_walk.size;
     memcpy(g_heads.head[g_heads.n], h, 32);
     g_heads.n++;
   } else if (r < 0) {
-    g_judge_after_walk = false;  // unreadable: the next check reads it whole itself
+    g_walk_failed = true;  // the pending judge still runs (next pass): it reads by itself
   }
 }
 
@@ -558,7 +565,8 @@ bool poll(uint32_t now, bool stable, const Situation &sit) {
       p.end();
     }
   }
-  if (g_probed || g_session || g_loader != OTA_LDRW_UNPROVEN || !stable) return false;
+  // (not before a write that just ended is judged: it may be one that needs no visit)
+  if (g_probed || g_session || g_judge_after_walk || g_loader != OTA_LDRW_UNPROVEN || !stable) return false;
   Preferences p;
   uint8_t n = 0;
   if (p.begin(kNs, true)) {
@@ -600,6 +608,12 @@ uint8_t update_way() {
 bool loader_ok() { return g_loader == OTA_LDRW_USABLE; }
 
 const char *handover_check() {
+  // A write that just ended is judged first (its own loader or the return package read back
+  // whole drops its record: that's the write, not a change since).
+  if (g_judge_after_walk) {
+    g_judge_after_walk = false;
+    judged_after_write();
+  }
   const uint8_t fix = judge();
   const char *why = ota_ldrw_handover(fix);
   if (why != nullptr) Log().printf("[ldrw] no hand-over for the update: %s\n", why);
