@@ -3878,6 +3878,30 @@ static int kiosk_gate(const uint8_t *msg, size_t len) {
   return g > 0 ? (int)g : 0;
 }
 
+// ota_app.cpp: the message being answered came over Bluetooth (a loader write starts over
+// Wi-Fi only on 4 MB boards).
+extern "C" bool lm_reply_over_ble(void) { return g_kiosk_src == LM_KIOSK_SRC_BLE; }
+
+extern "C" bool lm_mesh_on();
+// ota_app.cpp: what the lamp is doing, for the timing of a proving visit to a written loader:
+// dark (power target off); in use (an app connected over wss or Bluetooth, something timed due
+// within two minutes, or a mesh member with its power on, i.e. playing the group's look);
+// a mesh member (never two lamps of a mesh on a visit together).
+extern "C" void lm_lamp_situation(bool *dark, bool *in_use, bool *mesh_member) {
+  bool settled = false;
+  const bool on = lm_power_target(&settled);
+  *dark = !on && settled;
+  *mesh_member = lm_mesh_on();
+  bool used = improv_ble_central_connected();
+#if defined(LM_NETSTACK)
+  used = used || netstack_sessions_open() > 0;
+#endif
+  constexpr uint32_t kQuietMs = 120000;
+  used = used || lm_sched_wake_ms((int64_t)millis(), kQuietMs) < kQuietMs;
+  used = used || (*mesh_member && on);
+  *in_use = used;
+}
+
 #if !defined(LM_NETSTACK)
 static int ws_compute_reply(const uint8_t *msg, size_t len) {
   int g = kiosk_gate(msg, len);

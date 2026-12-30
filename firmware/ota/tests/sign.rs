@@ -359,3 +359,35 @@ fn keygen_pub_out_writes_a_committable_pub_and_guards_real_keys() {
     assert!(!key_file.status.success());
     assert!(!dir.join("backup.key").exists());
 }
+
+#[test]
+fn a_published_loader_flag_is_signed_and_tampering_with_it_is_refused() {
+    // The return package's FLAG_PUBLISHED (bit 2) lies in the signed bytes: setting or
+    // clearing it after signing breaks the signature.
+    let image: Vec<u8> = (0..9000u32).map(|i| (i * 7) as u8).collect();
+    let (img, man) = sign_with("OTA_TEST_KEY", &image, "ret_pkg", &["--loader", "--published"]);
+    let out = sign(&["verify", "--pubkey", &pubkey_hex(), "--manifest", man.to_str().unwrap(), "--in", img.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(text.contains("loader=true") && text.contains("published=true"), "{text}");
+    let mut m = std::fs::read(&man).unwrap();
+    assert_eq!(m[40] & 0b111, 0b111, "FLAG_LOADER | FLAG_CHAIN | FLAG_PUBLISHED");
+    m[40] &= !0b100; // flag cleared after signing
+    let cleared = tmp("ret_pkg_cleared.manifest");
+    std::fs::write(&cleared, &m).unwrap();
+    assert!(!verify(&img, &cleared, &pubkey_hex()));
+    // And set on a loader signed without it.
+    let (img2, man2) = sign_with("OTA_TEST_KEY", &image, "new_pkg", &["--loader"]);
+    let mut m2 = std::fs::read(&man2).unwrap();
+    assert_eq!(m2[40] & 0b100, 0);
+    m2[40] |= 0b100;
+    let set = tmp("new_pkg_set.manifest");
+    std::fs::write(&set, &m2).unwrap();
+    assert!(!verify(&img2, &set, &pubkey_hex()));
+    // --published is for loaders only.
+    let img3 = tmp("app_pub.bin");
+    std::fs::write(&img3, &image).unwrap();
+    let key = runfile("OTA_TEST_KEY");
+    let out = sign(&["sign", "--key-file", key.to_str().unwrap(), "--version", "7", "--in", img3.to_str().unwrap(), "--out", tmp("app_pub.manifest").to_str().unwrap(), "--published"]);
+    assert!(!out.status.success());
+}

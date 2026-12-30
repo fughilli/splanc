@@ -199,22 +199,34 @@ async def push(
         raise OtaError("legacy_layout", "this device needs the one-time USB migration first")
     if not in_loader(w):
         progress("handoff", {"from": status_dict(st)})
-        st = await rpc(
-            link,
-            client(
-                ota_begin=pb.OtaBegin(
-                    manifest=manifest, allow_downgrade=allow_downgrade, key_epoch=key_epoch
-                )
-            ),
-        )
-        if st.state == FAILED:
-            raise OtaError(st.error, "refused by the app")
-        if st.state != REBOOTING:
-            raise OtaError(
-                "protocol", f"app answered ota_begin with {pb.OtaStatus.State.Name(st.state)}"
+        for _ in range(3):  # bounded, as the app's client (MAX_HANDOFFS)
+            st = await rpc(
+                link,
+                client(
+                    ota_begin=pb.OtaBegin(
+                        manifest=manifest, allow_downgrade=allow_downgrade, key_epoch=key_epoch
+                    )
+                ),
             )
-        await link.close()
-        w = await _reopen_until(link, lambda w: in_loader(w), reconnect_s, "the loader")
+            if st.state == FAILED:
+                raise OtaError(st.error, "refused by the app")
+            if st.state != REBOOTING:
+                raise OtaError(
+                    "protocol", f"app answered ota_begin with {pb.OtaStatus.State.Name(st.state)}"
+                )
+            await link.close()
+            if st.error != "proving_loader":
+                w = await _reopen_until(link, lambda w: in_loader(w), reconnect_s, "the loader")
+                break
+            # A written loader not started here yet (#1989): a short visit proves it and the
+            # app comes back by itself; then the same offer again, as the app's client does.
+            progress("proving_loader", {})
+            await asyncio.sleep(3.0)
+            w = await _reopen_until(
+                link, lambda w: not in_loader(w), reconnect_s, "the app after the proving visit"
+            )
+        else:
+            raise OtaError("back_in_app", "the app kept coming back instead of its loader")
         r.handoff_s = time.monotonic() - t0
 
     # In the loader: begin (or resume) and stream.
@@ -624,3 +636,68 @@ def parse_boot_marks(text: str) -> list[BootMark]:
                 )
             )
     return out
+
+
+# -- A new loader, written by the proven app (#1989, docs/design/ota.md) --------------------
+
+LDR_BLOCK = 4096
+LDR_RECORD = LDR_BLOCK + 32  # each block followed by the next record's hash
+
+
+def loader_chunks(stream: bytes, size: int, offset: int):
+    """(offset, data) from `offset` on: each record as its block, then its 32-byte hash (a
+    chunk never spans records, and the app checks a record when its last byte arrives)."""
+    blocks = (size + LDR_BLOCK - 1) // LDR_BLOCK
+    for i in range(blocks):
+        start = i * LDR_RECORD
+        blen = min(LDR_BLOCK, size - i * LDR_BLOCK)
+        for a, b in ((start, start + blen), (start + blen, start + blen + 32)):
+            if b > offset:
+                lo = max(a, offset)
+                yield lo, stream[lo:b]
+
+
+async def push_loader(
+    link: Link,
+    manifest: bytes,
+    stream: bytes,
+    *,
+    damage: Callable[[int, bytes], bytes] | None = None,
+    interrupt: Callable[[int], Awaitable[bool]] | None = None,
+) -> Any:
+    """Begin (or resume) writing a loader through the app and stream it; returns the last
+    OtaStatus. `damage(offset, data)` may alter a chunk (a damaged block: the app must
+    refuse it and keep the offset); `interrupt(offset)` True: stop here (the caller resets
+    the board or drops the link) and return the status so far. Raises OtaError on a
+    refusal that ends the session."""
+    m = Manifest.parse(manifest)
+    st = await rpc(link, client(ota_begin=pb.OtaBegin(manifest=manifest)))
+    if st.state == FAILED:
+        raise OtaError(st.error, "loader write refused at begin")
+    if st.state == INSTALLED:
+        return st
+    blocks = (m.size + LDR_BLOCK - 1) // LDR_BLOCK
+    first = st.offset // LDR_RECORD
+    for i in range(first, blocks):
+        start = i * LDR_RECORD
+        chunks = [(o, d) for o, d in loader_chunks(stream, m.size, start) if o < start + LDR_RECORD]
+        hurt = False
+        for off, data in chunks:
+            sent = damage(off, data) if damage else data
+            hurt |= sent != data
+            st = await rpc(link, client(ota_chunk=pb.OtaChunk(offset=off, data=sent)))
+            if st.state == FAILED:
+                raise OtaError(st.error, f"loader chunk at {off}")
+        if hurt:
+            # The app checks a record when its last byte arrives: refused, wanted again.
+            if st.error != "bad_chunk" or st.offset != start:
+                raise OtaError(st.error or "accepted", "a damaged block was not refused")
+            for off, data in chunks:
+                st = await rpc(link, client(ota_chunk=pb.OtaChunk(offset=off, data=data)))
+                if st.state == FAILED:
+                    raise OtaError(st.error, f"loader chunk at {off}")
+        if st.state == INSTALLED:
+            return st
+        if interrupt is not None and await interrupt(st.offset):
+            return st
+    return st
