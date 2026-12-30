@@ -117,6 +117,7 @@
 #endif
 #include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
+#include "firmware/player_app/fs_write_core.h"  // the save sequence; clears the flash-timing owner on every way out
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
 #include "firmware/player_app/planned_restart.h"
 #include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
@@ -1054,47 +1055,51 @@ static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, co
 static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                             size_t more_len, int64_t t0) {
   const uint32_t c0 = self_cpu_us();
+  struct StdioIo {
+    void *open(const char *p) { return fs_open(p, "wb"); }
+    size_t write(void *f, const uint8_t *b, size_t n) { return fwrite(b, 1, n, static_cast<FILE *>(f)); }
+    bool flush_sync(void *f) {
+      return fflush(static_cast<FILE *>(f)) == 0 && fsync(fileno(static_cast<FILE *>(f))) == 0;
+    }
+    bool close(void *f) { return fclose(static_cast<FILE *>(f)) == 0; }
+    bool rename(const char *a, const char *b) { return ::rename(a, b) == 0; }
+    void remove(const char *p) { ::remove(p); }
+  } io;
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
+  // fs_flash_time.cpp times this task's flash operations while the save runs; write_parts
+  // clears the owner on every way out (#2181).
   uint32_t ft0[9];
   for (int i = 0; i < 9; i++) ft0[i] = lm_fsft[i];
-  lm_fsft_task = xTaskGetCurrentTaskHandle();
+  const lm_fswrite::Result r =
+      lm_fswrite::write_parts(io, &lm_fsft_task, xTaskGetCurrentTaskHandle(), path, data, len, more, more_len);
+#else
+  const lm_fswrite::Result r = lm_fswrite::write_parts(io, nullptr, nullptr, path, data, len, more, more_len);
 #endif
-  char tmp[64];
-  int pn = snprintf(tmp, sizeof tmp, "%s.tmp", path);
-  if (pn < 0 || (size_t)pn >= sizeof tmp) {
-    Log().printf("littlefs: path too long for %s\n", path);
-    return false;
+  switch (r.fail) {
+    case lm_fswrite::kOk:
+      break;
+    case lm_fswrite::kPathTooLong:
+      Log().printf("littlefs: path too long for %s\n", path);
+      return false;
+    case lm_fswrite::kOpen:
+      Log().printf("littlefs: open %s for write failed\n", r.tmp);
+      return false;
+    case lm_fswrite::kWrite:
+      Log().printf("littlefs: write %s failed (w=%u/%u sync=%d)\n", r.tmp, (unsigned)r.written, (unsigned)r.len,
+                   (int)r.synced);
+      return false;
+    case lm_fswrite::kRename:
+      Log().printf("littlefs: rename %s -> %s failed\n", r.tmp, path);
+      return false;
   }
-  FILE *f = fs_open(tmp, "wb");
-  if (f == nullptr) {
-    Log().printf("littlefs: open %s for write failed\n", tmp);
-    return false;
-  }
-  size_t w = fwrite(data, 1, len, f);
-  if (w == len && more_len > 0) w += fwrite(more, 1, more_len, f);
-  len += more_len;
-  // Force the data + its metadata out to flash before we swap it in. Without
-  // this the rename can commit ahead of the file's own contents, so a reset in
-  // the window would leave the new name pointing at a short/empty file.
-  bool synced = (fflush(f) == 0) && (fsync(fileno(f)) == 0);
-  if (fclose(f) != 0 || w != len || !synced) {
-    Log().printf("littlefs: write %s failed (w=%u/%u sync=%d)\n", tmp,
-                 (unsigned)w, (unsigned)len, (int)synced);
-    remove(tmp);
-    return false;
-  }
-  if (rename(tmp, path) != 0) {
-    Log().printf("littlefs: rename %s -> %s failed\n", tmp, path);
-    remove(tmp);
-    return false;
-  }
+  len = r.len;
   // Every power-loss-safe write, timed (PR-41: the HITL flash_render gate attributes late
   // frames to flash writes with it).
   // cpu=: the writing task's own CPU in it; the rest of us= it waited (for the flash, or for the
   // CPU: render, and loopTask at the writer's priority).
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
-  // fs_flash_time.cpp: littlefs's erase / program / read for this task: n/wall ms(cpu ms).
-  lm_fsft_task = nullptr;
+  // fs_flash_time.cpp: littlefs's erase / program / read for this task: n/wall ms(cpu ms; reads
+  // are counted and timed, not their CPU: 0).
   uint32_t ft[9];
   for (int i = 0; i < 9; i++) ft[i] = lm_fsft[i] - ft0[i];
   Log().printf("[fs] wrote %s %u B us=%lu cpu=%lu er=%lu/%lu(%lu) pr=%lu/%lu(%lu) rd=%lu/%lu(%lu)\n", path,
