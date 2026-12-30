@@ -531,11 +531,13 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     const p = document.createElement("div");
     p.textContent = status.certChanged.message;
     p.style.marginBottom = "var(--sp-2)";
+    const other = !!status.certChanged.otherAt;
+    const again = !!status.certChanged.again;
     const btn = Button({
-      label: "I reset it — trust the new certificate",
+      label: other ? "Connect to this lamp" : again ? "Use it until it restarts" : "I reset it — trust the new certificate",
       onClick: () => {
         appState.retrustCert();
-        toast("Certificate re-trusted");
+        if (!other && !again) toast("Certificate re-trusted");
       },
     });
     const off = Button({ label: "Disconnect", onClick: () => appState.disconnect() });
