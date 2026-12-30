@@ -728,7 +728,7 @@ class BareGate(Gate):
         """The app's offline path (no router needed), straight out of the bare start: over
         Bluetooth it answers hello and the update status (with a max_chunk that fits a
         Bluetooth frame), refuses a setting with "bare_start", answers a too-long frame with
-        "frame_too_large", refuses the older package, and takes the whole signed update (this
+        "too_large", refuses the older package, and takes the whole signed update (this
         branch's normal image, test-signed) in chunks of the app's size. Then the new version
         runs, healthy, with the kiosk lock still in force. Timed from the begin to the new
         version answering."""
@@ -821,8 +821,8 @@ class BareGate(Gate):
             )
             arm, e = reply(3)
             ph.check(
-                "frame_too_large_answered",
-                arm == "error" and e.code == "frame_too_large",
+                "too_large_answered",
+                arm == "error" and e.code == "too_large",
                 f"{arm} {getattr(e, 'code', '')} {getattr(e, 'message', '')}",
             )
         if i_older is not None:

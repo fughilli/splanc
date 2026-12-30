@@ -6,7 +6,7 @@
 #pragma once
 
 // The largest player frame (its [u32 BE len] header not counted) the lamp takes over
-// Bluetooth. A longer one is skipped whole and answered with error "frame_too_large".
+// Bluetooth. A longer one is skipped whole and answered with error "too_large".
 #define BLE_PLAYER_FRAME_MAX 1536
 
 // The most a client message's envelope adds around an update chunk's data. Measured bound:

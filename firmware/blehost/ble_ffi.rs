@@ -78,7 +78,7 @@ static mut L2CAP: L2capReassembler = L2capReassembler::new();
 /// into small BLE windows (bleTransport BLE_UPLOAD_CHUNK_BYTES) so an upload
 /// frame is one window + envelope; this also bounds a non-sharded control
 /// message (rename/set_effect/…). A longer frame is skipped whole and counted
-/// (ns_ble_player_oversize); the C side answers it with error "frame_too_large".
+/// (ns_ble_player_oversize); the C side answers it with error "too_large" (kBleTooLarge).
 /// The number lives in ble_frame.h, shared with the update code's max_chunk.
 const PLAYER_FRAME_MAX: usize = header_define(include_str!("ble_frame.h"), b"BLE_PLAYER_FRAME_MAX");
 /// A longer length than this isn't a frame at all (a desync): resync from empty instead of
