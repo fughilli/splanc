@@ -143,6 +143,11 @@ class ScanSchedule {
     attempt_ = 0;
     next_ = now;
   }
+  // Something says the network may be back: don't wait out the gap. The backoff goes on from
+  // where it was, and a need that isn't there (or isn't ours to serve) stays unserved.
+  void hurry(uint32_t now) {
+    if (armed_ && !at_or_after(now, next_)) next_ = now;
+  }
   bool armed() const { return armed_; }
   // Scans run since the need appeared (for logs).
   uint32_t attempt() const { return attempt_; }
