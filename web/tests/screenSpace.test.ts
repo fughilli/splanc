@@ -498,7 +498,7 @@ test("Map Detail overlays its 3D-view toggles on the viewport instead of adding 
 test("Map Detail expands controls between the preview and the tool row [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
-    assert.deepEqual(el.children.map((node) => node.className), ["detail-stage", "detail-controls"]);
+    assert.deepEqual(el.children.map((node) => node.className), ["detail-stage", "detail-unsent", "detail-controls"]);
     const dock = el.querySelector(".detail-dock")!;
     assert.deepEqual(dock.children.map((node) => node.className), ["detail-panelregion", "detail-toolrow", "detail-toolrow detail-actionrow"]);
     const region = dock.querySelector(".detail-panelregion")!;

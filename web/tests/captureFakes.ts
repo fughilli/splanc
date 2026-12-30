@@ -140,6 +140,8 @@ export class ScriptedDecoder {
 export class SolverWorkerStub extends EventTarget {
   static benchMs = 100;
   static problems: SolveProblem[] = [];
+  /** Where the solver puts each LED: a line, unless a test needs a shape (registering a scan). */
+  static place = (id: number): [number, number, number] => [id * 0.1, 0.5, 0];
   postMessage(msg: { cmd: string; problem?: SolveProblem }): void {
     queueMicrotask(() => {
       if (msg.cmd === "init") this.reply({ kind: "ready", version: "stub" });
@@ -166,7 +168,7 @@ export function solvedFrom(problem: SolveProblem): OutputMap {
     ledCount: problem.ledCount,
     leds: ids.map((id) => ({
       id,
-      xyz: [id * 0.1, 0.5, 0] as [number, number, number],
+      xyz: SolverWorkerStub.place(id),
       confidence: 0.9,
       nViews: 3,
       rmsReprojPx: 0.5,
