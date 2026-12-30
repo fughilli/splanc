@@ -107,7 +107,9 @@ def boot_state(buf):
     # ("loader", reason) once the update loader is serving (recovery / status
     # lines; the one-retry line is not one), ("valid", "") once a probation boot
     # was marked valid or the app booted already valid, ("pending", "") while an
-    # install is on probation, ("", "") before any of it.
+    # install is on probation, ("", "") before any of it. Only pending=1 is probation:
+    # pending=2 and 3 are the app's own trial (trial.h), valid since its first moments,
+    # and it never prints "healthy after ... marked valid".
     state = ("", "")
     for ln in buf.decode("utf-8", "replace").splitlines():
         m = re.search(r"\[loader\] (?:recovery: reason=|status reason=)([a-z_]+)", ln)
@@ -119,7 +121,7 @@ def boot_state(buf):
             continue
         m = re.search(r"\[ota\] layout=loader\+app\b.*\bpending=(\d)", ln)
         if m:
-            state = ("pending", "") if m.group(1) != "0" else ("valid", "")
+            state = ("pending", "") if m.group(1) == "1" else ("valid", "")
     return state
 
 
