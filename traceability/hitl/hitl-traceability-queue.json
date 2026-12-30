@@ -181,18 +181,28 @@
       "demanded_level": "analysis"
     },
     {
-      "kind": "failed",
+      "kind": "flaky",
       "entity": "PR-52",
-      "message": "failing evidence: [target]",
+      "message": "passed only on a retry: [target]",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
-      "kind": "failed",
+      "kind": "pyramid",
+      "entity": "PR-52",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
       "entity": "PR-53",
-      "message": "failing evidence: [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl"
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "pyramid",
@@ -209,18 +219,6 @@
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect failed and is owned by no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "unclaimed-tag",

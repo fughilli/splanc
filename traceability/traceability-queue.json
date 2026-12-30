@@ -63,6 +63,14 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "flaky",
+      "entity": "PR-27",
+      "message": "passed only on a retry: [target]",
+      "route": "human-gate",
+      "demanded_level": "hil",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "under-verified",
       "entity": "PR-31",
       "message": "demands hitl, best passing evidence is simulation",
@@ -149,6 +157,14 @@
       "entity": "PR-40",
       "message": "no source annotation implements it",
       "route": "autonomous"
+    },
+    {
+      "kind": "flaky",
+      "entity": "PR-41",
+      "message": "passed only on a retry: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "no-implementation",
@@ -257,11 +273,20 @@
       "route": "autonomous"
     },
     {
-      "kind": "failed",
+      "kind": "flaky",
       "entity": "PR-52",
-      "message": "failing evidence: [target]",
+      "message": "passed only on a retry: [target]",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-52",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "no-implementation",
@@ -270,11 +295,12 @@
       "route": "autonomous"
     },
     {
-      "kind": "failed",
+      "kind": "pyramid",
       "entity": "PR-53",
-      "message": "failing evidence: [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl"
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "no-implementation",
@@ -322,18 +348,6 @@
       "kind": "no-implementation",
       "entity": "PR-56",
       "message": "no source annotation implements it",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -1415,6 +1429,12 @@
       "entity": "PR-39",
       "message": "//web:partitionTable_test#partitionTable::an install clears a storage area without a file system and keeps one that has it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-2",
+      "message": "high risk; mitigation is PARTIAL",
+      "route": "human-gate"
     },
     {
       "kind": "high-risk-open",

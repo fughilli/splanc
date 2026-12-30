@@ -9,10 +9,10 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 54,
-    "requirements_verified": 3,
-    "requirements_under_verified": 0,
+    "requirements_verified": 4,
+    "requirements_under_verified": 1,
     "requirements_partial": 0,
-    "requirements_failed": 2,
+    "requirements_failed": 0,
     "requirements_unverified": 30,
     "requirements_incomplete": 19,
     "requirements_invalid": 0,
@@ -24,7 +24,7 @@
     "test_cases_owned": 60,
     "test_cases_unowned": 131,
     "test_cases_quarantined": 0,
-    "gaps": 170
+    "gaps": 169
   },
   "attribution": {
     "mode": "model",
@@ -3481,13 +3481,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2, ci_deadline on hitl-rig-4"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew",
@@ -3547,13 +3546,12 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "skipped",
       "level": "hitl",
       "declared": [
         "PR-36"
       ],
-      "file": "pi/hitl/ci/hitl_verdict.py",
-      "message": "rig down: rig availability failure: ci_deadline on hitl-rig-2; test failure (attempt 1: failed, attempt 2: failed)"
+      "file": "pi/hitl/ci/hitl_verdict.py"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
@@ -4429,7 +4427,8 @@
       "status": "passed",
       "level": "hitl",
       "declared": [],
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/harness:fx_bench_netstack#[target]",
@@ -4649,10 +4648,9 @@
       "path": "[target]",
       "owner": "PR-53",
       "via": "model",
-      "status": "error",
+      "status": "passed",
       "level": "hitl",
       "declared": [],
-      "message": "exited with error code 1",
       "synthetic": true
     },
     {
@@ -4703,11 +4701,11 @@
       "path": "[target]",
       "owner": "PR-52",
       "via": "model",
-      "status": "error",
+      "status": "passed",
       "level": "hitl",
       "declared": [],
-      "message": "exited with error code 1",
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/harness:mesh_gateway#[target]",
@@ -5037,7 +5035,8 @@
       "status": "passed",
       "level": "hitl",
       "declared": [],
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/harness:rig_isolation#hitl_rig_isolation::no_other_board_reachable_from_the_reservation",
@@ -5209,7 +5208,8 @@
       "via": null,
       "status": "passed",
       "declared": [],
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/phone:android_kiosk_journey#[target]",
@@ -5400,7 +5400,7 @@
     {
       "id": "UN-5",
       "title": "Commission and update devices from the browser",
-      "status": "FAILED",
+      "status": "PARTIAL",
       "description": "Users need to commission, name, discover, connect to, and update devices from the browser with minimal setup friction.",
       "basis": "derived",
       "derived_from": [
@@ -5450,7 +5450,7 @@
     {
       "id": "UN-6",
       "title": "Acceptable quality and predictable performance on device",
-      "status": "FAILED",
+      "status": "PARTIAL",
       "description": "Users need acceptable visual quality and predictable runtime performance on constrained device hardware.",
       "basis": "derived",
       "derived_from": [
@@ -5498,7 +5498,7 @@
     {
       "id": "UN-7",
       "title": "Stability during long sessions and networking/memory pressure",
-      "status": "FAILED",
+      "status": "PARTIAL",
       "description": "Users need the device and app to remain stable during long sessions, networking transitions, and memory pressure.",
       "basis": "derived",
       "derived_from": [
@@ -14058,7 +14058,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "flaky": true
         },
         {
           "case": "//pi/hitl/harness:fx_bench_netstack#[target]",
@@ -19378,7 +19379,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "flaky": true
         },
         {
           "case": null,
@@ -20102,15 +20104,15 @@
     {
       "id": "PR-52",
       "title": "A mesh changes together",
-      "status": "FAILED",
+      "status": "UNDER-VERIFIED",
       "description": "When a change is sent to a whole mesh (an effect, a slider, brightness or a scheduled rule), every member present shall start it within 10 ms of the others, on the same frame of the show clock. This shall hold while a member serves a Bluetooth client, after a member rejoins Wi-Fi and after one restarts. A member that joins or restarts later shall catch up with the current effect and its settings within 60 s. Verified on HITL against the access point's beacons, never against a member's own error estimate.",
       "basis": "own",
       "set": {
         "complete": true,
         "members": 3,
-        "passed": 2,
+        "passed": 3,
         "failed": 0,
-        "error": 1,
+        "error": 0,
         "skipped": 0,
         "missing": 0,
         "not_run": 0,
@@ -20141,13 +20143,14 @@
           "target": "//pi/hitl/harness:mesh_effect",
           "selector": "*whole*",
           "via": "model",
-          "state": "error",
+          "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "flaky": true
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": null,
+      "provided_level": "hitl",
       "satisfies": [
         "UN-6"
       ],
@@ -20163,15 +20166,15 @@
     {
       "id": "PR-53",
       "title": "One connection controls the whole mesh",
-      "status": "FAILED",
+      "status": "VERIFIED",
       "description": "Through a Wi-Fi or Bluetooth connection to one member, the user shall control every member of the mesh. With all members present, at least 90% of the changes shall be applied and confirmed by every one of them, a slider drag included. When a member is away (off, or updating), the connection shall stay open, no change shall be refused as busy, each result shall say truthfully which members applied the change, and the away member shall be controlled again once it is back. A lamp alone in its mesh shall still obey. Members shall refuse relayed commands that are the owner's alone, such as rename, firmware update and Wi-Fi settings.",
       "basis": "own",
       "set": {
         "complete": true,
         "members": 6,
-        "passed": 5,
+        "passed": 6,
         "failed": 0,
-        "error": 1,
+        "error": 0,
         "skipped": 0,
         "missing": 0,
         "not_run": 0,
@@ -20193,7 +20196,7 @@
           "target": "//pi/hitl/harness:mesh_app_e2e",
           "selector": "*whole*",
           "via": "model",
-          "state": "error",
+          "state": "passed",
           "owned": true,
           "level": "hitl"
         },
@@ -20235,7 +20238,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": null,
+      "provided_level": "hitl",
       "satisfies": [
         "UN-5",
         "UN-7"
@@ -21196,9 +21199,9 @@
   "test_methods": [],
   "modules": {
     "agent": "PARTIAL",
-    "firmware": "FAILED",
+    "firmware": "PARTIAL",
     "fx_compiler": "PARTIAL",
-    "pi/hitl": "FAILED",
+    "pi/hitl": "PARTIAL",
     "pi/led_driver": "UNVERIFIED",
     "pi/mesh_radio": "VERIFIED",
     "pi/provisioning": "UNVERIFIED",
@@ -21209,7 +21212,7 @@
     "shared/simulator": "UNVERIFIED",
     "solver": "UNVERIFIED",
     "tools": "PARTIAL",
-    "web": "FAILED"
+    "web": "PARTIAL"
   },
   "high_open_risks": [
     "RISK-1",
@@ -21800,18 +21803,28 @@
       "lane_hint": "out of lane"
     },
     {
-      "kind": "failed",
+      "kind": "flaky",
       "entity": "PR-52",
-      "message": "failing evidence: [target]",
+      "message": "passed only on a retry: [target]",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
-      "kind": "failed",
+      "kind": "pyramid",
+      "entity": "PR-52",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
       "entity": "PR-53",
-      "message": "failing evidence: [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl"
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "pyramid",
@@ -21836,18 +21849,6 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "lane_hint": "out of lane"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect failed and is owned by no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "unclaimed-tag",
