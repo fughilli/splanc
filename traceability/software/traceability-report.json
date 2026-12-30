@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6458,
+    "test_cases": 6462,
     "test_cases_owned": 1102,
-    "test_cases_unowned": 5356,
+    "test_cases_unowned": 5360,
     "test_cases_quarantined": 0,
     "gaps": 161
   },
@@ -2128,6 +2128,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//firmware/player_app:power_rhythm_core_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//firmware/player_app:power_test": {
         "cases": 1,
         "owned": 0,
@@ -2569,7 +2578,7 @@
         "in_lane": true
       },
       "//firmware/player_app:wifi_scan_test": {
-        "cases": 19,
+        "cases": 20,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6026,7 +6035,7 @@
         "in_lane": true
       },
       "//web:deviceLog_test": {
-        "cases": 21,
+        "cases": 22,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6819,7 +6828,7 @@
         "in_lane": true
       },
       "//web:kioskSetup_test": {
-        "cases": 9,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -13920,6 +13929,16 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:power_rhythm_core_test#[target]",
+      "target": "//firmware/player_app:power_rhythm_core_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/player_app:power_test#[target]",
       "target": "//firmware/player_app:power_test",
       "path": "[target]",
@@ -15136,6 +15155,15 @@
       "case": "//firmware/player_app:wifi_scan_test#wifi_scan::kick_scans_now_and_restarts_the_backoff",
       "target": "//firmware/player_app:wifi_scan_test",
       "path": "wifi_scan::kick_scans_now_and_restarts_the_backoff",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:wifi_scan_test#wifi_scan::mesh_search_waits_for_the_router",
+      "target": "//firmware/player_app:wifi_scan_test",
+      "path": "wifi_scan::mesh_search_waits_for_the_router",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -55339,6 +55367,16 @@
       "file": "web/dist-test/tests/deviceLog.test.js"
     },
     {
+      "case": "//web:deviceLog_test#deviceLog::kiosk mode turned off by the power switch is an event, not a fault",
+      "target": "//web:deviceLog_test",
+      "path": "deviceLog::kiosk mode turned off by the power switch is an event, not a fault",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceLog.test.js"
+    },
+    {
       "case": "//web:deviceLog_test#deviceLog::mesh: a gateway that ignores node (before L3) is never shown as the member",
       "target": "//web:deviceLog_test",
       "path": "deviceLog::mesh: a gateway that ignores node (before L3) is never shown as the member",
@@ -62692,6 +62730,16 @@
       "case": "//web:kioskSetup_test#kioskSetup::the effect mask indexes the reply's order, not name order",
       "target": "//web:kioskSetup_test",
       "path": "kioskSetup::the effect mask indexes the reply's order, not name order",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/kioskSetup.test.js"
+    },
+    {
+      "case": "//web:kioskSetup_test#kioskSetup::the power rhythm's switch: kept as the lamp has it, sent only to lamps that know it",
+      "target": "//web:kioskSetup_test",
+      "path": "kioskSetup::the power rhythm's switch: kept as the lamp has it, sent only to lamps that know it",
       "owner": null,
       "via": null,
       "status": "passed",
