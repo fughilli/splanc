@@ -48,6 +48,7 @@ rust_static_library(
 [cc_binary(
     name = "loader_netstack" + suffix,
     srcs = [
+        "idle_return.h",
         "loader_led_core.h",
         "loader_main.cpp",
         "ota_kat.h",
@@ -151,6 +152,15 @@ cc_test(
         "//firmware/player_app:board_id",
         "//firmware/player_app:never_pins",
     ],
+)
+
+cc_test(
+    name = "idle_return_test",
+    srcs = [
+        "idle_return.h",
+        "idle_return_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
 )
 
 # -- the flash layout ----------------------------------------------------------------

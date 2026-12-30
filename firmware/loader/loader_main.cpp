@@ -46,6 +46,7 @@
 #include "improv_ble.h"
 #include "improv_codec.h"
 #include "netstack_transport.h"
+#include "firmware/loader/idle_return.h"
 #include "firmware/loader/loader_led_core.h"
 #include "firmware/loader/loader_marker.h"
 #include "firmware/loader/ota_kat.h"
@@ -78,9 +79,6 @@ constexpr const char *kFsBase = "/lfs";
 constexpr const char *kFsPartition = "spiffs";
 constexpr const char *kTlsIdentityPath = "/lfs/tls_id.bin";
 constexpr const char *kOtaNs = "splanc_ota";  // keys: see docs/design/ota.md "State"
-constexpr uint32_t kReturnAfterRefusalMs = 30 * 1000;
-constexpr uint32_t kReturnMs = 5 * 60 * 1000;  // boot.rs RETURN_AFTER_MS
-constexpr uint32_t kReturnCapMs = 15 * 60 * 1000;
 // A chunk over Bluetooth has to fit one player frame (ble_ffi.rs PLAYER_FRAME_MAX, 1536).
 constexpr uint32_t kBleMaxChunk = 1024;
 
@@ -92,8 +90,7 @@ uint32_t g_app_version = 0;     // NVS app_ver: the manifest version installed (
 const char *g_reason = "";      // loader_reason
 char g_last[24] = "";           // last_result
 uint32_t g_loader_version = 0;  // ota_parse_version(LM_VERSION)
-uint32_t g_idle_deadline = 0;   // millis() at which an idle recovery returns to the app (0: never)
-uint32_t g_idle_cap = 0;        // ... and what clients connecting can put it off to
+lm_loader::IdleReturn g_return;  // when an idle recovery gives the lamp back to its app
 bool g_wifi_while_app_starts = false;  // boot.rs takes_wifi
 bool g_kiosk = false;           // a public install: no new Wi-Fi over Bluetooth
 bool g_ble = false;             // Bluetooth is up
@@ -341,20 +338,16 @@ int reply_refusal(const char *code) {
   return reply_status(OTA_STATE_FAILED);
 }
 
-// -- the idle return ------------------------------------------------------------------
-
-// Something is going on: put the return to the app off. A client that only stays connected
-// or keeps connecting (`cap`) can't hold a lamp that has an app here for good.
-void put_off_return(bool cap) {
-  if (g_idle_deadline == 0) return;
-  uint32_t t = millis() + kReturnMs;
-  if (cap && (int32_t)(t - g_idle_cap) > 0) t = g_idle_cap;
-  if ((int32_t)(t - g_idle_deadline) > 0) g_idle_deadline = t;
+// Once the reply being sent is on the wire. Asking again doesn't put it off.
+void restart_soon() {
+  if (!g_restart_pending) g_restart_at = millis() + 400;
+  g_restart_pending = true;
 }
 
+// -- the idle return ------------------------------------------------------------------
+
 void idle_return(uint32_t now) {
-  if (g_idle_deadline == 0 || g_restart_pending || (int32_t)(now - g_idle_deadline) < 0) return;
-  g_idle_deadline = 0;
+  if (g_restart_pending || !g_return.due(now)) return;
   if (app_image_valid()) {
     log_line("nothing going on: returning to the app (reason=%s)", g_reason);
     boot_app(netstack_leased());
@@ -376,7 +369,7 @@ void idle_return(uint32_t now) {
 // soon rather than after the full idle timeout.
 int refuse_offer(const char *err) {
   if (!ota_session_active() && g_app_bootable && strcmp(g_reason, "update") == 0) {
-    g_idle_deadline = millis() + kReturnAfterRefusalMs;
+    g_return.refused(millis());
   }
   return reply_refusal(err);
 }
@@ -405,7 +398,7 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m) {
     return reply_refusal("flash_error");
   }
   g_app_bootable = false;  // the slot is now the transfer's
-  put_off_return(false);
+  g_return.offer(millis(), ota_session_version());
   g_error = nullptr;
   log_line("begin version=%lu size=%lu at offset %lu", (unsigned long)ota_session_version(),
            (unsigned long)ota_session_size(), (unsigned long)ota_session_offset());
@@ -430,11 +423,11 @@ int on_chunk(const uint8_t *frame, const OtaClientMsg &m) {
   if (esp_partition_write(g_app, p.write_at, frame + m.data_off, p.len) != ESP_OK) {
     return reply_refusal("flash_error");
   }
-  put_off_return(false);
   if (ota_session_commit(&p)) {
     uint8_t rec[OTA_RESUME_LEN];
     if (ota_session_resume_record(rec)) g_ota.putBytes("job", rec, sizeof rec);
   }
+  g_return.progress(millis(), ota_session_offset());
   g_error = nullptr;
   return reply_status(OTA_STATE_RECEIVING);
 }
@@ -497,9 +490,7 @@ int on_finish() {
   g_error = nullptr;
   int n = reply_status(OTA_STATE_INSTALLED);
   ota_session_reset();
-  // Restart once the reply is on the wire.
-  g_restart_pending = true;
-  g_restart_at = millis() + 400;
+  restart_soon();
   return n;
 }
 
@@ -508,7 +499,7 @@ int dispatch(const uint8_t *in, size_t len) {
   if (ota_parse_client(in, len, &m) != 0) return -1;
   switch (m.arm) {
     case OTA_ARM_HELLO: {
-      put_off_return(true);
+      g_return.client(millis());
       OtaStatusC s;
       fill_status(&s, ota_session_active() ? OTA_STATE_RECEIVING : OTA_STATE_IDLE);
       char ver[40];
@@ -547,8 +538,7 @@ int dispatch(const uint8_t *in, size_t len) {
         g_ota.putUChar("handoff", OTA_HANDOFF_STAY);  // come back up in recovery
       }
       int n = reply_status(OTA_STATE_REBOOTING);
-      g_restart_pending = true;
-      g_restart_at = millis() + 400;
+      restart_soon();
       return n;
     }
     default:
@@ -765,7 +755,7 @@ extern "C" bool lm_kiosk_enabled(void) {
     log_line("Wi-Fi details over Bluetooth refused (kiosk=%d reason=%s)", g_kiosk, g_reason);
     return true;
   }
-  put_off_return(true);
+  g_return.client(millis());
   return false;
 }
 extern "C" void lm_is_loader(void) {}
@@ -912,9 +902,8 @@ void setup() {
   }
   g_reason = reason;
   g_probe = in.handoff == OTA_HANDOFF_PROBE && act == 2 && idle == 0;
-  if (idle == 0) idle = kReturnMs;  // a probe that can't return at once
-  g_idle_deadline = millis() + idle;
-  g_idle_cap = millis() + kReturnCapMs;
+  // (idle 0: a probe that can't return at once)
+  g_return.begin(millis(), idle != 0 ? idle : lm_loader::IdleReturn::kIdleMs);
   log_line("recovery: reason=%s last=%s", g_reason, g_last);
 
   // Recovery: the network, then wait for an image.

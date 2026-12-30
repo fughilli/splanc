@@ -35,10 +35,10 @@ bool ota_app_proven();
 // (does not return). Not on the P4 (ota_p4.cpp), which has none.
 bool ota_app_has_loader();
 void ota_app_to_loader();
-// The loader can be reached once there: it has no Bluetooth, only Wi-Fi from the stored
-// credentials. Without them a hand-over would leave the lamp reachable by wire only, so safe
-// start keeps it in the app (has_loader false) however often it crashes. A port of 1.19.6's
-// crash-loop guard (df5848981d): docs/design/safe-start.md.
+// The loader can be reached once there: over Bluetooth if it has it (loader_marker.h; older
+// ones don't), else only over the stored Wi-Fi. With neither, a hand-over would leave the lamp
+// reachable by wire only, so safe start keeps it in the app (has_loader false) however often
+// it crashes.
 bool ota_app_loader_reachable();
 
 // An OTA arm? Then the reply (ServerMessage) is in `out` and its length returned

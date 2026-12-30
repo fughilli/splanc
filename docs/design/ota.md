@@ -104,7 +104,10 @@ loader (firmware/loader/loader_main.cpp), every boot:
      own TLS identity (littlefs /lfs/tls_id.bin), answer mDNS (_splanc._tcp, TXT
      mode=loader), take an image (ota_begin/ota_chunk/ota_finish).
      Back to the app after 5 min with nothing going on, whatever the reason, if it verifies;
-     30 s after a refused offer. Without an intact app it stays, without a limit.
+     30 s after a refused offer. Clients that connect or offer again put this off to 15 min
+     after the loader's start at most (after a refusal not at all); only an image that really
+     comes in puts it off further (idle_return.h). Without an intact app it stays, without a
+     limit.
 
 app (firmware/player_app/ota_app.cpp):
   boot, first thing in setup(): the trial (trial.h, "The app's own trial" below): clear the
