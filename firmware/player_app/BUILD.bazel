@@ -862,6 +862,22 @@ rust_test(
     ],
 )
 
+# The user's newer choice (a direct load, a scene cue) stays when an older mesh share comes
+# late, also after a restart. Own binary (FFI globals).
+rust_test(
+    name = "later_choice_vs_share_test",
+    srcs = ["tests/later_choice_vs_share.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/schedule",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # D-684 phase_sync() through the C ABI render loop: a fixture that boots an
 # hour into the show lights what the early one does. Own binary (FFI globals).
 rust_test(

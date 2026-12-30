@@ -2391,6 +2391,10 @@ pub(crate) mod test_fx {
         pub static CUED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         /// fx.pb is there but lm_mesh_effect_file can't read it (no heap).
         pub static UNREAD: Cell<bool> = const { Cell::new(false) };
+        /// When this lamp's user last chose deck A / B (esp_timer us).
+        pub static CHOSE: Cell<[i64; 2]> = const { Cell::new([i64::MIN; 2]) };
+        /// The `since_us` lm_mesh_stage was last given.
+        pub static STAGE_SINCE: Cell<Option<i64>> = const { Cell::new(None) };
         /// lm_mesh_effect_file calls (each one costs the loop when memory is short).
         pub static READS: Cell<u32> = const { Cell::new(0) };
     }
@@ -2446,8 +2450,13 @@ mod stubs {
         })
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, _: *mut *const u8) -> i32 {
+    extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, since_us: i64, _: *mut *const u8) -> i32 {
+        crate::test_fx::STAGE_SINCE.with(|c| c.set(Some(since_us)));
         0
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_user_chose_since(deck: u32, since_us: i64) -> bool {
+        crate::test_fx::CHOSE.with(|c| c.get()[deck as usize]) > since_us
     }
     #[no_mangle]
     extern "C" fn lm_mesh_staged_take(_: *mut *const u8) -> u32 {

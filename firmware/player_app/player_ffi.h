@@ -125,8 +125,14 @@ uint32_t lm_sched_wake_ms(int64_t now_ms, uint32_t sleep_ms);
 // render task (inside lm_sched_apply, bit 4) at the first frame at/after apply_at_ms. All
 // under the player mutex. lm_fx_stage: 1 staged (*replaced: an earlier staged frame handed
 // back), 0 its time has passed (dispatch it now), -1 refused. lm_fx_staged_take: the applied
-// frame (1 loaded, 2 refused; 0 none yet). lm_fx_stage_cancel: the staged frame, forgotten.
-int32_t lm_fx_stage(const uint8_t *frame, size_t len, uint32_t apply_at_ms, int64_t now_ms, const uint8_t **replaced);
+// frame (1 loaded, 2 refused, 3 superseded by a newer direct load onto its deck: not loaded;
+// 0 none yet). lm_fx_stage_cancel: the staged frame, forgotten.
+int32_t lm_fx_stage(const uint8_t *frame, size_t len, uint32_t apply_at_ms, int64_t now_ms, int64_t since_us,
+                    const uint8_t **replaced);
+// The user's last choice per deck (#1939, ffi.rs): did one arrive after since_us (esp_timer)?
+// lm_fx_loads_not_user brackets a dispatch that is the mesh's own (a share's, a catch-up's).
+bool lm_fx_user_chose_since(uint32_t deck, int64_t since_us);
+void lm_fx_loads_not_user(bool on);
 uint32_t lm_fx_staged_take(const uint8_t **frame, size_t *len, uint32_t *deck);
 const uint8_t *lm_fx_stage_cancel(void);
 // lm_sched_apply bit 8: the staged frame is due; load it with lm_fx_staged_apply (bits back)
