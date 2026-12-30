@@ -114,6 +114,14 @@ held), `WANT_REPLY`, `CATCH_UP` (an effect equal to what the member shows is not
    time loads it at once (late) and says so. The loaded deck-A effect is persisted on
    loopTask like a deck-A upload (it resumes at boot).
 
+Both messages are single broadcasts that no radio confirms, so the gateway sends each again
+to the members that have not answered (`share_again`, #2332): the first after 2, 4.5 and 8 s,
+the second after 80 and 160 ms, before the switch, and after 600 ms. A copy is one packet per
+16 members, one a tick, and a member that has the message already ignores it. A cue
+(`mesh_cue`) and a shared driver module are still sent once (#2379). When the second message
+is due, the receipts for a large mesh's "have" answers can fill the send queue: the message
+then goes out the same way from the next ticks on (#2386).
+
 ### Catch-up (members that join or reboot later)
 
 The gateway counts scene changes made through its session (shares, relayed control). A
