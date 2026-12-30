@@ -133,18 +133,21 @@ export function prepareText(code: string): string {
 }
 
 /** Makes the lamp's updater usable again: the release's updater, or, where that one gave up
- * on this lamp before, the one to go back to. */
-export async function prepareUpdater(dev: OtaDevice, pkgs: LoaderPackages, opts: LoaderWriteOptions = {}): Promise<void> {
+ * on this lamp before, the one to go back to. Says which it was: the lamp first checks a new
+ * one, but not its own earlier one. */
+export async function prepareUpdater(dev: OtaDevice, pkgs: LoaderPackages, opts: LoaderWriteOptions = {}): Promise<"new" | "earlier"> {
   const { loader, back } = pkgs;
   if (!loader && !back) {
     throw new OtaError("no_package", "This firmware file can't prepare the lamp. Pick the newest firmware version.");
   }
   if (loader) {
     try {
-      return await writeLoader(dev, loader, opts);
+      await writeLoader(dev, loader, opts);
+      return "new";
     } catch (e) {
       if (!back || !(e instanceof OtaError) || e.code !== "loader_failed_here") throw e;
     }
   }
-  return writeLoader(dev, back!, opts);
+  await writeLoader(dev, back!, opts);
+  return "earlier";
 }

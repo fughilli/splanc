@@ -1003,7 +1003,7 @@ function renderPrepare(
     sheet.body.append(status, bar, keepOn);
     try {
       const req = await loadFlashRequest(entry);
-      await prepareUpdater(client, req.loaders ?? {}, {
+      const which = await prepareUpdater(client, req.loaders ?? {}, {
         stillWanted: () => appState.client === client,
         onProgress: (sent, total, lost) => {
           const pct = Math.round((sent / total) * 100);
@@ -1014,7 +1014,10 @@ function renderPrepare(
       fill.classList.add("flash-bar-fill--done");
       status.textContent = "✓ The lamp is prepared";
       status.classList.add("flash-status--ok");
-      keepOn.textContent = "Now it can be updated. It first checks its new updater; the light goes off for about 8 seconds.";
+      keepOn.textContent =
+        which === "new"
+          ? "Now it can be updated. It first checks its new updater; the light goes off for about 8 seconds."
+          : "Now it can be updated, with its earlier updater. The light may go off for a few seconds while the lamp checks it.";
       sheet.body.append(
         Button({ label: "Update now", variant: "primary", block: true, onClick: () => void startOtaUpdate(sheet, index, entry, client) }),
         back,

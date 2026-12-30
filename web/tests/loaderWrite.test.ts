@@ -191,7 +191,7 @@ test("a dropped or silent connection: goes on from the last whole block", async 
 test("an updater that gave up here is replaced by the one to go back to", async () => {
   const lamp = new Lamp();
   lamp.failedHere = 2;
-  await prepareUpdater(lamp, { loader: loaderPkg(2), back: loaderPkg(1) });
+  assert.equal(await prepareUpdater(lamp, { loader: loaderPkg(2), back: loaderPkg(1) }), "earlier");
   assert.deepEqual(lamp.begins, [2, 1]);
   assert.deepEqual(lamp.took, sent(loaderPkg(1)));
   const alone = new Lamp();
@@ -219,7 +219,7 @@ test("the update: refused, prepared, the visit to the new updater waited out, th
   const lamp = new Lamp();
   const opts = { restartSettleMs: 0, sleep: () => Promise.resolve() };
   await assert.rejects(updateFirmware(lamp, appPkg(), opts), (e: Error) => code("loader_unproven")(e) && e.message === LOADER_UNPROVEN_TEXT);
-  await prepareUpdater(lamp, { loader: loaderPkg(2) });
+  assert.equal(await prepareUpdater(lamp, { loader: loaderPkg(2) }), "new");
   const lines: string[] = [];
   let began = 0;
   const begin = lamp.otaBegin.bind(lamp);
