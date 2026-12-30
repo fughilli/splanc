@@ -316,6 +316,12 @@
     },
     {
       "kind": "unlocked-member",
+      "entity": "PR-21",
+      "message": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_upload_without_room_is_answered_upload_busy is a member of PR-21's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"

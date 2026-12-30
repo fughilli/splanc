@@ -88,7 +88,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-21",
-      "message": "7/13 passed; 6 not run (//pi/hitl/harness:preconnect_netstack, //pi/hitl/harness:tls_badmac_netstack, //pi/hitl/harness:tls_churn_netstack)",
+      "message": "8/14 passed; 6 not run (//pi/hitl/harness:preconnect_netstack, //pi/hitl/harness:tls_badmac_netstack, //pi/hitl/harness:tls_churn_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
       "provided_level": "hitl"
@@ -500,6 +500,12 @@
       "kind": "unclaimed-tag",
       "entity": "PR-5",
       "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-21",
+      "message": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_upload_without_room_is_answered_upload_busy is a member of PR-21's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

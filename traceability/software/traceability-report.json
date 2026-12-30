@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6405,
-    "test_cases_owned": 1099,
-    "test_cases_unowned": 5306,
+    "test_cases": 6412,
+    "test_cases_owned": 1100,
+    "test_cases_unowned": 5312,
     "test_cases_quarantined": 0,
-    "gaps": 158
+    "gaps": 159
   },
   "attribution": {
     "mode": "model",
@@ -1825,6 +1825,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//firmware/player_app:later_choice_vs_share_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//firmware/player_app:led_groups_test": {
         "cases": 1,
         "owned": 0,
@@ -1936,8 +1945,8 @@
         "in_lane": true
       },
       "//firmware/player_app:memory_workloads_test": {
-        "cases": 6,
-        "owned": 6,
+        "cases": 7,
+        "owned": 7,
         "quarantined": 0,
         "owners": [
           "PR-21"
@@ -2147,6 +2156,42 @@
         "in_lane": true
       },
       "//firmware/player_app:relay_ffi_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:release_files_damaged_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:release_files_listed_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:release_files_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:release_files_write_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -2533,6 +2578,15 @@
         "in_lane": true
       },
       "//firmware/player_app:wifi_trim_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:ws2812_parlio_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -8484,6 +8538,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_upload_without_room_is_answered_upload_busy is a member of PR-21's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_upload_without_room_is_answered_upload_busy",
+        "entities": [
+          "PR-21"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs",
         "entities": [
@@ -9195,7 +9258,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 841,
+      "owned_by_pattern": 842,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -12770,6 +12833,16 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/player_app:later_choice_vs_share_test#[target]",
+      "target": "//firmware/player_app:later_choice_vs_share_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/player_app:led_groups_test#[target]",
       "target": "//firmware/player_app:led_groups_test",
       "path": "[target]",
@@ -13342,6 +13415,16 @@
       "declared": [
         "PR-21"
       ]
+    },
+    {
+      "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_upload_without_room_is_answered_upload_busy",
+      "target": "//firmware/player_app:memory_workloads_test",
+      "path": "memory_workloads_test::an_effect_upload_without_room_is_answered_upload_busy",
+      "owner": "PR-21",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": []
     },
     {
       "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_with_per_led_state_renders_every_led_at_the_cap",
@@ -13993,6 +14076,46 @@
     {
       "case": "//firmware/player_app:relay_ffi_test#[target]",
       "target": "//firmware/player_app:relay_ffi_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:release_files_damaged_test#[target]",
+      "target": "//firmware/player_app:release_files_damaged_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:release_files_listed_test#[target]",
+      "target": "//firmware/player_app:release_files_listed_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:release_files_test#[target]",
+      "target": "//firmware/player_app:release_files_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:release_files_write_test#[target]",
+      "target": "//firmware/player_app:release_files_write_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -15012,6 +15135,16 @@
     {
       "case": "//firmware/player_app:wifi_trim_test#[target]",
       "target": "//firmware/player_app:wifi_trim_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:ws2812_parlio_test#[target]",
+      "target": "//firmware/player_app:ws2812_parlio_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -82773,8 +82906,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 14,
-        "passed": 6,
+        "members": 15,
+        "passed": 7,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -82813,6 +82946,15 @@
         },
         {
           "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_past_the_buffer_is_refused_with_effect_too_large",
+          "target": "//firmware/player_app:memory_workloads_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_upload_without_room_is_answered_upload_busy",
           "target": "//firmware/player_app:memory_workloads_test",
           "selector": "*",
           "via": "model",
@@ -92589,7 +92731,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-21",
-      "message": "6/14 passed; 8 not run (//pi/hitl/harness:p4_big_lamp, //pi/hitl/harness:preconnect_netstack, //pi/hitl/harness:tls_badmac_netstack, //pi/hitl/harness:tls_churn_netstack)",
+      "message": "7/15 passed; 8 not run (//pi/hitl/harness:p4_big_lamp, //pi/hitl/harness:preconnect_netstack, //pi/hitl/harness:tls_badmac_netstack, //pi/hitl/harness:tls_churn_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
       "provided_level": "simulation",
@@ -93017,6 +93159,12 @@
       "kind": "unclaimed-tag",
       "entity": "PR-5",
       "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-21",
+      "message": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_upload_without_room_is_answered_upload_busy is a member of PR-21's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
