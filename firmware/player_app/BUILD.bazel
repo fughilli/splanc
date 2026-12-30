@@ -19,6 +19,7 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_requirements//rr:defs.bzl", "rr_rust_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 load("//firmware/loader:ota_flash.bzl", "ota_flash", "ota_package")
 load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
@@ -4484,3 +4485,17 @@ filegroup(
         ("release_files_write_test", "write_the_files"),
     ]
 ]
+
+sh_test(
+    name = "release_files_listed_test",
+    size = "small",
+    srcs = ["tests/release_files_listed.sh"],
+    args = [
+        "$(rootpath :mesh_ffi_test)",
+        "$(rootpath :release_files_test)",
+    ],
+    data = [
+        ":mesh_ffi_test",
+        ":release_files_test",
+    ],
+)
