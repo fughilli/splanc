@@ -283,14 +283,6 @@
       "route": "autonomous"
     },
     {
-      "kind": "flaky",
-      "entity": "PR-53",
-      "message": "passed only on a retry: [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "pyramid",
       "entity": "PR-53",
       "message": "demands hitl but has no analysis/simulation evidence backing the physical result",

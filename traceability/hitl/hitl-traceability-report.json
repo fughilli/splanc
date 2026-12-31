@@ -9,8 +9,8 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 54,
-    "requirements_verified": 4,
-    "requirements_under_verified": 1,
+    "requirements_verified": 5,
+    "requirements_under_verified": 0,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 30,
@@ -24,7 +24,7 @@
     "test_cases_owned": 61,
     "test_cases_unowned": 134,
     "test_cases_quarantined": 0,
-    "gaps": 171
+    "gaps": 170
   },
   "attribution": {
     "mode": "model",
@@ -4250,7 +4250,8 @@
       "via": null,
       "status": "passed",
       "declared": [],
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/harness:c3_boot#[target]",
@@ -4814,8 +4815,7 @@
       "status": "passed",
       "level": "hitl",
       "declared": [],
-      "synthetic": true,
-      "flaky": true
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/harness:mesh_host_member#[target]",
@@ -20445,7 +20445,7 @@
     {
       "id": "PR-53",
       "title": "One connection controls the whole mesh",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "Through a Wi-Fi or Bluetooth connection to one member, the user shall control every member of the mesh. With all members present, at least 90% of the changes shall be applied and confirmed by every one of them, a slider drag included. When a member is away (off, or updating), the connection shall stay open, no change shall be refused as busy, each result shall say truthfully which members applied the change, and the away member shall be controlled again once it is back. A lamp alone in its mesh shall still obey. Members shall refuse relayed commands that are the owner's alone, such as rename, firmware update and Wi-Fi settings.",
       "basis": "own",
       "set": {
@@ -20495,8 +20495,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "flaky": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:mesh_lone_gateway#[target]",
@@ -22087,14 +22086,6 @@
       "entity": "PR-52",
       "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
       "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "flaky",
-      "entity": "PR-53",
-      "message": "passed only on a retry: [target]",
-      "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
     },
