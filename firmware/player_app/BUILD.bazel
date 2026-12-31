@@ -113,6 +113,7 @@ exports_files([
     "board_caps.textproto",
     "board_caps_p4.textproto",
     "board_caps_xiao.textproto",
+    "cache_lock.h",  # simulated by //pi/hitl/tests:relock_force_rules_test
     "main.cpp",  # read by //pi/hitl/tests:p4_bare_start_test (the test image's crash line)
 ])
 
