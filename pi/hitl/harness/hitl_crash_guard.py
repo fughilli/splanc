@@ -5,7 +5,8 @@ SafeStart::begin):
 
   a. no stored Wi-Fi: one loader visit, as in (b). The loader answers over Bluetooth and is
      told over it to give the lamp back; the app is then rescued over Bluetooth, without a
-     second visit;
+     second visit. If the order can't be given (the rig's Bluetooth adapter stays taken), the
+     visit must still end by itself; if it is given, that is left to (b), and the log says so;
   b. stored Wi-Fi out of reach, Bluetooth usable before each crash: one loader visit, back by
      itself after 5 minutes, then the app only, rescued over Bluetooth;
   c. stored Wi-Fi out of reach, a crash before Bluetooth is up: loader visits without end;
@@ -45,7 +46,13 @@ LOADER_ENTRY = r"\[loader\] recovery: reason=(\w+)"
 FAULT6 = r"\[safe\] fault 6"
 START = r"\[boot\] reset_reason="
 LOADER_IDLE_S = 300  # idle_return.h
+LOADER_RETURNS = r"\[loader\] nothing going on: returning to the app"
 WINDOW_S = 30  # fault 6: the crash this long after setup
+# The rig's Bluetooth adapter is shared: other tests hold it for up to a minute or so. In the
+# loader there is time to wait for it (each hello gives it another 5 minutes); this is the
+# whole time for one step's tries, well inside those 5 minutes.
+LOADER_STEP_S = 200
+RESCUE_STARTS = 10  # starts that may pass while the adapter is taken by others
 
 
 def _log(s: str) -> None:
@@ -65,6 +72,11 @@ def wait_count(con: Console, pattern: str, n: int, timeout: float, t0: float) ->
     return False
 
 
+def adapter_busy(r: dict) -> bool:
+    """The exchange never began: another test on the rig held the Bluetooth adapter."""
+    return "RigBusy" in str(r.get("error", ""))
+
+
 class Guard(Gate):
     heal = ""  # an .ota without the fault, for (c)
 
@@ -75,7 +87,7 @@ class Guard(Gate):
             f"--frames-b64 {base64.b64encode(frame).decode()} --address {shlex.quote(self.ble)} "
             f"--timeout 25 --find-seconds 25 --lock-wait {lock_wait:g}",
             capture=True,
-            timeout=120,
+            timeout=100 + lock_wait,
         )
         for line in reversed((p.stdout or "").splitlines()):
             if line.startswith("{"):
@@ -89,13 +101,20 @@ class Guard(Gate):
 
         frame = oc.client(set_hardware_config=oc.pb.SetHardwareConfig(channel=0, led_count=leds))
         done = False
-        for i in range(tries):
+        i = -1
+        for _ in range(RESCUE_STARTS):  # a start with the adapter taken is not one of the tries
+            if i + 1 >= tries:
+                break
             t0 = time.monotonic()
             if not wait_count(self.con, START, 1, 120, t0):
                 break
             t_boot = time.monotonic()
             r = self.exchange(frame)
             took = time.monotonic() - t_boot
+            if adapter_busy(r):
+                _log(f"{what}: rescue not sent, {took:.1f} s after the boot: {r.get('error')}")
+                continue
+            i += 1
             crashed = count(self.con, FAULT6, t_boot) > 0
             _log(
                 f"{what}: rescue try {i + 1}: ok={r.get('ok')} {took:.1f} s after the boot "
@@ -155,24 +174,51 @@ class Guard(Gate):
 
         hello = oc.client(hello=oc.pb.Hello(client="crash_guard", app_version="1"))
         back = oc.client(ota_reboot=oc.pb.OtaReboot(target=oc.pb.OtaReboot.TARGET_APP))
-        r = {}
-        for i in range(3):
-            r = self.exchange(hello)
-            _log(f"{what}: loader try {i + 1}: ok={r.get('ok')} {r.get('error', '')}")
-            if r.get("ok"):
-                break
+        r = self.loader_tries(hello, f"{what}: hello", lambda r: bool(r.get("ok")))
         arm, w = oc.server(base64.b64decode(r["replies_b64"][0])) if r.get("ok") else ("", None)
         ok = arm == "welcome" and oc.in_loader(w)
-        if not self.check(ok, f"{what}: the loader answers over Bluetooth ({arm or 'no reply'})"):
+        got = arm or r.get("error") or "no reply"
+        if not self.check(ok, f"{what}: the loader answers over Bluetooth ({got})"):
             return False
         t0 = time.monotonic()
-        for _ in range(3):
-            self.exchange(back)  # the restart can take the link with it: the console decides
-            if wait_count(self.con, START, 1, 20, t0):
-                break
-        return self.check(
-            count(self.con, START, t0) > 0, f"{what}: back in the app when told so over Bluetooth"
+        # The restart can take the link with it: the console decides, not the reply.
+        r = self.loader_tries(
+            back,
+            f"{what}: back to the app",
+            lambda r: not adapter_busy(r) and wait_count(self.con, START, 1, 20, t0),
         )
+        started = count(self.con, START, t0) > 0
+        by_itself = count(self.con, LOADER_RETURNS, t0) > 0
+        why = " (never sent: the rig's Bluetooth adapter was taken)" if adapter_busy(r) else ""
+        told = self.check(
+            started and not by_itself, f"{what}: back in the app when told so over Bluetooth{why}"
+        )
+        if told:
+            _log(f"{what}: NOT CHECKED here: the loader's own return after 5 minutes (b checks it)")
+        elif not started:
+            # Whatever kept the order from it, the lamp must not stay in the loader.
+            back_by_itself = wait_count(self.con, START, 1, LOADER_IDLE_S + 60, t0)
+            self.check(
+                back_by_itself,
+                f"{what}: back in the app by itself ({time.monotonic() - t0:.0f} s after the hello)",
+            )
+        return told
+
+    def loader_tries(self, frame: bytes, what: str, done) -> dict:
+        """Send one frame to the loader until `done(reply)`: at least once, three times if it
+        was really sent, waiting for the rig's adapter within LOADER_STEP_S. Every try is logged."""
+        end = time.monotonic() + LOADER_STEP_S
+        sent, r = 0, {}
+        while sent < 3:
+            t = time.monotonic()
+            r = self.exchange(frame, lock_wait=max(20, end - t))
+            sent += 0 if adapter_busy(r) else 1
+            _log(
+                f"{what}: ok={r.get('ok')} after {time.monotonic() - t:.1f} s {r.get('error') or ''}"
+            )
+            if done(r) or time.monotonic() >= end:
+                break
+        return r
 
     def nowhere_bt(self) -> None:
         what = "b: stored Wi-Fi out of reach, Bluetooth usable"
