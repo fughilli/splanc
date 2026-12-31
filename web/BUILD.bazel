@@ -695,6 +695,27 @@ vite_bin.vite(
     out_dirs = ["dist"],
 )
 
+# What the iPhone app's native part is built from: the iPhone lane compares it with the
+# build machine's checkout (pi/hitl/phone/ios_native_check.py). A new plugin goes here
+# too; ios_native_check_test fails until it does.
+filegroup(
+    name = "ios_native_src",
+    srcs = [
+        "capacitor.config.ts",
+        "ios-config/AppIcon-1024.png",
+        "ios-config/apply.sh",
+        "package.json",
+        "//web/native-plugins/camera-bridge:pkg",
+        "//web/native-plugins/midi-bridge:pkg",
+        "//web/native-plugins/speech-bridge:pkg",
+        "//web/native-plugins/storekit-bridge:pkg",
+        "//web/native-plugins/web-auth:pkg",
+        "//web/native-plugins/webview-resume:pkg",
+        "//web/native-plugins/wss-bridge:pkg",
+    ],
+    visibility = ["//pi/hitl/phone:__pkg__"],
+)
+
 # The complete iOS/Capacitor web payload as ONE Bazel artifact: the vite bundle
 # (:dist) plus the four runtime WASM bundles staged at the paths the app loads
 # them from (mirrors tools/stage_ios_wasm.sh, but hermetic). Downstream targets
