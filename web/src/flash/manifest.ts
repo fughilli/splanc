@@ -62,6 +62,10 @@ export interface OtaLayoutSpec {
   waitSeconds: number;
   /** The signed `.ota` package inside the bundle, if it carries one. */
   package?: string;
+  /** Signed packages of the updater (loader), for a lamp whose own isn't usable
+   * (net/loaderWrite.ts): this release's, and the previous one to go back to. */
+  loaderPackage?: string;
+  loaderReturnPackage?: string;
 }
 
 /** One entry in the top-level firmware index. */
@@ -160,12 +164,16 @@ export function parseFlashManifest(json: unknown): FlashManifest {
     const mig = typeof rawMig === "object" && rawMig !== null ? (rawMig as Record<string, unknown>) : null;
     const appOffset = parseOffset(t["app_offset"]);
     const pkg = optStr(t, "package");
+    const loader = optStr(t, "loader_package");
+    const loaderReturn = optStr(t, "loader_return_package");
     out.ota = {
       layout: str(t, "layout", "loader-app-v1"),
       appOffset,
       phase1Below: mig && mig["phase1_below"] !== undefined ? parseOffset(mig["phase1_below"]) : appOffset,
       waitSeconds: mig && typeof mig["wait_seconds"] === "number" ? (mig["wait_seconds"] as number) : 30,
       ...(pkg ? { package: pkg } : {}),
+      ...(loader ? { loaderPackage: loader } : {}),
+      ...(loaderReturn ? { loaderReturnPackage: loaderReturn } : {}),
     };
   }
   return out;
