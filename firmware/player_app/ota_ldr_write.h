@@ -45,6 +45,8 @@ struct Situation {
 // From the loop: counts this start good once stable; true when a proving visit is due now
 // (the caller hands over with OTA_HANDOFF_PROBE).
 bool poll(uint32_t now, bool stable, const Situation &sit);
+// This start has been counted good (poll saw it stable).
+bool counted();
 
 // An app update offer: OTA_LDRW_WAY_GO (hand over as always), _PROVE_FIRST (hand over with
 // OTA_HANDOFF_PROBE; the client offers again after it), _WRITE_LOADER (refuse:
