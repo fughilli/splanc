@@ -100,6 +100,18 @@ def skew_stats(cs: list[Cluster], labels: list[str], expected: int) -> dict:
     return out
 
 
+def mesh_came_on(lines: list[str]) -> str | None:
+    """The line that proves `MESH ON` turned the mesh on just now, None while there is none.
+
+    Usually `heap after_on`, the end of the answer. If that got lost, the second `MESH ON` gets
+    `ok on (already)`, which counts only next to `heap before_on`: a lamp that was on all along
+    prints no `before_on`, and its baseline wasn't one without a mesh."""
+    if not any("[mesh] heap before_on" in t for t in lines):
+        return None
+    ends = ("[mesh] heap after_on", "[mesh] ok on (already)")
+    return next((t for t in lines if any(e in t for e in ends)), None)
+
+
 def refusals(lines: list[str]) -> list[dict]:
     out = []
     for t in lines:

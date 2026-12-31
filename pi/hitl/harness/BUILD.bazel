@@ -169,6 +169,7 @@ py_library(
         "clock_rtc_absent_core.py",
         "clock_sntp_core.py",
         "connect_render_core.py",
+        "console_ask.py",
         "ctrl_budget_core.py",
         "ctrl_budget_probe.py",
         "deploy_sync_core.py",

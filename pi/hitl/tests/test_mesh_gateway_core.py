@@ -14,6 +14,7 @@ from mesh_gateway_core import (
     get_device_log_frame,
     gw_results,
     member_results,
+    mesh_came_on,
     metrics,
     parse_device_log,
     parse_telemetry,
@@ -375,3 +376,13 @@ def test_metrics_report_every_change_not_only_the_logged_ones():
     c = got["control_confirmed", None]
     assert (round(c["value"], 4), c["limit"], c["n"]) == (0.9583, CONFIRMED_MIN, 24)
     assert metrics({}) == []
+
+
+def test_mesh_on_counts_only_if_it_came_on_just_now():
+    before = "1 [mesh] heap before_on free=43964 min=38316 largest=29172"
+    after = "2 [mesh] heap after_on free=43728 min=39420 largest=30196"
+    already = "3 [mesh] ok on (already)"
+    assert mesh_came_on([before]) is None
+    assert mesh_came_on([before, after]) == after
+    assert mesh_came_on([before, already]) == already, "the end of the first answer got lost"
+    assert mesh_came_on([already]) is None, "it was on all along"

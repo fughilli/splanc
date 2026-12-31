@@ -39,9 +39,12 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
+from typing import Any
 
+import console_ask
 from hitl_client import Reservation, ReserveError, _get, unit_health, with_ap_health
 from mesh_gang import acquire_gang, export_serial_log
 from mesh_spike_core import (
@@ -60,6 +63,7 @@ from mesh_spike_core import (
     pick_idle_channel,
     retries_proven,
     sound_pair,
+    split_lines,
     timestamp_found,
     verdict,
 )
@@ -132,7 +136,7 @@ class Dut:
             self.log.flush()
             _, _, text = raw.partition(" ")
             with self.cv:
-                self.lines.append((time.monotonic(), text))
+                self.lines += [(time.monotonic(), t) for t in split_lines(text)]
                 self.cv.notify_all()
 
     def send(self, line: str, secret: bool = False) -> None:
@@ -180,6 +184,22 @@ class Dut:
         self.send(line)
         return self.mesh(kind, m, timeout, **match)
 
+    def wait_lines(self, found: Callable[[list[str]], Any], since: int, timeout: float) -> Any:
+        """found(the lines since `since`) as soon as it isn't None, or None after `timeout`."""
+        end = time.monotonic() + timeout
+        with self.cv:
+            while True:
+                got = found([t for _, t in self.lines[since:]])
+                left = end - time.monotonic()
+                if got is not None or left <= 0:
+                    return got
+                self.cv.wait(left)
+
+    def ask(self, line: str) -> dict:
+        """cmd() for a command that may be sent twice: see console_ask."""
+        p = parse_line(console_ask.ask(self, line))
+        return p[1] if p else {}
+
     def discovery_off(self, timeout: float = 10.0) -> dict[str, bool]:
         """Stop open-mesh discovery for this boot; returns the state it found.
 
@@ -205,8 +225,8 @@ class Dut:
         with self.cv:
             return [t for _, t in self.lines[i:]]
 
-    def info(self) -> dict:
-        kv = self.cmd("MESH INFO", "info")
+    def info(self, again: bool = True) -> dict:
+        kv = self.ask("MESH INFO") if again else self.cmd("MESH INFO", "info")
         self.mac = kv["mac"]
         return kv
 
@@ -257,7 +277,7 @@ class Bench:
         tries, type, dbg (the MESH TX keys)."""
         self.tag = (self.tag + 1) % 250
         tag = str(self.tag)
-        rx.cmd("MESH RESET")
+        rx.ask("MESH RESET")
         params = {"n": n, "iv": iv_us, "tag": tag, "len": self.args.length, **kw}
         if params.get("da") == "peer":
             params["da"] = rx.mac
@@ -330,13 +350,13 @@ class Bench:
         """RX vectors for contrasting frames (length, broadcast vs unicast, rate), so the
         field offsets can be read off silicon."""
         m = self.b.mark()
-        self.b.cmd("MESH RXV 64")
+        self.b.ask("MESH RXV 64")
         for ln in (24, 200, 600, 1200):
             self.job(f"{label}.rxv_len{ln}", self.a, self.b, 1, 20000, len=ln)
         self.job(f"{label}.rxv_ucast", self.a, self.b, 1, 20000, da="peer", ack=1, tries=1)
         for r in rates:
             self.job(f"{label}.rxv_rate_{r:#x}", self.a, self.b, 1, 20000, rate=r)
-        self.b.cmd("MESH RXV 0")
+        self.b.ask("MESH RXV 0")
         for t in self.b.since(m):
             p = parse_line(t)
             if p and p[0] == "rxv":
@@ -396,7 +416,9 @@ def _acquire_sound_pair(
         bad = bad_path(names, today)
         if bad is None or args.units:
             if bad is not None:
-                _log(f"[mesh_spike] NOTE {'/'.join(names)} is a known bad path: {bad.evidence}")
+                _log(
+                    f"[mesh_spike] NOTE {'/'.join(names)} is a known bad path (#{bad.issue}): {bad.evidence}"
+                )
             stack.enter_context(first.pop_all())
             return res
         base = res[0].server
@@ -406,6 +428,7 @@ def _acquire_sound_pair(
         "found": str(bad.found),
         "expires": str(bad.expires),
         "evidence": bad.evidence,
+        "issue": bad.issue,
     }
     results["skipped_paths"] = [skip]
     # Free now (the two just let go count as free), or usable once its holder or a failing
@@ -429,7 +452,7 @@ def _acquire_sound_pair(
 
 def _skip_line(skip: dict) -> str:
     return (
-        f"SKIPPED known bad radio path {'/'.join(skip['units'])} (found {skip['found']}, measured"
+        f"SKIPPED known bad radio path {'/'.join(skip['units'])} (#{skip['issue']}, found {skip['found']}, measured"
         f" again from {skip['expires']}): {skip['evidence']}; used instead:"
         f" {'/'.join(skip['instead'] or []) or 'none, the rig has no other pair'}"
     )
@@ -444,6 +467,7 @@ def _write_results(out: str, results: dict) -> None:
 
 def run(args: argparse.Namespace) -> int:
     os.makedirs(args.out, exist_ok=True)
+    console_ask.report_at_exit("mesh_spike")
     os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
     bundle = _runfile(args.bundle)
     shipped = [
@@ -509,16 +533,16 @@ def run(args: argparse.Namespace) -> int:
         for d, node in ((a, 1), (b, 2)):
             for _ in range(20):
                 try:
-                    d.info()
+                    d.info(again=False)  # it may still be booting: this loop asks again
                     break
                 except TimeoutError:
                     time.sleep(1)
-            on = d.cmd("MESH ON", "ok")
+            on = d.ask("MESH ON")
             results.setdefault("mesh_on", {})[d.label] = on
             m = d.mark()
             d.send(f"MESH KEY {site_key}", secret=True)
             d.mesh("ok", m, 5.0)
-            d.cmd(f"MESH ID {node}")
+            d.ask(f"MESH ID {node}")
             results["units"][d.label] = {"unit": d.res._unit, "mac": d.mac, "ble": d.ble_mac}
         _log(
             f"[mesh_spike] A={a.res._unit} {a.mac}  B={b.res._unit} {b.mac} (ble {b.ble_mac or '?'})"
@@ -539,8 +563,8 @@ def run(args: argparse.Namespace) -> int:
         results["idle_channel"] = {"channel": idle_ch, "why": why, "rig_ap_channel": rig_ch}
         _log(f"[mesh_spike] idle channel {idle_ch}: {why}; rig AP on {rig_ch}")
         for d in duts:
-            d.cmd("MESH IDLE")
-            d.cmd(f"MESH CH {idle_ch}")
+            d.ask("MESH IDLE")
+            d.ask(f"MESH CH {idle_ch}")
         time.sleep(2)
         results["idle_info"] = {d.label: d.info() for d in duts}
         bench.dump_rxv("idle", tuple(args.rates))
@@ -548,10 +572,10 @@ def run(args: argparse.Namespace) -> int:
         with a.res.ap_lock("mesh_spike idle") if idle_ch == rig_ch else nullcontext():
             # Root-causing broadcast loss: the same with BLE advertising stopped on both.
             for d in duts:
-                d.cmd("MESH BLEADV 0")
+                d.ask("MESH BLEADV 0")
             bench.both_ways_gated("idle.bcast_1M_noadv", n, iv, da="bc", rate=0)
             for d in duts:
-                d.cmd("MESH BLEADV 1")
+                d.ask("MESH BLEADV 1")
             bench.both_ways_gated(
                 "idle.ucast_ack", n, iv, da="peer", rate=0, ack=1, tries=args.tries
             )
@@ -649,10 +673,10 @@ def run(args: argparse.Namespace) -> int:
                 bench.dump_rxv("assoc")
                 bench.both_ways("assoc.bcast_1M", n, iv, da="bc", rate=0)
                 for d in duts:
-                    d.cmd("MESH BLEADV 0")
+                    d.ask("MESH BLEADV 0")
                 bench.both_ways_gated("assoc.bcast_1M_noadv", n, iv, da="bc", rate=0)
                 for d in duts:
-                    d.cmd("MESH BLEADV 1")
+                    d.ask("MESH BLEADV 1")
                 bench.both_ways_gated(
                     "assoc.ucast_ack", n, iv, da="peer", rate=0, ack=1, tries=args.tries
                 )

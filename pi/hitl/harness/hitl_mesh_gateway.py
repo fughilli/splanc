@@ -81,6 +81,7 @@ import threading
 import time
 from contextlib import ExitStack, contextmanager
 
+import console_ask
 import hitl_metrics
 from ble_lock_core import ssh_limit_s
 from hitl_mesh_apply_at_skew import TimeDut, _hello, _rpc
@@ -100,6 +101,7 @@ from mesh_gateway_core import (
     gw_results,
     latency_summary,
     member_results,
+    mesh_came_on,
     metrics,
     parse_device_log,
     parse_telemetry,
@@ -251,6 +253,7 @@ class Gw:
 
 def run(args: argparse.Namespace) -> int:
     os.makedirs(args.out, exist_ok=True)
+    console_ask.report_at_exit("mesh_gateway_absent" if args.absent_member else "mesh_gateway")
     os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
     bundle = _runfile(args.bundle)
     with open(_runfile(args.fxb), "rb") as fh:
@@ -468,9 +471,7 @@ def run(args: argparse.Namespace) -> int:
                 p["provision"] = {}
                 for d in duts:
                     mk = d.mark()
-                    d.send("MESH ON")
-                    d.mesh("ok", mk, 10.0)
-                    d.wait_raw(r"\[mesh\] heap after_on", 10.0, mk)
+                    console_ask.ask(d, "MESH ON", mesh_came_on, first_s=10.0)
                     key_t[d.label] = (mk, time.monotonic())
                     p["provision"][d.label] = asyncio.run(provision(d))
                 end = time.monotonic() + args.form_timeout
