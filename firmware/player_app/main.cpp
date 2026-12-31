@@ -348,7 +348,13 @@ static inline unsigned heap_largest() {
 // ld/esp32c6_iram_to_flash.txt), past everything an older version left there; cleared in
 // setup() before the hook is registered.
 static std::atomic<uint32_t> g_heap_fail_head{0};
+// Only the C6's linker script places .rtc_noinit_last.* (rtc-last:); on another target that
+// section is an orphan, which ld put between .flash.rodata and .eh_frame_hdr (the C3 link failed).
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
 __attribute__((section(".rtc_noinit_last.heap_fails"))) static heap_fail::Slots g_heap_fail_slots;
+#else
+__attribute__((section(".rtc_noinit.heap_fails"))) static heap_fail::Slots g_heap_fail_slots;
+#endif
 #else
 static heap_fail::Log g_heap_fails;
 #endif
