@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6711,
-    "test_cases_owned": 1117,
-    "test_cases_unowned": 5594,
+    "test_cases": 6725,
+    "test_cases_owned": 1123,
+    "test_cases_unowned": 5602,
     "test_cases_quarantined": 0,
-    "gaps": 175
+    "gaps": 181
   },
   "attribution": {
     "mode": "model",
@@ -5709,7 +5709,7 @@
         "in_lane": true
       },
       "//web:boardMatch_test": {
-        "cases": 16,
+        "cases": 17,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6235,7 +6235,7 @@
         "in_lane": true
       },
       "//web:deviceMapCard_test": {
-        "cases": 21,
+        "cases": 22,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7714,8 +7714,8 @@
         "in_lane": true
       },
       "//web:otaUpdate_test": {
-        "cases": 40,
-        "owned": 40,
+        "cases": 46,
+        "owned": 46,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -8101,7 +8101,7 @@
         "in_lane": true
       },
       "//web:safeStart_test": {
-        "cases": 6,
+        "cases": 11,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -8528,7 +8528,7 @@
         "in_lane": true
       },
       "//web:updaterStart_test": {
-        "cases": 14,
+        "cases": 15,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -9575,6 +9575,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::Bluetooth is allowed only for a lamp that waits for an update is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::Bluetooth is allowed only for a lamp that waits for an update",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
         "entities": [
@@ -9602,8 +9611,44 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a P4 that runs normally still asks for Wi-Fi when connected over Bluetooth is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a P4 that runs normally still asks for Wi-Fi when connected over Bluetooth",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a P4 that waits for an update takes it over Bluetooth, in chunks its frame buffer holds is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a P4 that waits for an update takes it over Bluetooth, in chunks its frame buffer holds",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a chunk size the lamp states below that is kept is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a chunk size the lamp states below that is kept",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a dropped Bluetooth connection mid-update: it goes on where the lamp stopped is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a dropped Bluetooth connection mid-update: it goes on where the lamp stopped",
         "entities": [
           "PR-39"
         ]
@@ -9701,6 +9746,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::the time left goes by the measured speed, and says nothing before there is one is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::the time left goes by the measured speed, and says nothing before there is one",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:partitionTable_test#partitionTable::an install clears a storage area without a file system and keeps one that has it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:partitionTable_test#partitionTable::an install clears a storage area without a file system and keeps one that has it",
         "entities": [
@@ -9710,7 +9764,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 858,
+      "owned_by_pattern": 864,
       "owned_by_whole": 8,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -51107,6 +51161,16 @@
       "file": "web/dist-test/tests/boardMatch.test.js"
     },
     {
+      "case": "//web:boardMatch_test#boardMatch::a lamp that couldn't start with the newest version: the one before it, for its board, or the same again",
+      "target": "//web:boardMatch_test",
+      "path": "boardMatch::a lamp that couldn't start with the newest version: the one before it, for its board, or the same again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/boardMatch.test.js"
+    },
+    {
       "case": "//web:boardMatch_test#boardMatch::a package's signed board must match the device",
       "target": "//web:boardMatch_test",
       "path": "boardMatch::a package's signed board must match the device",
@@ -57664,6 +57728,16 @@
       "case": "//web:deviceMapCard_test#deviceMapCard::Save reuses the bundle already pulled for the card and lands one library entry",
       "target": "//web:deviceMapCard_test",
       "path": "deviceMapCard::Save reuses the bundle already pulled for the card and lands one library entry",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceMapCard.test.js"
+    },
+    {
+      "case": "//web:deviceMapCard_test#deviceMapCard::a change of the lamp's LED groups alone is read again (#2580)",
+      "target": "//web:deviceMapCard_test",
+      "path": "deviceMapCard::a change of the lamp's LED groups alone is read again (#2580)",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -70663,6 +70737,17 @@
       "file": "web/dist-test/tests/otaPull.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::Bluetooth is allowed only for a lamp that waits for an update",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::Bluetooth is allowed only for a lamp that waits for an update",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
@@ -70707,6 +70792,28 @@
       "file": "web/dist-test/tests/otaUpdate.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::a P4 that runs normally still asks for Wi-Fi when connected over Bluetooth",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a P4 that runs normally still asks for Wi-Fi when connected over Bluetooth",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::a P4 that waits for an update takes it over Bluetooth, in chunks its frame buffer holds",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a P4 that waits for an update takes it over Bluetooth, in chunks its frame buffer holds",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::a P4's C6 front end saying rolled_back during the pending boot is not the verdict",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a P4's C6 front end saying rolled_back during the pending boot is not the verdict",
@@ -70729,6 +70836,17 @@
       "file": "web/dist-test/tests/otaUpdate.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::a chunk size the lamp states below that is kept",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a chunk size the lamp states below that is kept",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it",
@@ -70743,6 +70861,17 @@
       "case": "//web:otaUpdate_test#otaUpdate::a device that never comes back fails with recovery text, ticking the wait",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a device that never comes back fails with recovery text, ticking the wait",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::a dropped Bluetooth connection mid-update: it goes on where the lamp stopped",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a dropped Bluetooth connection mid-update: it goes on where the lamp stopped",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -71084,6 +71213,17 @@
       "case": "//web:otaUpdate_test#otaUpdate::the new firmware never coming back after install is a clear failure, not a spinner",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::the new firmware never coming back after install is a clear failure, not a spinner",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::the time left goes by the measured speed, and says nothing before there is one",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::the time left goes by the measured speed, and says nothing before there is one",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -73716,6 +73856,26 @@
       "file": "web/dist-test/tests/safeStart.test.js"
     },
     {
+      "case": "//web:safeStart_test#safeStart::a version refused as older: words, not the code, and nothing sent after it",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::a version refused as older: words, not the code, and nothing sent after it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
+      "case": "//web:safeStart_test#safeStart::a waiting lamp keeps only the features its update needs",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::a waiting lamp keeps only the features its update needs",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
       "case": "//web:safeStart_test#safeStart::it names only what is off",
       "target": "//web:safeStart_test",
       "path": "safeStart::it names only what is off",
@@ -73749,6 +73909,36 @@
       "case": "//web:safeStart_test#safeStart::only the effect or the driver off: not the hardware page",
       "target": "//web:safeStart_test",
       "path": "safeStart::only the effect or the driver off: not the hardware page",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
+      "case": "//web:safeStart_test#safeStart::the lamp restarted behind an open connection: its first refusal makes the app ask afresh, once",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::the lamp restarted behind an open connection: its first refusal makes the app ask afresh, once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
+      "case": "//web:safeStart_test#safeStart::the lamp's own safe_start bytes",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::the lamp's own safe_start bytes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/safeStart.test.js"
+    },
+    {
+      "case": "//web:safeStart_test#safeStart::waiting for an update: only that text and the update, as the lamp's bytes decode",
+      "target": "//web:safeStart_test",
+      "path": "safeStart::waiting for an update: only that text and the update, as the lamp's bytes decode",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -77225,6 +77415,16 @@
       "case": "//web:updaterStart_test#updaterStart::the installed firmware starts and stays up",
       "target": "//web:updaterStart_test",
       "path": "updaterStart::the installed firmware starts and stays up",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::the installed version is the firmware's, not the updater's; the newest one isn't called an update",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::the installed version is the firmware's, not the updater's; the newest one isn't called an update",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -93090,8 +93290,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 87,
-        "passed": 80,
+        "members": 93,
+        "passed": 86,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -93487,6 +93687,15 @@
           "lane_hint": "out of lane"
         },
         {
+          "case": "//web:otaUpdate_test#otaUpdate::Bluetooth is allowed only for a lamp that waits for an update",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
           "target": "//web:otaUpdate_test",
           "selector": "*",
@@ -93523,6 +93732,24 @@
           "level": "simulation"
         },
         {
+          "case": "//web:otaUpdate_test#otaUpdate::a P4 that runs normally still asks for Wi-Fi when connected over Bluetooth",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::a P4 that waits for an update takes it over Bluetooth, in chunks its frame buffer holds",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:otaUpdate_test#otaUpdate::a P4's C6 front end saying rolled_back during the pending boot is not the verdict",
           "target": "//web:otaUpdate_test",
           "selector": "*",
@@ -93541,6 +93768,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:otaUpdate_test#otaUpdate::a chunk size the lamp states below that is kept",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it",
           "target": "//web:otaUpdate_test",
           "selector": "*",
@@ -93551,6 +93787,15 @@
         },
         {
           "case": "//web:otaUpdate_test#otaUpdate::a device that never comes back fails with recovery text, ticking the wait",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::a dropped Bluetooth connection mid-update: it goes on where the lamp stopped",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -93830,6 +94075,15 @@
         },
         {
           "case": "//web:otaUpdate_test#otaUpdate::the new firmware never coming back after install is a clear failure, not a spinner",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::the time left goes by the measured speed, and says nothing before there is one",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -96528,7 +96782,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "80/87 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "86/93 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -97310,6 +97564,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::Bluetooth is allowed only for a lamp that waits for an update is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -97328,7 +97588,31 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a P4 that runs normally still asks for Wi-Fi when connected over Bluetooth is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a P4 that waits for an update takes it over Bluetooth, in chunks its frame buffer holds is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a chunk size the lamp states below that is kept is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a dropped Bluetooth connection mid-update: it goes on where the lamp stopped is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -97389,6 +97673,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::the connection drops during the questions before the update: they are asked again is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::the time left goes by the measured speed, and says nothing before there is one is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
