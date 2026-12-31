@@ -244,7 +244,7 @@ export function costFor(costs: CostMap, name: string, fallback: number): number 
  * Operand-byte width for each opcode, so the interpreter can advance the PC
  * exactly like the VM. `lanes` marks the byte offset (into the operand) that
  * holds the vector lane count (the size operand) — used for scalar×lanes cost.
- * `swizzleTail`/`branch` mark the two variable/structural cases.
+ * `swizzleTail`/`constTail` mark variable lengths ({@link nextPc}), `branch` a jump.
  */
 interface OpMeta {
   /** Fixed operand bytes after the opcode byte (excluding a swizzle tail). */
@@ -720,12 +720,7 @@ export function walkEntry(
       addOp(ex, DISPATCH_FEATURE, 1);
 
       // advance PC past operands
-      let next = operandStart + meta.operandBytes;
-      if (meta.swizzleTail) {
-        const dstN = code[operandStart + 1] ?? 0;
-        next += dstN;
-      }
-      if (meta.constTail) next += 2 * (code[operandStart] ?? 0);
+      const next = nextPc(code, p, meta);
 
       if (meta.ret) break; // Ret / RetFn ends this run
 
@@ -895,6 +890,13 @@ export function walkEntry(
   return { min, max, branched, loopCapped, opsMin, opsMax, looped, exp: ex, opsExp };
 }
 
+/** PC after the instruction at `pc`: opcode, fixed operands and the variable tail
+ * (Swizzle's lanes, PushConsts' indices). Every walker over the bytecode uses this one. */
+function nextPc(code: Uint8Array, pc: number, meta: OpMeta): number {
+  const o = pc + 1;
+  return o + meta.operandBytes + (meta.swizzleTail ? (code[o + 1] ?? 0) : 0) + (meta.constTail ? 2 * (code[o] ?? 0) : 0);
+}
+
 /** Whether `entry` starts the compiler's init guard (see walkEntry). */
 function initGuardAt(code: Uint8Array, entry: number): boolean {
   const op = (n: string): number => NAME_TO_CODE[n]!;
@@ -915,7 +917,7 @@ function isConstReturnArm(code: Uint8Array, pc: number): boolean {
     if (name === "Ret" || name === "RetRgb8" || name === "RetRgbFix") return true;
     if (name !== "PushConst" && name !== "Swizzle") return false;
     const meta = OP_META[name]!;
-    p += 1 + meta.operandBytes + (meta.swizzleTail ? (code[p + 2] ?? 0) : 0);
+    p = nextPc(code, p, meta);
   }
   return false;
 }
@@ -1299,8 +1301,7 @@ export function decodeOp(code: Uint8Array, pc: number): DecodedOp | null {
   if (name === undefined) return null;
   const meta = OP_META[name]!;
   const o = pc + 1;
-  let next = o + meta.operandBytes;
-  if (meta.swizzleTail) next += code[o + 1] ?? 0;
+  const next = nextPc(code, pc, meta);
   if (next > code.length) return null;
   let target: number | null = null;
   if (meta.branch) target = next + rdI16(code, o + (meta.relAt ?? 0));
