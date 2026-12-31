@@ -139,7 +139,7 @@ import { mapStore } from "../../store/mapStore";
 import { DEVICE_MAP, initialPreviewMap, learnDeviceMap, pickMap, pickedMap } from "../../store/previewMap";
 import { deviceMapTitle, deviceMaps } from "./deviceMapCard";
 import { openConnectionSheet } from "./deviceSheet";
-import { aiFixtureTurnOpts, deviceConnected, type AiFixtureView } from "./aiFixture";
+import { aiFixtureTurnOpts, deviceConnected, linkFixtureGroups, type AiFixtureView } from "./aiFixture";
 import { renderSettings } from "../../store/appearance";
 import { appState } from "../app/state";
 import { UPLOAD_HELP_TOAST_MS, UploadUnansweredError } from "../../net/client";
@@ -240,6 +240,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // Per-LED topology (led.seg/s/branch) for the current map, so the preview
   // matches the device. Recomputed async on map change; token guards staleness.
   let currentTopo: LedTopology | null = null;
+  /** The program {@link preview} runs. */
+  let previewFxb: Uint8Array | null = null;
+  /** The map the preview shows, as the AI turn's target fixture (aiFixture.ts). */
+  let aiView: AiFixtureView | null = null;
+  /** The groups going into the preview (capture_preview waits for them). */
+  let groupsLinked: Promise<void> = Promise.resolve();
   // The map's raw topology (stored or extracted) and the last good compile: the
   // FX debugger compares the device against the preview's own inputs + names
   // the VM's slots from the compiler's symbol table.
@@ -1537,10 +1543,18 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // in the library yet (previewed from memory, not saved).
   let selectedMapId = "";
   let deviceBundle: { label: string; map: OutputMap; topology?: Topology } | null = null;
-  // The map the preview shows, as the AI turn's target fixture (aiFixture.ts), and the
-  // connected fixture's own map (library id or DEVICE_MAP) once followDeviceMap learns it.
-  let aiView: AiFixtureView | null = null;
+  // The connected fixture's own map (library id or DEVICE_MAP) once followDeviceMap learns it.
   let deviceOwnMapId: string | null = null;
+  function linkPreviewGroups(): void {
+    const vm = preview;
+    const view = aiView;
+    if (vm && previewFxb) groupsLinked = linkFixtureGroups(vm, previewFxb, view, () => preview === vm && aiView === view);
+    watchCtl?.linkGroups();
+  }
+  function showView(view: AiFixtureView): void {
+    aiView = view;
+    linkPreviewGroups();
+  }
 
   /** Fill the map menu; returns the remembered choice (null: none) and the old
    * default (the app's selected map, else the newest). */
@@ -1613,29 +1627,29 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     markSelectedMap(id);
     if (id === DEVICE_MAP && deviceBundle) {
       loadMap(deviceBundle.map, deviceBundle.topology);
-      aiView = { map: deviceBundle.map, topology: deviceBundle.topology ?? null, source: { kind: "device", name: deviceBundle.label } };
+      showView({ map: deviceBundle.map, topology: deviceBundle.topology ?? null, source: { kind: "device", name: deviceBundle.label } });
       return;
     }
     if (id === "__fixture__") {
       const sample = generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 });
       loadMap(sample);
-      aiView = { map: sample, source: { kind: "sample" } };
+      showView({ map: sample, source: { kind: "sample" } });
       return;
     }
     const rec = await mapStore.get(id);
     if (rec) {
       loadMap(rec.map, rec.topology);
       mapView?.setMesh(rec.mesh ?? null);
-      aiView = {
+      showView({
         map: rec.map,
         topology: rec.topology ?? null,
         groups: rec.groups ?? null,
         source: id === deviceOwnMapId ? { kind: "device", name: rec.name } : { kind: "library", name: rec.name, deviceConnected: deviceConnected() },
-      };
+      });
     } else {
       const sample = generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 });
       loadMap(sample);
-      aiView = { map: sample, source: { kind: "sample" } };
+      showView({ map: sample, source: { kind: "sample" } });
     }
   }
 
@@ -1831,6 +1845,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   async function swapPreview(bytecode: Uint8Array): Promise<void> {
     preview?.dispose();
     preview = await FxPreview.create(bytecode);
+    previewFxb = bytecode;
     if (disposed) {
       preview.dispose();
       preview = null;
@@ -1838,6 +1853,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     }
     for (const { slot, value } of panel.values()) preview.setUniform(slot, value);
     if (currentTopo !== null) preview.setTopology(currentTopo);
+    linkPreviewGroups();
     startT = performance.now();
     frame = 0;
     pausedTime = 0;
@@ -2373,6 +2389,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   /** Refresh the live frame before encoding. Free-demo screenshots are bounded
    * JPEGs; configured providers retain the full-resolution PNG capture. */
   async function capturePreviewImage(): Promise<string> {
+    await groupsLinked;
     // (Not while the Watch pane holds the preview paused: capture that frame.)
     if (!watchCtl?.paused) {
       // MapView runs its own rAF loop, so pushing fresh colors updates the
@@ -2687,6 +2704,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       preview && currentMap && positions ? { preview, ledCount: currentMap.leds.length, positions } : null,
     uniforms: () => panel.values(),
     topology: () => currentTopo,
+    linkGroups: (vm, fxb, live) => linkFixtureGroups(vm, fxb, aiView, live),
     showColors: (colors) => {
       if (mapView === null) return;
       if (colors) mapView.setLedColors(colors);

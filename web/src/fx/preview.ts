@@ -319,6 +319,8 @@ export async function compileScript(src: string, opts: CompileScriptOptions = {}
 
 /** The module's default size cap (docs/design/led-groups.md §4.3). */
 export const GROUP_MODULE_MAX_BYTES = 4096;
+/** The cap on a lamp with the wide limits (feature "fx_wide"). */
+export const GROUP_MODULE_MAX_BYTES_WIDE = 16384;
 
 /** The LED group queries in a compiled effect ([] for none, or a compiler that
  * predates groups). */

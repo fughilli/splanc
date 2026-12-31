@@ -283,6 +283,7 @@ export function ShowModeScreen(_router: Router): Screen {
       const r = await compiler.compile(source);
       return r.ok ? r.bytecode : null;
     },
+    beforeSend: linkGroupsBeforeSend,
     onChange: () => {
       if (mounted) syncFixtures();
     },
