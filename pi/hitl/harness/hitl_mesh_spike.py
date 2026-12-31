@@ -39,9 +39,12 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
+from typing import Any
 
+import console_ask
 from hitl_client import Reservation, ReserveError, _get, unit_health, with_ap_health
 from mesh_gang import acquire_gang, export_serial_log
 from mesh_spike_core import (
@@ -181,17 +184,21 @@ class Dut:
         self.send(line)
         return self.mesh(kind, m, timeout, **match)
 
-    def ask(self, line: str, kind: str = "ok") -> dict:
-        """cmd() for a command that may be sent twice (it reads, clears or sets a state, and
-        the second time changes nothing): the answer can get lost or be seconds late between
-        the lamp and here, and then it is asked for once more. A lamp that doesn't answer
-        twice fails the test."""
-        try:
-            return self.cmd(line, kind)
-        except TimeoutError as e:
-            self.log.write(f"#! {e}: asked again\n")
-            _log(f"[mesh_spike] {e} after {line!r}: asked again")
-            return self.cmd(line, kind, 10.0)
+    def wait_lines(self, found: Callable[[list[str]], Any], since: int, timeout: float) -> Any:
+        """found(the lines since `since`) as soon as it isn't None, or None after `timeout`."""
+        end = time.monotonic() + timeout
+        with self.cv:
+            while True:
+                got = found([t for _, t in self.lines[since:]])
+                left = end - time.monotonic()
+                if got is not None or left <= 0:
+                    return got
+                self.cv.wait(left)
+
+    def ask(self, line: str) -> dict:
+        """cmd() for a command that may be sent twice: see console_ask."""
+        p = parse_line(console_ask.ask(self, line))
+        return p[1] if p else {}
 
     def discovery_off(self, timeout: float = 10.0) -> dict[str, bool]:
         """Stop open-mesh discovery for this boot; returns the state it found.
@@ -218,8 +225,8 @@ class Dut:
         with self.cv:
             return [t for _, t in self.lines[i:]]
 
-    def info(self) -> dict:
-        kv = self.ask("MESH INFO", "info")
+    def info(self, again: bool = True) -> dict:
+        kv = self.ask("MESH INFO") if again else self.cmd("MESH INFO", "info")
         self.mac = kv["mac"]
         return kv
 
@@ -460,6 +467,7 @@ def _write_results(out: str, results: dict) -> None:
 
 def run(args: argparse.Namespace) -> int:
     os.makedirs(args.out, exist_ok=True)
+    console_ask.report_at_exit("mesh_spike")
     os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
     bundle = _runfile(args.bundle)
     shipped = [
@@ -525,11 +533,11 @@ def run(args: argparse.Namespace) -> int:
         for d, node in ((a, 1), (b, 2)):
             for _ in range(20):
                 try:
-                    d.info()
+                    d.info(again=False)  # it may still be booting: this loop asks again
                     break
                 except TimeoutError:
                     time.sleep(1)
-            on = d.ask("MESH ON", "ok")
+            on = d.ask("MESH ON")
             results.setdefault("mesh_on", {})[d.label] = on
             m = d.mark()
             d.send(f"MESH KEY {site_key}", secret=True)
