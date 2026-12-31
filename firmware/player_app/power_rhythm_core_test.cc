@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
+#include <type_traits>
+#include <utility>
 
 #include "firmware/player_app/safe_start_core.h"
 #include "firmware/player_app/trial.h"
@@ -77,48 +79,53 @@ struct Lamp {
 
 // One start as main.cpp does it, millisecond by millisecond: the early task (if it could be
 // created) counts after kSaveMs and writes for `write_ms`, setup() wants the render task's memory
-// back at `ready_ms`, and loop() follows. What a start must never do is checked on the way.
+// back at `ready_ms`, and loop() follows. There is no other memory for it. What a start must never do is checked on the way.
 struct Start {
   uint32_t ready_ms = 4300, write_ms = 3;
-  bool created = true, heap = true;
+  bool created = true;
+  int reset = kRstPowerOn;
+  int ends_late = 0;  // so many times the scheduler still has the task when asked
   // What came of it.
   uint32_t light_ms = 0, loop_ms = 0;
-  bool own_stack = false;  // the render task runs on the borrowed memory, as always
+  uint32_t restart_ms = 0;  // the stuck write's timer ended this start
   int counted = 0, passes = 0;
 
   void run(uint32_t until = 20000) {
     Handover h;
     Rhythm r;
-    r.begin(kRstPowerOn, 0);
-    CHECK(r.due());
-    h.ready();
+    r.begin(reset, 0);
+    CHECK(r.due() == power_was_gone(reset));
+    if (!r.due()) created = false;  // main.cpp rhythm_task_start()
+    if (created) h.ready();
     bool alive = created, task = created, busy = false;
     uint32_t now = 0, busy_until = 0;
+    int left = ends_late;
     auto tick = [&] {  // the task, up to its next sleep
       if (alive && !busy && now >= kSaveMs && busy_until == 0 && h.take()) {
         CHECK(r.poll(now, true) == Act::kSave);
         busy = true, busy_until = now + write_ms;
       }
       if (busy && now >= busy_until) busy = false, counted++, h.done();
+      if (busy && !restart_ms && now >= busy_until - write_ms + kStuckMs) restart_ms = now;
       now++;
     };
     auto gone = [&](uint32_t limit) {
       if (!task) return true;
       return take_back(h, limit, tick, [&] {
         CHECK(!busy);  // never in the middle of a write
+        if (left-- > 0) return false;
         return alive = task = false, true;
       });
     };
     auto launch = [&](uint32_t limit) {
-      const bool mine = gone(limit);
-      if (!mine && !heap) return;
-      CHECK(!mine || !alive);  // never two tasks on one stack
-      own_stack = mine, light_ms = now;
+      if (!gone(limit)) return;
+      CHECK(!alive);  // never two tasks on one stack
+      light_ms = now;
     };
     while (now < ready_ms) tick();
     launch(kHandoverMs);
     loop_ms = now;
-    for (; now < until; tick(), passes++) {
+    for (; now < until && !restart_ms; tick(), passes++) {
       if (!light_ms) launch(0);
       if (!gone(0)) continue;
       const Act a = r.poll(now, true);
@@ -126,29 +133,39 @@ struct Start {
     }
   }
 };
+// The render task takes its own array and nothing else: memory from the heap would not compile.
+template <class T, class = void>
+struct TakesStack : std::false_type {};
+template <class T>
+struct TakesStack<T, std::void_t<decltype(fixed(std::declval<T &>()))>> : std::true_type {};
+static_assert(TakesStack<uint8_t[64]>::value && !TakesStack<uint8_t *>::value);
 }  // namespace
 
 int main() {
   for (uint32_t ready : {200u, 990u, 999u, 1000u, 1001u, 1002u, 1005u, 1400u, 2900u, 4300u})
-    for (uint32_t write : {0u, 3u, 60u, 400u, 499u, 501u, 900u, 5000u, 1000000u})
+    for (uint32_t write : {0u, 3u, 60u, 400u, 499u, 501u, 900u, 5000u, 9990u, 1000000u})
       for (int k = 0; k < 4; k++) {
         Start s;
         s.ready_ms = ready, s.write_ms = write;
-        s.created = k & 1, s.heap = k & 2;
+        s.created = k & 1, s.ends_late = k & 2;
         s.run();
         const bool stuck = write == 1000000u;
         // It is counted once, by the task or by loop(), unless the write itself never ends.
         const bool by_task = s.created && ready > kSaveMs;
         CHECK(s.counted == (by_task && stuck ? 0 : 1));
         // setup() is over in time, whatever the task does, and loop() runs.
-        CHECK(s.loop_ms <= ready + kHandoverMs && s.passes > 10000);
+        CHECK(s.loop_ms <= ready + kHandoverMs && s.passes > (by_task && stuck ? 5000 : 10000));
         if (!by_task) CHECK(s.loop_ms == ready);  // no task, or not its time yet: no wait at all
-        // Light: at once, or after the wait; with no memory left, as soon as the task has ended.
-        if (s.heap) CHECK(s.light_ms && s.light_ms <= ready + kHandoverMs);
-        const uint32_t end = kSaveMs + 1 + write;
-        if (!s.heap) CHECK(by_task && stuck ? !s.light_ms : s.light_ms <= (end > ready ? end : ready) + 1);
-        // The usual case takes no other memory.
-        if (!by_task || end <= ready + kHandoverMs - 2) CHECK(s.own_stack);
+        // Light: at once, or as soon as the count is written. Before the task's time, no wait.
+        const uint32_t end = by_task ? kSaveMs + 1 + write : 0;
+        CHECK(by_task && stuck ? !s.light_ms && s.restart_ms == kSaveMs + kStuckMs : !s.restart_ms);
+        if (by_task && stuck) {  // never dark for good: the start after it has light at once, and stays
+          Start again = s;
+          again.reset = 3, again.light_ms = again.restart_ms = 0, again.passes = again.counted = 0;
+          again.run();
+          CHECK(!again.restart_ms && again.light_ms == ready && again.passes > 10000);
+        }
+        CHECK(by_task && stuck ? !s.light_ms : s.light_ms <= (end > ready ? end : ready) + 1 + s.ends_late);
       }
   // The same with two real threads: what the task touches is never touched by the other side.
   for (int i = 0; i < 3000; i++) {

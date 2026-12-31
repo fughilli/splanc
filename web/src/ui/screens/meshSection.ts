@@ -16,7 +16,7 @@
  */
 
 import { Button, Sheet, Switch, confirmDialog, toast } from "../kit";
-import { deviceCanGateway, isBridgeFirmware, MESH_GATEWAY_LAMPS, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
+import { deviceCanGateway, deviceHasWayOut, isBridgeFirmware, MESH_GATEWAY_LAMPS, WAY_OUT_STEPS, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
 import { admitPending, canInvite, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, leaveMeshAsAdmin, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
@@ -138,6 +138,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       // Its mesh may never answer (it is off, or out of reach): the way out is here too.
       if (rec) el.append(removeSelfRow({ name: opts.deviceName, node: m.node, meshName: m.meshName }, rec, "quiet"));
       else if (held) el.append(leaveWithTokenRow(held));
+      else if (m.wayOut) el.append(...wayOutBox(m.wayOut));
       return;
     }
     if (m.olderKey && rec) {
@@ -197,10 +198,10 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
           "div",
           "mesh-row-hint",
           "This mesh was created on another phone or browser, which holds its admin key. Manage it there, " +
-            "or bring it here with that phone's mesh backup. If the key is lost, reset the fixture's mesh from " +
-            "its USB console (MESH LEAVE).",
+            "or bring it here with that phone's mesh backup.",
         ),
       );
+      if (m.wayOut && !held) el.append(...wayOutBox(m.wayOut));
       const actions = h("div", "mesh-actions");
       if (held) {
         // A fixture shared on its own (a "fixture" share link): its token lets this phone
@@ -400,6 +401,30 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       void deviceEvents.dropMissed(device);
       toast(`${self.name} removed from the mesh`);
       done?.();
+    });
+  };
+
+  /** The way out of a mesh whose key is gone: what opens it, or the button while it is open. */
+  const wayOutBox = (w: "open" | "steps" | "update"): HTMLElement[] => {
+    if (w === "update") return [h("div", "mesh-row-hint", "If that phone is gone, update this fixture first: newer firmware lets you take it out of the mesh here.")];
+    if (w === "steps") return [h("div", "mesh-row-hint", `If that phone is gone, you can take the fixture out of the mesh yourself. ${WAY_OUT_STEPS} Then come back here.`)];
+    const actions = h("div", "mesh-actions");
+    const out = Button({ label: "Take it out of this mesh", variant: "danger", onClick: () => void leaveByWayOut(out) });
+    actions.append(out);
+    return [h("div", "mesh-row-hint", "It was switched off and on 6 times: for 2 minutes you can take it out of its mesh here."), actions];
+  };
+
+  const leaveByWayOut = async (btn: HTMLButtonElement): Promise<void> => {
+    const ok = await confirmDialog({
+      title: `Take ${opts.deviceName} out of this mesh?`,
+      message: "It leaves the mesh and turns its mesh off. The other fixtures keep playing. You can add it to a mesh of your own afterwards.",
+      confirmLabel: "Take it out",
+      danger: true,
+    });
+    if (!ok) return;
+    await act(btn, async () => {
+      await leaveMesh(client);
+      toast(`${opts.deviceName} left the mesh`);
     });
   };
 
@@ -862,7 +887,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       tok?.fill(0);
     }
     if (rec?.role === "admin") await renew(s, rec);
-    const model = meshSectionModel(s, rec, opts.deviceName);
+    const model = meshSectionModel(s, rec, opts.deviceName, deviceHasWayOut(client.welcome));
     let wait = olderKeyWaits.get(client);
     if (!wait) olderKeyWaits.set(client, (wait = new OlderKeyWait()));
     model.olderKey = wait.due(model.olderKey, Date.now());

@@ -5334,9 +5334,11 @@ pub const FEATURES: &[&str] = features!();
 /// "mesh_scenes": scenes (docs/design/mesh-messaging.md §4, scene_ffi.rs): `store_scene`,
 /// `cue_scene` (both also relayed), `get_scenes`, a schedule rule's / loop entry's scene, and
 /// a gateway's catch-up sends a joining member the cued scene.
+/// "mesh_way_out": six short power-ons let the connected app take it out of a mesh whose
+/// administrator is gone (power_rhythm_core.h, `MeshState.way_out_s`).
 #[cfg(all(lm_mesh, not(lm_ota_inapp)))]
 pub const FEATURES: &[&str] =
-    features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite", "mesh_topics", "mesh_scenes");
+    features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite", "mesh_topics", "mesh_scenes", "mesh_way_out");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 ///

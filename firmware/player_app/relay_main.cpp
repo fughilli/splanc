@@ -1327,7 +1327,7 @@ void setup() {
   // LK_FE_DFU), but only on our layout: a bodged board still on 1.18/1.19's huge_app has no
   // flasher to restart into, so it doesn't claim LK_FE_DFU and its P4 keeps updating it
   // through the ROM (link_transport.cpp c6_update_older).
-  frontend_link_set_features(LK_FE_MESH | LK_FE_MESH_GW | (c6dfu_have_flasher() ? LK_FE_DFU : 0));
+  frontend_link_set_features(LK_FE_MESH | LK_FE_MESH_GW | LK_FE_WAY_OUT | (c6dfu_have_flasher() ? LK_FE_DFU : 0));
   // The SDIO slave first: the P4 probes for this front end as soon as it boots.
   frontend_link_begin();
   // The mesh's wss connection ends with its owner's session (mesh_app); the link's own

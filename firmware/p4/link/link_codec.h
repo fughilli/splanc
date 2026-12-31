@@ -102,6 +102,9 @@ enum {
   // The flasher protocol, both ways (firmware/c6dfu/c6dfu_proto.h): payload[1] is the
   // command (| 0x80 in replies).
   LK_OP_FLASH = 11,
+  // Front end -> P4: the way out of an old mesh was used (LK_FE_WAY_OUT): stop showing it,
+  // and note it in the event list. Payload: op, then `how` (mesh_glue.h lm_mesh_way_out_used).
+  LK_OP_WAY_OUT_USED = 12,
 };
 enum { LK_TIME_PING_LEN = 9, LK_TIME_PONG_LEN = 17, LK_STAGED_LEN = 6 };
 
@@ -123,6 +126,9 @@ enum {
   // a 1.19.2 front end sends bit 1 as LK_FE_MESH_GW, and a P4 reading that as DFU-capable
   // would mark the C6 as on the flasher layout and command a restart it never obeys.
   LK_FE_DFU = 1 << 3,
+  // the front end opens the way out of an old mesh when the P4 sends it "MESH WAYOUT <ms>"
+  // (player_app/power_rhythm_core.h): the P4's Welcome says "mesh_way_out"
+  LK_FE_WAY_OUT = 1 << 4,
 };
 
 // The P4's HEARTBEAT body (P4 -> front end; empty from older P4 images): the player status a
