@@ -58,6 +58,8 @@ export interface OtaDevice {
    * matched in order): the driver then keeps OtaOptions.window chunks in flight. */
   readonly otaPipelined?: boolean;
   otaFinish(): Promise<OtaStatusFlat>;
+  /** Drop a transfer that nobody finishes. */
+  otaAbort?(): Promise<OtaStatusFlat>;
   /** Restart into the installed firmware, or into the updater. */
   otaReboot?(target: "TARGET_APP" | "TARGET_LOADER"): Promise<OtaStatusFlat>;
   /** One round trip (ms); rejects without an answer within `timeoutMs`. */

@@ -52,6 +52,10 @@ class Lamp implements OtaDevice {
   plain = true;
   /** Not yet: it answers so this many times first. */
   notYet = 0;
+  /** A write somebody else began and left. */
+  leftOpen = false;
+  aborts = 0;
+  safe = false;
   /** It runs, but never confirmed its firmware: until its next start (#792). */
   unconfirmed = false;
   dropAt = -1;
@@ -164,12 +168,19 @@ class Lamp implements OtaDevice {
   otaFinish(): Promise<OtaStatusFlat> {
     throw new Error("nothing is installed in this step");
   }
+  otaAbort(): Promise<OtaStatusFlat> {
+    this.aborts++;
+    this.leftOpen = false;
+    return Promise.resolve(this.st("STATE_IDLE"));
+  }
   otaReboot(target: string): Promise<OtaStatusFlat> {
     assert.equal(target, "TARGET_APP", "never into its updater: that visit has no end");
     if (this.mode === "loader") {
       this.go("app");
       this.dark--; // the same dark time
-    } else if (this.notYet > 0) return this.notYet--, Promise.resolve(this.st("STATE_IDLE", "not_settled"));
+    } else if (this.safe) return Promise.resolve(this.st("STATE_IDLE", "safe_start"));
+    else if (this.leftOpen) return Promise.resolve(this.st("STATE_IDLE", "loader_writing"));
+    else if (this.notYet > 0) return this.notYet--, Promise.resolve(this.st("STATE_IDLE", "not_settled"));
     else if (!this.plain) return Promise.resolve(this.st("STATE_IDLE"));
     else if (this.goneAtRestart) this.welcome = null;
     else this.go("app");
@@ -213,6 +224,21 @@ test("a start that hasn't counted yet: the restart is asked for again, not left 
   const parts = new Set<string>();
   assert.equal(await finishUpdater(lamp, release(), opts({ onStatus: (p) => void parts.add(p) })), "new");
   assert.deepEqual([parts.has("switch"), lamp.dark], [false, 3]);
+});
+
+test("a write that was left open is dropped, not waited for", async () => {
+  const lamp = new Lamp();
+  lamp.leftOpen = true;
+  assert.equal(await finishUpdater(lamp, release(), opts()), "new");
+  assert.deepEqual([lamp.aborts, lamp.dark], [1, 3]);
+});
+
+test("a lamp in safe start is left alone", async () => {
+  const lamp = new Lamp();
+  lamp.safe = true;
+  await assert.rejects(finishUpdater(lamp, release(), opts()), code("safe_start"));
+  assert.deepEqual([lamp.dark, lamp.place], [0, "old"]);
+  assert.match(await lampBusy({ type: "welcome", safeStart: { reason: 2 } } as unknown as WelcomeMessage, {}), /safe settings/);
 });
 
 test("a lamp that never confirmed its new firmware: switched off and on once, then as usual", async () => {

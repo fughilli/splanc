@@ -68,6 +68,8 @@ export interface UpdaterStepOptions {
 export const RESTART_TEXT = "Restarting the lamp. The light goes off for a moment.";
 export const switchText = (n: number): string => `Switch the lamp off, then on again (${n} of ${MAX_RESTARTS}).`;
 export const leaveOnText = (n: number, s: number): string => `Now leave the lamp on (${n} of ${MAX_RESTARTS}): ${s} s`;
+/** It runs with safe settings after failed starts: no time to replace its updater. */
+const SAFE_START_TEXT = "The lamp had trouble starting and runs with safe settings now. Sort that out first (its page says how), then finish the update.";
 /** Once, for a lamp that runs its new firmware but hasn't confirmed it: rare, and it doesn't get
  * over it while it runs (#792). A start of its own does it. */
 const CONFIRM_TEXTS = [() => "Switch the lamp off, then on again.", (s: number) => `Now leave the lamp on: ${s} s`] as const;
@@ -96,10 +98,15 @@ export async function restartOnce(dev: OtaDevice, opts: UpdaterStepOptions): Pro
     try {
       const st = await dev.otaReboot("TARGET_APP");
       if (st.state === "STATE_REBOOTING") break;
+      if (st.error === "safe_start") throw new OtaError("safe_start", SAFE_START_TEXT);
+      // A write that somebody began and left stays open until it is dropped: waiting won't end it.
+      // Nothing of it is in place yet, or the lamp wouldn't ask for more starts.
+      if (st.error === "loader_writing") await dev.otaAbort?.();
       // It could, but not just now (this start hasn't counted yet, ...): asked again.
       if (!["not_settled", "not_proven", "loader_writing"].includes(st.error) || tries >= SETTLE_TRIES) return false;
       await (opts.sleep ?? pause)(SETTLE_MS);
-    } catch {
+    } catch (e) {
+      if (e instanceof OtaError) throw e;
       break; // The answer was lost: the lamp may be restarting already. What comes back tells.
     }
   }
@@ -196,6 +203,7 @@ export function unlocking(dev: OtaDevice, unlock: () => Promise<boolean>): OtaDe
     otaBegin: (m, down, epoch) => open(() => dev.otaBegin(m, down, epoch)),
     otaChunk: (offset, data) => dev.otaChunk(offset, data),
     otaFinish: () => dev.otaFinish(),
+    ...(dev.otaAbort ? { otaAbort: () => open(() => dev.otaAbort!()) } : {}),
     ...(dev.otaReboot ? { otaReboot: (target: "TARGET_APP" | "TARGET_LOADER") => open(() => dev.otaReboot!(target)) } : {}),
     waitForWelcome: (pred, ms) => dev.waitForWelcome(pred, ms),
     ...(dev.expectRestart ? { expectRestart: () => dev.expectRestart!() } : {}),
@@ -337,6 +345,7 @@ const AWAY_MS: readonly [number, number] = [20_000, 6 * 60_000];
 /** Why the light shouldn't go off now, "" when nothing speaks against it. A question the lamp
  * doesn't answer (no such feature) says nothing. */
 export async function lampBusy(w: WelcomeMessage | null, dev: LampLife, now = Date.now()): Promise<string> {
+  if ((w as { safeStart?: object | null } | null)?.safeStart) return SAFE_START_TEXT;
   const has = (f: string): boolean => (w?.features ?? []).includes(f);
   const quiet = <T>(p: Promise<T> | undefined): Promise<T | null> => (p ?? Promise.resolve(null)).catch(() => null);
   const mesh = has("mesh") ? await quiet(dev.getMesh?.()) : null;
