@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 
 # The time after a load, on top of the 1.0 to 1.6 s of drain and flood, before the next one. A lock is
-# kept after 7 to 11 relocks (0.2 to 0.3 s each), 2.0 to 2.8 s after the load, and later when
-# more relocks are bad. A load that needs longer ends without a kept lock and doesn't count
-# (MIN_VERDICTS). It must also stay short: 240 frames after the keep (4.2 s and more) the
-# firmware rechecks the lock. The next load comes before that, so no recheck runs here.
+# kept after 5 or more relocks (0.2 to 0.3 s each), 1.5 s after the load or later; with many bad
+# relocks, or a rule that wants more of them, up to 3 s. A load that needs longer ends without a
+# kept lock and doesn't count (MIN_VERDICTS). It must also stay short: 240 frames after the keep
+# (4.2 s and more) the firmware rechecks the lock. The next load comes before that, so no recheck
+# runs here.
 PAUSE_S = 2.5
 # Kept locks needed for a verdict (a generation cut short by the next load has none).
 MIN_VERDICTS = 80

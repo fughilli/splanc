@@ -50,7 +50,7 @@ def test_the_ceilings_hold():
 
 
 def test_the_next_load_comes_before_the_first_recheck():
-    # A lock is kept 7 relocks (9 frames each) after 8 unlocked frames at the earliest, and is rechecked
+    # A lock is kept 5 relocks (9 frames each) after 8 unlocked frames at the earliest, and is rechecked
     # 240 frames later (cache_lock.h kConfirm, kProbe, kRecheckFrames). The longest load is a
     # flooded one: 1.6 s and the pause. Deck B renders at up to 55 fps in that time.
-    assert 1.6 + core.PAUSE_S < (8 + 7 * 9 + 240) / 55
+    assert 1.6 + core.PAUSE_S < (8 + 5 * 9 + 240) / 55
