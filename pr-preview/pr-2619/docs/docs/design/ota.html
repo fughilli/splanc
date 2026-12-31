@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Firmware updates over the air (split loader + app) - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -1357,6 +1357,11 @@ installed by accident.</p></li>
 <p>The sensor core landed on client 48–56 and server 27–30, and #325’s firmware
 ramps take client 60–62 and server 40. These numbers leave client 57–69 and
 server 31 free for other in-flight branches.</p>
+<p><code class="docutils literal notranslate"><span class="pre">ota_reboot{TARGET_APP}</span></code> to a running C6 app restarts it plainly (<code class="docutils literal notranslate"><span class="pre">REBOOTING</span></code>, then a
+restart 0.4 s later, not through the loader), so a client can collect the clean starts a
+loader write needs. A pending restart into the loader is called off instead (<code class="docutils literal notranslate"><span class="pre">IDLE</span></code>).
+It is refused with <code class="docutils literal notranslate"><span class="pre">IDLE</span></code> and <code class="docutils literal notranslate"><span class="pre">not_proven</span></code>, <code class="docutils literal notranslate"><span class="pre">loader_writing</span></code>, <code class="docutils literal notranslate"><span class="pre">safe_start</span></code> or <code class="docutils literal notranslate"><span class="pre">not_settled</span></code>
+(this start not yet counted good, about 20 s after it).</p>
 <p><strong>Flow:</strong></p>
 <ol class="arabic simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">ota_begin</span></code> to the app gets <code class="docutils literal notranslate"><span class="pre">REBOOTING</span></code>.</p></li>
