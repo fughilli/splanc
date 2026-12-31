@@ -38,7 +38,7 @@ use splanc_mesh::stack::{EpochSource, Event, SendError, REPLY_TIMEOUT_US};
 use splanc_mesh::topo::{self, Link, PoseC, PoseKnown, Topo, TX_UNKNOWN};
 use splanc_mesh::NodeId;
 
-use crate::{Mesh, P};
+use crate::{Mesh, NO_CONN, P};
 
 /// Relayed controls waiting for the transport (a member).
 pub const INBOX: usize = 2;
@@ -739,6 +739,9 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                     n.u(5, u64::from(l.own_s != 0));
                 });
             }
+            if with_nearby {
+                st.u(41, m.way_out_s(now_us));
+            }
             // The topology (GetMesh.topology): this fixture's own, and the next page.
             if topo.is_some() {
                 write_pose_known(st, 26, 29, &s.topo.pose);
@@ -1189,6 +1192,44 @@ fn key8(b: Option<&[u8]>) -> Option<[u8; 8]> {
     b?.try_into().ok()
 }
 
+/// How long one link (Wi-Fi or Bluetooth) has the way out to itself without using it.
+const WAY_OUT_TURN_US: i64 = 20_000_000;
+
+impl Mesh {
+    /// Seconds the way out stays open (0: closed).
+    fn way_out_s(&self, now_us: i64) -> u64 {
+        ((self.way_out_until_us - now_us).max(0) as u64).div_ceil(1_000_000)
+    }
+
+    /// The way out is open and it is `conn`'s turn. A turn doesn't grow by asking again, so
+    /// nobody can sit on the window: after it the next connection that asks gets its own.
+    fn way_out_claim(&mut self, conn: usize, now_us: i64) -> bool {
+        if self.way_out_s(now_us) == 0 {
+            return false;
+        }
+        if self.way_out_conn != NO_CONN {
+            if usize::from(self.way_out_conn) == conn {
+                return true;
+            }
+            if now_us - self.way_out_turn_us < WAY_OUT_TURN_US {
+                return false;
+            }
+        }
+        (self.way_out_conn, self.way_out_turn_us) = (conn as u8, now_us);
+        true
+    }
+}
+
+/// The lamp was switched off and on in the rhythm: open the way out for `ms` from now (0
+/// closes it). Changes nothing else.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_way_out(m: *mut Mesh, ms: u32, now_us: i64) {
+    let m = &mut *m;
+    m.way_out_until_us = if ms == 0 { 0 } else { now_us + i64::from(ms) * 1000 };
+    m.way_out_conn = NO_CONN;
+    m.way_out_used = 0;
+}
+
 /// Carry out one `mesh_admin` from connection `conn`: (error, value).
 fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
     // On a fixture that holds an admin key, joining another mesh or leaving needs this
@@ -1201,7 +1242,9 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
         (Some(t), Some(o)) => ct_eq(t, &o),
         _ => false,
     };
-    let may_reprovision = !held || by_token || m.stack.signing_session(conn);
+    let entitled = !held || by_token || m.stack.signing_session(conn);
+    let by_way_out = !entitled && matches!(a.op, op::PROVISION | op::LEAVE) && m.way_out_claim(conn, now_us);
+    let may_reprovision = entitled || by_way_out;
     match a.op {
         op::PROVISION => {
             if !may_reprovision {
@@ -1249,6 +1292,8 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
             }
             m.dirty = true;
             m.want_off = false;
+            m.way_out_until_us = 0;
+            m.way_out_used = 2 * by_way_out as u8;
             // Presence only: secrets are never logged.
             m.log(format_args!(
                 "[mesh] provisioned mesh_id={mesh_id:08x} mode={} site_secret={} admin_key={} groups={} conn={conn}",
@@ -1307,7 +1352,16 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
             m.owner_token = None;
             m.want_off = true;
             m.dirty = true;
-            m.log(format_args!("[mesh] left the mesh (app, conn={conn}{})", if by_token { ", provisioner token" } else { "" }));
+            m.way_out_until_us = 0;
+            m.way_out_used = by_way_out as u8;
+            let how = if by_token {
+                ", provisioner token"
+            } else if by_way_out {
+                ", way out"
+            } else {
+                ""
+            };
+            m.log(format_args!("[mesh] left the mesh (app, conn={conn}{how})"));
             (aerr::OK, 0)
         }
         _ => {
@@ -1642,6 +1696,9 @@ pub unsafe extern "C" fn ns_mesh_conn_closed(m: *mut Mesh, conn: u32) {
         ));
     }
     m.stack.connection_changed(c);
+    if usize::from(m.way_out_conn) == c {
+        m.way_out_conn = NO_CONN;
+    }
     if m.gw.log_out.is_some_and(|o| usize::from(o.0) == c) {
         m.gw.log_out = None;
     }
