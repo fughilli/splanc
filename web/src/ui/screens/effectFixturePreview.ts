@@ -1,6 +1,8 @@
 import type { OutputMap, Topology } from "@ledmapper/protocol";
 import { generateFixture } from "../../effects/fixtures";
 import { sceneUniformValues } from "../../effects/scene";
+import { linkLayoutGroups } from "../../fx/groupLink";
+import type { LedGroupsDoc } from "../../geom/ledGroups";
 import { isStripEffect, isTopologyAware } from "../../fx/effectTopology";
 import { LiveEffectPreview } from "../../fx/livePreview";
 import { compileScript, deriveLedTopology, FxPreview } from "../../fx/preview";
@@ -16,6 +18,7 @@ import { MapView } from "../mapview";
 export interface FixtureLayout {
   map: OutputMap;
   topology?: Topology | undefined;
+  groups?: LedGroupsDoc | undefined;
 }
 
 const MAX_STAGE_EDGE = 384;
@@ -227,6 +230,11 @@ export class EffectFixturePreview {
       // Keep dense maps legible in the desktop details rail at 1× pixel density.
       view.ledPointScale = Math.max(0.45, Math.min(1, Math.sqrt(450 / ledCount)));
       const preview = await FxPreview.create(compiled.bytecode);
+      if (version !== this.version) {
+        preview.dispose();
+        return;
+      }
+      await linkLayoutGroups(preview, compiled.bytecode, fixture, () => version === this.version);
       if (version !== this.version) {
         preview.dispose();
         return;

@@ -375,3 +375,20 @@ test("a whole map is never marked partial", async () => {
   if (st.kind !== "unsaved") return;
   assert.equal(st.info.partial, undefined);
 });
+
+test("a change of the lamp's LED groups alone is read again (#2580)", async () => {
+  let pulls = 0;
+  let hash = 1;
+  const src = {
+    isConnected: true,
+    welcome: { mac: "AA", features: FEATURES },
+    peekStoredMap: async () => ({ totalLen: 900, hasTopology: false, prefix: bundleBytes("map-g", 4, []), groupsHash: hash }),
+    pullStoredMap: async () => (pulls++, { map: { mapId: "map-g", leds: [] } } as unknown as MappingBundle),
+  };
+  await svc.pull(src);
+  await svc.pull(src);
+  assert.equal(pulls, 1);
+  hash = 2; // same map, same size
+  await svc.pull(src);
+  assert.equal(pulls, 2);
+});

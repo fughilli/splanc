@@ -346,8 +346,8 @@ export function ShowModeScreen(_router: Router): Screen {
         return (await mapStore.get(own.local.id)) ?? null;
       }
       if (own.kind === "unsaved") {
-        const { map, topology } = own.bundle ?? (await deviceMaps.pull(c)).bundle;
-        return map?.leds.length ? { map, topology } : null;
+        const { map, topology, groups } = own.bundle ?? (await deviceMaps.pull(c)).bundle;
+        return map?.leds.length ? { map, topology, groups } : null;
       }
     }
     const saved = deviceMap(f.deviceId);

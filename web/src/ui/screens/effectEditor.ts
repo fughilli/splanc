@@ -2438,7 +2438,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       await c.submitEffect(effectId, bytecode, true);
       pushed();
       const name = c.welcome?.deviceName;
-      return name ? { kind: "sent", device: name } : { kind: "sent" };
+      return { kind: "sent", groupWarnings: groupWarns, ...(name ? { device: name } : {}) };
     } catch (e) {
       if (e instanceof UploadUnansweredError) {
         devStatus.textContent = e.message;

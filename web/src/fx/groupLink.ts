@@ -203,6 +203,22 @@ export async function linkPreview(
   else vm.clearLink();
 }
 
+/** {@link linkPreview} for a preview drawn on a saved layout. A preview is still worth
+ * showing with empty groups, so this never throws. */
+export async function linkLayoutGroups(
+  vm: Pick<FxPreview, "linkModule" | "clearLink">,
+  fxb: Uint8Array,
+  layout: { map: { leds: readonly unknown[]; ledCount?: number }; groups?: LedGroupsDoc | undefined } | null | undefined,
+  live?: () => boolean,
+): Promise<void> {
+  if (!layout?.groups) return;
+  try {
+    await linkPreview(vm, fxb, layout.groups, Math.max(layout.map.leds.length, layout.map.ledCount ?? 0), live);
+  } catch (e) {
+    console.warn("[groups] not linked in the preview:", e);
+  }
+}
+
 /** An `.fxm` with every slot empty: binding it puts every group query of the core at its
  * default (what a fixture whose groups no longer have any queried path should show). */
 export function emptyModule(importHash: number, nSlots: number, groupsHash: number): Uint8Array {

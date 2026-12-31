@@ -226,7 +226,7 @@ export class ShowPreviews {
       this.ensureWorker().postMessage({
         live: {
           id, source, animate: this.animate, canvas: offscreen, size: devicePixels(MAX_TILE_EDGE),
-          layout: layout && { map: layout.map, topology: layout.topology },
+          layout: layout && { map: layout.map, topology: layout.topology, groups: layout.groups },
           // A cue sends the program alone, so the deck starts on its defaults.
           uniforms: undefined,
           assetRoot: new URL(".", document.baseURI).href,
