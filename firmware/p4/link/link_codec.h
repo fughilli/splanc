@@ -155,7 +155,10 @@ enum {
   // The session is owner-unlocked (kiosk_unlock on it; the P4's kiosk gate is per session):
   // the BLE central, and wss sessions 1..3 (lk_unlock_bit).
   LK_ST_UNLOCKED_BLE = 1 << 1,
-  LK_ST_UNLOCKED_WS1 = 1 << 2,
+  LK_ST_UNLOCKED_WS1 = 1 << 2,  // .. 1 << 4 (WS3)
+  // The P4 is in its bare start (#2435): it read no settings, kiosk.cfg included. Sent with
+  // LK_ST_KIOSK and no LK_ST_UNLOCKED_* bits: the front end treats the lamp as locked.
+  LK_ST_LOCK_UNREAD = 1 << 5,
 };
 
 // The LK_ST_UNLOCKED_* bit of front-end session `session` (0: none, never unlocked).

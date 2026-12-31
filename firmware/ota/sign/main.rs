@@ -29,6 +29,8 @@
 //!       A signed key-epoch record (docs/design/ota.md "Key rotation"): raise the
 //!       epoch to N and revoke the listed key ids, signed by key SIGNER.
 //!   ota_sign verify-epoch --ring 0=release.pub,1=backup.pub --in rec.bin
+//!   ota_sign offer --package P --ring 0=a.pub,1=b.pub --chip esp32p4 --room N --floor N
+//!                  [--chunk N] [--allow-downgrade]   (a package through the receiver's checks)
 //!
 //! sign takes --key-id (0 release, the default; 1 backup; 2 next) and
 //! --security-version (0..255, default 0), carried in the manifest's flags; verify
@@ -364,6 +366,88 @@ fn keygen(a: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// `offer`: a package through the receiver's own checks, in the P4's order (ota_p4.cpp
+/// on_begin / on_chunk / on_finish): manifest, ring key, signature, the session's offer
+/// checks (board, version floor, room), every chunk's plan, all bytes in. The same C ABI
+/// functions the firmware calls; only the P-256 verifier is the host's (p256), the lamp's
+/// is mbedtls (both pass ota_kat.h). Prints {"result": "ok" | refusal, "stage": ...}.
+fn offer(a: &Args) -> Result<(), String> {
+    use splanc_ota::capi::*;
+    let pkg_path = a.req("--package")?;
+    let pkg = fs::read(&pkg_path).map_err(|e| format!("{pkg_path}: {e}"))?;
+    if pkg.len() <= manifest::ENCODED_LEN {
+        return Err("not a package".into());
+    }
+    let (mf, payload) = pkg.split_at(manifest::ENCODED_LEN);
+    let chip: u16 = match a.req("--chip")?.as_str() {
+        "esp32p4" => splanc_ota::image::CHIP_ESP32P4,
+        "esp32c6" => splanc_ota::image::CHIP_ESP32C6,
+        other => return Err(format!("unknown chip {other}")),
+    };
+    let room: u32 = a.req("--room")?.parse().map_err(|_| "bad --room")?;
+    let floor: u32 = a.req("--floor")?.parse().map_err(|_| "bad --floor")?;
+    let downgrade = a.0.iter().any(|x| x == "--allow-downgrade");
+    let say = |result: &str, stage: &str| {
+        println!("{{\"result\":\"{result}\",\"stage\":\"{stage}\"}}");
+        Ok(())
+    };
+    let code = |p: *const std::os::raw::c_char| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned();
+    // The ring: --ring ID=FILE,... (the keys this image trusts).
+    let mut mask = 0u32;
+    for spec in a.req("--ring")?.split(',') {
+        let (kid, _) = spec.split_once('=').ok_or("--ring wants ID=FILE,...")?;
+        let id: u8 = kid.parse().map_err(|_| "bad ring id")?;
+        if ring_key(a, id).is_ok() {
+            mask |= 1 << id;
+        }
+    }
+    let mut mc: OtaManifestC = unsafe { std::mem::zeroed() };
+    if !unsafe { ota_manifest_parse(mf.as_ptr(), mf.len(), &mut mc) } {
+        return say("bad_manifest", "manifest");
+    }
+    let st = OtaKeyStateC { epoch: 0, revoked: 0, security_floor: 0 };
+    let mut id = 0u8;
+    let e = unsafe { ota_key_select(mf.as_ptr(), mf.len(), mask, &st, &mut id) };
+    if !e.is_null() {
+        return say(&code(e), "key");
+    }
+    let sig_ok = match (ring_key(a, id), Signature::from_slice(&mc.signature)) {
+        (Ok(vk), Ok(sig)) => vk.verify(&mc.signed_bytes, &sig).is_ok(),
+        _ => false,
+    };
+    let e = unsafe {
+        ota_session_begin(mf.as_ptr(), mf.len(), sig_ok, room, chip, floor, downgrade, std::ptr::null(), 0)
+    };
+    if !e.is_null() {
+        return say(&code(e), "begin");
+    }
+    let step = match a.opt("--chunk") {
+        Some(c) => c.parse::<usize>().map_err(|_| "bad --chunk")?,
+        None => splanc_ota::session::max_chunk_for_chip(chip) as usize,
+    };
+    let mut off = unsafe { ota_session_offset() } as usize;
+    while off < payload.len() {
+        let end = (off + step).min(payload.len());
+        let mut p = OtaPlanC { erase_off: 0, erase_len: 0, write_at: 0, len: 0 };
+        let e = unsafe { ota_session_plan(off as u32, payload[off..end].as_ptr(), end - off, chip, &mut p) };
+        if !e.is_null() {
+            return say(&code(e), &format!("chunk at {off}"));
+        }
+        unsafe { ota_session_commit(&p) };
+        off += p.len as usize;
+    }
+    let e = ota_session_finish_ready();
+    if !e.is_null() {
+        return say(&code(e), "finish");
+    }
+    let mut want = [0u8; 32];
+    unsafe { ota_session_sha256(want.as_mut_ptr()) };
+    if want != sha256(payload) {
+        return say("bad_hash", "verify");
+    }
+    say("ok", "verify")
+}
+
 fn run() -> Result<(), String> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = argv.first().cloned() else {
@@ -379,6 +463,7 @@ fn run() -> Result<(), String> {
         "sign" => sign(&a),
         "stream" => stream(&a),
         "verify" => verify(&a),
+        "offer" => offer(&a),
         "check-pub" => {
             // A keys/*.pub file: a valid on-curve P-256 point, printed in the file format
             // (lowercase hex SEC1 uncompressed) — what `pubkey` prints for its private key.
