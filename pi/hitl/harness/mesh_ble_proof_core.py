@@ -10,6 +10,10 @@ import secrets
 PROVE_S = 20.0
 
 LINK_RX = re.compile(r"link=Some\(\((\w+), (\w+), (\d+), (-?\d+), (-?\d+), (\d+), (\d+)\)\)")
+LINK_LINE_RX = re.compile(
+    r"\[mesh\] ble link (?:up: (?:central to|peripheral of) ((?:[0-9a-f]{2}:){5}[0-9a-f]{2})|down)"
+)
+BASE_MAC_RX = re.compile(r"^(?:BASE )?MAC: +((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\s*$", re.M)
 PEERS_RX = re.compile(r"\[mesh\] topic .*?\bpeers=(\d+)")
 
 
@@ -63,6 +67,62 @@ def parse_ble(line: str) -> dict | None:
         except ValueError:
             out[k] = v
     return out
+
+
+def ble_address(flash_log: str) -> str:
+    """A C6's Bluetooth address as another lamp's link-up line names it: static random, from
+    its Bluetooth MAC, which is the base MAC (esptool's, from the flash log) + 2."""
+    m = BASE_MAC_RX.search(flash_log)
+    if not m:
+        raise ValueError("no base MAC in the flash log")
+    n = int(m.group(1).replace(":", ""), 16) + 2
+    b = bytearray(n.to_bytes(6, "big"))
+    b[0] |= 0xC0
+    return ":".join(f"{x:02x}" for x in b)
+
+
+def link_spans(lines: list[tuple[float | None, str]]) -> list[dict]:
+    """A lamp's Bluetooth links from its console, oldest first: {peer, up, down}, with the
+    lines' rig-clock seconds (`down` None: still up). A down line without a link is an
+    attempt that failed."""
+    out: list[dict] = []
+    for t, text in lines:
+        m = LINK_LINE_RX.search(text)
+        if not m or t is None:
+            continue
+        if out and out[-1]["down"] is None:  # a lamp has one link: a new one ends the last
+            out[-1]["down"] = t
+        if m.group(1):
+            out.append({"peer": m.group(1), "up": t, "down": None})
+    return out
+
+
+def held_by_stranger(spans: list[dict], own: set[str]) -> bool:
+    """Whether the lamp's link of now is with a board that is not part of the test. Boards on
+    other rigs are in Bluetooth range (#1855)."""
+    return bool(spans) and spans[-1]["down"] is None and spans[-1]["peer"] not in own
+
+
+def own_durations(spans: list[dict], own: set[str]) -> list[float]:
+    """How long each closed link with one of the test's own boards held."""
+    return [
+        round(x["down"] - x["up"], 1) for x in spans if x["peer"] in own and x["down"] is not None
+    ]
+
+
+def stranger_s(spans: list[dict], own: set[str], since: float, now: float) -> float:
+    """How long since `since` boards that are not part of the test held the lamp's one
+    connection."""
+    return sum(
+        max(0.0, (x["down"] or now) - max(since, x["up"])) for x in spans if x["peer"] not in own
+    )
+
+
+def own_foreign_closes(count: int, spans: list[dict], own: set[str]) -> int:
+    """Of `count` links the lamp closed as foreign, those that must be with the test's own
+    boards: every stranger's link that ended may have been one of them."""
+    strangers = sum(x["peer"] not in own and x["down"] is not None for x in spans)
+    return max(0, count - strangers)
 
 
 def peers_of(lines: list[str]) -> int | None:
