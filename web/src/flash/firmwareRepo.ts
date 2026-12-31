@@ -69,11 +69,21 @@ export async function loadFlashRequest(entry: FirmwareEntry): Promise<FlashReque
     }),
   );
 
-  if (manifest.ota?.package) {
-    const res = await fetch(`${base}/${manifest.ota.package}`, { cache: "no-cache" });
-    if (res.ok) return { entry, manifest, images, otaPackage: new Uint8Array(await res.arrayBuffer()) };
-  }
-  return { entry, manifest, images };
+  const file = async (name: string | undefined): Promise<Uint8Array | undefined> => {
+    if (!name) return undefined;
+    const res = await fetch(`${base}/${name}`, { cache: "no-cache" });
+    return res.ok ? new Uint8Array(await res.arrayBuffer()) : undefined;
+  };
+  const [otaPackage, loader, back] = await Promise.all([
+    file(manifest.ota?.package),
+    file(manifest.ota?.loaderPackage),
+    file(manifest.ota?.loaderReturnPackage),
+  ]);
+  return { entry, manifest, images, ...(otaPackage ? { otaPackage } : {}), ...loaders(loader, back) };
+}
+
+function loaders(loader: Uint8Array | undefined, back: Uint8Array | undefined): Pick<FlashRequest, "loaders"> {
+  return loader || back ? { loaders: { ...(loader ? { loader } : {}), ...(back ? { back } : {}) } } : {};
 }
 
 /** Resolve raw flashbundle `.tar` bytes (all files stored under their basenames by
@@ -107,6 +117,7 @@ function tarBytesToFlashRequest(entry: FirmwareEntry, bytes: Uint8Array): FlashR
     manifest,
     images,
     ...(otaPackage ? { otaPackage } : {}),
+    ...loaders(members.get(manifest.ota?.loaderPackage ?? ""), members.get(manifest.ota?.loaderReturnPackage ?? "")),
     ...(keyEpoch ? { keyEpoch } : {}),
   };
 }

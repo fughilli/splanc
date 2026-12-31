@@ -470,13 +470,20 @@ const MAX_UNANSWERED = 2;
 
 /** A request that got no reply in time (the link stalled; the socket may still
  * look open) — as opposed to one that failed because the socket closed. */
-function timedOut(e: unknown): boolean {
+export function timedOut(e: unknown): boolean {
   return e instanceof Error && (e.name === "RequestTimeoutError" || /timed out/i.test(e.message));
 }
+
+/** Refusal "loader_unproven": no usable updater is in place (net/loaderWrite.ts puts one there). */
+export const LOADER_UNPROVEN_TEXT =
+  "Finish preparing this lamp first. Its updater, which installs new firmware, isn't ready yet. The lamp keeps running meanwhile.";
+/** The lamp starts a newly written updater once before it relies on it: 8.0 s without light, measured on four C6 boards. */
+export const PROVING_TEXT = "Checking the lamp's new updater. The light goes off for about 8 seconds.";
 
 /** What the user reads for a lamp's refusal (OtaStatus.error); a code without a text is shown
  * as it is. */
 export const OTA_REFUSALS: Readonly<Record<string, string>> = {
+  loader_unproven: LOADER_UNPROVEN_TEXT,
   // An ESP32-P4 lamp (firmware 1.20.0+) offered firmware that can't update its radio chip.
   radio_layout: "This lamp can't go back to a version before 1.19.4.",
 };
@@ -645,6 +652,17 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       if (failed(r)) {
         back.catch(() => undefined);
         throw new OtaError(r.error, refusalText(r.error, "The device refused the update"));
+      }
+      if (r.error === "proving_loader") {
+        // It visits its new updater and comes back to the app by itself; then the same offer
+        // again. Its updater may answer during the visit: that isn't the moment to send.
+        back.catch(() => undefined);
+        const inFirmware = dev.waitForWelcome((w) => !inLoader(w), reconnectMs);
+        report("handoff", 0, PROVING_TEXT);
+        await restarting();
+        await awaitDevice(dev, () => true, reconnectMs, waiting("Checking the lamp's updater", 0),
+          "handoff_timeout", `The device didn't come back from checking its updater. ${HANDOFF_RECOVERY_TEXT}`, inFirmware);
+        continue;
       }
       await restarting();
       const w = await awaitDevice(dev, () => true, reconnectMs, waiting("Waiting for the updater", 0),

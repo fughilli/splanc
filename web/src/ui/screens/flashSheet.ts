@@ -68,6 +68,7 @@ import {
   loaderReason,
   keepPoweredText,
   maxManifestAsset,
+  LOADER_UNPROVEN_TEXT,
   OtaError,
   pullsImage,
   startInstalled,
@@ -79,6 +80,7 @@ import {
   updateWifiProblem,
   type OtaProgress,
 } from "../../net/otaUpdate";
+import { prepareUpdater } from "../../net/loaderWrite";
 
 let openHandle: SheetHandle | null = null;
 
@@ -961,8 +963,70 @@ async function startOtaUpdate(
     settled();
     const lamp = lampId ? deviceStore.get(lampId) : undefined;
     if (lamp?.unfinishedUpdate) sheet.body.append(bringBack(lamp.id));
+    if (err instanceof OtaError && err.code === "loader_unproven") {
+      renderPrepare(sheet, index, entry, client);
+      return;
+    }
     sheet.body.append(Button({ label: "Back", block: true, onClick: () => renderIdle(sheet, index, entry) }));
     toast(msg, { error: true });
+  }
+}
+
+/** The update was refused because the lamp has no usable updater: one step comes first
+ * (net/loaderWrite.ts). `problem`: what the last try ran into. */
+function renderPrepare(
+  sheet: SheetHandle,
+  index: FirmwareIndex,
+  entry: FirmwareEntry,
+  client: LedMapperClient,
+  problem?: string,
+): void {
+  sheet.body.innerHTML = "";
+  const status = document.createElement("div");
+  status.className = "flash-status";
+  status.textContent = problem ? "The lamp isn't prepared yet" : "One step first";
+  if (problem) status.classList.add("flash-status--err");
+  const go = Button({ label: problem ? "Try again" : "Prepare lamp", variant: "primary", block: true, onClick: () => void prepare() });
+  const back = Button({ label: "Back", variant: "quiet", block: true, onClick: () => renderIdle(sheet, index, entry) });
+  sheet.body.append(status, note(problem ?? LOADER_UNPROVEN_TEXT), go, back);
+
+  async function prepare(): Promise<void> {
+    sheet.body.innerHTML = "";
+    status.classList.remove("flash-status--err");
+    status.textContent = "Downloading firmware…";
+    const bar = document.createElement("div");
+    bar.className = "flash-bar";
+    const fill = document.createElement("div");
+    fill.className = "flash-bar-fill";
+    bar.append(fill);
+    const keepOn = note("The lamp keeps running. Keep it switched on and this page open.");
+    sheet.body.append(status, bar, keepOn);
+    try {
+      const req = await loadFlashRequest(entry);
+      const which = await prepareUpdater(client, req.loaders ?? {}, {
+        stillWanted: () => appState.client === client,
+        onProgress: (sent, total, lost) => {
+          const pct = Math.round((sent / total) * 100);
+          fill.style.width = `${pct}%`;
+          status.textContent = lost ? `Reconnecting… (${pct}% done)` : `Preparing the lamp… ${pct}%`;
+        },
+      });
+      fill.classList.add("flash-bar-fill--done");
+      status.textContent = "✓ The lamp is prepared";
+      status.classList.add("flash-status--ok");
+      keepOn.textContent =
+        which === "new"
+          ? "Now it can be updated. It first checks its new updater; the light goes off for about 8 seconds."
+          : which === "earlier"
+            ? "Now it can be updated, with its earlier updater."
+            : "This lamp already has a newer updater that works. Now it can be updated.";
+      sheet.body.append(
+        Button({ label: "Update now", variant: "primary", block: true, onClick: () => void startOtaUpdate(sheet, index, entry, client) }),
+        back,
+      );
+    } catch (err) {
+      renderPrepare(sheet, index, entry, client, errText(err));
+    }
   }
 }
 
