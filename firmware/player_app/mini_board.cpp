@@ -57,7 +57,7 @@ bool g_boot_12v_ok = false;  // 12 V has held since that setting was made
 volatile uint8_t g_port_want = 0x3;    // bit n = port n enabled by the user
 volatile bool g_clear = false;
 bool g_qwiic_on = true;
-uint8_t g_boot_tries = 0;              // mini_r12try: starts that broke off while 12 V was new (Tries12)
+uint8_t g_boot_tries = 0;              // mini_r12try: starts in a row that broke off (Tries)
 volatile bool g_chosen = false;        // the user acted: a voltage, a port switched on, faults cleared
 TaskHandle_t g_task = nullptr;
 uint32_t g_i2c_errors = 0;
@@ -384,23 +384,43 @@ void ceiling_note() {
 // The expander's reset line: held low drops both eFuse enables to their pull-downs.
 void exp_reset_apply() { gpio_set_level((gpio_num_t)kGpioExpReset, !(g_bus_dead || g_wdog_held || g_exp_gone)); }
 
-// Why the stored 12 V isn't driven: the log, and a record for the app's Events.
+// Not for a planned restart or a crash of the firmware.
+bool power_loss() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_SW:
+    case ESP_RST_USB:  // a reset from the computer
+    case ESP_RST_JTAG:
+    case ESP_RST_PANIC:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:
+      return false;
+    default:
+      return true;
+  }
+}
+
+// Why the ports are held off: the log, and a record for the app's Events.
 void hold_note(Hold12 h, uint8_t tries, uint8_t in0) {
   const char *tag = nullptr;
   if (h == kHold12Again) {
     tag = "led12_again";
-    Log().printf("[mini] 12 V: the board restarted while switching to it, %u in a row: ports off, next try in %lu s\n",
-                 tries, (unsigned long)(Tries12::kSettleMs / 1000));
+    Log().printf("[mini] 12 V: the supply went away while switching to it, %u in a row: ports off, next try in %lu s\n",
+                 tries, (unsigned long)(Tries::kSettleMs / 1000));
   } else if (h == kHold12Off) {
     tag = "led12_off";
-    Log().printf("[mini] 12 V: the board restarted %u times in a row while switching to it: PORTS OFF, one more try "
-                 "in %lu min, or at once with MINI CLEAR\n", tries, (unsigned long)(Tries12::kAgainMs / 60000));
+    Log().printf("[mini] 12 V: the supply went away %u times in a row: PORTS OFF, one more try "
+                 "in %lu min, or at once with MINI CLEAR\n", tries, (unsigned long)(Tries::kAgainMs / 60000));
+  } else if (h == kHold5Off) {
+    tag = "led_off";
+    Log().printf("[mini] LED ports: the supply went away %u times in a row after they came on: PORTS OFF, one more try "
+                 "in %lu min, or at once with MINI CLEAR\n", tries, (unsigned long)(Tries::kAgainMs / 60000));
   } else if (h == kHold12Wires) {
     tag = "led12_port";
     Log().printf("[mini] 12 V REFUSED: a port that is switched off doesn't read as off (faults %02x): PORTS OFF until "
                  "it does. Is a strip powered from elsewhere?\n", in0);
   } else {
-    Log().printf("[mini] 12 V: no longer held back\n");
+    Log().printf("[mini] ports: no longer held off\n");
   }
   if (tag && lm_incident_led_power) lm_incident_led_power(tag, h == kHold12Again ? tries : 0);
 }
@@ -427,8 +447,9 @@ void task(void *) {
   bool r12_ok = g_boot_12v_ok;  // mini_r12ok is set
   Every draining;  // marked: waiting for the ports before 12 V
   bool drain_wait = false, drain_said = false, stayed = false;
-  Tries12 tries;
-  tries.start(millis(), g_boot_12v, g_boot_tries);
+  Tries tries;
+  tries.start(millis(), g_boot_12v, g_boot_tries, power_loss());
+  auto keep_tries = [&] { nvs_put("mini_r12try", tries.stored()); };
   Hold12 held = kHold12None;
   Port ports[2];
   Every dip_log[2];
@@ -606,11 +627,11 @@ void task(void *) {
     if (wish != rail.want_12v()) r12_ok = false;  // set_rail_12v cleared it
     if (chosen) {
       r12_ok = false;
-      if (tries.clear()) nvs_put("mini_r12try", 0);
+      if (tries.clear()) keep_tries();
     }
     rail.request(wish);
-    const Tries12::Hold back = tries.hold(now);
-    rail.hold_12v(back != Tries12::kNone);
+    const Tries::Hold back = tries.hold(now);
+    rail.hold_12v(back != Tries::kNone);
     // What the expander says, not what it was told: a write can get lost, and 12 V on a port
     // that is still on destroys a 5 V strip. For a new 12 V both eFuses must report "off" too.
     bool ports_off = false, wires_off = false;
@@ -636,9 +657,9 @@ void task(void *) {
     }
     const Rail::State was = rail.state();
     const Rail::Out ro = s.ina_ok[2] ? rail.step(now, ports_off, s.mv[2], fresh[2], wires_off) : rail.blind();
-    const Hold12 hold = !rail.want_12v()           ? kHold12None
-                        : back == Tries12::kWaiting ? kHold12Again
-                        : back == Tries12::kOff     ? kHold12Off
+    const Hold12 hold = back == Tries::kOff       ? (rail.want_12v() ? kHold12Off : kHold5Off)
+                        : !rail.want_12v()         ? kHold12None
+                        : back == Tries::kWaiting  ? kHold12Again
                         : rail.refused_12v()        ? kHold12Wires
                                                     : kHold12None;
     if (hold != held) hold_note(held = hold, tries.count(), s.exp_in0);
@@ -653,9 +674,7 @@ void task(void *) {
     }
     stayed = rail.stays_off();
     if (ro.sel_12v != sel_out) {
-      // Counted before the switch, cleared once 12 V has held. Not for a return after a dip, which
-      // must not wear the flash.
-      if (ro.sel_12v && !rail.held_12v() && tries.raise()) nvs_put("mini_r12try", tries.count());
+      if (ro.sel_12v && tries.raise(now, true)) keep_tries();  // counted before the switch
       // Only the way up is traced. A fault at 12 V comes through here too: nothing may take time
       // between it and "ports off" below (tests/test_never_pins.py).
       if (ro.sel_12v) {
@@ -678,7 +697,6 @@ void task(void *) {
     }
     // The ceiling at 12 V stays until the rail has really come down.
     if (!ro.sel_12v && rail.state() == Rail::kReady) g_sel_12v = false;
-    if (rail.held_12v() && tries.clear()) nvs_put("mini_r12try", 0);
     if (rail.held_12v() && !r12_ok) {
       nvs_put("mini_r12ok", 1);
       r12_ok = true;
@@ -687,9 +705,12 @@ void task(void *) {
     // Ports.
     pol.ramp_ms = ro.sel_12v ? 100 : 60;
     const uint8_t fault_bits[2] = {kExpFault0, kExpFault1};
+    bool count_it = false;
     for (int i = 0; i < 2; i++) {
       // Without its own current monitor a port has no limiter: off, the other one stays.
-      const bool want = ((g_port_want >> i) & 1) && ro.ports_allowed && s.exp_ok && s.ina_ok[i];
+      const bool may = ((g_port_want >> i) & 1) && ro.ports_allowed && back == Tries::kNone && s.exp_ok && s.ina_ok[i];
+      const bool want = may && (en_out[i] || tries.counted());  // counted first, below
+      count_it |= may && !want;
       const bool fault_low = !(s.exp_in0 & fault_bits[i]);
       // Only a fresh read may move a port that is wanted: after a ramp, an old one still says "off".
       const bool over = fresh[i] && s.ma[i] >= kPortTripMa;
@@ -721,6 +742,8 @@ void task(void *) {
       }
       if (!exp_writes.round(now, exp_written)) exp_lost(now, "takes no writes");
     }
+    // After the ports, because writing takes time: a port that wants to come on does so next round.
+    if (count_it ? tries.raise(now, rail.want_12v()) : tries.tick(now)) keep_tries();
     // After the ports: this takes 0.6 s.
     while (tracing) {
       uint16_t sh = 0, bus = 0;
@@ -990,8 +1013,7 @@ void begin() {
     g_boot_12v_ok = p.getUChar("mini_r12ok", p.getUChar("mini_r12try", 1) == 0) != 0;
     // The count is about to change, so what was derived from it is kept as its own setting.
     const bool keep_ok = g_want_12v && !p.isKey("mini_r12ok");
-    // Starts in a row that ended between the switch to 12 V and its 5 s: Tries12 waits, then tries
-    // again. The setting itself is the user's: nothing here changes it.
+    // Starts in a row that broke off: Tries. The settings are the user's: nothing here changes them.
     g_boot_tries = p.getUChar("mini_r12try", 0);
     p.end();
     if (keep_ok) nvs_put("mini_r12ok", g_boot_12v_ok);
@@ -1117,7 +1139,8 @@ void log_status() {
       (unsigned long)g_round_max_us, (unsigned long)g_gap_max_ms,
       s.hold_12v == kHold12None    ? (s.rail_want_12v && !s.rail_sel_12v ? " | 12 V STORED, NOT DRIVEN" : "")
       : s.hold_12v == kHold12Again ? " | 12 V STORED, NOT DRIVEN: tries again shortly, PORTS OFF"
-      : s.hold_12v == kHold12Off   ? " | 12 V STORED, NOT DRIVEN: it reset the board, PORTS OFF"
+      : s.hold_12v == kHold12Off   ? " | 12 V STORED, NOT DRIVEN: 3 starts broke off, PORTS OFF"
+      : s.hold_12v == kHold5Off    ? " | 3 STARTS BROKE OFF, PORTS OFF"
                                    : " | 12 V STORED, NOT DRIVEN: a port doesn't read as off, PORTS OFF",
       s.port[0] == Port::kLockout || s.port[1] == Port::kLockout ? " | LOCKOUT" : "");
   g_round_max_us = g_gap_max_ms = 0;
@@ -1265,7 +1288,7 @@ extern "C" void lm_board_power_get(LmBoardPower *o) {
   o->pd = s.contract.pd;
   o->port_want = g_port_want;
   o->qwiic_on = g_qwiic_on;
-  o->failsafe = s.hold_12v == kHold12Again || s.hold_12v == kHold12Off;
+  o->failsafe = s.hold_12v != kHold12None && s.hold_12v != kHold12Wires;
   for (int i = 0; i < 2; i++) {
     o->port_state[i] = (uint8_t)s.port[i];
     o->port_en[i] = s.port_en[i];

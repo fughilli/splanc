@@ -393,54 +393,94 @@ class Every {
 
 inline uint32_t rail_nominal_mv(bool v12) { return v12 ? kRail12Mv : kRail5Mv; }
 
-// Starts that broke off: the board restarted between switching to 12 V and 12 V having held 5 s.
-// The voltage is the user's setting and stays as it is; until 12 V is tried again, the ports are
-// off. The count is kept in flash and written before each try. A power-on counts too: a short can
-// pull the supply down so far that it looks like one.
-class Tries12 {
+// Starts that broke off: the supply went away less than kGoodMs after the lamp switched to 12 V or
+// switched a port on, at either voltage. The settings are the user's and stay as they are; after
+// kMax in a row the ports are off, so that a short can't keep the lamp from being reached. Kept as
+// one byte in flash, written before each try. A power-on counts: a short can pull the supply down
+// so far that it looks like one. A planned restart and a crash of the firmware don't (safe_start.h
+// looks after crashes).
+class Tries {
  public:
   enum Hold : uint8_t { kNone, kWaiting, kOff };
   static constexpr uint8_t kMax = 3;
+  // Up this long with the ports on: a good start, as in safe_start_core.h. A supply that gives up
+  // later than that leaves at least this much time to reach the lamp in every start.
+  static constexpr uint32_t kGoodMs = 60000;
   // A charger that shares its power may drop its output for a few seconds and offer it anew when
-  // something else is plugged in or drawn from; the next try comes after that.
+  // something else is plugged in. A 12 V that broke off within kEarlyMs is tried again after
+  // kSettleMs; 5 V, or a break later than that, has nothing to wait for.
+  static constexpr uint32_t kEarlyMs = 5000;
   static constexpr uint32_t kSettleMs = 20000;
   // After kMax in a row: one more try each time the lamp has run this long. A short that is still
   // there then costs one restart in ten minutes, which leaves time to connect, change a setting or
   // install an update in between.
   static constexpr uint32_t kAgainMs = 600000;
+  // The byte: the count, or kHeld while the ports are held off; kLate = got past kEarlyMs.
+  static constexpr uint8_t kHeld = 4, kLate = 0x80;
 
-  // Once: the kept count. A stored 5 V has none.
-  void start(uint32_t now, bool v12, uint8_t count) {
-    count_ = !v12 ? 0 : count > kMax ? kMax : count;
+  // Once. `power`: this start followed a loss of power, not a planned restart or a crash.
+  void start(uint32_t now, bool v12, uint8_t stored, bool power) {
+    *this = Tries();
+    stored_ = stored;
     t0_ = now;
-    held_back_ = count_ > 0;
+    count_ = stored & ~kLate;
+    bool wait = v12 && !(stored & kLate);
+    if (count_ == kHeld) {  // switched off by hand while the ports were off: one try, at once
+      count_ = kMax - 1;
+      wait = false;
+    } else if (count_ > kMax) {
+      count_ = kMax;
+    } else if (count_ && !power) {
+      count_--;
+      wait = false;
+    }
+    held_back_ = count_ >= kMax || (count_ > 0 && wait);
   }
   Hold hold(uint32_t now) {
     if (held_back_ && now - t0_ >= (count_ < kMax ? kSettleMs : kAgainMs)) held_back_ = false;
     return !held_back_ ? kNone : count_ < kMax ? kWaiting : kOff;
   }
-  // Before the switch to 12 V: true = write count() first. Once per start: another switch in the
-  // same run (after a dip) must not wear the flash.
-  bool raise() {
+  // This try is counted: a port may be switched on.
+  bool counted() const { return raised_; }
+  // Before 12 V or a port is switched on: true = write stored() first. Once per start, or per user's
+  // action: a return after a dip must not wear the flash.
+  bool raise(uint32_t now, bool v12) {
     if (raised_) return false;
     raised_ = true;
-    if (count_ >= kMax) return false;
-    count_++;
-    return true;
+    v12_ = v12;
+    t_ = now;
+    if (count_ < kMax) count_++;
+    return keep(count_);
   }
-  // 12 V has held, or the user chose a voltage or cleared the faults: true = write 0.
+  // Every round: true = write stored().
+  bool tick(uint32_t now) {
+    if (hold(now) == kOff) return keep(kHeld);
+    if (!raised_ || good_) return false;
+    if (now - t_ >= kGoodMs) {
+      good_ = true;
+      count_ = 0;
+      return keep(0);
+    }
+    return v12_ && now - t_ >= kEarlyMs && keep(count_ | kLate);
+  }
+  // The user chose a voltage, switched a port on or cleared the faults: true = write stored().
   bool clear() {
-    const bool wrote = count_ > 0;
     count_ = 0;
-    raised_ = held_back_ = false;
-    return wrote;
+    raised_ = held_back_ = good_ = false;
+    return keep(0);
   }
   uint8_t count() const { return count_; }
+  uint8_t stored() const { return stored_; }
 
  private:
-  uint8_t count_ = 0;
-  bool raised_ = false, held_back_ = false;
-  uint32_t t0_ = 0;
+  bool keep(uint8_t v) {
+    const bool changed = v != stored_;
+    stored_ = v;
+    return changed;
+  }
+  uint8_t count_ = 0, stored_ = 0;
+  bool raised_ = false, held_back_ = false, good_ = false, v12_ = false;
+  uint32_t t0_ = 0, t_ = 0;
 };
 
 class Rail {
@@ -486,7 +526,7 @@ class Rail {
     st_ = kDraining;
     have_t_ = false;
   }
-  // 12 V has to wait (Tries12): the ports stay off, the rail at 5 V.
+  // 12 V has to wait (Tries): the ports stay off, the rail at 5 V.
   void hold_12v(bool on) { hold_ = on; }
   // Clear a fault (user action): re-run the switch sequence to the wanted setpoint.
   void clear_fault() {

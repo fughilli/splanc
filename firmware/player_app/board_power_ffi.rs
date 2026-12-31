@@ -57,13 +57,14 @@ pub fn refusal_name(code: i32) -> &'static str {
     }
 }
 
-/// mini_board.h `Hold12`: the stored 12 V isn't driven and the ports are off. The rail's state and
-/// fault as reported then.
+/// mini_board.h `Hold12`: the ports are held off, and a stored 12 V isn't driven. The rail's state
+/// and fault as reported then.
 pub fn hold_12v_names(h: u8) -> Option<(&'static str, &'static str)> {
     match h {
         1 => Some(("waiting", "12v_resets")),
         2 => Some(("fault", "12v_resets")),
         3 => Some(("waiting", "12v_port_not_off")),
+        4 => Some(("fault", "resets")),
         _ => None,
     }
 }

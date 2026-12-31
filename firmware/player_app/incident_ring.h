@@ -73,8 +73,8 @@ enum Kind : uint8_t {
   kStorageLost = 11,
   kTest = 15,         // the console's INCIDENT TEST (bench / HITL)
   // splanc.mini: the LED ports are off and 12 V isn't driven. tag "led12_again" (the lamp restarted
-  // while switching to 12 V, arg = how often in a row), "led12_off" (too often), "led12_port" (a
-  // port that is off doesn't read as off). 12..14 are taken on main.
+  // while switching to 12 V, arg = how often in a row), "led12_off" (too often; at 5 V
+  // "led_off"), "led12_port" (a port that is off doesn't read as off). 12..14 are taken on main.
   kLedPower = 16,
   kKinds = 17,        // the rate limiter's table size (room to grow)
 };
