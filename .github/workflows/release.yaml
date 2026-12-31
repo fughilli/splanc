@@ -300,37 +300,13 @@ jobs:
       # published (never rebuilt). ota_release.py checks the file against the pinned
       # checksum, so a wrong or changed download fails the job.
       - name: Fetch the published loader for the way back
-        run: |
-          set -euo pipefail
-          pin() { python3 -c 'import json,sys; print(json.load(open("firmware/ota/loader_return.json"))[sys.argv[1]])' "$1"; }
-          mkdir -p _return
-          curl -fsSL --retry 5 --retry-all-errors -o "_return/$(pin bundle)" \
-            "https://github.com/${GITHUB_REPOSITORY}/releases/download/firmware-v$(pin version)/$(pin bundle)"
+        run: tools/ci/updater_release_check.sh fetch
 
       # The loader the app writes onto lamps in use must be built like the app and like the
-      # published pair, which are proven to start there (docs/design/ota.md, #1989).
+      # published pair, which are proven to start there (docs/design/ota.md, #1989). Every
+      # PR's firmware job runs the same check (test.yaml).
       - name: Check the new loader's build
-        run: |
-          set -euo pipefail
-          # Asked through the bundle: on their own, the programs are looked up for the runner,
-          # not for the C6, and Bazel refuses.
-          link() {
-            bazel aquery -c opt --include_param_files --output=jsonproto \
-              "mnemonic('CppLink', outputs('.*/firmware/$1', deps(//firmware/player_app:esp32c6_ota_flashbundle)))" \
-              > "$RUNNER_TEMP/$2"
-          }
-          link loader/loader_netstack loader-link.json
-          link player_app/player_app_netstack app-link.json
-          NEW=bazel-bin/firmware/player_app/esp32c6_ota_flashbundle.tar
-          OLD=$(echo _return/esp32c6-ota-*.tar)
-          SDK=$(echo "$(bazel info output_base)"/external/*nix_pkg~arduino_esp32/sdk/esp32c6)
-          python3 tools/loader_build_check.py \
-            --loader "$NEW@esp32c6_loader.bin" --app "$NEW@esp32c6_netstack.bin" \
-            --ref "$OLD@esp32c6_loader.bin" --ref "$OLD@esp32c6_netstack.bin" \
-            --loader-link "$RUNNER_TEMP/loader-link.json" --app-link "$RUNNER_TEMP/app-link.json" \
-            --sdkconfig "$SDK/sdkconfig" \
-            --sdkconfig-h "qio_qspi=$SDK/qio_qspi/include/sdkconfig.h" \
-            --sdkconfig-h "dio_qspi=$SDK/dio_qspi/include/sdkconfig.h"
+        run: tools/ci/updater_release_check.sh build --disk_cache="$HOME/.cache/bazel-disk"
 
       - name: Sign the OTA package
         env:
