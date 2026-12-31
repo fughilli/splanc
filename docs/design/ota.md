@@ -270,6 +270,23 @@ touched the partition since the loader the lamp came with.
 | Written and proven (`ldr_up` = its marker version) | the loader in place, as always | none needed |
 | ... and the settings store is full | a write whose record can't be stored doesn't begin (nothing erased); a record that lags keeps at most one block to rewrite | the write resumes once a later start has room |
 
+**What the app does (#2615, `web/src/net/updaterStep.ts`).** An update over the air replaces
+only the firmware, so a lamp updated to 1.20.0 still has its first loader and would never
+refuse an update. The app therefore goes on after the firmware proved healthy, as the last part
+of the update the user started: it offers the release's loader; while the lamp answers
+`needs_starts` it restarts the lamp (`ota_reboot` to the app, answered with REBOOTING), at most
+twice, and asks again after each start; then the write; then the proving visit, by offering the
+installed firmware. Firmware that doesn't restart on request answers IDLE: the app asks the user
+to switch the lamp off and on, twice, 30 s apart (the lamp's uptime says that it happened). The
+app never sends a lamp into its old loader for this. Both loader packages have to be at hand
+before the first byte. If the new loader doesn't start on the lamp, the return package goes back.
+Left, interrupted or failed: the lamp runs its firmware, and its page offers the rest
+(`loader_version` in `ota_status` is below 1.20.0 until a new loader has started there; 0, never
+in its loader since a cable install, is not offered). Not while a show, a timer in the next 10
+minutes, a group's loop or another member's restart is in the way. Boards without this loader
+(ESP32-P4, Splanc MAX) and lamps reached over Bluetooth don't get it; over Bluetooth the page
+says that it needs Wi-Fi.
+
 ### A loader that can't start
 
 The bootloader starts the loader again and again, whatever happens to it, so the loader

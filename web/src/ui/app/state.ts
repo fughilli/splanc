@@ -6,6 +6,7 @@
  */
 
 import { pushWallClock } from "../../net/wallClock";
+import { unlockedForUpdate } from "../../net/updateUnlock";
 import type { WelcomeMessage } from "@ledmapper/protocol";
 import {
   certApprovalUrl,
@@ -550,7 +551,7 @@ class AppState {
         // the connect chain's own clock sync has had the link (best effort, silent).
         setTimeout(() => {
           if (this.client !== client || !client.isConnected) return;
-          void pushWallClock(client).catch(() => undefined);
+          void pushWallClock(client, { keepZone: () => unlockedForUpdate(client) }).catch(() => undefined);
         }, 2500);
       },
       onDisconnected: () => {

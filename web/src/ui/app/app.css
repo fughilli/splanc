@@ -4433,6 +4433,39 @@ body.is-locked {
 .flash-bar-fill--err {
   background: var(--err);
 }
+.flash-parts {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  padding: 0;
+  list-style: none;
+  color: var(--text-dim);
+}
+.flash-parts li::before {
+  content: "○";
+  display: inline-block;
+  width: 1.5em;
+}
+.flash-parts li[data-state="now"] {
+  color: var(--text);
+  font-weight: 600;
+}
+.flash-parts li[data-state="now"]::before {
+  content: "●";
+  color: var(--accent);
+}
+.flash-parts li[data-state="done"]::before {
+  content: "✓";
+  color: var(--ok);
+}
+.update-left {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+}
+.update-left-title {
+  font-weight: 600;
+}
 .flash-log {
   max-height: 180px;
   overflow: auto;
