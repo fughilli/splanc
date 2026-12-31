@@ -640,7 +640,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       r.append(h("span", "", k), h("span", "", v));
       return r;
     };
-    body.append(kv("Mesh", m.meshName), kv("Status", row.detail), kv("Mesh node", nodeLabel(row.node).replace("Fixture ", "")));
+    body.append(kv("Mesh", m.meshName), kv("Status", row.detail), ...(row.advice ? [h("div", "mesh-row-hint", row.advice)] : []), kv("Mesh node", nodeLabel(row.node).replace("Fixture ", "")));
     // Its own connection (field, 2026-12-23: "once in a mesh it wouldn't let me connect to
     // them individually"): a member is a fixture like any other, and this sheet is where a
     // user looks for it. A member this app saved connects here; the mesh keeps playing.
