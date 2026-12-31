@@ -1046,6 +1046,9 @@ bool lm_loop_active(void);
 // length (written to out; send it instead), -1 = bad args.
 int32_t lm_kiosk_gate(uint8_t src, const uint8_t *data, size_t len, uint32_t now_ms,
                       uint8_t *out, size_t cap);
+// The P4's bare start (#2435), ahead of the kiosk gate: 0 = handle it (hello, get_ota_status,
+// an update), >0 = the length of the "bare_start" error reply written to out, -1 = bad args.
+int32_t lm_bare_start_gate(const uint8_t *data, size_t len, uint8_t *out, size_t cap);
 // The message just gated came in on a locked connection: persist nothing for it.
 bool lm_kiosk_msg_locked(void);
 // The kiosk is enabled (Improv provisioning is refused).

@@ -77,8 +77,56 @@ static mut L2CAP: L2capReassembler = L2capReassembler::new();
 /// Largest reassembled inbound frame. The app shards map/topology/effect uploads
 /// into small BLE windows (bleTransport BLE_UPLOAD_CHUNK_BYTES) so an upload
 /// frame is one window + envelope; this also bounds a non-sharded control
-/// message (rename/set_effect/…). A frame past this is dropped (use WS instead).
-const PLAYER_FRAME_MAX: usize = 1536;
+/// message (rename/set_effect/…). A longer frame is skipped whole and counted
+/// (ns_ble_player_oversize); the C side answers it with error "too_large" (kBleTooLarge).
+/// The number lives in ble_frame.h, shared with the update code's max_chunk.
+const PLAYER_FRAME_MAX: usize = header_define(include_str!("ble_frame.h"), b"BLE_PLAYER_FRAME_MAX");
+/// A longer length than this isn't a frame at all (a desync): resync from empty instead of
+/// skipping it.
+const PLAYER_SKIP_MAX: usize = 64 * 1024;
+
+/// `#define NAME <decimal>` in a C header, at compile time (a missing or non-decimal
+/// define fails the build).
+const fn header_define(h: &str, name: &[u8]) -> usize {
+    let h = h.as_bytes();
+    let key = b"#define ";
+    let mut i = 0;
+    while i + key.len() + name.len() < h.len() {
+        let mut m = true;
+        let mut j = 0;
+        while j < key.len() {
+            if h[i + j] != key[j] {
+                m = false;
+                break;
+            }
+            j += 1;
+        }
+        let mut k = 0;
+        while m && k < name.len() {
+            if h[i + key.len() + k] != name[k] {
+                m = false;
+            }
+            k += 1;
+        }
+        let mut p = i + key.len() + name.len();
+        if m && (h[p] == b' ' || h[p] == b'\t') {
+            while p < h.len() && (h[p] == b' ' || h[p] == b'\t') {
+                p += 1;
+            }
+            let mut v = 0usize;
+            let mut digits = 0;
+            while p < h.len() && h[p] >= b'0' && h[p] <= b'9' {
+                v = v * 10 + (h[p] - b'0') as usize;
+                p += 1;
+                digits += 1;
+            }
+            assert!(digits > 0 && (p == h.len() || h[p] == b'\n'), "define is not a plain number");
+            return v;
+        }
+        i += 1;
+    }
+    panic!("define not found")
+}
 /// One whole frame plus one more write: while a whole frame waits to be taken, the ring
 /// drain (improv_ble_netstack.cpp) moves ACL data out of the HCI ring only if a whole
 /// write still fits here (ns_ble_player_rx_room), so the rest waits in the ring, which
@@ -265,13 +313,19 @@ impl HeapBuf {
 /// Backed by a HeapBuf so it costs nothing when no central is connected.
 struct PlayerRx {
     buf: HeapBuf,
+    /// Bytes of a too-long frame still to come, dropped as they arrive.
+    skip: usize,
+    /// Too-long frames skipped (ever), and the last one's length.
+    oversize: u32,
+    oversize_len: u32,
 }
 impl PlayerRx {
     const fn new() -> Self {
-        PlayerRx { buf: HeapBuf::new() }
+        PlayerRx { buf: HeapBuf::new(), skip: 0, oversize: 0, oversize_len: 0 }
     }
     /// The reassembly buffer for a new BLE session: the memory set aside for it.
     fn alloc(&mut self) {
+        self.skip = 0;
         if !self.buf.ready() {
             self.buf.attach(core::ptr::addr_of_mut!(PLAYER_RX_MEM) as *mut u8, PLAYER_RX_CAP);
         }
@@ -279,11 +333,18 @@ impl PlayerRx {
     }
     /// Release the reassembly buffer back to the heap (session ended).
     fn release(&mut self) {
+        self.skip = 0;
         self.buf.free();
     }
     /// Append a GATT write's bytes; on overflow/desync, resync from empty.
     fn push(&mut self, chunk: &[u8]) {
         if !self.buf.ready() {
+            return;
+        }
+        let drop = self.skip.min(chunk.len());
+        self.skip -= drop;
+        let chunk = &chunk[drop..];
+        if chunk.is_empty() {
             return;
         }
         if self.buf.len() + chunk.len() > PLAYER_RX_CAP {
@@ -303,6 +364,19 @@ impl PlayerRx {
         }
         let s = self.buf.as_slice();
         let max = if mesh { blemesh::FRAME_MAX } else { PLAYER_FRAME_MAX };
+        if !mesh && flen > max && flen <= PLAYER_SKIP_MAX {
+            // Too long to take, but a plausible frame: skip exactly it, so the next frame
+            // still parses, and count it for the error reply.
+            self.oversize = self.oversize.wrapping_add(1);
+            self.oversize_len = flen as u32;
+            if n >= 4 + flen {
+                self.buf.drain_front(4 + flen);
+            } else {
+                self.skip = 4 + flen - n;
+                self.buf.clear();
+            }
+            return 0;
+        }
         if flen == 0 || flen > max {
             self.buf.clear(); // bad length — resync
             return 0;
@@ -962,7 +1036,22 @@ pub extern "C" fn ns_ble_player_frame_peek(out: *mut *const u8) -> u32 {
             return 0;
         }
         if flen == 0 || flen > PLAYER_FRAME_MAX {
-            PLAYER_RX.buf.clear(); // bad length: resync (the caller answers too_large)
+            let rx = &mut *core::ptr::addr_of_mut!(PLAYER_RX);
+            if flen > PLAYER_FRAME_MAX && flen <= PLAYER_SKIP_MAX {
+                // Too long to take, but a plausible frame: skip exactly it, so the next frame
+                // still parses, and count it (the caller answers too_large).
+                rx.oversize = rx.oversize.wrapping_add(1);
+                rx.oversize_len = flen as u32;
+                let n = s.len();
+                if n >= 4 + flen {
+                    rx.buf.drain_front(4 + flen);
+                } else {
+                    rx.skip = 4 + flen - n;
+                    rx.buf.clear();
+                }
+            } else {
+                rx.buf.clear(); // bad length: resync (the caller answers too_large)
+            }
             return u32::MAX;
         }
         if s.len() < 4 + flen {
@@ -977,6 +1066,17 @@ pub extern "C" fn ns_ble_player_frame_peek(out: *mut *const u8) -> u32 {
 #[no_mangle]
 pub extern "C" fn ns_ble_player_frame_done(len: u32) {
     unsafe { PLAYER_RX.buf.drain_front(4 + len as usize) };
+}
+
+/// Too-long player frames skipped since boot; `*len` = the last one's length.
+#[no_mangle]
+pub extern "C" fn ns_ble_player_oversize(len: *mut u32) -> u32 {
+    unsafe {
+        if !len.is_null() {
+            *len = PLAYER_RX.oversize_len;
+        }
+        PLAYER_RX.oversize
+    }
 }
 
 #[no_mangle]
