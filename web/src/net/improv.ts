@@ -54,6 +54,9 @@ export const JOIN_FAILURE_PASSWORD_REJECTED = 0x02;
 /** The password was rejected and the device is going back to the network it was on. */
 export const JOIN_FAILURE_PASSWORD_REJECTED_FELL_BACK = 0x03;
 
+/** It joined but got no address (firmware 1.20.0). */
+export const JOIN_FAILURE_NO_ADDRESS = 0x04;
+
 /** What went wrong with a provisioning attempt, for the UI to react to. */
 export type ImprovFailureKind =
   /** The AP refused the password (firmware reason byte 0x02). */
@@ -106,6 +109,13 @@ export function improvErrorFromState(bytes: Uint8Array, ssid: string): ImprovErr
     return new ImprovError(
       "not-found",
       `The device can't find "${ssid}". Check the network name, and that it's a 2.4 GHz network in range.`,
+      code,
+    );
+  }
+  if (code === ERROR_UNABLE_TO_CONNECT && reason === JOIN_FAILURE_NO_ADDRESS) {
+    return new ImprovError(
+      "unable-to-connect",
+      `The device joined "${ssid}" but got no address there. Restart the router, or try another network.`,
       code,
     );
   }
