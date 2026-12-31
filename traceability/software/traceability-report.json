@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6725,
+    "test_cases": 6726,
     "test_cases_owned": 1123,
-    "test_cases_unowned": 5602,
+    "test_cases_unowned": 5603,
     "test_cases_quarantined": 0,
     "gaps": 181
   },
@@ -4688,6 +4688,15 @@
           "PR-45"
         ],
         "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//pi/hitl/tests:crash_guard_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true,
         "in_lane": true
       },
@@ -24151,6 +24160,16 @@
         "PR-45"
       ],
       "file": "pi/hitl/reserve/restart_survival_test.py"
+    },
+    {
+      "case": "//pi/hitl/tests:crash_guard_test#[target]",
+      "target": "//pi/hitl/tests:crash_guard_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_agent_manifest_check::test_a_manifest_that_disagrees_fails[bad0]",
