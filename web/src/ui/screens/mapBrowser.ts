@@ -5,6 +5,7 @@
  */
 
 import { ActionGrid, Button, Card, Chip, EmptyState, IconButton, Sheet, SheetField, SheetRow, confirmDialog, toast, icon } from "../kit";
+import { mapNotOnLamp } from "../../store/mapNotOnLamp";
 import { mapStore, renderThumbnail, isThumbnailStale, type StoredMapSummary } from "../../store/mapStore";
 import { sampleMapCardTitle } from "../../store/sampleNames";
 import {
@@ -419,6 +420,7 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
       if (!ok) return;
       try {
         await mapStore.delete(m.id);
+        mapNotOnLamp.clear(m.id, true);
         sheet.close();
         await refresh();
         toast("Map deleted");

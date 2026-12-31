@@ -116,6 +116,7 @@ import { appBuildInfo } from "../../buildInfo";
 import { MapView } from "../mapview";
 import { prefs } from "../../store/prefs";
 import { deviceStore, DEFAULT_CAPTURE_STRIDE } from "../../store/deviceStore";
+import { mapNotOnLamp, type MapNotOnLamp } from "../../store/mapNotOnLamp";
 import { mapStore, type CaptureObservations } from "../../store/mapStore";
 import { recenterToCentroid } from "../../geom/mapTransform";
 import { concatObservations, fuseMaps } from "../../geom/fuseMaps";
@@ -2739,12 +2740,15 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
   }
 
   // Hand the solved map to the device if one is connected now; the client it went to,
-  // or null (offline: the map is still saved to the library).
+  // or null (the map is still saved to the library, and its page says why the lamp
+  // doesn't have it: `mapUnsent`, recorded once the map has its library id).
   type DeviceClient = NonNullable<ReturnType<typeof client>>;
-  async function pushMapToDevice(map: OutputMap): Promise<DeviceClient | null> {
+  let mapUnsent: MapNotOnLamp | null = null;
+  async function pushMapToDevice(map: OutputMap, fresh: boolean): Promise<DeviceClient | null> {
     const cur = client();
-    if (cur === null) return null;
-    return cur.submitMap(map).then(() => cur).catch(() => null);
+    mapUnsent = await mapNotOnLamp.trySend(cur, map, fresh);
+    if (mapUnsent !== null) nativeLog(`[map] not on the lamp: ${mapUnsent.reason}`);
+    return mapUnsent === null ? cur : null;
   }
 
   async function stopCapture(sessionAlreadyEnded = false): Promise<void> {
@@ -2992,7 +2996,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         nativeLog(`[solve] phone solve done: ${map.leds.length} leds`);
         // A supplemental scan's raw solve is not the map — the fused result is,
         // and it isn't pushed until the user accepts — so skip the device push.
-        pushedTo = supplementId !== null ? null : await pushMapToDevice(map);
+        pushedTo = supplementId !== null ? null : await pushMapToDevice(map, true);
       } else {
         try {
           // Unreachable without a live host client (hostBench gates it); the throw
@@ -3028,7 +3032,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
           nativeLog(`[solve] fallback phone solve done: ${map.leds.length} leds`);
           // A supplemental scan's raw solve is not the map — the fused result is,
           // and it isn't pushed until the user accepts — so skip the device push.
-          pushedTo = supplementId !== null ? null : await pushMapToDevice(map);
+          pushedTo = supplementId !== null ? null : await pushMapToDevice(map, true);
         }
       }
       preview.view?.stop();
@@ -3050,6 +3054,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         };
         const id = await mapStore.create({ map, source: "capture", observations });
         appState.setSelectedMap(id);
+        mapNotOnLamp.record(id, pushedTo !== null ? null : mapUnsent);
         if (pushedTo !== null) void afterMapStored(pushedTo, id, map.mapId);
         if (pushedTo !== null && priorGroups !== null) {
           const to = pushedTo;
@@ -3059,11 +3064,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
             nativeLog(`[groups] carry-over failed: ${e instanceof Error ? e.message : String(e)}`),
           );
         }
-        toast(
-          pushedTo !== null
-            ? `Saved ${map.leds.length} LEDs`
-            : `Saved ${map.leds.length} LEDs — device offline, not pushed`,
-        );
+        toast(`Saved ${map.leds.length} LEDs`);
         // Solver quality warnings (e.g. a metric scale the capture motion
         // couldn't pin down): long-lived, so they're actually read.
         for (const w of map.stats?.warnings ?? []) toast(w, { error: true, ms: 10000 });
@@ -3321,10 +3322,8 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       await mapStore.setMap(supplementId, fusion.map, undefined, mergedObs ?? undefined);
       appState.setSelectedMap(supplementId);
       // Best-effort: the device should play the map the library now holds.
-      const pushed = await client()
-        ?.submitMap(fusion.map)
-        .then(() => true)
-        .catch(() => false);
+      const pushed = (await pushMapToDevice(fusion.map, false)) !== null;
+      mapNotOnLamp.record(supplementId, mapUnsent);
       // Uploading the fused map makes the device drop the old map's capture
       // profile: record what this scan used (it worked) for the new map.
       if (pushed) {
@@ -3335,10 +3334,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
           await client()?.setCaptureProfile(p).catch(() => {});
         }
       }
-      toast(
-        `Merged — +${fusion.report.added} LEDs, ${fusion.report.resolved} re-solved` +
-          (pushed ? "" : " — device offline, not pushed"),
-      );
+      toast(`Merged — +${fusion.report.added} LEDs, ${fusion.report.resolved} re-solved`);
     } else {
       toast("Supplemental scan discarded — map unchanged");
     }

@@ -713,7 +713,13 @@ cases:
   //web:captureDeviceDrop_test:
     "captureDeviceDrop::Stop & finish solves and saves even when the device session was taken over mid-capture": PR-31
     "captureDeviceDrop::a long walk is retained whole: every one of thousands of detections reaches the solve": PR-31
+    "captureDeviceDrop::a new scan cut off on its way to the lamp is saved with that reason": PR-31
+    "captureDeviceDrop::a new scan the lamp refuses is saved with the lamp's reason, not as offline": PR-31
     "captureDeviceDrop::a player that never acknowledges stop does not hold the phone solve hostage": PR-31
+    "captureDeviceDrop::a player that takes the map leaves nothing to say on its page": PR-31
+    "captureDeviceDrop::an added scan cut off on its way to the lamp is saved with that reason": PR-31
+    "captureDeviceDrop::an added scan finished without a lamp says that none was connected": PR-31
+    "captureDeviceDrop::an added scan the lamp refuses is saved with the lamp's reason, not as offline": PR-31
     "captureDeviceDrop::on the phone-solve path a device gone for stop and push still gets the map saved": PR-31
     "captureDeviceDrop::the device dropping before the host solve falls back to the phone solver and saves the capture": PR-31
   //web:clocksync_test:
