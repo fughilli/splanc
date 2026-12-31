@@ -19,6 +19,9 @@ new loader"). One C6 per hold, each phase its own hold, back on the release at t
   handover the start after a proven record (no head read), an update through the proven
          loader, a loader changed by cable refused before the hand-over, the effect's frame
          rate while a loader offer checks the partition.
+  plain  ota_reboot to the app on a running lamp: refused in the first 20 s of a start, then
+         3 plain restarts in a row (never through the loader), each start counted good and
+         the effect resumed; refused while a loader write runs.
   full   the settings store full (an NVS image built on the host, flashed over USB): the
          write does not begin (store_full), nothing is erased, the old loader still answers.
 
@@ -703,6 +706,104 @@ def phase_stay(h: Hold, a, r) -> None:
     h.update(a.app_ota, "an update through the loader the stay proved")
 
 
+GOOD = re.compile(r"\[ldrw\] start counted good \((\d+) in a row\)")
+
+
+def phase_plain(h: Hold, a, r) -> None:
+    """ota_reboot target=APP on a running, proven lamp: a plain restart, a clean start."""
+    import ota_core as oc
+    from hitl_led_timing import _setup
+
+    reboot = oc.client(ota_reboot=oc.pb.OtaReboot(target=oc.pb.OtaReboot.TARGET_APP))
+    tp = time.monotonic()
+    port = h.tunnel()
+    asyncio.run(
+        _setup(
+            f"wss://localhost:{port}/ws", base64.b64encode(open(a.fxb, "rb").read()).decode(), 64, 0
+        )
+    )
+    time.sleep(8)
+    # Right after a start: not yet counted good, so no restart.
+    t0 = time.monotonic()
+    h.restart()
+    h.con.ask("", core.LEASE.pattern, 90, since=t0)
+    st = asyncio.run(h._rpc(reboot))
+    early = time.monotonic() - t0
+    h.check(
+        st.state != oc.REBOOTING and st.error == "not_settled",
+        f"refused {early:.0f} s into a start ({st.error or 'no reason'})",
+    )
+    time.sleep(3)
+    h.check(
+        not any("restarting (asked for)" in x for at, x in h.con.lines if at >= t0),
+        "no restart when refused",
+    )
+    for i in range(3):
+        t1 = time.monotonic()
+        h.con.ask("", GOOD.pattern, 60, since=t0)
+        m = [GOOD.search(x) for at, x in h.con.lines if at >= t0 and GOOD.search(x)]
+        n = int(m[-1].group(1)) if m else None
+        time.sleep(2)
+        st = asyncio.run(h._rpc(reboot))
+        h.check(
+            st.state == oc.REBOOTING and not st.error,
+            f"plain restart {i + 1} taken (good starts {n}; {st.error or 'no error'})",
+        )
+        t0 = time.monotonic()
+        h.check(
+            h.con.ask("", r"\[ota\] restarting \(asked for\)", 10, since=t1) is not None,
+            f"plain restart {i + 1}: the app restarts",
+        )
+        h.check(
+            h.con.ask("", r"reset_reason=\S*SW", 30, since=t1) is not None,
+            f"plain restart {i + 1}: a software reset",
+        )
+        h.check(
+            h.con.ask("", r"littlefs: restored /lfs/fx\.pb", 30, since=t1) is not None,
+            f"plain restart {i + 1}: the effect resumes",
+        )
+        g = h.con.ask("", GOOD.pattern, 60, since=t0)
+        h.check(
+            g is not None and n is not None and int(g.group(1)) == n + 1,
+            f"plain restart {i + 1}: the start counted good ({n} -> {g.group(1) if g else None})",
+        )
+    loader = [
+        x
+        for at, x in h.con.lines
+        if at >= tp and ("restarting into the loader" in x or "serving:" in x)
+    ]
+    h.check(not loader, f"never through the loader ({loader[:2]})")
+    # A loader write running: refused, then the write is called off.
+    good_m, good_s = a.signed_good
+
+    async def three():
+        link = h.link()
+        try:
+            await link.open(time.monotonic() + 120)
+
+            async def stop(off: int) -> bool:
+                return off // RECORD >= 3
+
+            return await oc.push_loader(link, good_m, good_s, interrupt=stop)
+        finally:
+            await link.close()
+
+    time.sleep(2)
+    asyncio.run(three())
+    t2 = time.monotonic()
+    st = asyncio.run(h._rpc(reboot))
+    h.check(
+        st.state != oc.REBOOTING and st.error == "loader_writing",
+        f"refused while a loader write runs ({st.error or 'no reason'})",
+    )
+    asyncio.run(h._rpc(oc.client(ota_abort=oc.pb.OtaAbort())))
+    time.sleep(3)
+    h.check(
+        not any("restarting" in x for at, x in h.con.lines if at >= t2),
+        "no restart while the write ran",
+    )
+
+
 FACTORY_OFF = 0x10000  # firmware/loader/partitions_ota.csv: the loader (factory) partition
 FACTORY_PROBE = 0x1000  # its first sector: block 0, the first one a write erases
 
@@ -840,6 +941,7 @@ def run(a) -> int:
                     "stay": lambda: phase_stay(h, a, r),
                     "return": lambda: phase_return(h, a, r),
                     "handover": lambda: phase_handover(h, a, r),
+                    "plain": lambda: phase_plain(h, a, r),
                 }[phase]()
             except (
                 BaseException

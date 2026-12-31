@@ -564,6 +564,7 @@ bool poll(uint32_t now, bool stable, const Situation &sit) {
       p.putUChar("good", ++g_good);
       p.end();
     }
+    Log().printf("[ldrw] start counted good (%u in a row)\n", g_good);
   }
   // (not before a write that just ended is judged: it may be one that needs no visit)
   if (g_probed || g_session || g_judge_after_walk || g_loader != OTA_LDRW_UNPROVEN || !stable) return false;
