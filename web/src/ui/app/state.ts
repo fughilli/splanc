@@ -629,7 +629,7 @@ class AppState {
           error: null,
         });
         if (updater) {
-          toast("This lamp is in its firmware updater. Open Flash firmware to get it running again.");
+          toast("This lamp is in its firmware updater. Open it under Devices to get it running again.");
         }
         void sync;
         // A fixture in a mesh this app administers: unlock this connection with the stored

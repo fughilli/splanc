@@ -73,7 +73,10 @@ test("on another phone there is no Show button, only what to use", async () => {
 
 test("the guide says what was shown to work, and no more", async () => {
   const { recoverText } = await import("../src/ui/screens/recoverLamp");
-  const all = Object.values(recoverText(lamp("me"))).join(" ");
+  const { bluetooth, noBluetooth, ...wifi } = recoverText(lamp("me"));
+  const all = Object.values(wifi).join(" ");
+  assert.match(bluetooth, /Only newer updaters have Bluetooth/);
+  assert.match(noBluetooth, /this browser doesn't have/);
   assert.match(all, /Android phone's hotspot/);
   assert.match(all, /while it's still online/);
   assert.doesNotMatch(all, /iPhone|finds the lamp|show up/);
