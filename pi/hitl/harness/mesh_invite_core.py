@@ -156,6 +156,11 @@ def _median(xs: list[float]) -> float:
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
 
+def _stall_fails(quiet: int, busy: int) -> bool:
+    """By the windows of each kind that have a stall."""
+    return busy >= V2_STALL_MIN and busy >= quiet + V2_STALL_MIN
+
+
 def t3_v2(quiet: list[list[float]], busy: list[list[float]]) -> dict:
     """The paired-window gate over quiet[i] / busy[i] (each a window's rig RTTs, ms, uplink
     pings already left out). Returns the figures and `fail`: None, "late", "shift" or "stall"
@@ -190,8 +195,171 @@ def t3_v2(quiet: list[list[float]], busy: list[list[float]]) -> dict:
         out["fail"] = "late"
     elif out["shift_ms"] > V2_SHIFT_MS and out["p_shift"] < V2_ALPHA:
         out["fail"] = "shift"
-    elif sb >= V2_STALL_MIN and sb >= sq + V2_STALL_MIN:
+    elif _stall_fails(sq, sb):
         out["fail"] = "stall"
+    return out
+
+
+# ---- T3's stall check with the bench's interference left out: REPORT ONLY (#2164) ----------
+# About once a minute the Wi-Fi channel at the bench is occupied for a moment. One such gap can
+# cover all tries of a send, TCP then waits, and the ping takes over 250 ms: a stall that
+# discovery did not cause, and chance decides whether it lands in a busy window. t3_gap works
+# out what t3_v2 would say with those stalls left out. It changes no verdict: t3_v2 decides.
+# A stall is left out only if
+#   1. the gap's second is known, from quiet windows of this run alone (>= GAP_MINUTES different
+#      minutes): a slow lamp search touches busy windows only, so it can't excuse itself;
+#   2. the stall falls on that second;
+#   3. a's own `[net]` line of those 5 s counts a send attempt that never got on the air (not
+#      enough alone: a search that holds the radio looks the same).
+# More than GAP_CAP busy windows left out fails.
+GAP_PERIOD_S = 60.0
+GAP_DRIFTS_S = (0.0, 0.1)  # the second drifts by 0 to about 0.1 s a minute
+GAP_W_S = 2.0  # evidence of one gap lies within this
+GAP_SLACK_S = 0.75  # a stall may lie this far outside it
+GAP_MINUTES = 4
+GAP_CAP = 3
+GAP_NET_S = 5.6  # a `[net]` line covers the 5 s before it
+GAP_PING_MS = 80.0  # evidence: a quiet ping over the quiet median + this
+GAP_SEND_MS = (40, 130)  # evidence: a send that took this long on any of the three boards
+_SLOW_NS = re.compile(r"\[loop\] slow ns (\d+) ms: .*?rx \d+ mesh (\d+) join (\d+) ")
+_NOCOMPL = re.compile(r"\[net\] t=\d+ .*?txr=\d+/\d+/\d+/\d+/(\d+) ")
+
+
+def slow_sends(stamped: list[tuple[int, str]]) -> list[int]:
+    """Rig-clock us of a board's slow sends: `[loop] slow ns` lines in GAP_SEND_MS whose time
+    did not go to the mesh or a join."""
+    lo, hi = GAP_SEND_MS
+    return [
+        us
+        for us, t in stamped
+        if (m := _SLOW_NS.search(t))
+        and lo <= int(m.group(1)) <= hi
+        and int(m.group(2)) < 20
+        and int(m.group(3)) < 20
+    ]
+
+
+def off_air(stamped: list[tuple[int, str]]) -> list[int]:
+    """Rig-clock us of the `[net]` lines whose count of send attempts that never got on the air
+    (txr's fifth figure) rose since the line before."""
+    out, last = [], None
+    for us, t in stamped:
+        if m := _NOCOMPL.search(t):
+            n = int(m.group(1))
+            if last is not None and n > last:
+                out.append(us)
+            last = n
+    return out
+
+
+def gap_second(evidence_s: list[float]) -> tuple[int, tuple[float, float] | None]:
+    """(minutes hit, (phase, drift per minute) or None if fewer than GAP_MINUTES): the second
+    of the minute that the most minutes have evidence at. Times in s since T3 began."""
+    best: tuple[int, tuple[float, float] | None] = (0, None)
+    for k in range(240):
+        for d in GAP_DRIFTS_S:
+            ph = k * 0.25
+            hit = set()
+            for t in evidence_s:
+                x = t * (1 - d / GAP_PERIOD_S) - ph
+                if x % GAP_PERIOD_S < GAP_W_S:
+                    hit.add(x // GAP_PERIOD_S)
+            if len(hit) > best[0]:
+                best = (len(hit), (ph, d))
+    return best if best[0] >= GAP_MINUTES else (best[0], None)
+
+
+def _on_gap(t: float, key: tuple[float, float]) -> bool:
+    x = (t * (1 - key[1] / GAP_PERIOD_S) - key[0] + GAP_SLACK_S) % GAP_PERIOD_S
+    return x < GAP_W_S + 2 * GAP_SLACK_S
+
+
+def t3_gap(
+    v2: dict,
+    quiet: list[list[tuple[float, int]]],
+    busy: list[list[tuple[float, int]]],
+    a_lines: list[tuple[int, str]],
+    other_lines: list[list[tuple[int, str]]],
+) -> dict:
+    """The report beside t3_v2's result `v2`. quiet/busy: the same windows with each ping's
+    rig-clock us, (ms, us); a_lines and other_lines: the gateway's and the other boards' stamped
+    console lines. `fail` is what the verdict would be; `would_leave_out` every stall it drops."""
+    out: dict = {"counts": False, "fail": v2["fail"], "second_known": False, "would_leave_out": []}
+    pairs = [(q, b) for q, b in zip(quiet, busy) if q and b]
+    if not pairs or "quiet_median_ms" not in v2:
+        return out
+    qmed = _median([ms for q, _ in pairs for ms, _ in q])
+    t0 = min(w[0][1] for pair in pairs for w in pair)
+    spans = [(q[0][1], q[-1][1] + 300_000) for q, _ in pairs]
+
+    def in_quiet(us: int) -> bool:
+        return any(lo <= us <= hi for lo, hi in spans)
+
+    ev = [us for q, _ in pairs for ms, us in q if ms > qmed + GAP_PING_MS]
+    for lines in [a_lines, *other_lines]:
+        ev += [us for us in slow_sends(lines) if in_quiet(us)]
+    out["minutes"], key = gap_second([(us - t0) / 1e6 for us in ev])
+    net = off_air(a_lines)
+    left: dict[str, set[int]] = {"quiet": set(), "busy": set()}
+    kept: dict[str, set[int]] = {"quiet": set(), "busy": set()}
+    out["stalls"] = []
+    for i, pair in enumerate(pairs):
+        for cond, w in zip(("quiet", "busy"), pair):
+            for ms, us in w:
+                if ms <= qmed + V2_STALL_MS:
+                    continue
+                on = key is not None and _on_gap((us - t0) / 1e6, key)
+                air = any(0 <= n - us < GAP_NET_S * 1e6 for n in net)
+                e = {"cond": cond, "pair": i, "ms": round(ms, 1), "at_s": round((us - t0) / 1e6, 1)}
+                e.update({"on_second": on, "off_air": air})
+                out["stalls"].append(e)
+                (left if on and air else kept)[cond].add(i)
+                if on and air:
+                    out["would_leave_out"].append(e)
+    out["second_known"] = key is not None
+    if key is not None:
+        out["second"], out["drift_s_per_min"] = key
+    out["left_out_windows"] = [len(left["quiet"]), len(left["busy"])]
+    sq, sb = len(kept["quiet"]), len(kept["busy"])
+    out["stall_windows"] = [sq, sb]
+    # The stall check alone, by both rules: a "late" or "shift" fail would hide it.
+    out["stall_today"] = _stall_fails(*v2["stall_windows"])
+    capped = len(left["busy"]) > GAP_CAP
+    rule = "stall" if _stall_fails(sq, sb) else ("too many left out" if capped else None)
+    out["stall_new"] = rule
+    if v2["fail"] in (None, "stall"):
+        out["fail"] = rule
+    return out
+
+
+def gap_report(v2: dict, gap: dict) -> list[str]:
+    """Both verdicts and every stall the new rule would leave out, for the log."""
+
+    def word(f: str | None) -> str:
+        return f"FAIL ({f})" if f else "ok"
+
+    sec = (
+        f"known, {gap['minutes']} minutes"
+        if gap["second_known"]
+        else f"NOT known (at most {gap.get('minutes', 0)} of {GAP_MINUTES} minutes)"
+    )
+    out = [
+        f"T3 today's rule (counts): {word(v2['fail'])}, stall windows {v2.get('stall_windows')}",
+        f"T3 with interference left out (information only, #2164): {word(gap['fail'])}, "
+        f"stall windows {gap.get('stall_windows')}, left out {gap.get('left_out_windows')}; "
+        f"interference second {sec}",
+    ]
+    if "stall_new" in gap:
+        out.append(
+            f"T3 stall check alone: today {word('stall' if gap['stall_today'] else None)}, "
+            f"new {word(gap['stall_new'])}"
+        )
+    for e in gap.get("stalls", []):
+        what = "would be left out" if e in gap["would_leave_out"] else "stays"
+        out.append(
+            f"  stall {e['ms']} ms at {e['at_s']} s, {e['cond']} window of pair {e['pair']}: "
+            f"{what} (on the second: {e['on_second']}, never on the air: {e['off_air']})"
+        )
     return out
 
 
