@@ -629,11 +629,12 @@ int main() {
   bad_updates();
   every_order();
   // A plain restart: only a confirmed image, no loader write, and this start counted good.
-  assert(plain_restart_refusal(true, true, false) == nullptr);
-  assert(!strcmp(plain_restart_refusal(true, true, true), "loader_writing"));
-  assert(!strcmp(plain_restart_refusal(false, true, false), "not_proven"));
-  assert(!strcmp(plain_restart_refusal(true, false, false), "not_settled"));
-  assert(!strcmp(plain_restart_refusal(false, false, true), "loader_writing"));
+  assert(plain_restart_refusal(true, true, false, false) == nullptr);
+  assert(!strcmp(plain_restart_refusal(true, true, true, false), "loader_writing"));
+  assert(!strcmp(plain_restart_refusal(true, true, false, true), "safe_start"));
+  assert(!strcmp(plain_restart_refusal(false, true, false, false), "not_proven"));
+  assert(!strcmp(plain_restart_refusal(true, false, false, false), "not_settled"));
+  assert(!strcmp(plain_restart_refusal(false, false, true, true), "loader_writing"));
   std::puts("trial_test: ok");
   return 0;
 }

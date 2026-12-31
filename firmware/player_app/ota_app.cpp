@@ -457,6 +457,11 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable
     g_handoff_at = 0;
     const bool plain = g_plain;
     g_plain = false;
+    if (plain && lm_ldrw::active()) {
+      // A loader write began in the meantime: it goes on, the restart is dropped.
+      Log().printf("[ota] restart dropped: a loader write began\n");
+      return;
+    }
     Log().printf(plain ? "[ota] restarting (asked for)\n" : "[ota] restarting into the loader\n");
     delay(50);
     planned_restart_prep();
@@ -599,8 +604,9 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
       lm_ldrw::cancel_stay();
       if (g_handoff_at != 0) return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
       // Otherwise a plain restart (the clean starts a loader write needs, without a power cut).
-      if (const char *why = lm_trial::plain_restart_refusal(ota_app_proven(), lm_ldrw::counted(),
-                                                            lm_ldrw::active()))
+      if (const char *why = lm_trial::plain_restart_refusal(
+              ota_app_proven(), lm_ldrw::counted(), lm_ldrw::active(),
+              lm_safe_start_active && lm_safe_start_active()))
         return status_reply(OTA_STATE_IDLE, why, out, cap);
       Log().printf("[ota] restart asked for: in 400 ms\n");
       schedule_handoff_plain();

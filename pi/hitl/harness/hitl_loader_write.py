@@ -738,12 +738,37 @@ def phase_plain(h: Hold, a, r) -> None:
         not any("restarting (asked for)" in x for at, x in h.con.lines if at >= t0),
         "no restart when refused",
     )
+
+    def uniform() -> tuple[int, float]:
+        u = asyncio.run(
+            h._rpc(oc.client(get_effect_uniforms=oc.pb.GetEffectUniforms()), "effect_uniforms")
+        )
+        v = next(x for x in u.current if x.value)
+        return v.slot, v.value[0]
+
+    def set_uniform(slot: int, value: float, commit: bool) -> None:
+        sv = oc.pb.SetUniforms(values=[oc.pb.UniformValue(slot=slot, value=[value])], commit=commit)
+        asyncio.run(h._rpc(oc.client(set_uniforms=sv), "playback_state"))
+
+    slot, base = uniform()
+    kept = None  # the value the look must come back with after each restart
     for i in range(3):
         t1 = time.monotonic()
         h.con.ask("", GOOD.pattern, 60, since=t0)
         m = [GOOD.search(x) for at, x in h.con.lines if at >= t0 and GOOD.search(x)]
         n = int(m[-1].group(1)) if m else None
-        time.sleep(2)
+        if i == 0:
+            # A saved change, then a live one (commit=false): the restart keeps the saved one.
+            kept = base + 0.125
+            set_uniform(slot, kept, True)
+            time.sleep(3)
+            set_uniform(slot, base + 0.375, False)
+        elif i == 1:
+            # A saved change right before the restart (inside the 1.5 s the save waits): kept.
+            kept = base + 0.25
+            set_uniform(slot, kept, True)
+        else:
+            time.sleep(2)
         st = asyncio.run(h._rpc(reboot))
         h.check(
             st.state == oc.REBOOTING and not st.error,
@@ -767,12 +792,41 @@ def phase_plain(h: Hold, a, r) -> None:
             g is not None and n is not None and int(g.group(1)) == n + 1,
             f"plain restart {i + 1}: the start counted good ({n} -> {g.group(1) if g else None})",
         )
+        got = uniform()[1]
+        h.check(
+            abs(got - kept) < 1e-3,
+            f"plain restart {i + 1}: the saved uniform is back, a live one is not ({got} want {kept})",
+        )
     loader = [
         x
         for at, x in h.con.lines
         if at >= tp and ("restarting into the loader" in x or "serving:" in x)
     ]
     h.check(not loader, f"never through the loader ({loader[:2]})")
+    good_m, good_s = a.signed_good
+    # A loader write begun right after a plain restart was taken: the restart is dropped.
+    time.sleep(2)
+    t3 = time.monotonic()
+
+    async def reboot_then_write():
+        link = h.link()
+        try:
+            await link.open(time.monotonic() + 120)
+            first = await oc.rpc(link, reboot)
+            await oc.rpc(link, oc.client(ota_begin=oc.pb.OtaBegin(manifest=good_m)))
+            return first
+        finally:
+            await link.close()
+
+    st = asyncio.run(reboot_then_write())
+    h.check(
+        st.state == oc.REBOOTING, f"plain restart taken before a write ({st.error or 'no error'})"
+    )
+    h.check(
+        h.con.ask("", r"\[ota\] restart dropped: a loader write began", 10, since=t3) is not None,
+        "a loader write begun within the restart's 400 ms drops the restart",
+    )
+    asyncio.run(h._rpc(oc.client(ota_abort=oc.pb.OtaAbort())))
     # A loader write running: refused, then the write is called off.
     good_m, good_s = a.signed_good
 
