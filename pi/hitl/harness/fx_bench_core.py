@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 # The calibration `.fx` sources carry their intended strip length in a header
@@ -225,6 +226,39 @@ def compare_to_golden(
         "defaultMargin": default_margin,
         "floorCycles": floor,
     }
+
+
+def off_golden(
+    sample: dict[str, Any],
+    golden: dict[str, Any],
+    margin: float | None = None,
+    floor_cycles: int | None = None,
+) -> str | None:
+    """`+121.3%` when this one sample would fail compare_to_golden, else None (also for an
+    effect the golden doesn't have). Same margins, same floor."""
+    one = compare_to_golden({"fit": [sample]}, golden, margin, floor_cycles)
+    return f"{one['offenders'][0]['ratio'] - 1:+.1%}" if one["offenders"] else None
+
+
+async def second_reading(
+    sample: dict[str, Any] | None,
+    off: Callable[[dict[str, Any]], str | None],
+    read_again: Callable[[], Awaitable[dict[str, Any] | None]],
+    log: Callable[[str], None],
+) -> dict[str, Any] | None:
+    """The sample that counts. One that is off its golden (`off` says by how much) is read
+    once more with `read_again`, after the lamp has decided on its cache lock: before that it
+    draws single, much slower frames (#2550). The second reading counts, whichever way it
+    falls; both are logged."""
+    by = off(sample) if sample else None
+    if sample is None or by is None:
+        return sample
+    again = await read_again()
+    log(
+        f"  [reread] {sample['label']}: {sample['measuredFrameCycles']} cycles is {by} off the "
+        f"golden; read again: {again['measuredFrameCycles'] if again else 'no perf window'}"
+    )
+    return again or sample
 
 
 def golden_report_lines(golden_path: str, result: dict[str, Any]) -> list[str]:
