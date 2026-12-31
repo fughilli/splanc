@@ -33,7 +33,7 @@ import { createThumbnailWorker } from "../../fx/thumbnailStartup";
 import { ServerErrorReply, type LedMapperClient } from "../../net/client";
 import { sceneDetail, sceneStore, sceneUnsaved, type SceneRecord } from "../../store/sceneStore";
 import { installSceneStyles } from "./scenes.css";
-import { inLoader } from "../../net/otaUpdate";
+import { onlyUpdates } from "../../net/otaUpdate";
 import type { UniformValueFlat } from "../../net/proto";
 import type { Router, Screen } from "../app/router";
 import type { AddAction } from "../app/shell";
@@ -211,7 +211,7 @@ export function EffectsBrowserScreen(
     const client = appState.client;
     const deviceId = deviceStore.activeId();
     const session = client?.welcome?.sessionId;
-    if (!client?.isConnected || !deviceId || appState.status.state !== "connected" || inLoader(client.welcome)) {
+    if (!client?.isConnected || !deviceId || appState.status.state !== "connected" || onlyUpdates(client.welcome)) {
       if (fixture) {
         fixture = null;
         syncPolling();

@@ -96,7 +96,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
   // it after a failure drops the link a retry would have re-used.
   let inflight: AbortController | null = null;
   let provisioned = false;
-  const sheet = Sheet(opts.move ? "Set up another Wi-Fi network" : "Set up a new fixture", {
+  const sheet = Sheet(opts.move ? "Set up another Wi-Fi network" : opts.known ? "Set up Wi-Fi" : "Set up a new fixture", {
     onClose: () => {
       if (inflight) inflight.abort();
       else if (picked && !provisioned) dropLink(picked);

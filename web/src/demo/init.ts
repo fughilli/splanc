@@ -59,6 +59,7 @@
  *                and Device information say so and what to do.
  *   safestart  — (with `device`) a lamp that kept crashing with its saved settings and started
  *                with safe ones (Welcome.safe_start): why, what is off, the way to the setting.
+ *   bootwait   — (with `device`) a P4 lamp that couldn't start normally and only takes an update.
  *   trackeroff — (with `device`) a P4 lamp without memory for its tracker (feature "tracker_off").
  *   chipdue    — (with `device`) a P4 lamp about to update its Wi-Fi chip by itself; `chipstale`:
  *                it couldn't; `chipusb`: only USB can. With `meshall,meshp4`, the mesh hint too.
@@ -120,6 +121,7 @@
 import { appState } from "../ui/app/state";
 import { deviceStore } from "../store/deviceStore";
 import { LedMapperClient, ServerErrorReply } from "../net/client";
+import { usableWelcome } from "../net/safeStart";
 import { BRIDGE_FIRMWARE } from "../net/mesh";
 import { decodeMappingBundle, encodeMappingBundle } from "../net/proto";
 import { mapStore } from "../store/mapStore";
@@ -171,6 +173,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("mesh") || scenarios.has("meshtopo") || scenarios.has("meshbridge")) setupMeshDemo(scenarios.has("meshtopo"), scenarios.has("meshbridge"));
   if (scenarios.has("meshleds")) setupMeshTooManyLeds();
   if (scenarios.has("safestart")) setupSafeStart();
+  if (scenarios.has("bootwait")) setupBootWait();
   if (scenarios.has("trackeroff")) setupTrackerOff();
   if (scenarios.has("chipdue")) setupOldWifiChip("fe_update");
   if (scenarios.has("chipstale")) setupOldWifiChip("fe_stale");
@@ -406,6 +409,18 @@ function setupSafeStart(): void {
     ...client.welcome,
     safeStart: { reason: "CRASH_LOOP", off: ["leds", "led_pins", "effect"], failedStarts: 3 },
   };
+  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+}
+
+/** `bootwait`: a P4 lamp that couldn't start normally and only takes an update (#2435). */
+function setupBootWait(): void {
+  const client = appState.client;
+  if (!client) return;
+  const welcome = usableWelcome({
+    ...client.welcome,
+    features: ["ota", "ota_inapp"],
+    safeStart: { reason: "CRASH_LOOP", failedStarts: 6, waitingForUpdate: true },
+  });
   Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
 }
 

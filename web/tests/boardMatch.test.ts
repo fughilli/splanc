@@ -15,6 +15,7 @@ import {
   fitProblem,
   newestForBoard,
   otaEntryFor,
+  otherVersion,
   revisionLabel,
   supportedChips,
   unsupportedMessage,
@@ -70,6 +71,19 @@ test("update available is judged against the newest release that HAS an asset fo
   assert.equal(updateState(index.entries, "esp32p4", "").kind, "unknown");
   const c6Only = releasesToFirmwareIndex([{ tag_name: "firmware-v1.15.0", draft: false, assets: [asset("esp32c6-ota-1.15.0.tar")] }])!;
   assert.equal(updateState(c6Only.entries, "esp32p4", "1.14.0").kind, "none");
+});
+
+test("a lamp that couldn't start with the newest version: the one before it, for its board, or the same again", () => {
+  const ids = (running: string) => {
+    const c = otherVersion(index.entries, "esp32p4", running);
+    return c && [c.newest, c.previous?.version, c.again?.version];
+  };
+  assert.deepEqual(ids("1.14.0"), [true, "1.13.0", "1.14.0"]);
+  assert.deepEqual(ids("1.16.0"), [false, "1.14.0", undefined], "newer than any published one");
+  assert.equal(ids("1.13.0"), null, "there is a newer one: that is the way out");
+  assert.equal(ids(""), null);
+  const one = releasesToFirmwareIndex([{ tag_name: "firmware-v1.14.0", draft: false, assets: [asset("esp32p4-player-1.14.0.tar")] }])!;
+  assert.equal(otherVersion(one.entries, "esp32p4", "1.14.0")!.previous, null);
 });
 
 test("the Wi-Fi update never uses a cross-board bundle", () => {
