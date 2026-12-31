@@ -21,7 +21,7 @@ doesn't do what you expect. Update the app first, then the lamps.
   gone. For lamps that have the newer updater. (#2423)
 - **Updating a lamp locked in kiosk mode works.** The app unlocks it with the password it
   keeps, and the lamp is locked again afterwards. Without the password, the app says at once
-  to unlock the lamp first. Before, the update only waited. (#2619)
+  what to do. Before, the update only waited. (#2619)
 - **Clean up saved looks.** If a lamp has no room for another look, the app shows the looks
   of effects it doesn't know, and you choose which ones to remove. (#2393)
 - **Forgot the kiosk password?** A locked lamp's page shows how its power switch opens it
