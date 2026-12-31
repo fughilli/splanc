@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6655,
+    "test_cases": 6656,
     "test_cases_owned": 1112,
-    "test_cases_unowned": 5543,
+    "test_cases_unowned": 5544,
     "test_cases_quarantined": 0,
     "gaps": 175
   },
@@ -7422,7 +7422,7 @@
         "ran": true
       },
       "//web:showPeers_test": {
-        "cases": 9,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -73850,6 +73850,16 @@
       "case": "//web:showPeers_test#showPeers::changes reach every lamp; only values that moved are sent",
       "target": "//web:showPeers_test",
       "path": "showPeers::changes reach every lamp; only values that moved are sent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::each lamp gets its own LED groups before the effect that asks for them",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::each lamp gets its own LED groups before the effect that asks for them",
       "owner": null,
       "via": null,
       "status": "passed",
