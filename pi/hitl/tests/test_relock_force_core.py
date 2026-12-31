@@ -19,8 +19,8 @@ def log(kept, extra=""):
     return out + extra
 
 
-def judge(text, **kw):
-    return core.judge(core.verdicts(text), core.late_lines(text), **kw)
+def judge(text):
+    return core.judge(core.verdicts(text), core.late_lines(text))
 
 
 def test_good_locks_pass_and_loads_without_one_are_counted():
@@ -39,31 +39,28 @@ def test_too_few_kept_locks_fail_with_the_count():
 def test_a_bad_lock_counts_when_it_is_kept_even_if_a_recheck_repairs_it():
     repaired = "10:00:05.000Z [cachelock] gen=200 recheck-repaired u=153000 l=141000 r=203700 rechecks=1 repaired=1\n"
     for kind in ("keep", "keep-last"):
-        verdict, why, stats = judge(log(99, line(200, kind, 153000) + repaired))
-        assert verdict == "FAIL" and "1 of 100 kept locks bad" in why
-        assert stats["bad"] == 1 and stats["cut_off"] == 0
+        verdict, _, stats = judge(log(99, line(200, kind, 153000) + repaired))
+        assert (verdict, stats["bad"], stats["cut_off"]) == ("PASS", 1, 0)
 
 
-def test_one_bad_lock_fails_and_the_other_bar_does_not_count():
+def test_two_bad_locks_pass_with_the_share_shown_and_three_fail():
     text = log(98, line(200, "keep", 153000) + line(201, "keep", 153000))
-    verdict, why, stats = judge(text)
-    assert verdict == "FAIL" and "2 of 100 kept locks bad" in why
+    verdict, _, stats = judge(text)
+    assert verdict == "PASS"
     assert (stats["bad_pct"], stats["bad_relocks_pct"]) == (2.0, 50.5)
-    assert judge(text, bad_max=core.BAD_KEPT_INFO)[0] == "PASS"
-    more = text + line(202, "keep", 153000)
-    assert judge(more, bad_max=core.BAD_KEPT_INFO)[0] == "FAIL"
+    verdict, why, _ = judge(text + line(202, "keep", 153000))
+    assert verdict == "FAIL" and "3 of 101 kept locks bad" in why
 
 
-def test_a_very_bad_or_slower_lock_and_a_late_frame_fail_under_either_bar():
+def test_a_very_bad_or_slower_lock_and_a_late_frame_fail():
     late = "10:00:06.000Z [late] n=1 max=28073 ago_ms=955 why: tail_us=22197 lock_us=0\n"
     for extra, want in (
         (line(200, "keep", 170000), "more than 15 %"),
         (line(200, "keep", 145000, u=144000), "slower than their unlocked frame"),
         (late, "late frames in 1 s"),
     ):
-        for bad_max in (core.BAD_KEPT_MAX, core.BAD_KEPT_INFO):
-            verdict, why, _ = judge(log(99, extra), bad_max=bad_max)
-            assert verdict == "FAIL" and want in why
+        verdict, why, _ = judge(log(99, extra))
+        assert verdict == "FAIL" and want in why
 
 
 def test_the_ceilings_hold():

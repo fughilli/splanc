@@ -16,6 +16,7 @@ import path.
 """
 
 load("@pypi//:requirements.bzl", "requirement")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("@rules_python//python:defs.bzl", "py_test")
 
 package(default_visibility = ["//visibility:public"])
@@ -351,4 +352,61 @@ py_test(
     srcs = ["test_loader_write.py"],
     main = "test_loader_write.py",
     deps = ["//pi/hitl/harness:loader_write"],
+)
+
+# relock_force's verdict on the cache lock's rule: the real cache_lock.h and copies broken on
+# purpose, one sed edit list each. An edit that no longer matches the header fails the build.
+_LOCK_RULES = {
+    "real": [],
+    "keeps_first": [
+        "kConfirm = 5|kConfirm = 1",
+        "kMatches = 3|kMatches = 0",
+    ],
+    "two_agree": [
+        "kConfirm = 5|kConfirm = 2",
+        "kMatches = 3|kMatches = 1",
+        "kOutvote = 6|kOutvote = 1",
+    ],
+    "one_outvotes": ["kOutvote = 6|kOutvote = 1"],
+    "loose": ["kAgree = 40|kAgree = 8"],
+    "keeps_slower": ["const bool fast = l_ <= u_;|const bool fast = true;"],
+    "never": ["const bool fast = l_ <= u_;|const bool fast = false;"],
+}
+
+[genrule(
+    name = "cache_lock_" + rule,
+    testonly = True,
+    srcs = ["//firmware/player_app:cache_lock.h"],
+    outs = ["cache_lock_%s.h" % rule],
+    cmd = " && ".join(["cat $< > $@"] + [
+        "grep -qF '%s' $@ && sed 's|%s|' $@ > $@.tmp && mv $@.tmp $@" % (
+            e.split("|")[0],
+            e,
+        )
+        for e in edits
+    ]),
+) for rule, edits in _LOCK_RULES.items()]
+
+[cc_binary(
+    name = "relock_force_sim_" + rule,
+    testonly = True,
+    srcs = [
+        "relock_force_sim.cc",
+        ":cache_lock_" + rule,
+    ],
+    includes = ["."],
+    local_defines = ["HEADER=\\\"cache_lock_%s.h\\\"" % rule],
+) for rule in _LOCK_RULES]
+
+py_test(
+    name = "relock_force_rules_test",
+    size = "small",
+    srcs = ["test_relock_force_rules.py"],
+    data = [":relock_force_sim_" + rule for rule in _LOCK_RULES],
+    main = "test_relock_force_rules.py",
+    deps = [
+        "//pi/hitl/harness",
+        "@rules_requirements//python",
+        requirement("pytest"),
+    ],
 )
