@@ -1,20 +1,22 @@
 // The power rhythm: a lamp switched off and on kCount times in a row, on for a few seconds
 // each time, recognises that somebody stands at its switch. It answers with a blink and a soft
 // pulse of its first light for kOpenMs. Switched off and on ONCE MORE in that time (after it
-// stayed on for kArmMs), it does what the rhythm is for: today it turns kiosk mode off when the
-// owner password is lost (docs/design/kiosk-mode.md "Recovery"). Pure logic, host-tested
+// stayed on for kArmMs), it turns kiosk mode off, for a lost owner password
+// (docs/design/kiosk-mode.md "Recovery"). While it is open the app may also take the lamp out of a
+// mesh whose key is gone (docs/design/mesh.md "The way out"). Pure logic, host-tested
 // (power_rhythm_core_test.cc); main.cpp poll_power_rhythm() is the glue.
 //
 // A start counts when the power had gone and the lamp then ran for kSaveMs: a power-on reset or
 // a brownout (a lamp with large capacitors reports a quick replug as one; the short starts of a
 // sagging supply don't reach kSaveMs). A crash, a watchdog or a restart never counts.
 //
-// The count is one byte in the settings store, kept only while it is wanted (a lamp without a
-// lock never writes): one small entry per power-on, once the lamp has been on for kSaveMs so a
-// start isn't held up. Staying on for kResetMs removes it, which marks the entry erased in place
-// and takes no new one. If the store is full or fails, a count is never completed.
+// The count is one byte in the settings store, kept only while it is wanted (a lamp in no mesh
+// and without a lock never writes): one small entry per power-on, once the lamp has been on for
+// kSaveMs so a start isn't held up. Staying on for kResetMs removes it, which marks the entry
+// erased in place and takes no new one. If the store is full or fails, a count is never completed.
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 namespace lm_rhythm {
@@ -125,9 +127,12 @@ class Handover {
 // How long the render task's start waits for a count that is being written. One takes a few ms, or
 // one flash sector erase (up to 400 ms, when nothing could be drawn either).
 constexpr uint32_t kHandoverMs = 500;
+// A count that is still being written after this long never will be: the lamp restarts. A restart
+// is no power-on, so the next start writes no count: it can't happen twice in a row.
+constexpr uint32_t kStuckMs = 10 * 1000;
 // Take the memory back: true once the task is known to be gone. `wait` sleeps a millisecond,
 // `end` deletes the task and says whether the scheduler has really let go of it. False after
-// `limit_ms`, or if it has not: the memory is still in use, take other memory.
+// `limit_ms`, or if it has not: the memory is still in use, ask again later.
 template <class Wait, class End>
 bool take_back(Handover &h, uint32_t limit_ms, Wait wait, End end) {
   for (uint32_t ms = 0; !h.stop(); ms++) {
@@ -135,6 +140,12 @@ bool take_back(Handover &h, uint32_t limit_ms, Wait wait, End end) {
     wait();
   }
   return end();
+}
+// The render task's stack is its own array on every start. A pointer, as from the heap, doesn't
+// compile here.
+template <class T, size_t N>
+constexpr T *fixed(T (&stack)[N]) {
+  return stack;
 }
 
 }  // namespace lm_rhythm

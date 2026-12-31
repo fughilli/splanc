@@ -79,6 +79,9 @@ export interface MeshSectionModel {
    * mesh's last change (it was off then). It can also catch up by itself shortly after a start:
    * OlderKeyWait says when to tell the user. */
   olderKey: boolean;
+  /** In a mesh this app has no key for: whether its way out is open now, only by the off/on
+   * steps, or not in its firmware. null: not such a lamp. */
+  wayOut: "open" | "steps" | "update" | null;
 }
 
 /** How long a fixture gets to catch up by itself before the section says its key is older. */
@@ -335,13 +338,15 @@ export function meshListenNote(l: MeshListenInfo | undefined): MeshListenNote | 
 
 /** The section for `s` (the connected fixture's state), `rec` (this app's record of its
  * mesh, if any) and `selfName` (the connected fixture's name). */
-export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | undefined, selfName: string): MeshSectionModel {
-  const base: MeshSectionModel = { kind: "none", meshName: "", node: 0, status: "", members: [], pending: [], canControl: false, bridgeMember: false, mode: null, nearby: [], nearbyMeshes: 0, listenNote: null, olderKey: false };
+export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | undefined, selfName: string, canWayOut = false): MeshSectionModel {
+  const base: MeshSectionModel = { kind: "none", meshName: "", node: 0, status: "", members: [], pending: [], canControl: false, bridgeMember: false, mode: null, nearby: [], nearbyMeshes: 0, listenNote: null, olderKey: false, wayOut: null };
   if (!s || !s.on) {
     const link = "Link this fixture with your other Splanc fixtures so they change together, on the same frame.";
     return { ...base, status: s?.discovering ? `${link} Until then it joins any open mesh (show mode) it hears nearby.` : link, listenNote: meshListenNote(s?.listen) };
   }
   const meshName = rec?.name ?? "Mesh";
+  const locked = !!s.adminKey && !rec;
+  const wayOut = !locked ? null : (s.wayOutS ?? 0) > 0 ? "open" : canWayOut ? "steps" : "update";
   if (!isMemberOf(s)) {
     const waiting = s.phase === 2;
     return {
@@ -350,6 +355,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
       meshName,
       node: s.node ?? 0,
       status: s.discovering ? "Joining an open mesh nearby…" : waiting ? `Waiting to be admitted to “${meshName}”` : `Looking for “${meshName}”…`,
+      wayOut,
     };
   }
   const closed = !!s.adminKey;
@@ -394,6 +400,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
     // A member that rejoined its mesh short of memory (many LEDs) says so (listen state 7).
     listenNote: s.listen?.state === 7 ? meshListenNote(s.listen) : null,
     olderKey: kind === "admin" && n === 1 && keyEpochOlder(s.keyEpoch, rec?.keyEpoch),
+    wayOut,
   };
 }
 

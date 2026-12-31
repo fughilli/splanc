@@ -172,6 +172,8 @@ fn arm_table() {
     for arm in [3, 4, 5, 13, 14, 15, 16, 27, 30, 32, 33, 37, 40, 41, 46, 49, 51, 52, 54, 55, 70, 71, 72, 73, 75, 80, 81, 82, 90, 93, 113, 150, 151, 153, 178, 179, 200] {
         assert_eq!(classify(arm, &[]), Class::Refuse, "arm {arm}");
     }
+    // mesh_admin (101): a locked kiosk refuses it before the mesh sees it.
+    assert_eq!(classify(101, &[]), Class::Refuse);
     // upload_chunk: an effect window plays, a map window is refused.
     let chunk = |kind: u32| {
         let mut m = pb::UploadChunk { r#upload_id: 1, r#seq: 0, r#last: true, ..Default::default() };

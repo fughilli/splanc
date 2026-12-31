@@ -244,6 +244,9 @@ export interface MeshStateInfo {
   /** A member knows a newer change of the group's look than this fixture (absent: none known,
    * or older firmware). */
   newerLook?: MeshNewerLookInfo;
+  /** Switched off and on six times: for this many more seconds one connection may take this
+   * fixture out of its mesh, or add it to another, without that mesh's key (0/absent: no). */
+  wayOutS?: number;
 }
 
 /** MeshNewerLook. `own`: `node` shows an effect of its own since, so it can't pass it on. */
@@ -599,6 +602,15 @@ export function meshFallbackNotice(code: string): string {
     ? "This phone can't control the whole mesh on this connection, so changes go to this fixture only. Reconnect, or ask the mesh's owner for access again."
     : "No other fixture in this mesh is online, so changes go to this fixture only.";
 }
+
+/** Its firmware has the way out of a mesh whose key is gone (WAY_OUT_STEPS). */
+export function deviceHasWayOut(w: { features?: string[] } | null | undefined): boolean {
+  return (w?.features ?? []).includes("mesh_way_out");
+}
+
+/** What opens the way out of a mesh whose key is gone. */
+export const WAY_OUT_STEPS =
+  "Switch it off and on 6 times: on for about 3 seconds, off until it is dark. After the sixth time it blinks and its first light pulses for 2 minutes.";
 
 /** Whether the player runs the mesh firmware variant: it advertises "mesh" in
  * welcome.features and answers get_mesh / mesh_send (desk #76). Other players don't know
