@@ -349,14 +349,14 @@ def run(args) -> int:
             p = res.ssh_serialized(
                 f'f=$(mktemp); esptool --chip esp32c6 -p "$HITL_TTY" --before {res.esptool_before}'
                 f" --after hard_reset read_flash {STORAGE[0]:#x} {STORAGE[1]:#x} $f >/dev/null 2>&1"
-                f" && echo {oc.AREA_READ} && {{ grep -a -o -E {shlex.quote(oc.COPY_RECORD)} $f; :; }};"
-                " rm -f $f",
+                f" && python3 -c {shlex.quote(oc.FIND_RECORDS)} $f; rm -f $f",
                 capture=True,
                 timeout=120,
             )
             out = p.stdout or ""
             if oc.AREA_READ in out:
                 break
+            _log(f"[migrate] storage area not read (rc={p.returncode}): {(p.stderr or '')[-200:]}")
         return out
 
     try:

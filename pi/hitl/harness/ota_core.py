@@ -486,16 +486,24 @@ def verdict(checks: list[Check]) -> str:
 # line stands in the raw bytes; the USB installer reads it the same way (installSteps.ts).
 COPY_RECORD = r"legacy=[0-9] copied=[0-9]+ failed=[0-9]+"
 AREA_READ = "storage-area-read"
+# Runs on the rig on the read area (argv[1]); its shell has python3 but no grep. AREA_READ comes
+# last: a search that failed must not look like an area without a record.
+FIND_RECORDS = (
+    "import re,sys\n"
+    "d = open(sys.argv[1], 'rb').read()\n"
+    f"for m in re.findall(rb'{COPY_RECORD}', d): print(m.decode())\n"
+    f"print('{AREA_READ}')"
+)
 
 
-def files_copied(found: str, before: str = "") -> tuple[int, str]:
-    """(files the loader copied, in words) from the search of the raw storage area: AREA_READ
-    once it was read, then every COPY_RECORD in it. 0 if it says nothing. Of several records
-    (littlefs can hold an old copy of its metadata) the lowest counts. A record that was there
-    `before` the move proves nothing."""
+def files_copied(found: str, before: str) -> tuple[int, str]:
+    """(files the loader copied, in words) from FIND_RECORDS on the raw storage area. 0 if it says
+    nothing. Of several records (littlefs can hold an old copy of its metadata) the lowest
+    counts. A record that was there `before` the move proves nothing, and nor does one if the
+    area could not be read then."""
     if re.search(COPY_RECORD, before):
         return 0, "a record of a copy was there before the move"
-    if AREA_READ not in found:
+    if AREA_READ not in found or AREA_READ not in before:
         return 0, "the storage area could not be read"
     records = sorted(set(re.findall(COPY_RECORD, found)))
     if not records:
