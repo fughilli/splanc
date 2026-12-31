@@ -585,6 +585,9 @@ extern "C" uint32_t lm_link_telemetry(uint8_t *out, uint32_t cap) {
   memcpy(out, t.data(), t.size());
   return (uint32_t)t.size();
 }
+// The sim has no safe start: never a bare start (link_transport.cpp).
+bool safe_start_bare(void);
+bool safe_start_bare(void) { return false; }
 bool lm_incident_capture(uint8_t kind, const char *tag, int32_t arg, uint8_t) {
   g_incidents.push_back({kind, tag, arg});
   return true;
