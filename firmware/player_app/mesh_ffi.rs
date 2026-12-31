@@ -306,6 +306,9 @@ struct TestRx {
     got: [u8; TEST_SEQS / 8],
 }
 
+/// No connection ([`Mesh::way_out_conn`]).
+pub(crate) const NO_CONN: u8 = u8::MAX;
+
 /// Everything the mesh holds while enabled.
 pub struct Mesh {
     stack: Stack,
@@ -397,6 +400,17 @@ pub struct Mesh {
     /// fixture into its mesh, persisted with the membership; it lets that user leave or
     /// re-provision without an admin grant. Erased with the membership.
     pub(crate) owner_token: Option<[u8; OWNER_TOKEN_LEN]>,
+    /// The way out of an old mesh (power_rhythm_core.h, mesh.md "The way out"): until this time
+    /// (0: closed) the app may leave or re-provision without a grant or the token, over one of Wi-Fi
+    /// or Bluetooth at a time (`conn` is the link, not the session). The one that asks has it for `WAY_OUT_TURN_US` (or until it closes), then the next that asks
+    /// gets a turn; one success ends it.
+    pub(crate) way_out_until_us: i64,
+    /// Whose turn it is ([`NO_CONN`]: nobody's), and since when.
+    pub(crate) way_out_conn: u8,
+    pub(crate) way_out_turn_us: i64,
+    /// What it was used for since it opened (0 nothing, 1 leave, 2 provision): the lamp's
+    /// event list says so.
+    pub(crate) way_out_used: u8,
     // ---- effect sharing (M6, mesh_blob.rs) ----
     /// The blob store (heap buffers only while a blob is in use) and the scene work.
     pub(crate) blobs: mesh_blob::Slots,
@@ -705,6 +719,10 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).crypto_us_max), || 0);
     put(f!((*p).crypto_us_last), || 0);
     put(f!((*p).owner_token), || None);
+    put(f!((*p).way_out_until_us), || 0);
+    put(f!((*p).way_out_conn), || NO_CONN);
+    put(f!((*p).way_out_turn_us), || 0);
+    put(f!((*p).way_out_used), || 0);
     put(f!((*p).blobs), mesh_blob::Slots::new);
     put(f!((*p).bs), mesh_blob::BlobState::new);
     put(f!((*p).disc_scan), || 0);
@@ -1218,6 +1236,9 @@ pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
             Some(s) if !s.camp && m.stack.search => m.camp_ch as u32,
             _ => 0,
         },
+        // The way out of an old mesh was opened and not used yet (it may have run out).
+        21 => (m.way_out_until_us != 0) as u32,
+        22 => m.way_out_used as u32,
         _ => 0,
     }
 }
@@ -3784,6 +3805,123 @@ mod tests {
             assert_eq!((*m).stack.membership.mode(), Some(Mode::Closed));
             ns_mesh_destroy(m);
         }
+    }
+
+    /// The way out of an old mesh (power_rhythm_core.h): only while it is open, only for the first
+    /// connection that asks, only once; the open window alone changes nothing.
+    #[test]
+    fn way_out_lets_one_connection_leave_once() {
+        use splanc_mesh::host_keys::AdminSigner;
+        const S: i64 = 1_000_000;
+        fn frame(op: u32, body: impl FnOnce(&mut mesh_gw::Pb<'_>)) -> std::vec::Vec<u8> {
+            let mut b = [0u8; 400];
+            let mut w = mesh_gw::Pb::new(&mut b);
+            w.msg(101, |a| a.msg(op, body));
+            let n = w.n;
+            b[..n].to_vec()
+        }
+        // MeshAdminResult.error, before the token's random bytes.
+        let send = |m: *mut Mesh, conn: u32, f: &[u8], now: i64| -> u32 {
+            let mut out = [0u8; 1024];
+            let (mut ip, mut il) = (core::ptr::null(), 0u32);
+            let n = unsafe { mesh_gw::ns_mesh_app(m, conn, f.as_ptr(), f.len() as u32, now, out.as_mut_ptr(), out.len() as u32, &mut ip, &mut il) };
+            assert!(n > 0);
+            let r = &out[..n as usize];
+            let r = &r[..r.windows(2).position(|w| w == [0x22, 16]).unwrap_or(r.len())];
+            r.windows(2).find(|w| w[0] == 0x10).map_or(0, |w| w[1].into())
+        };
+        let prov = |id: u32, secret: &[u8; 16]| {
+            let pk = AdminSigner::from_secret(secret, id).public();
+            frame(mesh_gw::op::PROVISION, |p| {
+                p.u(1, id.into());
+                p.bytes(3, &pk);
+            })
+        };
+        const OLD: u32 = 0x5350_4c38;
+        const NEW: u32 = 0x5350_4c39;
+        let old = prov(OLD, b"m7-admin-secret!");
+        let new = prov(NEW, b"another-secret!!");
+        let leave = frame(mesh_gw::op::LEAVE, |_| {});
+        let locked = mesh_gw::aerr::LOCKED;
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+        let id = |m: *mut Mesh| unsafe { (*m).stack.membership.mesh_id() };
+        assert_eq!(send(m, 1, &old, 0), 0);
+        // Closed: locked. Opening it changes nothing by itself.
+        assert_eq!(send(m, 2, &leave, S), locked);
+        unsafe { mesh_gw::ns_mesh_way_out(m, 120_000, S) };
+        assert_eq!(id(m), Some(OLD));
+        // Six outages in a row in a healthy mesh: nothing to save or erase, still a member with
+        // the same keys, epoch and token, through the whole window.
+        unsafe {
+            let mut st = vec![0u8; ns_mesh_state_len() as usize];
+            ns_mesh_persist(m, st.as_mut_ptr(), st.len() as u32);
+            let token = (*m).owner_token;
+            let epoch = (*m).stack.membership.state.map(|s| (s.epoch, s.admin_key, s.site_secret));
+            for k in 0..6 {
+                mesh_gw::ns_mesh_way_out(m, 120_000, (2 + k) * S);
+                assert_eq!(ns_mesh_get(m, 9), 0, "nothing to persist");
+                assert_eq!(ns_mesh_get(m, 7), 0, "stays on");
+            }
+            assert_eq!((*m).owner_token, token);
+            assert_eq!((*m).stack.membership.state.map(|s| (s.epoch, s.admin_key, s.site_secret)), epoch);
+            mesh_gw::ns_mesh_way_out(m, 120_000, S);
+        }
+        // It runs out.
+        assert_eq!(send(m, 2, &leave, 122 * S), locked);
+        assert_eq!(id(m), Some(OLD));
+        // The first connection that asks holds it (here with a request that is refused).
+        unsafe { mesh_gw::ns_mesh_way_out(m, 120_000, 200 * S) };
+        assert_eq!(send(m, 2, &frame(mesh_gw::op::PROVISION, |_| {}), 201 * S), mesh_gw::aerr::BAD_REQUEST);
+        assert_eq!(send(m, 1, &new, 202 * S), locked);
+        assert_eq!(send(m, 2, &frame(mesh_gw::op::PROVISION, |_| {}), 215 * S), mesh_gw::aerr::BAD_REQUEST);
+        assert_eq!(send(m, 1, &new, 220 * S), locked);
+        assert_eq!(id(m), Some(OLD));
+        // It closes: the next one may. One success, then locked again for everybody.
+        unsafe { mesh_gw::ns_mesh_conn_closed(m, 2) };
+        assert_eq!(send(m, 1, &new, 203 * S), 0);
+        assert_eq!(id(m), Some(NEW));
+        assert_eq!(send(m, 1, &old, 204 * S), locked);
+        assert_eq!(send(m, 1, &leave, 204 * S), locked);
+        // Sitting on it by asking again and again doesn't help: 20 s after the first ask the
+        // next connection gets its turn, without the first one closing.
+        unsafe { mesh_gw::ns_mesh_way_out(m, 120_000, 240 * S) };
+        for t in 241..261 {
+            assert_eq!(send(m, 2, &frame(mesh_gw::op::PROVISION, |_| {}), t * S), mesh_gw::aerr::BAD_REQUEST);
+        }
+        assert_eq!(unsafe { ns_mesh_get(m, 21) }, 1, "not used yet");
+        assert_eq!(send(m, 1, &old, 261 * S), 0);
+        assert_eq!(unsafe { ns_mesh_get(m, 21) }, 0, "used");
+        assert_eq!(send(m, 2, &leave, 262 * S), locked);
+        assert_eq!(id(m), Some(OLD));
+        // Somebody else's app (connection 3, no key, no token), on a lamp in a healthy mesh.
+        // Without the window: nothing. With it: once, this lamp only, and no rights in the mesh.
+        assert_eq!(send(m, 3, &leave, 270 * S), locked);
+        assert_eq!(send(m, 3, &new, 270 * S), locked);
+        unsafe { mesh_gw::ns_mesh_way_out(m, 120_000, 271 * S) };
+        for (op, v) in [(mesh_gw::op::ADMIT, 1u64), (mesh_gw::op::REVOKE, 1), (mesh_gw::op::EJECT, 1), (mesh_gw::op::SET_MODE, 2)] {
+            assert_ne!(send(m, 3, &frame(op, |p| p.u(1, v)), 272 * S), 0, "op {op} stays closed");
+        }
+        assert_eq!(id(m), Some(OLD));
+        assert_eq!(unsafe { ns_mesh_get(m, 22) }, 0);
+        assert_eq!(send(m, 3, &new, 273 * S), 0, "the window asks for no proof");
+        assert_eq!(unsafe { ns_mesh_get(m, 22) }, 2, "the event list says it was added through it");
+        assert_eq!(id(m), Some(NEW));
+        assert_eq!(send(m, 3, &old, 274 * S), locked, "only once");
+        // The owner repeats the rhythm and has the lamp back, without any key of that mesh.
+        assert_eq!(send(m, 1, &old, 275 * S), locked);
+        unsafe { mesh_gw::ns_mesh_way_out(m, 120_000, 276 * S) };
+        assert_eq!(send(m, 1, &old, 277 * S), 0);
+        assert_eq!(id(m), Some(OLD));
+        // Leaving through it works too, and nothing but these two operations.
+        unsafe { mesh_gw::ns_mesh_way_out(m, 120_000, 300 * S) };
+        assert_ne!(send(m, 1, &frame(mesh_gw::op::SET_MODE, |p| p.u(1, 2)), 301 * S), 0);
+        assert_eq!(send(m, 1, &leave, 302 * S), 0);
+        assert_eq!(unsafe { ns_mesh_get(m, 22) }, 1);
+        assert_eq!(unsafe { ns_mesh_get(m, 7) }, 1, "wants off");
+        assert_eq!(id(m), None);
+        unsafe { ns_mesh_destroy(m) };
     }
 
     /// D-324: the provision answer carries a provisioner token; with it (and only with it)

@@ -1901,6 +1901,10 @@ message MeshState {
   // for it, and a member's word alone changes nothing here. The app, whose user made the
   // change, sends it again (absent: none known, or firmware from before it).
   MeshNewerLook newer_look = 40;
+  // The way out of an old mesh is open for this many more seconds (0: closed): somebody
+  // switched this fixture off and on six times, a few seconds each. One connection may then
+  // use MeshAdmin.leave or provision without a grant or the provisioner token, once.
+  uint32 way_out_s = 41;
 }
 
 // The group's look as another member announced it (docs/design/mesh-m6.md "A lamp that missed
