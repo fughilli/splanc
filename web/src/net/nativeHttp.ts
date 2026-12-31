@@ -40,8 +40,9 @@ export function nativeHttpAvailable(): boolean {
   return isNativePlatform();
 }
 
-/** Request via the native WssBridge — trusts the server's self-signed cert, so
- * no manual browser cert-accept is needed. Rejects only on a transport error. */
+/** Request via the native WssBridge — trusts a local server's self-signed cert, so no
+ * manual browser cert-accept is needed; a server outside the user's networks needs a
+ * certificate iOS accepts (LocalAddress.swift). Rejects only on a transport error. */
 export async function nativeRequest(
   url: string,
   method: string,
