@@ -126,7 +126,8 @@ pub const REPLY_TIMEOUT_US: i64 = 2_000_000;
 /// nothing is applied twice; one that missed it takes it and answers. Only commands under a
 /// granted session that fit one packet of up to [`RESEND_BYTES`] are kept (envelope trust has
 /// no sequence check; the uniforms, power and effect switches measured are 60 to 100 B). One
-/// slot, the latest command: the mesh block has no room for more (mesh_ffi.rs BLOCK_MAX).
+/// slot, the latest command: the mesh block has no room for more (mesh_ffi.rs BLOCK_MAX). An
+/// overdue one goes out once more before the next takes the slot (`MeshStack::resend_displaced`).
 pub const RESENDS: usize = 1;
 pub const RESEND_US: i64 = 400_000;
 pub const RESEND_TRIES: u8 = 2;
@@ -2995,6 +2996,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let seq = self.node.guard.next_sequence().ok_or(SendError::Counter)?;
             let mut buf = [0u8; 256];
             let len = admin::seal_command(mesh_id, session, seq, port as u8, body, chunk, &mut buf).ok_or(SendError::TooBig)?;
+            if packets == 0 && n <= per && len <= RESEND_BYTES && self.keep_for.is_some() {
+                self.resend_displaced(now_us);
+            }
             self.node.net.send(BROADCAST, port as u8, &buf[..len], false).ok_or(SendError::QueueFull)?;
             packets += 1;
             if packets == 1 && n <= per {
@@ -3071,6 +3075,22 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if self.again.left[i] == 0 {
                 self.again.remove(i);
             }
+        }
+    }
+
+    /// Before the next awaited command takes the kept one's place: if a member still hasn't
+    /// answered that one, not even after its first copy, it goes out once more, ahead of the new
+    /// one. A lamp on a look ([`crate::camp::LOOK_US`]) missed both, and is back by now if the
+    /// commands come once a second. (One sent less than [`RESEND_US`] ago isn't overdue.)
+    fn resend_displaced(&mut self, now_us: i64) {
+        // Up to two copies ([`MeshStack::resend_copies`]), and room left for the new command.
+        if self.node.net.mesh.outbox_free() < 3 || self.resend.iter().any(|r| r.is_none()) {
+            return;
+        }
+        let Some(r) = self.resend.iter().flatten().min_by_key(|r| r.due_us).copied() else { return };
+        let overdue = r.left < RESEND_TRIES && self.fanout.still_waiting(r.conn, r.op_id).is_some_and(|(n, _)| n > 0);
+        if overdue && self.resend_copies(now_us, &r).0 == Some(true) {
+            self.fanout.stats.resent += 1;
         }
     }
 
