@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6643,
-    "test_cases_owned": 1109,
-    "test_cases_unowned": 5534,
+    "test_cases": 6699,
+    "test_cases_owned": 1117,
+    "test_cases_unowned": 5582,
     "test_cases_quarantined": 0,
     "gaps": 175
   },
@@ -1974,6 +1974,17 @@
         "owned": 0,
         "quarantined": 0,
         "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:lm_pause_test": {
+        "cases": 1,
+        "owned": 1,
+        "quarantined": 0,
+        "owners": [
+          "PR-41"
+        ],
         "synthetic": true,
         "ran": true,
         "in_lane": true
@@ -4345,6 +4356,24 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:save_freeze_netstack": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
+      },
+      "//pi/hitl/harness:save_freeze_netstack_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//pi/hitl/harness:schedule_fire_netstack_imports": {
         "cases": 1,
         "owned": 0,
@@ -4663,8 +4692,8 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1914,
-        "owned": 231,
+        "cases": 1945,
+        "owned": 238,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -4683,6 +4712,15 @@
         "in_lane": true
       },
       "//pi/hitl/tests:loader_write_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//pi/hitl/tests:p4_bare_start_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -5377,6 +5415,15 @@
         "in_lane": true
       },
       "//tools:loader_build_check_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//tools:ota_release_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -7155,6 +7202,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:loaderWrite_test": {
+        "cases": 9,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:localNetwork_test": {
         "cases": 4,
         "owned": 0,
@@ -7359,6 +7415,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:meshLost_test": {
+        "cases": 6,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:meshMemberAddress_test": {
         "cases": 3,
         "owned": 0,
@@ -7443,6 +7508,15 @@
         "in_lane": true
       },
       "//web:mesh_test": {
+        "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:midiAutoEnable_test": {
         "cases": 5,
         "owned": 0,
         "quarantined": 0,
@@ -8229,7 +8303,7 @@
         "in_lane": true
       },
       "//web:showPeers_test": {
-        "cases": 9,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -9636,8 +9710,8 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 851,
-      "owned_by_whole": 7,
+      "owned_by_pattern": 858,
+      "owned_by_whole": 8,
       "owned_by_tag": 0,
       "coarse_claims": 0
     }
@@ -14320,6 +14394,17 @@
       "owner": null,
       "via": null,
       "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:lm_pause_test#[target]",
+      "target": "//firmware/player_app:lm_pause_test",
+      "path": "[target]",
+      "owner": "PR-41",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
       "declared": [],
       "synthetic": true
     },
@@ -22919,6 +23004,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:save_freeze_netstack_imports#[target]",
+      "target": "//pi/hitl/harness:save_freeze_netstack_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:schedule_fire_netstack_imports#[target]",
       "target": "//pi/hitl/harness:schedule_fire_netstack_imports",
       "path": "[target]",
@@ -26429,6 +26524,176 @@
       "file": "pi/hitl/tests/test_connect_render_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH CH 6 x]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH CH 6 x]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH KEY 1 2]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH KEY 1 2]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH OFF]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH OFF]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH ON force]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH ON force]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH TEST n=5]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH TEST n=5]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH TX n=200]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH TX n=200]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH TXP start 20]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[MESH TXP start 20]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[WIFI TXATTEN 0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_command_that_may_do_more_the_second_time_is_never_sent[WIFI TXATTEN 0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_late_first_answer_is_gone_before_the_next_command",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_late_first_answer_is_gone_before_the_next_command",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_lost_answer_is_asked_for_once_more_printed_and_counted",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_lost_answer_is_asked_for_once_more_printed_and_counted",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_a_refusal_is_an_answer_and_not_asked_again",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_a_refusal_is_an_answer_and_not_asked_again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_an_answer_is_asked_for_once",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_an_answer_is_asked_for_once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_an_answer_of_several_lines_is_read_over_both_tries",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_an_answer_of_several_lines_is_read_over_both_tries",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_every_command_in_the_list_has_its_answer",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_every_command_in_the_list_has_its_answer",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_only_the_answer_to_this_command_with_its_value_counts",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_only_the_answer_to_this_command_with_its_value_counts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_the_count_is_reported_even_if_it_is_zero",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_the_count_is_reported_even_if_it_is_zero",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_console_ask::test_two_missing_answers_fail_and_there_is_no_third_try",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_console_ask::test_two_missing_answers_fail_and_there_is_no_third_try",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_console_ask.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ctrl_budget::test_budget_table_and_result_line",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ctrl_budget::test_budget_table_and_result_line",
@@ -28825,6 +29090,46 @@
       "file": "pi/hitl/tests/test_fx_bench.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fx_bench::test_effect_off_its_golden_is_read_again[10100000-None-10100000]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fx_bench::test_effect_off_its_golden_is_read_again[10100000-None-10100000]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fx_bench.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fx_bench::test_effect_off_its_golden_is_read_again[13000000-0-13000000]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fx_bench::test_effect_off_its_golden_is_read_again[13000000-0-13000000]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fx_bench.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fx_bench::test_effect_off_its_golden_is_read_again[13000000-10100000-10100000]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fx_bench::test_effect_off_its_golden_is_read_again[13000000-10100000-10100000]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fx_bench.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fx_bench::test_effect_off_its_golden_is_read_again[13000000-12900000-12900000]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fx_bench::test_effect_off_its_golden_is_read_again[13000000-12900000-12900000]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fx_bench.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fx_bench::test_floor_defaults_when_golden_has_none",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_fx_bench::test_floor_defaults_when_golden_has_none",
@@ -28991,6 +29296,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fx_bench::test_lock_summary_without_verdicts",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_fx_bench::test_lock_summary_without_verdicts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fx_bench.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fx_bench::test_off_golden_uses_the_gate_s_own_margins",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fx_bench::test_off_golden_uses_the_gate_s_own_margins",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -35452,6 +35767,16 @@
       "file": "pi/hitl/tests/test_mesh_gateway_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_mesh_on_counts_only_if_it_came_on_just_now",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gateway_core::test_mesh_on_counts_only_if_it_came_on_just_now",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gateway_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_metrics_report_every_change_not_only_the_logged_ones",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gateway_core::test_metrics_report_every_change_not_only_the_logged_ones",
@@ -36618,9 +36943,9 @@
       "file": "pi/hitl/tests/test_mesh_spike_core.py"
     },
     {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_spike_core::test_rig_2_keeps_sound_pairs_while_both_its_bad_paths_are_listed",
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_spike_core::test_rig_2_keeps_a_sound_pair_while_its_bad_paths_are_listed",
       "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_mesh_spike_core::test_rig_2_keeps_sound_pairs_while_both_its_bad_paths_are_listed",
+      "path": "pi.hitl.tests.test_mesh_spike_core::test_rig_2_keeps_a_sound_pair_while_its_bad_paths_are_listed",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -36631,6 +36956,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_spike_core::test_rx_and_tx_stats",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_spike_core::test_rx_and_tx_stats",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_spike_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_spike_core::test_rx_line_whose_end_the_console_lost",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_spike_core::test_rx_line_whose_end_the_console_lost",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -41414,6 +41749,97 @@
       "file": "pi/hitl/tests/test_safe_start_gate_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_a_fixed_lamp_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_a_fixed_lamp_passes",
+      "owner": "PR-41",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-41"
+      ],
+      "file": "pi/hitl/tests/test_save_freeze_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_a_lamp_that_freezes_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_a_lamp_that_freezes_fails",
+      "owner": "PR-41",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-41"
+      ],
+      "file": "pi/hitl/tests/test_save_freeze_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_an_erase_without_the_pauses_counts",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_an_erase_without_the_pauses_counts",
+      "owner": "PR-41",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-41"
+      ],
+      "file": "pi/hitl/tests/test_save_freeze_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_an_unfixed_build_cant_pass_by_luck",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_an_unfixed_build_cant_pass_by_luck",
+      "owner": "PR-41",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-41"
+      ],
+      "file": "pi/hitl/tests/test_save_freeze_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_saves_without_a_real_erase_dont_count",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_saves_without_a_real_erase_dont_count",
+      "owner": "PR-41",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-41"
+      ],
+      "file": "pi/hitl/tests/test_save_freeze_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_the_limit",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_the_limit",
+      "owner": "PR-41",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-41"
+      ],
+      "file": "pi/hitl/tests/test_save_freeze_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_too_few_loads_or_a_restart_or_no_suspend_fail",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_too_few_loads_or_a_restart_or_no_suspend_fail",
+      "owner": "PR-41",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-41"
+      ],
+      "file": "pi/hitl/tests/test_save_freeze_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_schedule_core::test_fail_reasons",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_schedule_core::test_fail_reasons",
@@ -43861,6 +44287,16 @@
     {
       "case": "//pi/hitl/tests:loader_write_test#[target]",
       "target": "//pi/hitl/tests:loader_write_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/tests:p4_bare_start_test#[target]",
+      "target": "//pi/hitl/tests:p4_bare_start_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -47957,6 +48393,16 @@
     {
       "case": "//tools:loader_build_check_test#[target]",
       "target": "//tools:loader_build_check_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//tools:ota_release_test#[target]",
+      "target": "//tools:ota_release_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -65858,6 +66304,96 @@
       "file": "web/dist-test/tests/liveUnion.test.js"
     },
     {
+      "case": "//web:loaderWrite_test#loaderWrite::a damaged block is sent again; one that never arrives whole ends it",
+      "target": "//web:loaderWrite_test",
+      "path": "loaderWrite::a damaged block is sent again; one that never arrives whole ends it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loaderWrite.test.js"
+    },
+    {
+      "case": "//web:loaderWrite_test#loaderWrite::a dropped or silent connection: goes on from the last whole block",
+      "target": "//web:loaderWrite_test",
+      "path": "loaderWrite::a dropped or silent connection: goes on from the last whole block",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loaderWrite.test.js"
+    },
+    {
+      "case": "//web:loaderWrite_test#loaderWrite::a file that isn't a whole loader package is not sent",
+      "target": "//web:loaderWrite_test",
+      "path": "loaderWrite::a file that isn't a whole loader package is not sent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loaderWrite.test.js"
+    },
+    {
+      "case": "//web:loaderWrite_test#loaderWrite::a lamp with a proven newer updater refuses the earlier one: nothing left to do, no error",
+      "target": "//web:loaderWrite_test",
+      "path": "loaderWrite::a lamp with a proven newer updater refuses the earlier one: nothing left to do, no error",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loaderWrite.test.js"
+    },
+    {
+      "case": "//web:loaderWrite_test#loaderWrite::a loader package goes over in chunks that stay within one record",
+      "target": "//web:loaderWrite_test",
+      "path": "loaderWrite::a loader package goes over in chunks that stay within one record",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loaderWrite.test.js"
+    },
+    {
+      "case": "//web:loaderWrite_test#loaderWrite::a release's flash.json names its updater packages",
+      "target": "//web:loaderWrite_test",
+      "path": "loaderWrite::a release's flash.json names its updater packages",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loaderWrite.test.js"
+    },
+    {
+      "case": "//web:loaderWrite_test#loaderWrite::an updater that gave up here is replaced by the one to go back to",
+      "target": "//web:loaderWrite_test",
+      "path": "loaderWrite::an updater that gave up here is replaced by the one to go back to",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loaderWrite.test.js"
+    },
+    {
+      "case": "//web:loaderWrite_test#loaderWrite::other refusals end it with words for them, and the other package isn't tried",
+      "target": "//web:loaderWrite_test",
+      "path": "loaderWrite::other refusals end it with words for them, and the other package isn't tried",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loaderWrite.test.js"
+    },
+    {
+      "case": "//web:loaderWrite_test#loaderWrite::the update: refused, prepared, the visit to the new updater waited out, then sent",
+      "target": "//web:loaderWrite_test",
+      "path": "loaderWrite::the update: refused, prepared, the visit to the new updater waited out, then sent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loaderWrite.test.js"
+    },
+    {
       "case": "//web:localNetwork_test#localNetwork::blocked by the browser: says so and how to allow it, not 'another client' or 'trust again'; connects once allowed",
       "target": "//web:localNetwork_test",
       "path": "localNetwork::blocked by the browser: says so and how to allow it, not 'another client' or 'trust again'; connects once allowed",
@@ -67421,6 +67957,66 @@
       "file": "web/dist-test/tests/meshInvite.test.js"
     },
     {
+      "case": "//web:meshLost_test#meshLost::alone from the start: its own time is the mesh's, so nothing is wrong",
+      "target": "//web:meshLost_test",
+      "path": "meshLost::alone from the start: its own time is the mesh's, so nothing is wrong",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshLost.test.js"
+    },
+    {
+      "case": "//web:meshLost_test#meshLost::another member is judged by the neighbours it reported, while that report is fresh",
+      "target": "//web:meshLost_test",
+      "path": "meshLost::another member is judged by the neighbours it reported, while that report is fresh",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshLost.test.js"
+    },
+    {
+      "case": "//web:meshLost_test#meshLost::between two reports (10 s apart) it doesn't guess which one it is",
+      "target": "//web:meshLost_test",
+      "path": "meshLost::between two reports (10 s apart) it doesn't guess which one it is",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshLost.test.js"
+    },
+    {
+      "case": "//web:meshLost_test#meshLost::it can't hear the others: a warning, and what it means",
+      "target": "//web:meshLost_test",
+      "path": "meshLost::it can't hear the others: a warning, and what it means",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshLost.test.js"
+    },
+    {
+      "case": "//web:meshLost_test#meshLost::it hears the others but their clocks differ: other words",
+      "target": "//web:meshLost_test",
+      "path": "meshLost::it hears the others but their clocks differ: other words",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshLost.test.js"
+    },
+    {
+      "case": "//web:meshLost_test#meshLost::the member list says when a member went quiet, like the map",
+      "target": "//web:meshLost_test",
+      "path": "meshLost::the member list says when a member went quiet, like the map",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshLost.test.js"
+    },
+    {
       "case": "//web:meshMemberAddress_test#meshMemberAddress::a member's broadcast address becomes its app server",
       "target": "//web:meshMemberAddress_test",
       "path": "meshMemberAddress::a member's broadcast address becomes its app server",
@@ -68305,6 +68901,56 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/mesh.test.js"
+    },
+    {
+      "case": "//web:midiAutoEnable_test#midiAutoEnable::Acid mode's rule: asks only when it is mapped, and a refusal isn't an error",
+      "target": "//web:midiAutoEnable_test",
+      "path": "midiAutoEnable::Acid mode's rule: asks only when it is mapped, and a refusal isn't an error",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/midiAutoEnable.test.js"
+    },
+    {
+      "case": "//web:midiAutoEnable_test#midiAutoEnable::a named control counts for effects, not for Show mode, and the other way round",
+      "target": "//web:midiAutoEnable_test",
+      "path": "midiAutoEnable::a named control counts for effects, not for Show mode, and the other way round",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/midiAutoEnable.test.js"
+    },
+    {
+      "case": "//web:midiAutoEnable_test#midiAutoEnable::a refusal leaves Show mode running, and MIDI can still be turned on later",
+      "target": "//web:midiAutoEnable_test",
+      "path": "midiAutoEnable::a refusal leaves Show mode running, and MIDI can still be turned on later",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/midiAutoEnable.test.js"
+    },
+    {
+      "case": "//web:midiAutoEnable_test#midiAutoEnable::with a mapping Show mode asks, and the controller works without another step",
+      "target": "//web:midiAutoEnable_test",
+      "path": "midiAutoEnable::with a mapping Show mode asks, and the controller works without another step",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/midiAutoEnable.test.js"
+    },
+    {
+      "case": "//web:midiAutoEnable_test#midiAutoEnable::without a mapping Show mode doesn't ask, and MIDI turned on later works at once",
+      "target": "//web:midiAutoEnable_test",
+      "path": "midiAutoEnable::without a mapping Show mode doesn't ask, and MIDI turned on later works at once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/midiAutoEnable.test.js"
     },
     {
       "case": "//web:midiColour_test#midiColour::RGB: each knob drives one component, the rest (and alpha) are kept",
@@ -74579,6 +75225,16 @@
       "case": "//web:showPeers_test#showPeers::changes reach every lamp; only values that moved are sent",
       "target": "//web:showPeers_test",
       "path": "showPeers::changes reach every lamp; only values that moved are sent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::each lamp gets its own LED groups before the effect that asks for them",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::each lamp gets its own LED groups before the effect that asks for them",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -87814,7 +88470,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 36,
+          "line": 39,
           "symbol": "def test_intended_led_count_parses_header"
         },
         {
@@ -87823,7 +88479,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 49,
+          "line": 52,
           "symbol": "def test_intended_led_count_default_when_absent"
         },
         {
@@ -87832,7 +88488,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 59,
+          "line": 62,
           "symbol": "def test_intended_led_count_missing_file_is_default"
         },
         {
@@ -87841,7 +88497,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 64,
+          "line": 67,
           "symbol": "def test_stable_cycles_prefers_frame_window_min"
         },
         {
@@ -87850,7 +88506,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 77,
+          "line": 80,
           "symbol": "def test_stable_cycles_frame_falls_back_to_mean_without_min"
         },
         {
@@ -87859,7 +88515,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 88,
+          "line": 91,
           "symbol": "def test_stable_cycles_falls_back_to_last_tick"
         },
         {
@@ -87868,7 +88524,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 95,
+          "line": 98,
           "symbol": "def test_stable_cycles_empty_report_is_none"
         },
         {
@@ -87877,7 +88533,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 102,
+          "line": 105,
           "symbol": "def test_sample_from_encodes_fxb_and_cycles"
         },
         {
@@ -87886,7 +88542,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 118,
+          "line": 121,
           "symbol": "def test_sample_from_none_when_no_window"
         },
         {
@@ -87895,7 +88551,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 123,
+          "line": 126,
           "symbol": "def test_cpu_hz_default"
         },
         {
@@ -87904,7 +88560,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 129,
+          "line": 132,
           "symbol": "def test_assemble_bundle_schema"
         },
         {
@@ -87913,7 +88569,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 189,
+          "line": 192,
           "symbol": "def test_golden_within_margin_passes"
         },
         {
@@ -87922,7 +88578,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 197,
+          "line": 200,
           "symbol": "def test_golden_default_margin_offender"
         },
         {
@@ -87931,7 +88587,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 205,
+          "line": 208,
           "symbol": "def test_golden_per_label_margin_is_looser_for_empty"
         },
         {
@@ -87940,7 +88596,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 212,
+          "line": 215,
           "symbol": "def test_golden_missing_label_fails"
         },
         {
@@ -87949,7 +88605,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 219,
+          "line": 222,
           "symbol": "def test_golden_margin_override"
         },
         {
@@ -87958,7 +88614,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 243,
+          "line": 282,
           "symbol": "def test_floor_is_8000_cycles_50us_at_160mhz"
         },
         {
@@ -87967,7 +88623,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 249,
+          "line": 288,
           "symbol": "def test_frame_gate_rule_prefers_margin_then_floor"
         },
         {
@@ -87976,7 +88632,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 262,
+          "line": 301,
           "symbol": "def test_pr382_sweep16_layout_shift_passes_by_floor"
         },
         {
@@ -87985,7 +88641,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 277,
+          "line": 316,
           "symbol": "def test_pr382_sweep16_would_fail_without_floor"
         },
         {
@@ -87994,7 +88650,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 285,
+          "line": 324,
           "symbol": "def test_real_regression_on_big_effect_still_fails"
         },
         {
@@ -88003,7 +88659,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 297,
+          "line": 336,
           "symbol": "def test_sweep16_beyond_floor_still_fails"
         },
         {
@@ -88012,7 +88668,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 304,
+          "line": 343,
           "symbol": "def test_floor_defaults_when_golden_has_none"
         },
         {
@@ -88021,7 +88677,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 314,
+          "line": 353,
           "symbol": "def test_committed_goldens_carry_the_floor"
         },
         {
@@ -88030,7 +88686,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 333,
+          "line": 372,
           "symbol": "def test_report_lines_name_the_rule_and_stay_ingest_parseable"
         },
         {
@@ -88039,7 +88695,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 367,
+          "line": 406,
           "symbol": "def test_bundle_to_golden_roundtrips"
         },
         {
@@ -88048,7 +88704,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 388,
+          "line": 427,
           "symbol": "def test_assemble_bundle_omits_absent_optionals"
         }
       ]
@@ -93245,17 +93901,17 @@
       "id": "PR-41",
       "title": "Flash writes never stall the render task",
       "status": "INCOMPLETE",
-      "description": "Persisting state (membership, maps, effects and their uniforms, the effect store, keypoints, color correction, settings) shall not delay a rendered frame: on flash that supports it, erase and program operations are auto-suspended so code keeps running from flash while they proceed, and no message handler holds the lock the render task takes per frame while it writes the flash. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) while those writers run (//pi/hitl/harness:flash_render_netstack, mesh_join_admin). Desk D-459, 2026-11-22. The render task's flash-cache lock, which keeps those frames on time, never keeps a disturbed relock (relock_force_netstack).",
+      "description": "Persisting state (membership, maps, effects and their uniforms, the effect store, keypoints, color correction, settings) shall not delay a rendered frame: on flash that supports it, erase and program operations are auto-suspended so code keeps running from flash while they proceed, and no message handler holds the lock the render task takes per frame while it writes the flash. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) while those writers run (//pi/hitl/harness:flash_render_netstack, mesh_join_admin). Desk D-459, 2026-11-22. The render task's flash-cache lock, which keeps those frames on time, never keeps a disturbed relock (relock_force_netstack). On the C6 player no frame waits for more than one pause of an erase (#867, save_freeze_netstack).",
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 8,
-        "passed": 4,
+        "members": 18,
+        "passed": 12,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 4,
+        "not_run": 6,
         "moved": 0,
         "quarantined": 0
       },
@@ -93263,6 +93919,15 @@
         {
           "case": "//firmware/player_app:fs_write_queue_test#[target]",
           "target": "//firmware/player_app:fs_write_queue_test",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//firmware/player_app:lm_pause_test#[target]",
+          "target": "//firmware/player_app:lm_pause_test",
           "selector": "*whole*",
           "via": "model",
           "state": "passed",
@@ -93314,6 +93979,28 @@
           "lane_hint": "out of lane"
         },
         {
+          "case": null,
+          "target": "//pi/hitl/harness:save_freeze_netstack",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:save_freeze_netstack has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/harness:save_freeze_netstack#[target]",
+          "target": "//pi/hitl/harness:save_freeze_netstack",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:save_freeze_netstack has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_loop_gap",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_flash_render_core.FlashRenderTest::*",
@@ -93335,6 +94022,69 @@
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_verdict",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_flash_render_core.FlashRenderTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_a_fixed_lamp_passes",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_a_lamp_that_freezes_fails",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_an_erase_without_the_pauses_counts",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_an_unfixed_build_cant_pass_by_luck",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_saves_without_a_real_erase_dont_count",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_the_limit",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_too_few_loads_or_a_restart_or_no_suspend_fail",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::*",
           "via": "model",
           "state": "passed",
           "owned": true,
@@ -93364,6 +94114,15 @@
           "path": "pi/hitl/tests/test_flash_render_core.py",
           "line": 36,
           "symbol": "class FlashRenderTest"
+        },
+        {
+          "ids": [
+            "PR-41"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_save_freeze_core.py",
+          "line": 38,
+          "symbol": "class SaveFreezeTest"
         }
       ]
     },
@@ -95702,7 +96461,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-41",
-      "message": "4/8 passed; 4 not run (//pi/hitl/harness:flash_render_netstack, //pi/hitl/harness:relock_force_netstack)",
+      "message": "12/18 passed; 6 not run (//pi/hitl/harness:flash_render_netstack, //pi/hitl/harness:relock_force_netstack, //pi/hitl/harness:save_freeze_netstack)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation",
