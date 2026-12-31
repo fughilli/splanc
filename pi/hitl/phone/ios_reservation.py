@@ -28,6 +28,7 @@ stay OUT of this file — they come from the reservation, not the repo.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shlex
@@ -82,6 +83,8 @@ def payload_manifest() -> list[tuple[str, str]]:
         # UI automation (WebDriverAgent client): the allowlist watcher phone_target
         # runs during the journeys answers the app's permission prompts.
         ("pi/hitl/phone/ios_ui.py", "ios_ui.py"),
+        # Describes the native part of the build server's checkout (see check_native).
+        ("pi/hitl/phone/ios_native_check.py", "ios_native_check.py"),
         # The built web app + solver deployment the station serves, and the firmware
         # bundle for flashing the C6 (connect+ journeys).
         ("web/dist", "web/dist"),
@@ -108,6 +111,7 @@ REQUIRED_ARCS = frozenset(
         "serial_discovery.py",
         "ios_serial_diag.py",
         "ios_ui.py",
+        "ios_native_check.py",
         "web/dist",
     }
 )
@@ -368,6 +372,54 @@ def txatten_cmd(port: str, file: str = TXATTEN_FILE) -> str:
     )
 
 
+def _native_source(rel: str) -> str | None:
+    """A path below web/ of the commit under test. A plugin comes as its package's `pkg`
+    directory under bazel, from the source tree otherwise."""
+    if rel.startswith("native-plugins/"):
+        return _runfile(f"web/{rel}/pkg") or _runfile(f"web/{rel}")
+    return _runfile(f"web/{rel}")
+
+
+def web_commit() -> str:
+    """The commit the web part says it was built from (web/dist/build-info.json)."""
+    path = _runfile("web/dist")
+    try:
+        with open(os.path.join(path or "", "build-info.json"), encoding="utf-8") as f:
+            return str(json.load(f).get("gitCommit") or "unknown")
+    except (OSError, ValueError):
+        return "unknown"
+
+
+def check_native(res, build_port: int, root: str = REMOTE_ROOT) -> None:
+    """Stop when the Mac would build the native part from other files than the commit
+    under test has. Before the C6 is flashed and the phone touched."""
+    import ios_native_check
+
+    with open(_native_source("package.json") or "", encoding="utf-8") as f:
+        dirs = ios_native_check.plugins(json.load(f)).values()
+    unshipped = [d for d in dirs if not _native_source(f"native-plugins/{d}")]
+    if unshipped:
+        raise SystemExit(f"[ios-native] add to //web:ios_native_src: {', '.join(unshipped)}")
+    want = ios_native_check.native_part(_native_source)
+    r = res.ssh(
+        "export PATH=/run/current-system/sw/bin:$PATH; "
+        f"python3 {root}/ios_native_check.py --build-server http://127.0.0.1:{build_port}",
+        capture=True,
+        timeout=60,
+    )
+    if r.returncode != 0:
+        raise SystemExit(
+            f"[ios-native] couldn't read the build machine's checkout: {(r.stderr or '')[-500:]}"
+        )
+    report = json.loads(r.stdout)
+    commit = web_commit()
+    print(f"[ios-native] web part: {commit}; native part: {report['commit']}", flush=True)
+    problem = ios_native_check.verdict(commit, want, report)
+    if problem:
+        raise SystemExit(problem)
+    print("[ios-native] the native files of both are the same", flush=True)
+
+
 def needs_wifi(ble_mode: str, journeys: str, wifi_ssid: str) -> bool:
     """Whether the run needs the reserved rig to name a Wi-Fi network: real BLE
     provisions the real C6 (smoke included), so it needs one unless the caller
@@ -405,6 +457,9 @@ def _run(args: argparse.Namespace) -> int:
                 f"cd {root} && tar xf hitl-ios-payload.tar && "
                 f"rm -f hitl-ios-payload.tar && chmod -R u+w {root}"
             )
+
+        # 1b. Both parts of the app must come from the same source.
+        check_native(res, args.build_port, root)
 
         # 2. Confirm the C6 is discoverable dynamically (informational for smoke;
         #    required for connect+). Never fatal for the device-free smoke lane.
