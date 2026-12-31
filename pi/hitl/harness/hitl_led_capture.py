@@ -65,7 +65,14 @@ from typing import Dict, List, Tuple
 import hitl_ws
 from hardware_config_pattern import expected_decoded_pixels
 from hitl_client import Reservation, ReserveError, daemon_call
-from led_capture_core import AbortWait, aborted_twice, acquisition_aborted, reacquired_note
+from led_capture_core import (
+    AbortWait,
+    aborted_twice,
+    acquisition_aborted,
+    capture_request,
+    reacquired_note,
+    tap_of,
+)
 from led_pattern import (
     best_structural_capture,
     counting_message,
@@ -317,27 +324,62 @@ def require_analyzer(server: str) -> None:
         )
 
 
-def capture_via_daemon(server: str, device: str, samples: int) -> List[Tuple[int, int, int]]:
+def capture_via_daemon(
+    server: str, device: str, samples: int, pin: str | None = None
+) -> List[Tuple[int, int, int]]:
     """Broker a capture from the daemon directly (over the tailnet) and return pixels.
 
     Used by --device-ws mode, where there is no reservation container to run
     `hitl-capture` in; the daemon's shared logic-analyzer broker captures the
-    unit's mapped channel the same way. The analyzer is a shared resource now, so
-    this posts to /shared/logic-analyzer (op=capture) rather than the old /capture.
+    unit's mapped channel the same way, or `pin` for this one request (the rig's map
+    stays as it is). The analyzer is a shared resource now, so this posts to
+    /shared/logic-analyzer (op=capture) rather than the old /capture.
     """
+    import urllib.error
     import urllib.request
 
-    body = json.dumps({"op": "capture", "unit": device, "samples": samples}).encode()
     req = urllib.request.Request(
         server.rstrip("/") + "/shared/logic-analyzer",
-        data=body,
+        data=json.dumps(capture_request(device, samples, pin)).encode(),
         headers={"Content-Type": "application/json"},
     )
-    res_json = _daemon_json(lambda: urllib.request.urlopen(req, timeout=90))
+
+    def post():
+        try:
+            return urllib.request.urlopen(req, timeout=90)
+        except urllib.error.HTTPError as e:
+            text = e.read().decode(errors="replace")[-2000:]
+            if "never fired" in text:
+                # The rig's answer about the line, not a restarting daemon: _daemon_json
+                # would ask again for three minutes, as it does for any other 5xx.
+                raise RuntimeError(
+                    f"[capture] no signal{_no_edge(server, device, text, pin)}\n{text}"
+                ) from e
+            raise
+
+    res_json = _daemon_json(post)
     note = reacquired_note(res_json)
     if note:
         print(note, flush=True)
     return [(p["r"], p["g"], p["b"]) for p in (res_json.get("pixels") or [])]
+
+
+def _no_edge(server: str, device: str, text: str, pin: str | None = None) -> str:
+    """What to add to a capture failure that saw no edge: the pin it listened on."""
+    if "never fired" not in text:
+        return ""
+    return f": no edge on {listened(server, device, pin)}"
+
+
+def listened(server: str, unit: str, pin: str | None = None) -> str:
+    """The channel a capture without a single edge listened on, and who chose it."""
+    try:
+        tap = tap_of(_channel_map(server), unit)
+    except Exception as e:  # noqa: BLE001 — information only
+        tap = f"unknown ({type(e).__name__})"
+    if pin:
+        return f"{pin}, the channel this test asked for (the rig's map gives {unit or 'it'} {tap})"
+    return f"{tap}, the channel the rig's map gives {unit or 'the default board'}"
 
 
 _ABORT_WAIT = AbortWait()  # one per test run: it counts and bounds over all captures
@@ -376,7 +418,10 @@ def capture(res: Reservation, device: str, samples: int) -> List[Tuple[int, int,
         if attempt == 1 and acquisition_aborted(out):
             print("[capture] analyzer acquisition aborted (empty capture); again", flush=True)
             continue
-        raise SystemExit(f"[capture] hitl-capture failed (rc={rc})\n{out[-2000:]}")
+        raise SystemExit(
+            f"[capture] hitl-capture failed (rc={rc}){_no_edge(res.server, device, out)}"
+            f"\n{out[-2000:]}"
+        )
     # The tool prints one JSON object (pixels live under "pixels").
     line = next((ln for ln in out.splitlines() if ln.strip().startswith("{")), "")
     if not line:
@@ -399,8 +444,9 @@ BLOCKS: List[Tuple[int, int, Tuple[int, int, int]]] = []
 # The analyzer rig taps four GPIOs per DUT (GPIO20->D7 = channel 0, GPIO19->D5 =
 # channel 1). To verify the parallel 2-channel driver end-to-end, drive one
 # logical strip split across both channels and capture EACH pin, asserting each
-# channel carries exactly its half. Capturing channel 1 means pointing the shared
-# analyzer at D5 for one capture via POST /analyzer/channel-map — always restored.
+# channel carries exactly its half. Channel 1's tap is named in the capture request
+# itself. The rig's channel map is shared by every test on the rig and outlives them:
+# a test never writes it (a killed one can't put it back; test_analyzer_map_untouched).
 
 
 def _broker(server: str, body: dict) -> dict:
@@ -420,10 +466,6 @@ def _channel_map(server: str) -> dict:
     return _broker(server, {"op": "map.get"})
 
 
-def _set_channel_map(server: str, m: dict) -> None:
-    _broker(server, {"op": "map.set", "map": m})
-
-
 def _reserved_device(server: str, res_id: str | None) -> str:
     """The unit name this reservation holds, from /status — this rig has per-unit
     channel maps with no default entry, so a capture needs the real name to resolve
@@ -441,10 +483,7 @@ def _reserved_device(server: str, res_id: str | None) -> str:
 def _dut_ch0_pin(server: str, device: str) -> str | None:
     """The analyzer channel the DUT's channel-0 GPIO (GPIO20) is tapped on, from
     the current map — its per-DUT entry, else the default."""
-    m = _channel_map(server)
-    entry = m.get(device) or m.get("default") or {}
-    chans = entry.get("channels") or []
-    return chans[0] if chans else None
+    return tap_of(_channel_map(server), device)
 
 
 def _resolve_ch1_pin(server: str, device: str, requested: str, pairs_arg: str) -> str:
@@ -467,23 +506,12 @@ def _resolve_ch1_pin(server: str, device: str, requested: str, pairs_arg: str) -
 
 
 def _capture_on_pin(server: str, device: str, samples: int, pin: str | None):
-    """Capture `device`; when `pin` is set, temporarily map the DUT to that
-    analyzer channel (e.g. 'D5' for channel 1), capture, and ALWAYS restore the
-    original map (it persists on the rig — a leaked remap breaks later captures)."""
+    """Capture `device` on its mapped tap, or on `pin` (e.g. 'D0' for channel 1)."""
     if pin is None:
         _log(f"[capture] channel 0: {device} on its default tap")
-        return capture_via_daemon(server, device, samples)
-    _log(f"[capture] channel 1: remapping {device} -> {pin}")
-    original = _channel_map(server)
-    key = device if (device and device in original) else "default"
-    proto = (original.get(key) or {}).get("protocol", "ws2812")
-    remapped = json.loads(json.dumps(original))
-    remapped[key] = {"channels": [pin], "protocol": proto}
-    _set_channel_map(server, remapped)
-    try:
-        return capture_via_daemon(server, device, samples)
-    finally:
-        _set_channel_map(server, original)
+    else:
+        _log(f"[capture] channel 1: {device} on {pin}, for this request only")
+    return capture_via_daemon(server, device, samples, pin)
 
 
 async def _drive_two_channel(ws_url: str, insecure: bool, half0: int, half1: int) -> None:
