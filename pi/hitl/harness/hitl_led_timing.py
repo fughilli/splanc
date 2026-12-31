@@ -42,13 +42,12 @@ import la_timing
 import wifi_cadence_core as core
 from hitl_client import Reservation, ReserveError
 from hitl_led_capture import (
-    _channel_map,
     _connect_ws,
     _linear_map,
     _reserved_device,
     _resolve_ch1_pin,
-    _set_channel_map,
     flash,
+    listened,
     require_analyzer,
 )
 from provision import dut_target, provision_dut
@@ -190,10 +189,13 @@ async def _hold(ws_url: str, mode: str, stop: threading.Event, stats: dict) -> N
                 await asyncio.sleep(0.2)
 
 
-def _timing(server: str, unit: str, args: argparse.Namespace) -> dict:
+def _timing(server: str, unit: str, args: argparse.Namespace, pin: str | None = None) -> dict:
+    """One timing capture of `unit`'s mapped tap, or of `pin` for this request only (the
+    rig's shared channel map is never written)."""
     body = la_timing.timing_request(
         unit,
         args.duration_ms,
+        channels=[pin] if pin else None,
         samplerate=args.samplerate or None,
         include_frames=True,
         include_edges=args.edges,
@@ -207,26 +209,10 @@ def _timing(server: str, unit: str, args: argparse.Namespace) -> dict:
         headers={"Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=120 + args.duration_ms / 1000.0) as r:
-        return json.loads(r.read())
-
-
-def _capture_channel(server: str, unit: str, args: argparse.Namespace, pin: str | None) -> dict:
-    """One timing capture of `unit`'s channel 0 tap, or — with `pin` — of that
-    analyzer channel (channel 1's tap), restoring the rig's channel map after."""
-    if pin is None:
-        return _timing(server, unit, args)
-    original = _channel_map(server)
-    key = unit if unit in original else "default"
-    remapped = json.loads(json.dumps(original))
-    remapped[key] = {
-        "channels": [pin],
-        "protocol": (original.get(key) or {}).get("protocol", "ws2812"),
-    }
-    _set_channel_map(server, remapped)
-    try:
-        return _timing(server, unit, args)
-    finally:
-        _set_channel_map(server, original)
+        result = json.loads(r.read())
+    if not (result.get("summary") or {}).get("frames"):
+        result["listened"] = listened(server, unit, pin)
+    return result
 
 
 def summarize(mode: str, res: dict) -> None:
@@ -242,6 +228,8 @@ def summarize(mode: str, res: dict) -> None:
         f"[{mode}] frames {s.get('frames', 0)} (complete {s.get('complete_frames', 0)}), "
         f"modal {s.get('modal_leds', 0)} LEDs, histogram {s.get('led_histogram')}"
     )
+    if not s.get("frames"):
+        _log(f"[{mode}] no frame on {res.get('listened', 'the mapped channel')}")
     _log(
         f"[{mode}] runts={s.get('runts', 0)} oversize={s.get('oversize', 0)} "
         f"gaps={s.get('frames_with_gaps', 0)} short_gap_before={s.get('short_gap_before', 0)} "
@@ -357,7 +345,7 @@ def _run_count(args, res, unit, ws_url, fxb_b64, leds, split, ch1_pin, many) -> 
             tag = pre + f"{mode}" + (f"_ch{ch}" if split > 0 else "")
             t_req = time.time()
             _log(f"[{tag}] capturing {args.duration_ms} ms (requested at {t_req:.3f})")
-            result = _capture_channel(res.server, unit, args, ch1_pin if ch else None)
+            result = _timing(res.server, unit, args, ch1_pin if ch else None)
             if stats.get("handshakes") is not None:
                 # Offsets from the capture request (the capture itself starts a
                 # little later, by its broker setup time).

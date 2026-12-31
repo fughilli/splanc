@@ -26,6 +26,7 @@ py_test(
         "conftest.py",
         "pytest_main.py",
         "test_agent_manifest_check.py",
+        "test_analyzer_map_untouched.py",
         "test_ap_drop_core.py",
         "test_ap_lock.py",
         "test_big_record_core.py",
