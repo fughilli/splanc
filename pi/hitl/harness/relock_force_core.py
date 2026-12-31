@@ -15,10 +15,10 @@ PAUSE_S = 2.5
 MIN_VERDICTS = 80
 # A kept lock more than 1/BAD_FRACTION above the reference is a bad (disturbed) lock.
 BAD_FRACTION = 25
-# Bad locks allowed in a run.
-BAD_KEPT_MAX = 0
-# A lower bar under discussion (#2636), reported from the same run and never counted.
-BAD_KEPT_INFO = 2
+# Bad locks allowed in a run of 100 loads. One costs the lamp about 8 % of a small frame (0.07 ms)
+# and still runs faster than unlocked. The rule keeps one in about 270 loads (6 of 1631, never two
+# in a run); the rule before it kept up to six in a run (#2404).
+BAD_KEPT_MAX = 2
 # One kept lock more than 15 % above the reference fails however many are allowed: the worst of the
 # 36 bad ones on record (kept locks of 6800 loads) was 10 % above.
 WORST_PCT = 15
