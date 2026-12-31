@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="The Splanc manifesto" href="manifesto.html"><link rel="prev" title="Architecture" href="../architecture.html">
-        <link rel="prefetch" href="../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>What’s new - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -386,8 +386,16 @@ doesn’t do what you expect. Update the app first, then the lamps.</p>
 <section id="ready-for-firmware-1-20-0">
 <h4>Ready for firmware 1.20.0<a class="headerlink" href="#ready-for-firmware-1-20-0" title="Link to this heading">¶</a></h4>
 <ul class="simple">
+<li><p><strong>The update brings the newer updater too.</strong> The updater is the small part of the lamp that
+installs updates. After the firmware, the app puts the newer one on the lamp and shows both
+parts in one list of steps. The light goes off a few times. If you put it off, the lamp
+works normally, and its page offers to finish later. This part needs Wi-Fi. For ESP32-C6
+lamps. (#2619)</p></li>
 <li><p><strong>An interrupted update can be finished over Bluetooth,</strong> also when the lamp’s Wi-Fi is
 gone. For lamps that have the newer updater. (#2423)</p></li>
+<li><p><strong>Updating a lamp locked in kiosk mode works.</strong> The app unlocks it with the password it
+keeps, and the lamp is locked again afterwards. Without the password, the app says at once
+to unlock the lamp first. Before, the update only waited. (#2619)</p></li>
 <li><p><strong>Clean up saved looks.</strong> If a lamp has no room for another look, the app shows the looks
 of effects it doesn’t know, and you choose which ones to remove. (#2393)</p></li>
 <li><p><strong>Forgot the kiosk password?</strong> A locked lamp’s page shows how its power switch opens it
@@ -415,6 +423,8 @@ editor, the effects list, Show mode and Acid Mode, and the AI sees them the same
 check that the others are on. (#2602)</p></li>
 <li><p><strong>A lamp with an older mesh key</strong> says so, and you can remove it and add it again. A lamp
 that is still joining can be removed too. (#2439)</p></li>
+<li><p><strong>A lamp that can’t join its mesh</strong> says after a minute that it isn’t in yet, and what to do:
+remove it and add it again. (#2452)</p></li>
 </ul>
 </section>
 <section id="bringing-a-lamp-back">
@@ -433,6 +443,8 @@ reconnecting. With firmware up to 1.19.5 the connection can still drop twice; th
 says that it can’t show this effect’s controls. (#2432)</p></li>
 <li><p>The app asks for access to MIDI devices only if you have set up a controller. (#2601)</p></li>
 <li><p>The AI’s cost hints for an effect no longer name work the effect doesn’t do. (#2564)</p></li>
+<li><p>If a lamp refuses a firmware version for a reason the app doesn’t know, the app now says what
+to do and shows the code. Before, you saw only the code. (#2619)</p></li>
 <li><p>A lamp that can’t go back to an older firmware version now says why. (#2367)</p></li>
 <li><p>Settings, Splanc AI credits and About link to the privacy notice. (#2528)</p></li>
 </ul>
