@@ -14,6 +14,7 @@
  * not-yet-implemented family (rp2) costs nothing until then.
  */
 
+import type { LoaderPackages } from "../net/loaderWrite";
 import type { FlashManifest, FirmwareEntry } from "./manifest";
 import type { ChipFamily } from "./usb";
 import type { DetectedBoard } from "./boardMatch";
@@ -27,6 +28,8 @@ export interface FlashRequest {
   /** The signed over-the-air package (manifest ‖ app) when the bundle carries one:
    * "Update over Wi-Fi" streams it to a connected device (net/otaUpdate.ts). */
   otaPackage?: Uint8Array;
+  /** The signed updater packages the bundle carries (net/loaderWrite.ts). */
+  loaders?: LoaderPackages;
   /** A signed key-epoch record shipped with the release (key-epoch.bin), if any. */
   keyEpoch?: Uint8Array;
 }
