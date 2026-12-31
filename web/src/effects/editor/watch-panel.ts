@@ -46,6 +46,8 @@ export interface WatchHost {
   live(): { preview: FxPreview; ledCount: number; positions: Float32Array } | null;
   uniforms(): { slot: number; value: number[] }[];
   topology(): LedTopology | null;
+  /** Bind the previewed fixture's LED groups into the watch VM running `fxb`. */
+  linkGroups(vm: FxPreview, fxb: Uint8Array, live: () => boolean): Promise<void>;
   /** Show these colours instead of the live frame (a scrubbed frame); null = live. */
   showColors(colors: Uint8Array | null): void;
   /** Advance the paused live preview by one frame (it then calls liveFrame). */
@@ -74,6 +76,7 @@ export class WatchController {
   private nextId = 1;
   private src = "";
   private vm: FxPreview | null = null;
+  private fxb: Uint8Array | null = null;
   private session: WatchSession | null = null;
   private readonly history = new WatchHistory(HISTORY_FRAMES);
   private last: WatchFrame | null = null;
@@ -261,6 +264,12 @@ export class WatchController {
     this.vm?.setTopology(t);
   }
 
+  /** The previewed fixture (so its groups) changed. */
+  linkGroups(): void {
+    const vm = this.vm;
+    if (vm && this.fxb) void this.host.linkGroups(vm, this.fxb, () => this.vm === vm);
+  }
+
   setTexture(texIndex: number, w: number, h: number, rgba: Uint8Array, ledCount: number): void {
     this.vm?.setTexture(texIndex, w, h, rgba, ledCount);
   }
@@ -384,6 +393,8 @@ export class WatchController {
     if (topo) vm.setTopology(topo);
     this.vm?.dispose();
     this.vm = vm;
+    this.fxb = w.result.bytecode;
+    this.linkGroups();
     const session = new WatchSession(vm, this.infos, { maxFrames: HISTORY_FRAMES });
     const uniforms = this.host.uniforms().map(({ slot, value }) => [slot, value] as [number, number[]]);
     session.syncFrom(

@@ -28,12 +28,15 @@ import { deviceGroups } from "../store/deviceGroups";
 import { parseBundleHeader } from "../store/deviceMap";
 import { Sheet, toast } from "../ui/kit";
 
+/** What reading and linking a lamp's groups needs of its connection. */
+export type GroupClient = Pick<LedMapperClient, "welcome" | "peekStoredMap" | "pullStoredMap" | "submitModule">;
+
 /**
  * Send `fxb`'s group module to the connected fixture (direct) before the
  * effect itself. Returns the group warnings (missing / dropped groups) for the
  * caller to show; throws when the firmware can't link (D-705: refuse).
  */
-export async function linkGroupsBeforeSend(client: LedMapperClient, fxb: Uint8Array): Promise<string[]> {
+export async function linkGroupsBeforeSend(client: GroupClient, fxb: Uint8Array): Promise<string[]> {
   if (!usesGroups(fxb)) return [];
   const features = client.welcome?.features ?? [];
   const name = client.welcome?.deviceName || "This fixture";
@@ -52,7 +55,7 @@ export async function linkGroupsBeforeSend(client: LedMapperClient, fxb: Uint8Ar
 
 /** The connected device's groups: one small window for its map id + groups
  * hash, then the host cache when it matches (no bulk pull), else a pull. */
-export async function deviceGroupsFor(client: LedMapperClient): Promise<DeviceGroupsInfo> {
+export async function deviceGroupsFor(client: GroupClient): Promise<DeviceGroupsInfo> {
   const peek = await client.peekStoredMap(192);
   const h = parseBundleHeader(peek.prefix);
   const mapId = h?.mapId ?? "";

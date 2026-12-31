@@ -77,10 +77,11 @@ import { registerChatDriver } from "../../net/remoteChat";
 import { mapStore } from "../../store/mapStore";
 import { deviceMapTitle, deviceMaps } from "./deviceMapCard";
 import { appState } from "../app/state";
-import { aiFixtureTurnOpts, deviceConnected, type AiFixtureView } from "./aiFixture";
+import { aiFixtureTurnOpts, deviceConnected, linkFixtureGroups, type AiFixtureView } from "./aiFixture";
 import { deviceStore } from "../../store/deviceStore";
 import { shouldPushOnConnect } from "../../effects/editor/autoPush";
 import { UploadUnansweredError } from "../../net/client";
+import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { StatusPill, confirmDialog, icon, toast, type PillState } from "../kit";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
@@ -142,6 +143,12 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   let positions: Float32Array | null = null;
   let preview: FxPreview | null = null;
   let currentTopo: LedTopology | null = null;
+  /** The program {@link preview} runs. */
+  let previewFxb: Uint8Array | null = null;
+  /** The map the preview shows, as the AI turn's target fixture (aiFixture.ts). */
+  let aiView: AiFixtureView | null = null;
+  /** The groups going into the preview (capture_preview waits for them). */
+  let groupsLinked: Promise<void> = Promise.resolve();
   let topoToken = 0;
   let lastBytecode: Uint8Array | null = null;
   /** The last clean compile's warnings (the estimate's findings read the perf ones). */
@@ -586,7 +593,10 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
             recorder.onPrompt(info);
           },
           onTrace: (ev) => recorder.onTrace(ev),
-          onCapturePreview: async () => capturePreviewPng(provider !== undefined),
+          onCapturePreview: async () => {
+            await groupsLinked;
+            return capturePreviewPng(provider !== undefined);
+          },
           // Tool groups. The free relay allows only set_script, capture_preview,
           // estimate_performance and the two MIDI tools, so measure_on_device and
           // file_bug are configured-provider only (an anonymous visitor must not
@@ -823,7 +833,13 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
       appendMsg("think", "📤 Sent it to your lights");
     };
     try {
-      await withDeviceLock(() => c.submitEffect(ACID_EFFECT_ID, bytecode, true));
+      const groupWarns = await withDeviceLock(async () => {
+        // LED groups: the fixture's group module first, so the load links the first frame.
+        const warns = await linkGroupsBeforeSend(c, bytecode);
+        await c.submitEffect(ACID_EFFECT_ID, bytecode, true);
+        return warns;
+      });
+      toastGroupWarnings(groupWarns);
       sent();
       return null;
     } catch (e) {
@@ -874,6 +890,8 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
         probe = await FxPreview.create(bytecode);
         for (const u of uniforms) probe.setUniform(u.slot, u.default);
         if (currentTopo !== null) probe.setTopology(currentTopo);
+        // (An effect that lights only some groups isn't dark.)
+        await linkFixtureGroups(probe, bytecode, aiView);
         const n = currentMap.leds.length;
         // Advance ~2 s at 30 fps, sampling a few frames (fade-ins start dark).
         for (let f = 0; f <= 60; f++) {
@@ -930,6 +948,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   async function swapPreview(bytecode: Uint8Array, uniforms: FxUniform[]): Promise<void> {
     preview?.dispose();
     preview = await FxPreview.create(bytecode);
+    previewFxb = bytecode;
     if (disposed) {
       preview.dispose();
       preview = null;
@@ -938,6 +957,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     for (const u of uniforms) preview.setUniform(u.slot, u.default);
     renderColors(uniforms);
     if (currentTopo !== null) preview.setTopology(currentTopo);
+    linkPreviewGroups();
     startT = performance.now();
     frame = 0;
   }
@@ -1058,8 +1078,15 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
    * are the lights the effect goes to. Keeps the current backdrop when there's no
    * fixture or it has no map. */
   let playMapIsFixture = false;
-  // The map the preview shows, as the AI turn's target fixture (aiFixture.ts).
-  let aiView: AiFixtureView | null = null;
+  function linkPreviewGroups(): void {
+    const vm = preview;
+    const view = aiView;
+    if (vm && previewFxb) groupsLinked = linkFixtureGroups(vm, previewFxb, view, () => preview === vm && aiView === view);
+  }
+  function showView(view: AiFixtureView): void {
+    aiView = view;
+    linkPreviewGroups();
+  }
   let fixtureMapClient: unknown = null;
   async function loadFixtureMap(): Promise<void> {
     const c = appState.client;
@@ -1087,7 +1114,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
         loadMap(unsaved.map, unsaved.topology);
         mapView?.setMesh(null);
         playMapIsFixture = true;
-        aiView = { map: unsaved.map, topology: unsaved.topology ?? null, source: { kind: "device", name: unsaved.name } };
+        showView({ map: unsaved.map, topology: unsaved.topology ?? null, source: { kind: "device", name: unsaved.name } });
         return;
       }
       const rec = id ? await mapStore.get(id) : undefined;
@@ -1095,7 +1122,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
       loadMap(rec.map, rec.topology);
       mapView?.setMesh(rec.mesh ?? null);
       playMapIsFixture = true;
-      aiView = { map: rec.map, topology: rec.topology ?? null, groups: rec.groups ?? null, source: { kind: "device", name: rec.name } };
+      showView({ map: rec.map, topology: rec.topology ?? null, groups: rec.groups ?? null, source: { kind: "device", name: rec.name } });
     } catch {
       // No stored map / older firmware / link dropped: the grid stays.
     }
@@ -1111,7 +1138,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
           ? generateFixture("grid", { count: 240, seed: 31, jitterFrac: 0.04 })
           : generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 });
       loadMap(m);
-      aiView = { map: m, source: { kind: "sample" } };
+      showView({ map: m, source: { kind: "sample" } });
     };
     if (play) {
       sample("grid");
@@ -1127,12 +1154,12 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
       if (rec && !playMapIsFixture) {
         loadMap(rec.map, rec.topology);
         mapView?.setMesh(rec.mesh ?? null);
-        aiView = {
+        showView({
           map: rec.map,
           topology: rec.topology ?? null,
           groups: rec.groups ?? null,
           source: { kind: "library", name: rec.name, deviceConnected: deviceConnected() },
-        };
+        });
       } else if (!rec && !playMapIsFixture) sample("tree");
     } catch {
       if (!disposed && !playMapIsFixture) sample("tree");

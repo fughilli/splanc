@@ -10,6 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
 
+import { linkPreview } from "../../web/src/fx/groupLink";
 import { FxPreview, fxbImports, generateGroupModule } from "../../web/src/fx/preview";
 import { compile, lintWarnings, loadFxHost, preview } from "../src/fxhost";
 import { yFixture } from "./fakePlayer";
@@ -184,6 +185,47 @@ test("the preview links a group module: group queries preview as on the device",
     // Unlinking goes back to the defaults.
     sim.clearLink();
     assert.deepEqual(Array.from(shade()), Array.from(unbound));
+  } finally {
+    sim.dispose();
+  }
+});
+
+test("a preview answers group queries on a fixture with 44 overlapping groups and 1620 LEDs (#2451)", async () => {
+  // 12 faces of 105 LEDs, 20 tips of 18, and 12 rings of 5 tips each.
+  const n = 1620;
+  const tip = (t: number): number[] => [1260 + 18 * t, 18];
+  const groups = [
+    ...Array.from({ length: 12 }, (_, f) => ({ path: `faces.face${f + 1}`, ranges: [105 * f, 105] })),
+    ...Array.from({ length: 12 }, (_, f) => ({
+      path: `rings.face${f + 1}`,
+      ranges: [0, 3, 6, 9, 12].map((k) => (f * 7 + k) % 20).sort((a, b) => a - b).flatMap(tip),
+    })),
+    ...Array.from({ length: 20 }, (_, t) => ({ path: `tips.tip${t + 1}`, ranges: tip(t) })),
+  ];
+  assert.equal(groups.length, 44);
+  const c = await compile(`vec3 shade(Led led) {
+  if (in_group("tips")) { return vec3(1.0, 0.0, 0.0); }
+  if (in_group("faces")) { return vec3(0.0, 0.0, float(group_count("tips")) / 20.0); }
+  return vec3(1.0, 1.0, 1.0);
+}
+`);
+  assert.equal(c.ok, true, JSON.stringify(c.diagnostics));
+  const sim = await FxPreview.create(c.fxb);
+  try {
+    const px = () => {
+      sim.tick(0, 1 / 30, 0, n);
+      const rgb = sim.shadeAll(new Float32Array(n * 3));
+      return Array.from({ length: n }, (_, i) => Array.from(rgb.subarray(i * 3, i * 3 + 3)).join());
+    };
+    await linkPreview(sim, c.fxb, { mapId: "m", groups }, n);
+    const want = Array.from({ length: n }, (_, i) => (i < 1260 ? "0,0,255" : "255,0,0"));
+    assert.deepEqual(px(), want);
+    // A VM the screen has dropped meanwhile isn't touched.
+    await linkPreview(sim, c.fxb, null, n, () => false);
+    assert.deepEqual(px(), want);
+    // Another map, without groups: every query is back at its default.
+    await linkPreview(sim, c.fxb, null, n);
+    assert.ok(px().every((p) => p === "255,255,255"));
   } finally {
     sim.dispose();
   }

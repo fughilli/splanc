@@ -44,6 +44,7 @@ const settle = () => new Promise<void>((r) => setTimeout(r, 5));
 function rig(names: string[]) {
   const lamps = new Map(names.map((n) => [n, lamp()]));
   const timers: (() => void)[] = [];
+  const grouped = { on: false };
   let t = 0;
   const show = new ShowPeers({
     open: (key, changed) => {
@@ -52,12 +53,16 @@ function rig(names: string[]) {
       return { client: l.client, close: () => void (l.closed = true) };
     },
     compile: async (s) => new Uint8Array(s.length),
+    beforeSend: async (c, code) => {
+      if (!grouped.on) return;
+      [...lamps.values()].find((l) => l.client === c)!.log.push(`groups for ${code.length} B`);
+    },
     onChange: () => {},
     now: () => t,
     setTimer: (fn) => timers.push(fn),
   });
   const take = (n: string) => lamps.get(n)!.log.splice(0);
-  return { show, lamps, timers, take, pass: (ms: number) => void (t += ms) };
+  return { show, lamps, timers, grouped, take, pass: (ms: number) => void (t += ms) };
 }
 
 test("a lamp that joins gets the fader, both decks, their values and the show's clock", async () => {
@@ -72,6 +77,18 @@ test("a lamp that joins gets the fader, both decks, their values and the show's 
   await settle();
   assert.deepEqual(take("a"), ["fader 0.25 1", "submit 1 blue 8", "submit 0 red 7", "values 0 3=0.5", "base 1500"]);
   assert.equal(show.state("a"), "on");
+});
+
+test("each lamp gets its own LED groups before the effect that asks for them", async () => {
+  const { show, grouped, take } = rig(["a", "b"]);
+  grouped.on = true;
+  show.hold(false);
+  show.setDeck(0, fx("red"));
+  show.setLamps(["a", "b"]);
+  await settle();
+  for (const l of ["a", "b"]) {
+    assert.deepEqual(take(l).filter((x) => /groups|submit/.test(x)), ["groups for 7 B", "submit 0 red 7"]);
+  }
 });
 
 test("nothing is sent before the show is known", async () => {
