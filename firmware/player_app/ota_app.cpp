@@ -609,8 +609,12 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
               lm_safe_start_active && lm_safe_start_active()))
         return status_reply(OTA_STATE_IDLE, why, out, cap);
       Log().printf("[ota] restart asked for: in 400 ms\n");
-      schedule_handoff_plain();
-      return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
+      {
+        // The reply first (its first build of a start hashes the slot, ~0.4 s), then the 400 ms.
+        const int n = status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
+        schedule_handoff_plain();
+        return n;
+      }
     default:
       return 0;
   }
