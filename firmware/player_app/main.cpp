@@ -2299,10 +2299,12 @@ static void queue_fx_sel_save(const uint8_t *data, size_t len) {
   set_pending_fx_sel(frame, len);
 }
 
-// Called from loop(); one flash write per settled edit, not per slider tick.
-static void flush_fx_sel_save() {
-  if (!fx_sel_dirty || millis() - fx_sel_dirty_at < kFxSelSaveQuietMs) return;
-  if (millis() - fx_live_at < kFxSelSaveQuietMs) return;  // controls still moving
+// Called from loop(); one flash write per settled edit, not per slider tick. `now`: a planned
+// restart is next, so the last edit is kept whether it settled or not.
+static void flush_fx_sel_save(bool now = false) {
+  if (!fx_sel_dirty) return;
+  if (!now && millis() - fx_sel_dirty_at < kFxSelSaveQuietMs) return;
+  if (!now && millis() - fx_live_at < kFxSelSaveQuietMs) return;  // controls still moving
   uint8_t tag[fx_sel_tag::kLen];
   fx_sel_tag::encode(g_fx_crc, tag);  // the effect it belongs to
   if (!fs_wq_put(kEffectSelPath, tag, sizeof tag, pending_fx_sel, pending_fx_sel_len, false)) {
@@ -6314,6 +6316,7 @@ static void quiesce_for_restart() {
 }
 
 extern "C" void lm_planned_restart_prepare(void) {
+  flush_fx_sel_save(true);  // queued: the shutdown handler drains the writer (fs_wq_on_restart)
   quiesce_for_restart();
   netstack_prepare_restart();
 }

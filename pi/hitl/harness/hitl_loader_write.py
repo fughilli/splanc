@@ -19,6 +19,9 @@ new loader"). One C6 per hold, each phase its own hold, back on the release at t
   handover the start after a proven record (no head read), an update through the proven
          loader, a loader changed by cable refused before the hand-over, the effect's frame
          rate while a loader offer checks the partition.
+  plain  ota_reboot to the app on a running lamp: refused in the first 20 s of a start, then
+         3 plain restarts in a row (never through the loader), each start counted good and
+         the effect resumed; refused while a loader write runs.
   full   the settings store full (an NVS image built on the host, flashed over USB): the
          write does not begin (store_full), nothing is erased, the old loader still answers.
 
@@ -703,6 +706,168 @@ def phase_stay(h: Hold, a, r) -> None:
     h.update(a.app_ota, "an update through the loader the stay proved")
 
 
+PLAIN_FX = """uniform float level : 0.0 .. 1.0 = 0.5;
+void update() {}
+vec3 shade(Led led) { return vec3(level, led.pos.x, 0.2); }
+"""
+GOOD = re.compile(r"\[ldrw\] start counted good \((\d+) in a row\)")
+
+
+def phase_plain(h: Hold, a, r) -> None:
+    """ota_reboot target=APP on a running, proven lamp: a plain restart, a clean start."""
+    import ota_core as oc
+    from hitl_led_timing import _setup
+
+    reboot = oc.client(ota_reboot=oc.pb.OtaReboot(target=oc.pb.OtaReboot.TARGET_APP))
+    tp = time.monotonic()
+    port = h.tunnel()
+    # An effect with a uniform (the saved / live checks below need one).
+    with tempfile.TemporaryDirectory() as d:
+        src, out = os.path.join(d, "e.fx"), os.path.join(d, "e.fxb")
+        with open(src, "w") as f:
+            f.write(PLAIN_FX)
+        subprocess.run([a.fx_compile, src, out], check=True, capture_output=True)
+        with open(out, "rb") as f:
+            fxb = base64.b64encode(f.read()).decode()
+    asyncio.run(_setup(f"wss://localhost:{port}/ws", fxb, 64, 0))
+    time.sleep(8)
+    # Right after a start: not yet counted good, so no restart.
+    t0 = time.monotonic()
+    h.restart()
+    h.con.ask("", core.LEASE.pattern, 90, since=t0)
+    st = asyncio.run(h._rpc(reboot))
+    early = time.monotonic() - t0
+    h.check(
+        st.state != oc.REBOOTING and st.error == "not_settled",
+        f"refused {early:.0f} s into a start ({st.error or 'no reason'})",
+    )
+    time.sleep(3)
+    h.check(
+        not any("restarting (asked for)" in x for at, x in h.con.lines if at >= t0),
+        "no restart when refused",
+    )
+
+    def uniform() -> tuple[int, float]:
+        u = asyncio.run(
+            h._rpc(oc.client(get_effect_uniforms=oc.pb.GetEffectUniforms()), "effect_uniforms")
+        )
+        v = next((x for x in u.current if x.value), None)
+        if v is None:
+            raise AssertionError(f"the effect reports no uniform value ({u})")
+        return v.slot, v.value[0]
+
+    def set_uniform(slot: int, value: float, commit: bool) -> None:
+        sv = oc.pb.SetUniforms(values=[oc.pb.UniformValue(slot=slot, value=[value])], commit=commit)
+        asyncio.run(h._rpc(oc.client(set_uniforms=sv), "playback_state"))
+
+    slot, base = uniform()
+    kept = None  # the value the look must come back with after each restart
+    for i in range(3):
+        t1 = time.monotonic()
+        h.con.ask("", GOOD.pattern, 60, since=t0)
+        m = [GOOD.search(x) for at, x in h.con.lines if at >= t0 and GOOD.search(x)]
+        n = int(m[-1].group(1)) if m else None
+        if i == 0:
+            # A saved change, then a live one (commit=false): the restart keeps the saved one.
+            kept = base + 0.125
+            set_uniform(slot, kept, True)
+            time.sleep(3)
+            set_uniform(slot, base + 0.375, False)
+        elif i == 1:
+            # A saved change right before the restart (inside the 1.5 s the save waits): kept.
+            kept = base + 0.25
+            set_uniform(slot, kept, True)
+        else:
+            time.sleep(2)
+        st = asyncio.run(h._rpc(reboot))
+        h.check(
+            st.state == oc.REBOOTING and not st.error,
+            f"plain restart {i + 1} taken (good starts {n}; {st.error or 'no error'})",
+        )
+        t0 = time.monotonic()
+        h.check(
+            h.con.ask("", r"\[ota\] restarting \(asked for\)", 10, since=t1) is not None,
+            f"plain restart {i + 1}: the app restarts",
+        )
+        h.check(
+            h.con.ask("", r"reset_reason=\S*SW", 30, since=t1) is not None,
+            f"plain restart {i + 1}: a software reset",
+        )
+        h.check(
+            h.con.ask("", r"littlefs: restored /lfs/fx\.pb", 30, since=t1) is not None,
+            f"plain restart {i + 1}: the effect resumes",
+        )
+        g = h.con.ask("", GOOD.pattern, 60, since=t0)
+        h.check(
+            g is not None and n is not None and int(g.group(1)) == n + 1,
+            f"plain restart {i + 1}: the start counted good ({n} -> {g.group(1) if g else None})",
+        )
+        got = uniform()[1]
+        h.check(
+            abs(got - kept) < 1e-3,
+            f"plain restart {i + 1}: the saved uniform is back, a live one is not ({got} want {kept})",
+        )
+    loader = [
+        x
+        for at, x in h.con.lines
+        if at >= tp and ("restarting into the loader" in x or "serving:" in x)
+    ]
+    h.check(not loader, f"never through the loader ({loader[:2]})")
+    good_m, good_s = a.signed_good
+    # A loader write begun right after a plain restart was taken: the restart is dropped.
+    time.sleep(2)
+    t3 = time.monotonic()
+
+    async def reboot_then_write():
+        link = h.link()
+        try:
+            await link.open(time.monotonic() + 120)
+            first = await oc.rpc(link, reboot)
+            await oc.rpc(link, oc.client(ota_begin=oc.pb.OtaBegin(manifest=good_m)))
+            return first
+        finally:
+            await link.close()
+
+    st = asyncio.run(reboot_then_write())
+    h.check(
+        st.state == oc.REBOOTING, f"plain restart taken before a write ({st.error or 'no error'})"
+    )
+    h.check(
+        h.con.ask("", r"\[ota\] restart dropped: a loader write began", 10, since=t3) is not None,
+        "a loader write begun within the restart's 400 ms drops the restart",
+    )
+    asyncio.run(h._rpc(oc.client(ota_abort=oc.pb.OtaAbort())))
+    # A loader write running: refused, then the write is called off.
+    good_m, good_s = a.signed_good
+
+    async def three():
+        link = h.link()
+        try:
+            await link.open(time.monotonic() + 120)
+
+            async def stop(off: int) -> bool:
+                return off // RECORD >= 3
+
+            return await oc.push_loader(link, good_m, good_s, interrupt=stop)
+        finally:
+            await link.close()
+
+    time.sleep(2)
+    asyncio.run(three())
+    t2 = time.monotonic()
+    st = asyncio.run(h._rpc(reboot))
+    h.check(
+        st.state != oc.REBOOTING and st.error == "loader_writing",
+        f"refused while a loader write runs ({st.error or 'no reason'})",
+    )
+    asyncio.run(h._rpc(oc.client(ota_abort=oc.pb.OtaAbort())))
+    time.sleep(3)
+    h.check(
+        not any("restarting" in x for at, x in h.con.lines if at >= t2),
+        "no restart while the write ran",
+    )
+
+
 FACTORY_OFF = 0x10000  # firmware/loader/partitions_ota.csv: the loader (factory) partition
 FACTORY_PROBE = 0x1000  # its first sector: block 0, the first one a write erases
 
@@ -840,6 +1005,7 @@ def run(a) -> int:
                     "stay": lambda: phase_stay(h, a, r),
                     "return": lambda: phase_return(h, a, r),
                     "handover": lambda: phase_handover(h, a, r),
+                    "plain": lambda: phase_plain(h, a, r),
                 }[phase]()
             except (
                 BaseException
@@ -924,6 +1090,7 @@ def main() -> int:
     ap.add_argument(
         "--fxb", default="_main/pi/hitl/harness/plasmaHueFixed.fxb"
     )  # the handover phase's effect
+    ap.add_argument("--fx-compile", default="_main/fx_compiler/fx_compile")  # the plain phase
     ap.add_argument("--loader-version", default="1020000")
     ap.add_argument("--restore-version", default="1.19.5")
     ap.add_argument("--restore-build", default="5cace5a7")  # firmware-v1.19.5
@@ -933,6 +1100,7 @@ def main() -> int:
     if "handover" in a.phases and not (a.old_loader and a.app_1195_ota):
         ap.error("the handover phase needs --old-loader and --app-1195-ota")
     a.fxb = _runfile(a.fxb) or a.fxb
+    a.fx_compile = _runfile(a.fx_compile) or a.fx_compile
     for f in (
         "bundle",
         "app_ota",
