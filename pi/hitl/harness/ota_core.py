@@ -481,6 +481,29 @@ def verdict(checks: list[Check]) -> str:
     return "PASS"
 
 
+# What the loader writes to /lfs/.ota_migrated once it has gone through the old files
+# (loader_main.cpp fs_prepare). littlefs keeps a file this short inside its metadata, so the
+# line stands in the raw bytes; the USB installer reads it the same way (installSteps.ts).
+COPY_RECORD = r"legacy=[0-9] copied=[0-9]+ failed=[0-9]+"
+AREA_READ = "storage-area-read"
+
+
+def files_copied(found: str, before: str = "") -> tuple[int, str]:
+    """(files the loader copied, in words) from the search of the raw storage area: AREA_READ
+    once it was read, then every COPY_RECORD in it. 0 if it says nothing. Of several records
+    (littlefs can hold an old copy of its metadata) the lowest counts. A record that was there
+    `before` the move proves nothing."""
+    if re.search(COPY_RECORD, before):
+        return 0, "a record of a copy was there before the move"
+    if AREA_READ not in found:
+        return 0, "the storage area could not be read"
+    records = sorted(set(re.findall(COPY_RECORD, found)))
+    if not records:
+        return 0, "no record of a copy in the storage area"
+    n = min(int(re.search(r"copied=(\d+)", x).group(1)) for x in records)
+    return n, "; ".join(records)
+
+
 def migration_checks(before: dict[str, Any], after: dict[str, Any]) -> list[Check]:
     """The one-time USB migration kept the device's state: same Wi-Fi (it rejoined
     with no provisioning), the same TLS identity (cert pin), the same stored map."""
@@ -511,7 +534,7 @@ def migration_checks(before: dict[str, Any], after: dict[str, Any]) -> list[Chec
         Check(
             "migrate.loader_copied_littlefs",
             after.get("migrated_files", 0) > 0,
-            str(after.get("migrated_files")),
+            f"{after.get('migrated_files')} ({after.get('migrated_how', '')})",
         )
     )
     return out

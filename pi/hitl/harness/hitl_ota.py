@@ -144,6 +144,8 @@ def corrupt_signature(pkg: bytes) -> bytes:
 
 _LEASE_RE = re.compile(r"DHCP LEASE ACQUIRED.*?IP\s+(\d{1,3}(?:\.\d{1,3}){3})")
 _MIGRATE_RE = re.compile(r"\[loader\] migrate: done legacy=(\d) copied=(\d+) failed=(\d+)")
+# The storage partition of the update layout (firmware/loader/partitions_ota.csv, "spiffs").
+STORAGE = (0x160000, 0x60000)
 
 
 def last_lease(log: str) -> str | None:
@@ -337,6 +339,26 @@ def run(args) -> int:
             timeout=60,
         )
 
+    def copy_record() -> str:
+        """The loader's own record of the copy, read from the flash (ota_core.files_copied).
+        The console can miss it: the monitor opens the port after the flash, that resets the
+        board, and the start that copied the files may be over by then (#792). The area holds
+        the lamp's TLS key, so it is searched on the rig and removed there."""
+        out = ""
+        for _ in range(3):
+            p = res.ssh_serialized(
+                f'f=$(mktemp); esptool --chip esp32c6 -p "$HITL_TTY" --before {res.esptool_before}'
+                f" --after hard_reset read_flash {STORAGE[0]:#x} {STORAGE[1]:#x} $f >/dev/null 2>&1"
+                f" && echo {oc.AREA_READ} && {{ grep -a -o -E {shlex.quote(oc.COPY_RECORD)} $f; :; }};"
+                " rm -f $f",
+                capture=True,
+                timeout=120,
+            )
+            out = p.stdout or ""
+            if oc.AREA_READ in out:
+                break
+        return out
+
     try:
         creds = res.wifi()
         if not creds:
@@ -354,17 +376,22 @@ def run(args) -> int:
             asyncio.run(_upload_map(port, args.map_leds))
             before = asyncio.run(_device_state(port))
         _log(f"[migrate] before: {json.dumps(before)}")
+        stale = copy_record()  # must say nothing yet: this lamp has not been moved
+        _log(f"[migrate] on the flash before: {oc.files_copied(stale)[1]}")
         _log(
             "[migrate] USB phase 1: table + erased otadata + loader (nothing at/after the app slot)"
         )
         p1 = flash(phase1_r, False, args.migrate_seconds, "migrate_phase1")
         m = _MIGRATE_RE.search(p1)
         _log(f"[migrate] loader: {m.group(0) if m else 'NO migrate line'}")
+        copied, how = oc.files_copied(copy_record(), stale)
+        _log(f"[migrate] on the flash: {how}")
         _log("[migrate] USB phase 2: the app")
         p2 = flash(phase2_r, False, args.boot_seconds, "migrate_phase2")
         ip2 = last_lease(p2) or ip
         after: dict[str, Any] = {"leased": last_lease(p2) is not None, "ip": ip2}
-        after["migrated_files"] = int(m.group(2)) if m else 0
+        after["migrated_files"] = copied
+        after["migrated_how"] = how
         if after["leased"]:
             with res.forward(ip2, 443) as port:
                 after.update(asyncio.run(_device_state(port)))

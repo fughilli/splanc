@@ -288,6 +288,30 @@ def test_gate_verdicts():
         assert oc.verdict(oc.migration_checks(before, broken)) == "FAIL", broken
 
 
+def test_copied_files_come_from_the_flash_not_from_the_console():
+    before = {"cert_sha256": "ab" * 32, "map_leds": 120, "map_sha": "x"}
+    kept = {**before, "leased": True}
+
+    def gate(found, earlier=oc.AREA_READ):
+        n, how = oc.files_copied(found, earlier)
+        return oc.verdict(
+            oc.migration_checks(before, {**kept, "migrated_files": n, "migrated_how": how})
+        )
+
+    rec = "legacy=1 copied=5 failed=0\n"
+    assert gate(f"{oc.AREA_READ}\n{rec}") == "PASS"
+    assert gate(f"{oc.AREA_READ}\n{rec}{rec}") == "PASS"  # both copies of the metadata
+    # Nothing copied, although everything else looks kept: a formatted area without a record,
+    # nothing found to copy, an older record of a copy that moved nothing, an unread area.
+    assert gate(f"{oc.AREA_READ}\n") == "FAIL"
+    assert gate(f"{oc.AREA_READ}\nlegacy=0 copied=0 failed=0\n") == "FAIL"
+    assert gate(f"{oc.AREA_READ}\nlegacy=1 copied=0 failed=5\n") == "FAIL"
+    assert gate(f"{oc.AREA_READ}\n{rec}legacy=1 copied=0 failed=5\n") == "FAIL"
+    assert gate("") == "FAIL"
+    assert gate(rec) == "FAIL"
+    assert gate(f"{oc.AREA_READ}\n{rec}", earlier=rec) == "FAIL"  # left from before the move
+
+
 def test_boot_marks_parse_from_the_serial_log():
     log = (
         "12:43:25.752Z [t=345] [loader] boot 0.0.0-dev (3f8dfdec) flash=4096K app=2\n"
