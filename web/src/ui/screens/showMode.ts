@@ -37,6 +37,7 @@ import { effectStore, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
 import { deviceStore, type KnownDevice } from "../../store/deviceStore";
 import { midiStore } from "../../store/midiStore";
+import { attachShowMidi } from "../../midi/autoEnable";
 import {
   midiManager,
   midiSupported,
@@ -1802,15 +1803,9 @@ export function ShowModeScreen(_router: Router): Screen {
       const lampsMoved = [bridgeHub.subscribe(syncFixtures), deviceProber.subscribe(syncFixtures)];
       if (bridgeHub.paired) lampsMoved.push(bridgeHub.use());
       lampsUnsub = () => lampsMoved.forEach((stop) => stop());
-      // Route hardware MIDI into the show transport (no permission prompt here —
-      // it only receives if MIDI was already enabled from the MIDI settings).
-      if (midiManager.enabled) midiUnsub = midiManager.onControl(dispatchMidi);
-      else if (midiSupported()) {
-        // Enable lazily so a controller works without visiting Settings first.
-        void midiManager.enable().then((ok) => {
-          if (ok) midiUnsub = midiManager.onControl(dispatchMidi);
-        });
-      }
+      // Route hardware MIDI into the show transport. The browser asks for access
+      // here only if a control is already mapped.
+      midiUnsub = attachShowMidi(dispatchMidi);
       // Re-read the decks' keypoints when the connection (re)appears only — app
       // state changes are frequent; the list itself only moves on save/delete/cue.
       let wasConnected = connected();
