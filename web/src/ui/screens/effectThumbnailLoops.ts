@@ -5,7 +5,7 @@ import { thumbnailCache } from "../../store/previewCache";
 import { loadSceneLayout } from "../../store/previewMap";
 
 // Change when the renderer or bundled map geometry changes.
-const RENDER_VERSION = 1;
+const RENDER_VERSION = 2; // 2: the map's LED groups
 // Each render runs the effect VM in the shared worker; a phone stays responsive
 // with a few in flight (the rest queue and start as slots free up).
 export const MAX_RENDERING = 3;
@@ -209,7 +209,7 @@ export class EffectThumbnailLoops {
       }
       const entry = await loading;
       if (tile.request !== request) return;
-      if (entry) layout = { map: entry.map, topology: entry.topology };
+      if (entry) layout = { map: entry.map, topology: entry.topology, groups: "groups" in entry ? entry.groups : undefined };
     }
     const input = { source: tile.source, animate: this.animate, layout, uniforms, assetRoot: new URL(".", document.baseURI).href };
     if (live) {

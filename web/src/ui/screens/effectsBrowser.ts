@@ -197,8 +197,8 @@ export function EffectsBrowserScreen(
   async function loadLayout(target: Fixture): Promise<void> {
     try {
       const { deviceMaps } = await import("./deviceMapCard");
-      const { bundle: { map, topology } } = await deviceMaps.pull(target.client);
-      if (map?.leds.length) target.layout = { map, topology };
+      const { bundle: { map, topology, groups } } = await deviceMaps.pull(target.client);
+      if (map?.leds.length) target.layout = { map, topology, groups };
     } catch {
       // A device without an available map can still show the sample preview.
     } finally {
