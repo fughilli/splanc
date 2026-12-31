@@ -285,6 +285,16 @@ py_library(
     deps = ["//shared/protocol/proto:ledmapper_py_proto"],
 )
 
+# hitl_led_capture.py as a library, so //pi/hitl/tests can drive capture() offline: what it
+# does after an analyzer abort (its drivers import websockets and //pi/server lazily).
+py_library(
+    name = "hitl_led_capture_lib",
+    srcs = ["hitl_led_capture.py"],
+    imports = ["."],
+    visibility = ["//pi/hitl/tests:__pkg__"],
+    deps = [":harness"],
+)
+
 # hitl_e2e.py as a library, so //pi/hitl/tests can drive run() offline with fakes
 # (how a run that stops early is recorded for the traceability report).
 py_library(

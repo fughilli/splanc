@@ -133,8 +133,9 @@ def run(args: argparse.Namespace) -> int:
         RuntimeError (hitl_led_capture raises SystemExit, which would skip the verdict)."""
         for attempt in (1, 2, 3):
             try:
-                # capture() acquires once more itself after an empty acquisition (an
-                # analyzer abort, led_capture_core.acquisition_aborted); anything else fails.
+                # capture() itself acquires again after an analyzer abort, also some seconds
+                # later (led_capture_core.AbortWait: every effect here stands still);
+                # anything else fails.
                 raw = capture(d.res, d.res._unit, args.samples)
             except SystemExit as e:
                 raise RuntimeError(f"wire {d.label} {tag}: {e}") from None
