@@ -272,6 +272,7 @@ def run(args: argparse.Namespace) -> dict:
         result["cycles"] = cycles
         lines = d.since(k0)
         result["alloc_failed"] = core.alloc_failures(lines)
+        result["restarts"] = core.restarts(lines)
         result["placement"] = core.driver_placement(
             lines[: kp - k0], lines[kp - k0 : ko - k0], lines[ko - k0 :]
         )

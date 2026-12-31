@@ -56,6 +56,14 @@ class Verdict(unittest.TestCase):
             core.problems(r), ["driver big refused: no_memory: not enough heap for the driver VM"]
         )
 
+    def test_restart_while_drivers_are_replaced(self):
+        c = [core.cycle_row(1, GOOD, ON, {"ok": True})]
+        r = run(
+            c, restarts=core.restarts(GOOD + ["rst:0xc (SW_CPU),boot:0x6c (SPI_FAST_FLASH_BOOT)"])
+        )
+        self.assertEqual(core.verdict(r), "FAIL")
+        self.assertIn("restarted outside the mesh cycles", core.problems(r)[0])
+
     def test_main_heap_line_while_the_padded_driver_is_loaded_passes(self):
         c = [core.cycle_row(1, GOOD, ON, {"ok": True, "s": 16.0})]
         r = run(c, placement=core.driver_placement([], [STACK, DRVMAIN], CLEAN))

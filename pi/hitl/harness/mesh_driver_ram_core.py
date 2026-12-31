@@ -38,6 +38,10 @@ def alloc_failures(lines: list[str]) -> list[str]:
     return [x.strip() for x in lines if ALLOC_FAILED.search(x)]
 
 
+def restarts(lines: list[str]) -> list[str]:
+    return [x.strip() for x in lines if RESET.search(x)]
+
+
 def fps_values(lines: list[str]) -> list[int]:
     return [int(m.group(1)) for x in lines for m in [FPS.search(x)] if m]
 
@@ -117,6 +121,9 @@ def problems(run: dict) -> list[str]:
             out.append(f"cycle {c['i']}: the lamp restarted")
         if not c["fps_min"]:
             out.append(f"cycle {c['i']}: no frames (fps {c['fps_min']})")
+    resets = run.get("restarts", [])
+    if resets and not any(c["reset"] for c in cycles):
+        out.append(f"the lamp restarted outside the mesh cycles: {resets[0][-110:]}")
     fails = run.get("alloc_failed", [])
     if fails:
         out.append(f"{len(fails)} failed allocations, first: {fails[0][-110:]}")
