@@ -45,7 +45,7 @@ import {
   type UniformInput,
 } from "../../../web/src/net/liveProtocol";
 import { profileForMap } from "../../../web/src/capture/captureProfile";
-import { encodeClient, type UniformValueFlat } from "../../../web/src/net/proto";
+import { decodeClient, encodeClient, type UniformValueFlat } from "../../../web/src/net/proto";
 import { IDLE_RELEASE_MS, type Hub, type PlayerResult } from "../hub";
 import type { PlayerRecord } from "../registry";
 import { LOCK_KEEPALIVE_MS, ToolError, type DeviceSession } from "../session";
@@ -53,6 +53,7 @@ import { currentByName, describe, parseManifest, resolve, type ManifestUniform }
 import { fromHex, toHex } from "../../../web/src/net/meshKeys";
 import type { BridgeMesh } from "./mesh";
 import { FrameMux, type FrameOwner } from "./frames";
+import { controlKey, HeldMoves, HOLD_MS, type Control, type Held, type Move } from "./heldMoves";
 
 /** One app connection, whichever path it came by. */
 export interface LiveConn {
@@ -101,6 +102,13 @@ export interface LiveMuxOptions {
   /** The bridge's own mesh membership (pimesh; bridge/mesh.ts): the `mesh` query and the
    * welcome's `mesh`. */
   mesh?: BridgeMesh;
+  /** The clock of the live controls (tests): their pacing, how long a move is kept, and the
+   * error rate limit. Default: Date.now and setTimeout. */
+  now?: () => number;
+  schedule?: (fn: () => void, ms: number) => void;
+  /** What became of each move of a control (tests): each ends once, except one
+   * that a newer move replaced before it left the bridge. */
+  onMoveEnd?: (player: string, control: Control, value: unknown, how: MoveEnd) => void;
 }
 
 interface ConnState {
@@ -117,10 +125,9 @@ interface ConnState {
 }
 
 interface Pending {
-  u: Map<number, Map<string, UniformInput>>;
-  commit: boolean;
-  xf?: { pos: number; mode: number };
-  bri?: number;
+  u: Map<number, Map<string, Move<ConnState>>>;
+  xf?: Move<ConnState>;
+  bri?: Move<ConnState>;
   kb?: { w: Record<string, number>; seconds: number; deck: number };
   owner: ConnState | null;
 }
@@ -129,6 +136,38 @@ interface PlayerQueue {
   pending: Pending;
   flushing: boolean;
   last: number;
+  /** The last moves made while the player was away (heldMoves.ts). */
+  held: HeldMoves<ConnState, Seen>;
+  expiryArmed: boolean;
+}
+
+/** The player as the bridge knew it when a move was kept: an effect changed since means the
+ * move was about another one. */
+interface Seen {
+  session: DeviceSession | null;
+  gen: number;
+  /** Per deck. */
+  manifests: (CachedManifest | undefined)[];
+}
+type HeldMove = Held<ConnState, Seen>;
+
+/** How a move ended: on the lamp; refused with an error; the lamp stayed away; or a newer
+ * value, someone's Show Mode lock or another effect came first. */
+export type MoveEnd = "sent" | "refused" | "offline" | "newer" | "locked" | "effect";
+
+/** Writes that decide a control anew. */
+const OVERWRITES = new Set(["set_brightness", "set_crossfade", "set_uniforms", "blend_keypoints"]);
+
+const sameEffect = (a: CachedManifest, b: CachedManifest): boolean =>
+  a.effectId === b.effectId && (a.unavailable || b.unavailable || JSON.stringify(a.uniforms) === JSON.stringify(b.uniforms));
+
+/** The slots `name`'s value goes to (none when the effect has no such control). */
+function writes(m: CachedManifest, name: string, value: unknown): number[] {
+  try {
+    return resolve(m.uniforms, { [name]: value as UniformInput }).map((v) => v.slot);
+  } catch {
+    return [];
+  }
 }
 
 interface Lock {
@@ -149,7 +188,6 @@ interface CachedManifest {
 }
 
 const NO_LOCK = {};
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 /** Frames for one app go together at most this often (each message costs at the relay). */
 const FRAMES_EVERY_MS = 8;
@@ -179,8 +217,8 @@ export function playerReach(
   return { reach: "unknown" };
 }
 
-const emptyPending = (): Pending => ({ u: new Map(), commit: false, owner: null });
-const isEmpty = (p: Pending) => p.u.size === 0 && !p.xf && p.bri === undefined && !p.kb;
+const emptyPending = (): Pending => ({ u: new Map(), owner: null });
+const isEmpty = (p: Pending) => p.u.size === 0 && !p.xf && !p.bri && !p.kb;
 
 export class LiveMux {
   private readonly conns = new Map<string, ConnState>();
@@ -190,6 +228,8 @@ export class LiveMux {
   private readonly downSince = new Map<string, number>();
   /** Sessions whose fps_state we forward (re-subscribed when a session is re-dialed). */
   private readonly fpsWatched = new WeakSet<DeviceSession>();
+  /** Sessions whose reconnects and writes we follow (watch). */
+  private readonly watched = new WeakSet<DeviceSession>();
   private readonly reopening = new Set<string>();
   /** When an app last controlled or queried each player (Date.now()): see inUse. */
   private readonly usedAt = new Map<string, number>();
@@ -292,6 +332,8 @@ export class LiveMux {
         this.detach(cs.conn.id);
       }
     }
+    // Also of an app that had gone already.
+    for (const q of this.queues.values()) q.held.take((h) => all || grants.includes(h.by.conn.grant));
     this.opts.tickets?.revokeGrants(grants);
   }
 
@@ -308,6 +350,7 @@ export class LiveMux {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     for (const [pid] of this.locks) this.unlock(pid);
+    for (const q of this.queues.values()) q.held.take(() => true);
   }
 
   /** One text message from a connection. */
@@ -394,8 +437,8 @@ export class LiveMux {
   private err(cs: ConnState | null, code: string, message: string, player?: PlayerRecord): void {
     if (!cs) return;
     const k = `${player?.id ?? ""}|${code}`;
-    const t = Date.now();
-    if (t - (cs.errAt.get(k) ?? 0) < ERR_EVERY_MS) return;
+    const t = this.now();
+    if (t - (cs.errAt.get(k) ?? -Infinity) < ERR_EVERY_MS) return;
     cs.errAt.set(k, t);
     this.send(cs, { t: "err", code, message, ...(player ? { player: player.id } : {}) });
   }
@@ -525,6 +568,8 @@ export class LiveMux {
         }
         if (s?.client.isConnected) {
           this.downSince.delete(p.id);
+          // Someone else dialed it again: moves still kept for it go out now.
+          if (this.queues.get(p.id)?.held.size) void this.flush(p);
           continue;
         }
         if (!s) continue;
@@ -629,6 +674,7 @@ export class LiveMux {
   // -- controls ----------------------------------------------------------------------------
 
   private async control(cs: ConnState, m: ControlMsg): Promise<void> {
+    const at = this.now();
     let targets: PlayerRecord[];
     try {
       targets = await this.hub.select(m.to);
@@ -646,15 +692,20 @@ export class LiveMux {
       }
       const q = this.queue(p.id);
       const pend = q.pending;
+      /** The newest move of a control: nothing older of it is kept. */
+      const move = (control: Control, value: unknown, commit = false): Move<ConnState> => {
+        const old = q.held.drop(control);
+        if (old) this.ended(p, old, "newer");
+        return { control, value, at, by: cs, commit };
+      };
       if (m.u && typeof m.u === "object") {
         const deck = m.deck === 1 ? 1 : 0;
-        const d = pend.u.get(deck) ?? new Map<string, UniformInput>();
-        for (const [k, v] of Object.entries(m.u)) d.set(k, v);
+        const d = pend.u.get(deck) ?? new Map<string, Move<ConnState>>();
+        for (const [name, v] of Object.entries(m.u)) d.set(name, move({ kind: "u", deck, name }, v, m.commit === true || d.get(name)?.commit === true));
         pend.u.set(deck, d);
-        if (m.commit) pend.commit = true;
       }
-      if (m.xf && Number.isFinite(m.xf.pos)) pend.xf = { pos: clamp01(m.xf.pos), mode: m.xf.mode === 1 ? 1 : 0 };
-      if (typeof m.bri === "number" && Number.isFinite(m.bri)) pend.bri = clamp01(m.bri);
+      if (m.xf && Number.isFinite(m.xf.pos)) pend.xf = move({ kind: "xf" }, { pos: clamp01(m.xf.pos), mode: m.xf.mode === 1 ? 1 : 0 });
+      if (typeof m.bri === "number" && Number.isFinite(m.bri)) pend.bri = move({ kind: "bri" }, clamp01(m.bri));
       if (m.kb && m.kb.w && typeof m.kb.w === "object") {
         pend.kb = { w: m.kb.w, seconds: Number(m.kb.seconds) || 0, deck: m.kb.deck === 1 ? 1 : 0 };
       }
@@ -666,95 +717,271 @@ export class LiveMux {
   private queue(pid: string): PlayerQueue {
     let q = this.queues.get(pid);
     if (!q) {
-      q = { pending: emptyPending(), flushing: false, last: 0 };
+      q = { pending: emptyPending(), flushing: false, last: 0, held: new HeldMoves(), expiryArmed: false };
       this.queues.set(pid, q);
     }
     return q;
   }
 
-  /** Drain a player's pending controls: one frame per kind per flush, spaced by minGapMs. */
+  /** Drain a player's pending controls: one frame per kind per flush, spaced by minGapMs.
+   * Moves kept through a dropped connection go first, once, with whatever is newer. */
   private async flush(p: PlayerRecord): Promise<void> {
     const q = this.queue(p.id);
     if (q.flushing) return;
     q.flushing = true;
     try {
-      while (!isEmpty(q.pending)) {
+      while (!isEmpty(q.pending) || (q.held.size > 0 && this.isUp(p.id))) {
         // Never faster than the player renders (FUG-82 autoscaler: a C6 that dropped
         // to 25 fps gets a frame per 40 ms; more would only queue on its wss).
         const fps = this.hub.openSession(p.id)?.renderFps ?? 0;
         const gap = Math.max(this.opts.minGapMs ?? 16, fps > 0 ? 1000 / fps : 0);
-        const wait = q.last + gap - Date.now();
-        if (wait > 0) await sleep(wait);
+        const wait = q.last + gap - this.now();
+        if (wait > 0) await new Promise<void>((r) => this.schedule(r, wait));
+        this.expireHeld(p, q);
         const pend = q.pending;
         q.pending = emptyPending();
         const owner = pend.owner;
         let s = this.hub.openSession(p.id);
         if (s?.released) {
+          // Another client has used the lamp since: what was kept is older than that.
+          this.dropHeld(p, q, () => true, "offline");
+          if (isEmpty(pend)) continue;
           // Released while the app wasn't using it (idle, or another client took it over):
           // a control is a use, so reopen it now. The latest values wait meanwhile.
           try {
             s = await this.hub.session(p);
           } catch (e) {
             this.err(owner, "offline", `${p.name}: ${(e as Error).message}`, p);
-            q.last = Date.now();
+            q.last = this.now();
             continue;
           }
         }
         if (!s || !s.client.isConnected) {
-          // The hub's specific reason when its heartbeat declared the player lost (#323).
-          const rec = this.hub.registry.get(p.id);
-          const why = rec?.checked === "unreachable" && rec.manifestError ? `: ${rec.manifestError}` : " right now";
-          this.err(owner, "offline", `${p.name} isn't connected to the bridge${why}`, p);
-          if (!s) void this.hub.session(p).catch(() => undefined);
-          q.last = Date.now();
+          this.keep(p, q, pend, s);
+          if (pend.kb) this.offline(owner, p);
+          q.last = this.now();
           continue;
         }
-        const key = owner ? this.keyFor(p.id, owner) : NO_LOCK;
+        const conn = s.client.welcome;
+        this.watch(s, p);
         this.hub.markUsed(p.id);
         try {
-          for (const [deck, vals] of pend.u) {
-            const m = await this.manifest(s, p.id, deck);
-            if (m.unavailable) {
-              this.err(owner, "bad_uniform", `${p.name}: ${s.controlsUnavailable}`, p);
-              continue;
-            }
-            const wire: UniformValueFlat[] = [];
-            for (const [name, v] of vals) {
-              try {
-                wire.push(...resolve(m.uniforms, { [name]: v }));
-              } catch (e) {
-                this.err(owner, "bad_uniform", `${p.name}: ${(e as Error).message}`, p);
-              }
-            }
-            if (wire.length) {
-              await s.asLive(key, () => s.sendLiveUniforms(wire, pend.commit, deck === 1 ? 1 : 0));
-              this.stats.uniformsSent += wire.length;
-            }
-          }
-          if (pend.xf) {
-            const xf = pend.xf;
-            // Through the session's deck model, so crossfade_to / rollback_effect
-            // see the same live deck the performer's fader is on.
-            const ok = await s.asLive(key, () => s.liveCrossfade(xf.pos, xf.mode));
-            if (!ok) this.err(owner, "unsupported", `${p.name}: firmware ${s.fwVersion} has no crossfade (decks)`, p);
-          }
-          if (pend.bri !== undefined) {
-            const b = pend.bri;
-            await s.asLive(key, () => s.setBrightness(b));
-          }
-          if (pend.kb) {
-            const kb = pend.kb;
-            await s.asLive(key, () => s.blendKeypoints(kb.w, { seconds: kb.seconds, deck: kb.deck }));
-          }
+          await this.sendMoves(s, p, q, pend);
           this.stats.flushes++;
         } catch (e) {
-          this.err(owner, e instanceof ToolError ? "refused" : "failed", `${p.name}: ${(e as Error).message}`, p);
+          if (s.client.welcome !== conn) {
+            // The connection went: what wasn't confirmed waits for the next one.
+            this.keep(p, q, pend, s);
+            if (pend.kb) this.err(owner, "failed", `${p.name}: ${(e as Error).message}`, p);
+          } else {
+            const code = e instanceof ToolError ? "refused" : "failed";
+            this.err(owner ?? q.held.list()[0]?.by ?? null, code, `${p.name}: ${(e as Error).message}`, p);
+            for (const m of [...this.moves(pend), ...q.held.take(() => true)]) this.ended(p, m, "refused");
+          }
         }
-        q.last = Date.now();
+        q.last = this.now();
       }
     } finally {
       q.flushing = false;
     }
+  }
+
+  /** One pass over a connected player: the kept moves that still count and `pend`. What has
+   * gone out is taken off both, so the caller knows what a dropped connection left over. */
+  private async sendMoves(s: DeviceSession, p: PlayerRecord, q: PlayerQueue, pend: Pending): Promise<void> {
+    const conn = s.client.welcome;
+    /** The connection the values went out on is still there: they arrived. */
+    const arrived = (): void => {
+      if (s.client.welcome !== conn) throw new ToolError("the player connection is down");
+    };
+    // Someone else's lock, or another effect since: decided anew at sending, not when kept.
+    const stillCounts = (h: HeldMove): boolean => {
+      if (h.at + HOLD_MS <= this.now()) return this.dropHeld(p, q, (x) => x === h, "offline");
+      if (this.lockedOut(p.id, h.by)) return this.dropHeld(p, q, (x) => x === h, "locked");
+      if (h.control.kind !== "bri" && h.seen.session === s && h.seen.gen !== s.effectGen) return this.dropHeld(p, q, (x) => x === h, "effect");
+      return true;
+    };
+    const key = (by: ConnState | null): object => (by ? this.keyFor(p.id, by) : NO_LOCK);
+    const kept = (f: (h: HeldMove) => boolean): HeldMove[] => q.held.list().filter((h) => f(h) && stillCounts(h));
+    /** It goes out now: a connection that drops from here on doesn't get it a third time. */
+    const going = (h: HeldMove): Move<ConnState> => {
+      q.held.drop(h.control);
+      return { ...h, resent: true };
+    };
+
+    const decks = new Set([...pend.u.keys(), ...q.held.list().flatMap((h) => (h.control.kind === "u" ? [h.control.deck] : []))]);
+    for (const deck of decks) {
+      const ofDeck = (h: HeldMove): boolean => h.control.kind === "u" && h.control.deck === deck;
+      if (!pend.u.get(deck)?.size && kept(ofDeck).length === 0) continue;
+      const m = await this.manifest(s, p.id, deck);
+      const vals = pend.u.get(deck) ?? new Map<string, Move<ConnState>>();
+      pend.u.set(deck, vals);
+      for (const h of kept(ofDeck)) {
+        const name = (h.control as { name: string }).name;
+        const was = h.seen.manifests[deck];
+        if (was && !sameEffect(was, m)) {
+          this.dropHeld(p, q, (x) => x === h, "effect");
+        } else if (h.written.size && writes(m, name, h.value).some((slot) => h.written.has(slot))) {
+          this.dropHeld(p, q, (x) => x === h, "newer");
+        } else {
+          vals.set(name, going(h));
+        }
+      }
+      if (vals.size === 0) continue;
+      const moves = [...vals.values()];
+      if (m.unavailable) {
+        this.err(moves.at(-1)!.by, "bad_uniform", `${p.name}: ${s.controlsUnavailable}`, p);
+        pend.u.delete(deck);
+        for (const v of moves) this.ended(p, v, "refused");
+        continue;
+      }
+      const wire: UniformValueFlat[] = [];
+      for (const [name, v] of vals) {
+        const l = this.lockedOut(p.id, v.by);
+        if (l) {
+          this.err(v.by, "locked", `${p.name} is locked by ${l.by} (Show Mode)`, p);
+          vals.delete(name);
+          this.ended(p, v, "locked");
+          continue;
+        }
+        try {
+          wire.push(...resolve(m.uniforms, { [name]: v.value as UniformInput }));
+        } catch (e) {
+          this.err(v.by, "bad_uniform", `${p.name}: ${(e as Error).message}`, p);
+          vals.delete(name);
+          this.ended(p, v, "refused");
+        }
+      }
+      if (wire.length) {
+        const commit = [...vals.values()].some((v) => v.commit);
+        await s.asLive(key([...vals.values()].at(-1)!.by), () => s.sendLiveUniforms(wire, commit, deck === 1 ? 1 : 0));
+        arrived();
+        this.stats.uniformsSent += wire.length;
+      }
+      pend.u.delete(deck);
+      for (const v of vals.values()) this.ended(p, v, "sent");
+    }
+    for (const h of kept((x) => x.control.kind === "xf")) pend.xf = going(h);
+    if (pend.xf) {
+      const v = pend.xf;
+      const xf = v.value as { pos: number; mode: number };
+      // Through the session's deck model, so crossfade_to / rollback_effect
+      // see the same live deck the performer's fader is on.
+      const ok = await s.asLive(key(v.by), () => s.liveCrossfade(xf.pos, xf.mode));
+      if (ok) arrived();
+      else this.err(v.by, "unsupported", `${p.name}: firmware ${s.fwVersion} has no crossfade (decks)`, p);
+      delete pend.xf;
+      this.ended(p, v, ok ? "sent" : "refused");
+    }
+    for (const h of kept((x) => x.control.kind === "bri")) pend.bri = going(h);
+    if (pend.bri) {
+      const v = pend.bri;
+      await s.asLive(key(v.by), () => s.setBrightness(v.value as number));
+      delete pend.bri;
+      this.ended(p, v, "sent");
+    }
+    if (pend.kb) {
+      const kb = pend.kb;
+      await s.asLive(key(pend.owner), () => s.blendKeypoints(kb.w, { seconds: kb.seconds, deck: kb.deck }));
+    }
+  }
+
+  // -- moves kept through a dropped connection (heldMoves.ts) --------------------------------
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
+  /** `quiet`: nothing waits for it, so it doesn't keep the bridge from stopping. */
+  private schedule(fn: () => void, ms: number, quiet = false): void {
+    if (this.opts.schedule) return this.opts.schedule(fn, ms);
+    const t = setTimeout(fn, ms);
+    if (quiet) t.unref?.();
+  }
+
+  private isUp(pid: string): boolean {
+    const s = this.hub.openSession(pid);
+    return s !== undefined && !s.released && s.client.isConnected;
+  }
+
+  private ended(p: PlayerRecord, m: Move<ConnState>, how: MoveEnd): void {
+    this.opts.onMoveEnd?.(p.id, m.control, m.value, how);
+  }
+
+  /** The error for a control of a player that isn't there. */
+  private offline(to: ConnState | null, p: PlayerRecord): void {
+    // The hub's specific reason when its heartbeat declared the player lost (#323).
+    const rec = this.hub.registry.get(p.id);
+    const why = rec?.checked === "unreachable" && rec.manifestError ? `: ${rec.manifestError}` : " right now";
+    this.err(to, "offline", `${p.name} isn't connected to the bridge${why}`, p);
+  }
+
+  /** The moves in `pend` that say where a control is (a keypoint morph doesn't). */
+  private moves(pend: Pending): Move<ConnState>[] {
+    return [...[...pend.u.values()].flatMap((d) => [...d.values()]), ...(pend.xf ? [pend.xf] : []), ...(pend.bri ? [pend.bri] : [])];
+  }
+
+  /** The player went away: its last moves wait for it to come back, up to HOLD_MS each. */
+  private keep(p: PlayerRecord, q: PlayerQueue, pend: Pending, s: DeviceSession | undefined): void {
+    const manifests = [0, 1].map((deck) => this.manifests.get(`${p.id}:${deck}`));
+    const seen: Seen = { session: s ?? null, gen: s?.effectGen ?? 0, manifests };
+    const newer = new Set(this.moves(q.pending).map((m) => controlKey(m.control)));
+    for (const m of this.moves(pend)) {
+      if (newer.has(controlKey(m.control))) {
+        this.ended(p, m, "newer");
+        continue;
+      }
+      for (const lost of q.held.keep(m, seen)) {
+        this.offline(lost.by, p);
+        this.ended(p, lost, "offline");
+      }
+    }
+    if (q.held.size === 0) return;
+    if (s) this.watch(s, p);
+    // Its session is gone altogether: dial it. (One that is only cut off redials itself.)
+    if (!this.hub.openSession(p.id)) void this.hub.session(p).then(() => this.flush(p), () => undefined);
+    this.armExpiry(p, q);
+  }
+
+  /** Forget kept moves and tell the app where it matters. Always false (see stillCounts). */
+  private dropHeld(p: PlayerRecord, q: PlayerQueue, f: (h: HeldMove) => boolean, how: MoveEnd): false {
+    for (const h of q.held.take(f)) {
+      if (how === "offline") this.offline(h.by, p);
+      const l = how === "locked" ? this.lockedOut(p.id, h.by) : null;
+      if (l) this.err(h.by, "locked", `${p.name} is locked by ${l.by} (Show Mode)`, p);
+      this.ended(p, h, how);
+    }
+    return false;
+  }
+
+  private expireHeld(p: PlayerRecord, q: PlayerQueue): void {
+    const t = this.now();
+    this.dropHeld(p, q, (h) => h.at + HOLD_MS <= t, "offline");
+  }
+
+  private armExpiry(p: PlayerRecord, q: PlayerQueue): void {
+    const t = q.held.nextExpiry();
+    if (t === null || q.expiryArmed) return;
+    q.expiryArmed = true;
+    this.schedule(() => {
+      q.expiryArmed = false;
+      this.expireHeld(p, q);
+      this.armExpiry(p, q);
+    }, Math.max(0, t - this.now()), true);
+  }
+
+  /** Hear of this session's reconnects, and of everything written to the player: any write
+   * while a move is kept is newer than it, whoever made it (an agent, an app's own frames). */
+  private watch(s: DeviceSession, p: PlayerRecord): void {
+    if (this.watched.has(s)) return;
+    this.watched.add(s);
+    // After the hub's own handlers: another player may answer at this address now.
+    s.onUp(() => queueMicrotask(() => void this.flush(p)));
+    s.onWire((type, data) => {
+      const q = this.queues.get(p.id);
+      if (!q?.held.size || !OVERWRITES.has(type) || typeof data === "string") return;
+      for (const h of q.held.wrote(decodeClient(data) as unknown as { type: string } & Record<string, unknown>)) this.ended(p, h, "newer");
+    });
   }
 
   /** The active effect's uniform manifest on `deck`, cached until the effect changes. */
@@ -892,6 +1119,8 @@ export class LiveMux {
           if (on) {
             if (l && l.clientId !== cs.clientId) throw new ToolError(`${p.name} is locked by ${l.by}`);
             this.locks.set(p.id, l ?? { clientId: cs.clientId, by: cs.name, key: {} });
+            // The show is this client's from here, also after it lets go again.
+            this.dropHeld(p, this.queue(p.id), (h) => h.by.clientId !== cs.clientId, "locked");
           } else if (l && l.clientId === cs.clientId) {
             this.unlock(p.id);
           }

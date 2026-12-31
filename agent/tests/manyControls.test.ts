@@ -90,7 +90,15 @@ test("another effect: its controls are read again", async () => {
 });
 
 test("a live app moving a slider: two drops at most, brightness still arrives", async () => {
-  const mux = new LiveMux({ hub, bridgeId: () => "bridge-test", pollMs: 50 });
+  // How each move ended, from the bridge itself. Its clock stands still: a move is kept however
+  // long the lamp's reconnects take here, and pacing never waits.
+  const ends = new Map<number, string>();
+  const mux = new LiveMux({
+    hub, bridgeId: () => "bridge-test", pollMs: 50, now: () => 0, minGapMs: 0, schedule: () => undefined,
+    onMoveEnd: (_player, control, value, how) => {
+      if (control.kind === "u") ends.set(value as number, how);
+    },
+  });
   closers.push(() => mux.close());
   const errors: string[] = [];
   const c = new BridgeLiveClient(
@@ -102,11 +110,10 @@ test("a live app moving a slider: two drops at most, brightness still arrives", 
   await c.connect();
   const id = hub.registry.list()[0]!.id;
   await until(() => c.players.some((x) => x.id === id), "the app sees the lamp");
+  // The first move costs both drops and is kept through them.
   for (let i = 0; i < 8; i++) {
-    await until(() => hub.openSession(id)?.client.isConnected === true, "the lamp is connected");
-    const n = mux.stats.flushes + asked();
     c.control([id], { u: { speed: i / 8 } });
-    await until(() => mux.stats.flushes + asked() > n, "the slider move is handled");
+    assert.equal(await until(() => ends.get(i / 8), "the bridge says how the move ended"), "refused");
   }
   assert.equal(asked(), 2);
   await until(() => errors.some((e) => WHY.test(e)), "the app hears why");

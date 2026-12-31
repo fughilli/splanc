@@ -520,6 +520,7 @@ export class DeviceSession {
           this.sentTypes.push(t);
         }
         send(data);
+        if (t !== null) for (const fn of this.wireSubs) fn(t, data);
       };
       return s;
     };
@@ -565,7 +566,23 @@ export class DeviceSession {
           true,
         ).catch(() => undefined);
       }
+      for (const fn of this.upSubs) fn();
     };
+  }
+
+  private readonly wireSubs = new Set<(type: string, data: string | Uint8Array) => void>();
+  private readonly upSubs = new Set<() => void>();
+
+  /** Every message this session writes to the player, whoever asked for it. */
+  onWire(fn: (type: string, data: string | Uint8Array) => void): () => void {
+    this.wireSubs.add(fn);
+    return () => this.wireSubs.delete(fn);
+  }
+
+  /** The player is (back) online, on this session. */
+  onUp(fn: () => void): () => void {
+    this.upSubs.add(fn);
+    return () => this.upSubs.delete(fn);
   }
 
   private readonly powerSubs = new Set<(s: PowerState) => void>();
