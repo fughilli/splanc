@@ -17,6 +17,10 @@ The limits, fixed 2026-12-30 before the first run, from 773 used-block erases on
 without the fix (1.19.5 to main) and 55 with it:
   without: 772 of 773 slow (the best image's median gap 54 ms); with: 0 of 55 (longest 47 ms).
 This test itself on main 8f9487a39c, before the fix: 41 of 42 slow.
+
+ERASE_MS was 45 in the first run with the fix, which then counted only 17 of 42 loads: hundreds
+of pauses had stretched every erase to 50 ms and more. Without them a used block takes 34 to
+54 ms; a blank one took 2 to 19 ms.
 They don't compare builds: how often a frame passes 50 ms at its *start* moved from 26 % to 69 %
 for one source with a little more test code, but the gap in the output stayed over 50 ms in all.
 """
@@ -29,7 +33,7 @@ from math import comb
 from log_time import run_time, stamped
 
 GAP_US = 50_000
-ERASE_MS = 45
+ERASE_MS = 25
 MIN_LOADS = 30
 MAX_SLOW_SHARE = 1 / 6
 # After a save's end: the [ft] window that holds its last frames has closed by then.

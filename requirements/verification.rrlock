@@ -410,6 +410,7 @@ cases:
     "pi.hitl.tests.test_rig_isolation_core::test_the_reserved_board_matching_status_env_and_catalog_passes": PR-30
     "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_a_fixed_lamp_passes": PR-41
     "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_a_lamp_that_freezes_fails": PR-41
+    "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_an_erase_without_the_pauses_counts": PR-41
     "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_an_unfixed_build_cant_pass_by_luck": PR-41
     "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_saves_without_a_real_erase_dont_count": PR-41
     "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_the_limit": PR-41

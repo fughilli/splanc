@@ -52,10 +52,13 @@ class SaveFreezeTest(unittest.TestCase):
         self.assertEqual(core.verdict(_run(*[51] * 6, *[50] * 24), 0, "on")[0], "FAIL")
 
     def test_saves_without_a_real_erase_dont_count(self) -> None:
-        for erase in ("0/0(0)", "2/31(1)"):
+        for erase in ("0/0(0)", "2/19(1)"):
             v, why = core.verdict(_run(*[39] * 40, erase=erase), 0, "on")
             self.assertEqual(v, "FAIL")
             self.assertIn("only 0 of the 30", why)
+
+    def test_an_erase_without_the_pauses_counts(self) -> None:
+        self.assertEqual(core.verdict(_run(*[35] * 40, erase="1/34(19)"), 0, "on")[0], "PASS")
 
     def test_too_few_loads_or_a_restart_or_no_suspend_fail(self) -> None:
         self.assertEqual(core.verdict(_run(*[39] * 29), 0, "on")[0], "FAIL")
