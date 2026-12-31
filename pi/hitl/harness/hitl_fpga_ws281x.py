@@ -97,37 +97,20 @@ def _reserved_device(server: str, res_id: str | None) -> str:
     raise SystemExit(f"[fpga] could not resolve reserved unit for id={res_id}")
 
 
-def _broker(server: str, body: dict) -> dict:
-    """POST an op to the shared logic-analyzer broker (was /analyzer/channel-map)."""
-    req = urllib.request.Request(
-        server.rstrip("/") + "/shared/logic-analyzer",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-
-    def call() -> dict:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return json.loads(r.read() or b"{}")
-
-    return daemon_call(call, f"analyzer {body.get('op')}")
-
-
-def _channel_map(server: str) -> dict:
-    return _broker(server, {"op": "map.get"})
-
-
-def _set_channel_map(server: str, m: dict) -> None:
-    _broker(server, {"op": "map.set", "map": m})
-
-
-def _capture(server: str, device: str, protocol: str, samples: int) -> dict:
-    """Broker a capture with an explicit protocol; return the raw result JSON.
+def _capture(server: str, device: str, channels: List[str], protocol: str, samples: int) -> dict:
+    """Broker a capture of `channels` with an explicit protocol, both for this request only
+    (the rig's channel map stays as it is); return the raw result JSON.
 
     The analyzer is a shared resource now — post to /shared/logic-analyzer
     (op=capture) rather than the old /capture."""
     body = json.dumps(
-        {"op": "capture", "unit": device, "protocol": protocol, "samples": samples}
+        {
+            "op": "capture",
+            "unit": device,
+            "channels": channels,
+            "protocol": protocol,
+            "samples": samples,
+        }
     ).encode()
     req = urllib.request.Request(
         server.rstrip("/") + "/shared/logic-analyzer",
@@ -197,10 +180,10 @@ def _dump_timing(res: dict, channels: List[str]) -> None:
             )
 
 
-def _capture_spi_bytes(server: str, device: str, samples: int) -> bytes:
+def _capture_spi_bytes(server: str, device: str, channels: List[str], samples: int) -> bytes:
     import base64
 
-    res = _capture(server, device, "spi-raw", samples)
+    res = _capture(server, device, channels, "spi-raw", samples)
     return base64.b64decode(res.get("bytes") or "")
 
 
@@ -394,45 +377,38 @@ def run(args: argparse.Namespace) -> int:
             )
         time.sleep(0.5)  # let the CSR + a few STREAM frames reach the wire
 
-        saved = _channel_map(res.server)
         errors: List[str] = []
-        try:
-            # 1) Each WS output decodes to that port's pixels, in every frame the
-            # window saw whole. ONE untriggered multi-channel "timing" capture of all
-            # ports, segmented into frames by the analyzer; a frame the window cut
-            # (the capture opened inside it, or ended inside it) is never judged.
-            # The old per-port triggered snapshot judged whatever frame the trigger
-            # landed in, and ~1.4 % of captures opened mid-frame and decoded as
-            # bit-shifted pixels (fpga_ws281x_core.py has the analysis).
-            port_chs = ws_channels[: args.num_ports]
-            timing = _timing_capture(res.server, device, port_chs, args.window_ms, args.samplerate)
-            errors += fpga_ws281x_core.check_ports(timing, port_chs, port_frames, args.min_frames)
-            if errors:
-                _dump_timing(timing, port_chs)
+        # 1) Each WS output decodes to that port's pixels, in every frame the
+        # window saw whole. ONE untriggered multi-channel "timing" capture of all
+        # ports, segmented into frames by the analyzer; a frame the window cut
+        # (the capture opened inside it, or ended inside it) is never judged.
+        # The old per-port triggered snapshot judged whatever frame the trigger
+        # landed in, and ~1.4 % of captures opened mid-frame and decoded as
+        # bit-shifted pixels (fpga_ws281x_core.py has the analysis).
+        port_chs = ws_channels[: args.num_ports]
+        timing = _timing_capture(res.server, device, port_chs, args.window_ms, args.samplerate)
+        errors += fpga_ws281x_core.check_ports(timing, port_chs, port_frames, args.min_frames)
+        if errors:
+            _dump_timing(timing, port_chs)
 
-            # 2) The raw SPI wire carries the expected STREAM framing. OFF BY
-            # DEFAULT (--check-spi-stream to enable): the FX2/fx2lafw analyzer
-            # samples at 24 MHz but the player drives SPI at 6.4 MHz — only ~3.75
-            # samples/bit, too marginal for a clean sigrok SPI decode, so the
-            # captured bytes never contain the full STREAM payload even when the
-            # wire is correct. This check is redundant with (1) anyway: a correct
-            # ws2812 output proves the FPGA received the right SPI STREAM. Re-enable
-            # once it's sample-rate-aware (lower the test SPI clock, or a faster LA).
-            # See pi/hitl/WORKLOG.md 2026-08-28.
-            if args.check_spi_stream:
-                _set_channel_map(
-                    res.server, {device: {"channels": spi_channels, "protocol": "spi-raw"}}
+        # 2) The raw SPI wire carries the expected STREAM framing. OFF BY
+        # DEFAULT (--check-spi-stream to enable): the FX2/fx2lafw analyzer
+        # samples at 24 MHz but the player drives SPI at 6.4 MHz — only ~3.75
+        # samples/bit, too marginal for a clean sigrok SPI decode, so the
+        # captured bytes never contain the full STREAM payload even when the
+        # wire is correct. This check is redundant with (1) anyway: a correct
+        # ws2812 output proves the FPGA received the right SPI STREAM. Re-enable
+        # once it's sample-rate-aware (lower the test SPI clock, or a faster LA).
+        # See pi/hitl/WORKLOG.md 2026-08-28.
+        if args.check_spi_stream:
+            wire = _capture_spi_bytes(res.server, device, spi_channels, samples)
+            payload = fpga_spi.encode_stream(port_frames)  # 0x02 + round-robin GRB
+            if bytes(payload) not in bytes(wire):
+                errors.append(
+                    f"spi wire missing STREAM payload ({len(payload)}B) in capture ({len(wire)}B)"
                 )
-                wire = _capture_spi_bytes(res.server, device, samples)
-                payload = fpga_spi.encode_stream(port_frames)  # 0x02 + round-robin GRB
-                if bytes(payload) not in bytes(wire):
-                    errors.append(
-                        f"spi wire missing STREAM payload ({len(payload)}B) in capture ({len(wire)}B)"
-                    )
-            else:
-                print("[fpga] raw-SPI STREAM cross-check skipped (--check-spi-stream to enable)")
-        finally:
-            _set_channel_map(res.server, saved)
+        else:
+            print("[fpga] raw-SPI STREAM cross-check skipped (--check-spi-stream to enable)")
 
         if errors:
             print("[fpga] FAIL:\n  " + "\n  ".join(errors), file=sys.stderr)

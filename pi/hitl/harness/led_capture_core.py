@@ -103,6 +103,23 @@ class AbortWait:
             self.retries += 1
 
 
+def capture_request(device: str, samples: int, pin: str | None = None) -> dict:
+    """The analyzer broker's capture request. `pin` is listened to for this request only;
+    None takes the unit's tap from the rig's channel map."""
+    body: dict = {"op": "capture", "unit": device, "samples": samples}
+    if pin:
+        body["channels"] = [pin]
+    return body
+
+
+def tap_of(channel_map: dict, device: str) -> str | None:
+    """The first analyzer channel the rig's map gives `device`: its own entry, else the
+    default one ("" in the broker's map, "default" in older ones)."""
+    entry = channel_map.get(device) or channel_map.get("") or channel_map.get("default") or {}
+    chans = entry.get("channels") or []
+    return chans[0] if chans else None
+
+
 def reacquired_note(res: dict) -> str | None:
     """The log line for a capture the broker got only on its second acquisition.
 
