@@ -2408,6 +2408,9 @@ cc_library(
         "LM_NETSTACK",
         # Sensor core (sensor_bus.cpp): I2C IMU probe at boot + sensor task.
         "LM_SENSORS",
+        # The heap-failure records in RTC no-init, not .bss (heap_fail_log.h Slots). C6 player
+        # only: the P4 and its radio-chip front end keep their program unchanged.
+        "LM_HEAP_FAIL_RTC",
     ] + extra + led_cap_defines() + select({
         # Selects the C3 controller HCI ABI (un-prefixed libbt.a symbols) in
         # improv_ble_netstack.cpp; the C6 keeps the ROM r_-prefixed transport.

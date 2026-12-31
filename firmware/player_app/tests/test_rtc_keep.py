@@ -23,7 +23,21 @@ import unittest
 # .rtc_noinit (no rtc-first rule there) and push its g_rtc off the app's base.
 # Lost across a loader stay they read invalid: the radio's sequence carry falls back to a
 # random start (lm_join::carry_unpack), WIFI DEAF (a bench fault injection) is not armed.
-ALLOW_PAST = ("g_keep_store", "s_seq_carryE", "s_deaf_next_bootE")
+# The heap-failure records (main.cpp g_heap_fail_slots, heap_fail_log.h Slots) are cleared at
+# every boot and need not survive anything: they go past everything else.
+ALLOW_PAST = ("g_keep_store", "s_seq_carryE", "s_deaf_next_bootE", "g_heap_fail_slots")
+# Where the kept records and the retained device log sit (offset, size into .rtc_noinit) on main
+# since #1880 (safe start's g_kept took the place of 1.19.5's OTA crash counter, s_crash_count
+# + s_crash_magic at +0x3E8). A device that updates reads what the old version left at these
+# offsets, so nothing may move them without a reviewed edit here.
+PINNED = {
+    "_ZL11g_boot_mark": (0x000, 0x18),
+    "_ZN12_GLOBAL__N_17g_storeE": (0x018, 0x3D0),
+    "_ZN12_GLOBAL__N_16g_keptE": (0x3E8, 0xC),
+    "_ZL13g_clock_carry": (0x3F4, 0x1C),
+    "_ZN9lm_devlogL13g_close_storeE": (0x410, 0xB0),
+    "_ZN9lm_devlogL12g_keep_storeE": (0x4C0, 0xC18),
+}
 # Objects the C6 player must keep (mangled-name substrings).
 MUST_KEEP = ("g_boot_mark", "N12_GLOBAL__N_17g_storeE", "N12_GLOBAL__N_16g_keptE")
 
@@ -109,6 +123,22 @@ class RtcKeepTest(unittest.TestCase):
         names = [n for n, _, _ in self.objs]
         for want in MUST_KEEP:
             self.assertTrue(any(want in n for n in names), "%s not in .rtc_noinit" % want)
+
+    def test_kept_records_do_not_move(self):
+        at = {n: (a - self.base, s) for n, a, s in self.objs}
+        moved = {
+            n: "at +0x%x size 0x%x, was +0x%x size 0x%x" % (at[n] + want) if n in at else "missing"
+            for n, want in PINNED.items()
+            if at.get(n) != want
+        }
+        self.assertEqual(moved, {}, "a kept RTC record moved: an update would misread it")
+
+    def test_heap_fail_records_go_last(self):
+        # rtc-last: (ld/esp32c6_iram_to_flash.txt): after everything an older version left.
+        slots = [(a, s) for n, a, s in self.objs if "g_heap_fail_slots" in n]
+        self.assertEqual(len(slots), 1, "g_heap_fail_slots not in .rtc_noinit")
+        others = [a + s for n, a, s in self.objs if "g_heap_fail_slots" not in n]
+        self.assertGreaterEqual(slots[0][0], max(others))
 
     def test_boot_mark_at_offset_0(self):
         mark = [a for n, a, _ in self.objs if "g_boot_mark" in n]

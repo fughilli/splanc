@@ -56,6 +56,11 @@ misses (the per-LED fx shade path):
      statements comes one derived from the `flash-first:` rules (frame_rodata_statement): the
      pinned functions' own jump and switch tables, so pinning a function's code pins its
      tables too. Then `_lm_rodata_pinned_end`, which frame_path_pinned_test reads.
+  8. an `rtc-last:` rule (`rtc-last: <input-section glob> ...`) adds `*(<globs>)` at the end
+     of .rtc_noinit, right before its `_rtc_noinit_end = ABSOLUTE(.);`. Its sections must not
+     match the SDK's `.rtc_noinit.*` catch-all (name them `.rtc_noinit_last.*`), so they
+     follow everything else and move nothing an older version left there (the heap-failure
+     records, main.cpp g_heap_fail_slots).
 
 Nothing else changes; the link runs with --orphan-handling=warn, so a section
 that ends up placed nowhere is a loud warning, and the caller asserts every rule
@@ -63,8 +68,8 @@ matched something.
 
 usage: iram_to_flash.py RULES IN_SECTIONS_LD OUT_SECTIONS_LD
 RULES lines: `<file>[ <section> ...]`, `iram: <section> ...`,
-`flash-first: <section> ...`, `rtc-first: <section> ...` or `rodata-first: <statement or
-section> ...`, `#` comments.
+`flash-first: <section> ...`, `rtc-first: <section> ...`, `rodata-first: <statement or
+section> ...` or `rtc-last: <section> ...`, `#` comments.
 """
 
 import re
@@ -318,13 +323,46 @@ def rodata_first(src, rules, hits):
     raise SystemExit("iram_to_flash: no `_flash_rodata_start` in a .flash.rodata section")
 
 
+RTC_NOINIT_END = re.compile(r"^\s*_rtc_noinit_end\s*=\s*ABSOLUTE\(\.\)\s*;")
+
+
+def rtc_last(src, rules, hits):
+    """Rule kind 8 (see the module doc): place input sections last in .rtc_noinit, right
+    before its `_rtc_noinit_end = ABSOLUTE(.);` (and the `. = ALIGN(4);` ahead of it), one
+    statement per rule in rule order. Idempotent."""
+    pins = [r for r in rules if r[0] == "rtc-last:"]
+    if not pins:
+        return src
+    lines = src.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if RTC_NOINIT.match(line):
+            k = i + 1
+            while k < len(lines) and not lines[k].strip().startswith("}"):
+                if RTC_NOINIT_END.match(lines[k]):
+                    at = k - 1 if lines[k - 1].strip() == ". = ALIGN(4);" else k
+                    adds = []
+                    for r in pins:
+                        add = f"    *({' '.join(r[1])})\n"
+                        hits[r] += 1
+                        if add not in lines and add not in adds:
+                            adds.append(add)
+                    lines[at:at] = adds
+                    return "".join(lines)
+                k += 1
+            break
+    raise SystemExit("iram_to_flash: no `_rtc_noinit_end` in a .rtc_noinit section")
+
+
 def rewrite(src, rules):
     out, hits = [], {r: 0 for r in rules}
     src = to_iram(src, rules, hits)
     src = rtc_first(src, rules, hits)
     src = rodata_first(src, rules, hits)
+    src = rtc_last(src, rules, hits)
     rules_ram_to_flash = [
-        r for r in rules if r[0] not in ("iram:", "flash-first:", "rtc-first:", "rodata-first:")
+        r
+        for r in rules
+        if r[0] not in ("iram:", "flash-first:", "rtc-first:", "rodata-first:", "rtc-last:")
     ]
     src = carve(src, rules_ram_to_flash, hits)
     # After carve: carve also inserts at the top of .flash.text, and these must lead.
@@ -375,7 +413,10 @@ def rewrite(src, rules):
 def main():
     rules = parse_rules(open(sys.argv[1]).read())
     for r in rules:
-        if r[0] in ("iram:", "flash-first:", "rtc-first:", "rodata-first:") and not r[1]:
+        if (
+            r[0] in ("iram:", "flash-first:", "rtc-first:", "rodata-first:", "rtc-last:")
+            and not r[1]
+        ):
             sys.exit(f"iram_to_flash: a `{r[0]}` rule needs at least one section")
     text, hits = rewrite(open(sys.argv[2]).read(), rules)
     dead = [r for r, n in hits.items() if n == 0]
