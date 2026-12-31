@@ -15,7 +15,7 @@
  */
 
 import { driverUsesVirtualBle } from "../driver/guard";
-import { FrameReassembler, chunkBytes, frameWithLength } from "./bleFrame";
+import { BLE_UPLOAD_CHUNK_BYTES, FrameReassembler, chunkBytes, frameWithLength } from "./bleFrame";
 import type { SocketFactory, SocketLike } from "./client";
 import { IMPROV_SERVICE } from "./improv";
 
@@ -43,7 +43,7 @@ const CREDIT_STALL_MS = 8000;
 // small so each sharded map/topology/effect window — hence each length-prefixed
 // GATT frame — fits the device's bounded BLE reassembly buffer, which is tight
 // on the heapless-netstack build. 1 KB is a good round-trip/RAM balance.
-export const BLE_UPLOAD_CHUNK_BYTES = 1024;
+export { BLE_UPLOAD_CHUNK_BYTES };
 // The same on a flow-controlled link (BleSocket.uploadWindow): the device's frame cap
 // (firmware ble_ffi.rs PLAYER_FRAME_MAX = 1536) minus the UploadChunk envelope, and how
 // many windows may be in flight.

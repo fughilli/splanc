@@ -18,6 +18,7 @@ import {
   fromInAppUpdater,
   splitPackage,
   updateFirmware,
+  timeLeftText,
   updateWifiProblem,
   versionNumber,
   type OtaDevice,
@@ -849,6 +850,75 @@ test("a refusal without a text of its own still shows its code", async () => {
   const dev = FakeDevice.inAppDevice();
   dev.otaBegin = async () => dev.status("STATE_FAILED", "bad_signature");
   await assert.rejects(updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7, true, 16), fast), /refused the image: bad_signature/);
+});
+
+/** A P4 over Bluetooth whose frame buffer drops a chunk over 1536 bytes unanswered, though it
+ * reports max_chunk 4096 (#2435). */
+function p4OverBluetooth(waiting: boolean): { dev: FakeDevice & { overBluetooth?: boolean }; sizes: number[] } {
+  const dev = FakeDevice.inAppDevice() as FakeDevice & { overBluetooth?: boolean };
+  dev.overBluetooth = true;
+  dev.link = { bluetooth: true, wifi: waiting ? null : "joined" };
+  const make = dev.makeWelcome.bind(dev);
+  dev.makeWelcome = () => {
+    const w = make() as WelcomeMessage & { features?: string[]; safeStart?: unknown };
+    w.features = [...(w.features ?? []), "ota_pipeline", "tls_rx16k"];
+    if (waiting && dev.appVersion === 0) w.safeStart = { waitingForUpdate: true };
+    return w;
+  };
+  dev.welcome = dev.makeWelcome();
+  const sizes: number[] = [];
+  const chunk = dev.otaChunk.bind(dev);
+  dev.otaChunk = (offset, data, inflatedLen) => {
+    sizes.push(data.length);
+    if (data.length > 1500) return Promise.reject(new Error("timed out after 8000 ms waiting for ota_status"));
+    return chunk(offset, data, inflatedLen);
+  };
+  return { dev, sizes };
+}
+
+test("a P4 that waits for an update takes it over Bluetooth, in chunks its frame buffer holds", async () => {
+  const { dev, sizes } = p4OverBluetooth(true);
+  const r = await updateFirmware(dev, pkg(compressibleImage(20_000), 1_020_000, true, 16), fast);
+  assert.equal(r.outcome, "ok");
+  assert.equal(r.resumes, 0);
+  assert.equal(Math.max(...sizes), 1024);
+});
+
+test("a chunk size the lamp states below that is kept", async () => {
+  const { dev, sizes } = p4OverBluetooth(true);
+  dev.maxChunk = 512;
+  await updateFirmware(dev, pkg(compressibleImage(9000), 1_020_000, true, 16), fast);
+  assert.equal(Math.max(...sizes), 512);
+});
+
+test("a dropped Bluetooth connection mid-update: it goes on where the lamp stopped", async () => {
+  const { dev, sizes } = p4OverBluetooth(true);
+  dev.failNextChunkAt = 90_000; // the lamp notes its place every 64 KB
+  const r = await updateFirmware(dev, pkg(compressibleImage(100_000), 1_020_000, true, 16), fast);
+  assert.equal(r.outcome, "ok");
+  assert.equal(r.resumes, 1);
+  assert.ok(sizes.length <= 130, `not from the start again: ${sizes.length} chunks`);
+});
+
+test("a P4 that runs normally still asks for Wi-Fi when connected over Bluetooth", async () => {
+  const { dev, sizes } = p4OverBluetooth(false);
+  await assert.rejects(
+    updateFirmware(dev, pkg(compressibleImage(9000), 1_020_000, true, 16), fast),
+    (e) => e instanceof OtaError && e.code === "needs_wifi" && /connect to the lamp over Wi-Fi/.test(e.message),
+  );
+  assert.equal(sizes.length, 0, "nothing was sent");
+});
+
+test("Bluetooth is allowed only for a lamp that waits for an update", () => {
+  assert.equal(updateWifiProblem({ bluetooth: true, wifi: null }, true), null);
+  assert.match(updateWifiProblem({ bluetooth: true, wifi: null }) ?? "", /connected over Bluetooth/);
+});
+
+test("the time left goes by the measured speed, and says nothing before there is one", () => {
+  assert.equal(timeLeftText(5_000, 900_000, 3_000), "");
+  assert.equal(timeLeftText(0, 900_000, 60_000), "");
+  assert.equal(timeLeftText(100_000, 900_000, 60_000), "about 9 minutes left");
+  assert.equal(timeLeftText(900_000, 100_000, 60_000), "less than a minute left");
 });
 
 /** Before the update starts nothing has happened to the lamp: a drop only means waiting. */

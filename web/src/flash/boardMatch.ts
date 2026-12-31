@@ -123,6 +123,26 @@ export function updateState(
     : { kind: "current", entry, running };
 }
 
+/** What to offer a lamp that couldn't start with the newest version (or a later, unpublished
+ * one): the published version before the one it has, or that one again. Null: there is a newer
+ * version, or its version isn't known, and the newest is the one to install. */
+export interface OtherVersion {
+  running: string;
+  newest: boolean;
+  previous: FirmwareEntry | null;
+  again: FirmwareEntry | null;
+}
+
+export function otherVersion(entries: readonly FirmwareEntry[], board: DeviceBoard, runningVersion: string | null | undefined): OtherVersion | null {
+  const up = updateState(entries, board, runningVersion);
+  if (up.kind !== "current") return null;
+  const against = (e: FirmwareEntry): number => compareVersionsDesc((e.version ?? "").replace(/^v/, ""), up.running);
+  const older = entriesForBoard(entries, board).filter((e) => e.version && against(e) > 0);
+  const again = against(up.entry) === 0 ? up.entry : null;
+  const previous = newestForBoard(older, board);
+  return previous || again ? { running: up.running, newest: again !== null, previous, again } : null;
+}
+
 // -- Over USB: the chip the ROM bootloader reports (#491) ---------------------
 
 /** What the ROM bootloader reported. */

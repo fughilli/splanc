@@ -69,7 +69,7 @@ import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
 import { uptimeRows } from "../../net/lastReset";
 import { frontEndLabel, frontEndNotice, frontEndOf } from "../../net/frontEnd";
-import { safeStartNote, type LampNote, type SafeStartFields } from "../../net/safeStart";
+import { safeStartNote, waitsForUpdate, type LampNote, type SafeStartFields } from "../../net/safeStart";
 import { deviceHasStorageReset, storageLost, storageResetFailed } from "../../net/storageLost";
 import { storageAtStart } from "../app/storageAsked";
 import { trackerOffNote } from "../../net/trackerOff";
@@ -338,9 +338,11 @@ function deviceBrowserSection(title: string, body: HTMLElement): HTMLElement {
   return section;
 }
 
+const openUpdate = (): void => void openScreen(() => import("./flashSheet"), (m) => m.openFlashSheet());
+
 /** What the connected lamp says it had to leave off (a safe start, its tracker): why, and the
  * way to the setting. With the lamp's name where the screen doesn't already show it. */
-function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[] {
+function lampNoteCards(go: (hash: string) => void, name?: string, update: () => void = openUpdate): HTMLElement[] {
   const w = appState.client?.isConnected ? appState.client.welcome : null;
   const card = (cls: string, note: LampNote | null, title: string): HTMLElement[] => {
     if (!note) return [];
@@ -354,11 +356,12 @@ function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[]
     const p = document.createElement("div");
     p.textContent = note.body;
     p.style.margin = "var(--sp-1) 0 var(--sp-2)";
-    el.append(head, p, Button({ label: note.action.label, onClick: () => go(note.action.hash) }));
+    const { label, hash } = note.action;
+    el.append(head, p, Button({ label, onClick: () => (hash === null ? update() : go(hash)) }));
     return [el];
   };
   return [
-    ...card("safe-start-card", safeStartNote(w as SafeStartFields | null), `${name} started with safe settings`),
+    ...card("safe-start-card", safeStartNote(w as SafeStartFields | null), waitsForUpdate(w) ? `${name} is waiting for an update` : `${name} started with safe settings`),
     ...card("tracker-off-card", trackerOffNote(w), `${name}: the tracker is off`),
   ];
 }
@@ -430,7 +433,7 @@ function buttonRow(...buttons: HTMLElement[]): HTMLElement {
   return row;
 }
 
-function appendConnectionNotices(wrap: HTMLElement): void {
+function appendConnectionNotices(wrap: HTMLElement, close?: () => void): void {
   const status = appState.status;
   // -- the browser blocks the local network (net/localNetwork.ts): neither the certificate nor
   // another client is in the way then, so this replaces both of their texts.
@@ -559,7 +562,10 @@ function appendConnectionNotices(wrap: HTMLElement): void {
   const active = deviceStore.list().find((d) => d.id === deviceStore.activeId());
   wrap.append(...lampNoteCards((hash) => {
     location.hash = hash;
-  }, active?.label));
+  }, active?.label, () => {
+    close?.();
+    openUpdate();
+  }));
   wrap.append(storageLostSlot(active?.label ?? "the lamp"));
   // The trust card of a lamp that worked here before already says that it isn't reachable.
   if (status.error && !(status.certUrl && status.trustKind !== "first")) {
@@ -588,7 +594,7 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
   // (The bridge's fixtures are listed under it.)
   const fresh = found.fresh.filter((f) => !bridgeHub.lamp({ mac: f.id, url: f.url }));
   const foundResults = query ? fresh.filter((dev) => matches(dev.name, dev.host, dev.id)) : fresh;
-  appendConnectionNotices(wrap);
+  appendConnectionNotices(wrap, actions.close);
 
   const ofBridge = bridgeDevices(devices);
   const bridgeIds = new Set(ofBridge.map((d) => d.id));
@@ -1036,11 +1042,13 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
       return;
     }
     question = null;
-    if (active || connecting || (connectingUrl && !appState.client && status.error)) appendConnectionNotices(notices);
+    if (active || connecting || (connectingUrl && !appState.client && status.error)) appendConnectionNotices(notices, closeSummary);
     if (active || connecting) {
       if (active && status.state === "connected" && appState.client?.isConnected) {
         const welcome = appState.client.welcome;
-        if (!welcome || !inLoader(welcome)) {
+        if (waitsForUpdate(welcome)) {
+          // Its card above has the one thing it takes: the update.
+        } else if (!welcome || !inLoader(welcome)) {
           connectionActions.append(Button({
             label: "Choose an effect",
             icon: "sparkles",
@@ -1280,7 +1288,12 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     logSlot.replaceChildren();
     if (!client) return;
     const w = client.welcome;
-    live.append(...lampNoteCards(navigate), storageLostSlot(cur.label));
+    live.append(...lampNoteCards(navigate, undefined, () => {
+      sheet.close();
+      actions.close?.();
+      openUpdate();
+    }), storageLostSlot(cur.label));
+    if (waitsForUpdate(w)) return; // it refuses everything but the update
     logSlot.append(SheetRow({
       label: "Device log",
       icon: "docs",

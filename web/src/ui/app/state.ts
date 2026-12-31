@@ -51,7 +51,8 @@ import { certChangedMessage, certPins } from "../../net/deviceTrust";
 import { deviceProber } from "../../net/deviceProber";
 import { confirmDialog, toast, type PillState } from "../kit";
 import type { FpsStateMessage } from "../../net/proto";
-import { inLoader } from "../../net/otaUpdate";
+import { inLoader, onlyUpdates } from "../../net/otaUpdate";
+import { waitsForUpdate } from "../../net/safeStart";
 import { pushPendingOnConnect } from "../../capture/imuCalReconnect";
 import { deviceHasMesh, meshFallbackNotice } from "../../net/mesh";
 import { meshMemberName, onMeshResults, unlockMeshOnConnect } from "../../store/meshSession";
@@ -600,7 +601,8 @@ class AppState {
             fwVersion: w.fwVersion,
           });
           if (!inLoader(w)) deviceStore.setUnfinishedUpdate(dev.id, null); // it runs its firmware
-          const pending = deviceStore.takePending(dev.id);
+          // (A lamp that only takes an update refuses a name: it stays queued.)
+          const pending = onlyUpdates(w) ? null : deviceStore.takePending(dev.id);
           if (pending && pending !== w.deviceName) {
             await client
               .setDeviceName(pending)
@@ -617,14 +619,15 @@ class AppState {
           }
         }
         await this.checkCert(client, dev.id);
-        const sync = await client.syncClock();
+        const waiting = waitsForUpdate(client.welcome); // it refuses the clock sync too
+        const sync = waiting ? null : await client.syncClock();
         deviceStore.upsert(wssUrl, label); // refresh lastSeen
         // A device in its OTA updater (recovery, docs/design/ota.md) answers only the
         // update protocol: say so, so the user goes to Flash firmware -> Update over Wi-Fi.
         const updater = inLoader(client.welcome);
         this.setStatus({
           state: "connected",
-          text: updater ? "in updater" : "connected",
+          text: updater ? "in updater" : waiting ? "waiting for an update" : "connected",
           certUrl: null,
           error: null,
         });
@@ -761,14 +764,14 @@ class AppState {
         }
         this.setStatus({
           state: "connected",
-          text: inLoader(w) ? "in updater" : "connected",
+          text: inLoader(w) ? "in updater" : waitsForUpdate(w) ? "waiting for an update" : "connected",
           certUrl: null,
           error: null,
         });
         void (async () => {
           if (devId !== undefined) await this.checkCert(c, devId).catch(() => undefined);
           // The updater answers only the update protocol (no clock sync).
-          if (!inLoader(c.welcome)) await c.syncClock().catch(() => undefined);
+          if (!onlyUpdates(c.welcome)) await c.syncClock().catch(() => undefined);
           // A fixture in a mesh this app administers: unlock this connection too (a first
           // connect that only got through on a background retry, or any reconnect).
           if (!inLoader(c.welcome) && deviceHasMesh(c.welcome)) unlockMeshOnConnect(c, () => this.client === c);
