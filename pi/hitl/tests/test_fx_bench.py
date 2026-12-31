@@ -3,6 +3,7 @@ mapping and the device-measurement bundle schema, with no hardware. The bundle
 shape is pinned to deviceProfile.ts `parseDeviceBundle` (fit/heldout arrays of
 {label, fxbBase64, ledCount, measuredFrameCycles, measuredShowCycles})."""
 
+import asyncio
 import base64
 import os
 import tempfile
@@ -20,8 +21,10 @@ from fx_bench_core import (
     lock_by_program,
     lock_summary,
     lock_summary_line,
+    off_golden,
     run_health_failure,
     sample_from,
+    second_reading,
     stable_cycles,
 )
 
@@ -224,6 +227,42 @@ def test_golden_margin_override():
         _bundle([("empty", 500_000, 1e6), ("big", 10_700_000, 1e6)]), _GOLDEN, margin=0.10
     )
     assert res["ok"]
+
+
+def test_off_golden_uses_the_gate_s_own_margins():
+    # empty +8% is inside its own 10%, big +7% is outside the default 5%.
+    empty, big = _bundle([("empty", 540_000, 1e6), ("big", 10_700_000, 1e6)])["fit"]
+    assert off_golden(empty, _GOLDEN) is None
+    assert off_golden(big, _GOLDEN) == "+7.0%"
+    assert off_golden(big, _GOLDEN, margin=0.10) is None
+    assert off_golden({**big, "label": "unknown"}, _GOLDEN) is None
+
+
+@pytest.mark.parametrize(
+    "first, second, counts",
+    [
+        (10_100_000, None, 10_100_000),  # within: read once
+        (13_000_000, 10_100_000, 10_100_000),  # read while the lock was being decided
+        (13_000_000, 12_900_000, 12_900_000),  # really slow: still off
+        (13_000_000, 0, 13_000_000),  # no second reading: the first stands
+    ],
+)
+def test_effect_off_its_golden_is_read_again(first, second, counts):
+    left, log = [second], []
+
+    def big(frame):
+        return _bundle([("big", frame, 1e6)])["fit"][0] if frame else None
+
+    async def read_again():
+        return big(left.pop())
+
+    got = asyncio.run(
+        second_reading(big(first), lambda s: off_golden(s, _GOLDEN), read_again, log.append)
+    )
+    assert got["measuredFrameCycles"] == counts
+    assert (len(log), len(left)) == ((0, 1) if second is None else (1, 0))
+    if log:
+        assert "13000000" in log[0] and (str(second) if second else "no perf window") in log[0]
 
 
 # -- absolute floor (fixed per-frame layout cost) ---------------------------- #

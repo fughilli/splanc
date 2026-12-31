@@ -62,6 +62,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import hitl_ws
@@ -76,8 +78,10 @@ from fx_bench_core import (
     lock_by_program,
     lock_summary,
     lock_summary_line,
+    off_golden,
     run_health_failure,
     sample_from,
+    second_reading,
 )
 
 
@@ -326,6 +330,15 @@ async def _submit_map(sock, led_count: int) -> None:
         await _rpc(sock, chunk, "result_ready" if last else "chunk_ack")
 
 
+def _golden_path(args) -> str | None:
+    return args.golden or default_golden(args.soc, args.jit)
+
+
+# The C6 decides on its cache lock (cachelock.h) up to ~4 s after an effect is loaded, and
+# until then it draws single, much slower frames. The first reading comes after --settle-ms.
+LOCK_DECIDED_S = 5.0
+
+
 async def measure_program(
     sock,
     label: str,
@@ -334,13 +347,17 @@ async def measure_program(
     settle_ms: int,
     debug: bool = False,
     groups: tuple[dict, Any] | None = None,
+    off: Callable[[dict[str, Any]], str | None] | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """Load a map + strip length, submit a compiled program, enable FULL perf,
     settle, drain a PerfReport, and return (bundle sample or None if no usable
     window, raw report). The per-program `led_count` (from the benchmark's
     Intended-LED-count header) drives the per-LED / transmit sweep the same way
     the browser calibration does — the shade loop runs once per mapped LED, so the
-    fit can only separate fixed overhead from per-LED cost if the count varies."""
+    fit can only separate fixed overhead from per-LED cost if the count varies.
+
+    `off(sample)` says how far a sample is off its golden, None if it is within: see
+    second_reading."""
     if led_count > 0:
         # Submit a fixture map of led_count LEDs (the shade loop's iteration
         # domain), then persist the matching strip length (the show path). Chunked so
@@ -364,6 +381,7 @@ async def measure_program(
         },
         "result_ready",
     )
+    loaded = time.monotonic()
     # FULL perf, POLL-ONLY (interval_ms=0): with no periodic push draining the
     # tick ring, get_perf_report returns a settled window with the rolling means
     # populated (a single tick is noisy — a stray WiFi IRQ skews one frame). The
@@ -378,7 +396,16 @@ async def measure_program(
         summ["last_tick"] = (report.get("ticks") or [{}])[-1]
         _log(f"  [debug] report: {summ}")
     # Fall back to the requested count if the report omits it (proto3 drops zeros).
-    return sample_from(label, fxb, led_count, report), report
+    sample = sample_from(label, fxb, led_count, report)
+    if off is None:
+        return sample, report
+
+    async def read_again() -> dict[str, Any] | None:
+        await asyncio.sleep(max(0.0, loaded + LOCK_DECIDED_S - time.monotonic()))
+        again = await _rpc(sock, {"type": "get_perf_report"}, "perf_report")
+        return sample_from(label, fxb, led_count, again)
+
+    return await second_reading(sample, off, read_again, _log), report
 
 
 class WsUnavailable(RuntimeError):
@@ -651,6 +678,15 @@ async def _measure(
         with open(grp) as f:
             groups_doc = json.load(f)
 
+    # An effect off its golden is read a second time (measure_program): only where the golden
+    # is checked at the end.
+    off = None
+    golden_path = None if grp or args.emit_golden or args.no_golden_check else _golden_path(args)
+    if golden_path:
+        with open(golden_path) as f:
+            golden = json.load(f)
+        off = partial(off_golden, golden=golden, margin=args.margin, floor_cycles=args.floor_cycles)
+
     def order(src: str) -> int:
         return len(compile_fx(args.fx_compile, src, optimize=bool(grp)))
 
@@ -680,7 +716,7 @@ async def _measure(
             for attempt in range(1, 4):
                 try:
                     sample, report = await measure_program(
-                        sock, label, fxb, leds, args.settle_ms, args.debug, gctx
+                        sock, label, fxb, leds, args.settle_ms, args.debug, gctx, off
                     )
                     cpu_hz = cpu_hz or cpu_hz_of(report)
                     if sample is None:
@@ -1026,7 +1062,7 @@ def main() -> None:
     # the run itself, regressed).
     if args.no_golden_check:
         return
-    golden_path = args.golden or default_golden(args.soc, args.jit)
+    golden_path = _golden_path(args)
     if not golden_path:
         _log(
             f"[golden] no {'JIT ' if args.jit else ''}golden for soc={args.soc!r}; "
