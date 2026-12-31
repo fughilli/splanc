@@ -1098,6 +1098,23 @@ rust_test(
     ],
 )
 
+# A stored driver the lamp has no memory for: refused, said so, nothing left behind (#2011).
+rust_test(
+    name = "driver_no_memory_test",
+    size = "small",
+    srcs = ["tests/driver_no_memory.rs"],
+    compile_data = ["//firmware/sensor:drivers/ttp223_touch.fx"],
+    crate_root = "tests/driver_no_memory.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # The UPDI flasher driver (firmware/sensor/drivers/updi_flash.fx) against a simulated
 # tinyAVR UPDI target behind the driver UART hooks, with the image in the driver blob
 # (docs/design/sensor-core.md §8.3). Own binary: fresh process-global FFI state.

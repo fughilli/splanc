@@ -466,6 +466,13 @@ void test_storage_lost() {
   Ring cold(&s);
   cold.boot();
   CHECK(storage_lost(cold, rate, "map.pb", kNotLoaded, 100));
+  // Why a stored file was not taken: the lamp's error reply names the code.
+  const char no_mem[] = "\x3a\x2f\x0a\x09no_memory\x12\x22not enough heap for the driver VM";
+  const char bad[] = "\x3a\x20\x0a\x07" "bad_fxb\x12\x15" "driver fxb failed";
+  CHECK(why_lost(reinterpret_cast<const uint8_t *>(no_mem), sizeof no_mem - 1) == kWhyNoMemory);
+  CHECK(why_lost(reinterpret_cast<const uint8_t *>(bad), sizeof bad - 1) == kWhyOther);
+  CHECK(why_lost(reinterpret_cast<const uint8_t *>(no_mem), 12) == kWhyOther);  // cut short
+  CHECK(why_lost(nullptr, -1) == kWhyOther && why_lost(nullptr, 0) == kWhyOther);
   // A tag longer than the field matches itself.
   CHECK(storage_lost(cold, rate, "a-long-file-name.bin", kNotLoaded, 100));
   CHECK(!storage_lost(cold, rate, "a-long-file-name.bin", kNotLoaded, 100));
