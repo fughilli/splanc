@@ -16,6 +16,7 @@
 
 import { DeviceLogError, fetchDeviceLog, serialDeviceLog, type DeviceLogClient } from "./deviceLog";
 import type { LastResetKind } from "./lastReset";
+import { MESH_TIME_TEXT } from "./mesh";
 
 export const TELEMETRY_LAYOUT = 1;
 export const TELEMETRY_RECORD_SIZE = 116;
@@ -342,7 +343,7 @@ export function loadSourceLabel(s: LoadSource): string {
 }
 
 export function syncLabel(s: SyncName): string {
-  return s === "degraded" ? "time sync degraded" : s === "synced" ? "in sync" : s === "forming" ? "syncing" : "not synced";
+  return s === "degraded" ? MESH_TIME_TEXT.unsure : s === "synced" ? "in sync" : s === "forming" ? "syncing" : "not synced";
 }
 
 function us(n: number): string {
@@ -361,7 +362,9 @@ function ago(s: number | null): string {
 export function telemetryRows(t: MeshTelemetry): [string, string][] {
   const rows: [string, string][] = [];
   if (t.time) {
-    rows.push(["Time sync", syncLabel(t.time.sync)]);
+    // The record says how many others its last comparison had: none, and it hears nobody.
+    const time = t.time.sync === "degraded" ? (t.time.sources > 0 ? "disagree" : "alone") : null;
+    rows.push(["Time sync", time ? MESH_TIME_TEXT[time] : syncLabel(t.time.sync)]);
     rows.push(["Offset from peers", t.time.errUs === 0xffffffff ? "unknown" : `${us(t.time.offsetUs)} ± ${us(t.time.errUs)}`]);
     rows.push(["Peers agreeing", `${t.time.agree} of ${t.time.sources}`]);
     rows.push(["Clock steps", `${t.time.steps}${t.time.lastStepAgeS !== null ? ` (last ${us(t.time.lastStepUs)}, ${ago(t.time.lastStepAgeS)})` : ""}`]);

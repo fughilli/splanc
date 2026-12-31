@@ -6,7 +6,21 @@
  */
 
 import type { Vec3 } from "@ledmapper/protocol";
-import { isBridgeFirmware, meshPeers, meshPoseState, type MeshMemberInfo, type MeshNeighbourInfo, type MeshStateInfo } from "../../net/mesh";
+import {
+  capitalized,
+  isBridgeFirmware,
+  memberMeshTime,
+  MESH_TIME_ADVICE,
+  MESH_TIME_TEXT,
+  meshPeers,
+  meshPoseState,
+  quietText,
+  selfMeshTime,
+  type MeshMemberInfo,
+  type MeshNeighbourInfo,
+  type MeshStateInfo,
+  type MeshTime,
+} from "../../net/mesh";
 import { BRIDGE_LABEL, nodeLabel } from "./meshModel";
 
 export type TopoHealth = "ok" | "warn" | "bad";
@@ -46,6 +60,8 @@ export interface TopoNode {
   health: TopoHealth;
   /** "Time synced · 80 fps". */
   healthText: string;
+  /** What its clock's state means for the user, when there is something to say. */
+  advice: string | null;
   neighbours: MeshNeighbourInfo[];
 }
 
@@ -103,18 +119,11 @@ export function hopText(hops: number): string {
   return `${hops} hops away`;
 }
 
-/** Since a member was last heard, it counts as quiet after this long. */
-const QUIET_MS = 15_000;
-
-function health(m: MeshMemberInfo, self: boolean, kind: TopoKind): { health: TopoHealth; text: string } {
+function health(m: MeshMemberInfo, time: MeshTime, self: boolean, kind: TopoKind): { health: TopoHealth; text: string } {
   const parts: string[] = kind === "bridge" ? ["Bridge"] : [];
   let hl: TopoHealth = "ok";
-  const sync = m.sync ?? 0;
-  if (sync >= 2) parts.push("Time synced");
-  else {
-    parts.push(sync === 1 ? "Syncing time" : "Not synced yet");
-    hl = "warn";
-  }
+  parts.push(capitalized(MESH_TIME_TEXT[time]));
+  if (time !== "synced") hl = "warn";
   // A bridge renders nothing: no frame rate, and none is missing.
   if (kind === "bridge") {
     // nothing
@@ -123,8 +132,9 @@ function health(m: MeshMemberInfo, self: boolean, kind: TopoKind): { health: Top
     parts.push("not rendering");
     hl = "warn";
   }
-  if (!self && (m.seenMsAgo ?? 0) > QUIET_MS) {
-    parts.push(`not heard for ${Math.round((m.seenMsAgo ?? 0) / 1000)} s`);
+  const quiet = self ? null : quietText(m);
+  if (quiet) {
+    parts.push(quiet);
     hl = "warn";
   }
   if (m.lastError) {
@@ -169,8 +179,9 @@ export function meshTopoModel(
     // The connected one is a fixture (the app talks to fixtures).
     const kind: TopoKind = self ? "fixture" : topoKind(m, bridges);
     const ps = meshPoseState(m.poseState);
+    const time = self ? selfMeshTime(s) : memberMeshTime(m);
     const roomPos = ps === "MESH_POSE_SET" ? vec3(m.pose?.translation) : null;
-    const { health: hl, text } = health(m, self, kind);
+    const { health: hl, text } = health(m, time, self, kind);
     return {
       node: m.node,
       name: self ? selfName : name(m.node) || (kind === "bridge" ? BRIDGE_NAME : nodeLabel(m.node)),
@@ -192,6 +203,7 @@ export function meshTopoModel(
       noTopology: self ? !hasSelfTopo : m.topologyMsAgo === undefined,
       health: hl,
       healthText: text,
+      advice: MESH_TIME_ADVICE[time] ?? null,
       neighbours: m.neighbours ?? [],
     };
   });
@@ -378,6 +390,7 @@ export function nodeDetails(n: TopoNode, m: TopoModel, name: (node: number) => s
   const rows: [string, string][] = [];
   if (n.kind === "bridge") rows.push(["Kind", "Splanc bridge: it carries the mesh to the app and AI tools, and has no lights"]);
   rows.push(["Health", n.healthText || "No report yet"]);
+  if (n.advice) rows.push(["What this means", n.advice]);
   rows.push(["Route", hopText(n.hops)]);
   if (n.kind === "bridge") {
     rows.push(["Room position", "Not placed (a bridge has no lights to localize; drawn from its links)"]);

@@ -624,8 +624,64 @@ export function meshPeers(s: MeshStateInfo | null | undefined): MeshMemberInfo[]
   return (s.members ?? []).filter((m) => m.node !== s.node);
 }
 
-// 3: synced, but no quorum of peers for 5 s (#1424; older firmware never reports it).
-const SYNC_TEXT = ["time not synced yet", "syncing time", "time synced", "time sync degraded"];
+/** MeshState.sync / MeshMember.sync: had others in step, and has none now (#1424). */
+export const SYNC_DEGRADED = 3;
+
+/** A member's clock in words a user can act on. Firmware reports "degraded" both when a
+ * lamp hears nobody any more and when the others' clocks disagree with its own; which one
+ * it is comes from whom it hears. "unsure": it can't be told (yet). A lamp that never
+ * heard another one is "synced": its own time is the mesh's. */
+export type MeshTime = "unsynced" | "syncing" | "synced" | "alone" | "disagree" | "unsure";
+
+/** For a line of details; `MESH_TIME_ADVICE` says what it means. */
+export const MESH_TIME_TEXT: Record<MeshTime, string> = {
+  unsynced: "time not synced yet",
+  syncing: "syncing time",
+  synced: "time synced",
+  alone: "can't hear the other fixtures",
+  disagree: "its clock and the others' don't match",
+  unsure: "may be out of step",
+};
+
+export const MESH_TIME_ADVICE: Partial<Record<MeshTime, string>> = {
+  alone: "It keeps playing, but may drift out of step. Move it closer to another fixture, or check that the others are on.",
+  disagree: "It keeps playing, but may be out of step with the others. This usually passes by itself.",
+};
+
+/** Members report every 10 s. Heard this recently, a lamp still hears the others... */
+const HEARD_MS = 5_000;
+/** ...and after this long without a report it doesn't: one was due. */
+export const QUIET_MS = 15_000;
+
+function meshTime(sync: number | undefined, hears: boolean | null): MeshTime {
+  if (sync === SYNC_DEGRADED) return hears === null ? "unsure" : hears ? "disagree" : "alone";
+  return sync === 2 ? "synced" : sync === 1 ? "syncing" : "unsynced";
+}
+
+/** The connected fixture's clock. */
+export function selfMeshTime(s: MeshStateInfo): MeshTime {
+  const heard = Math.min(...meshPeers(s).map((m) => m.seenMsAgo ?? 0)); // nobody: Infinity
+  const hears = (s.neighbours?.length ?? 0) > 0 || heard <= HEARD_MS ? true : heard > QUIET_MS ? false : null;
+  return meshTime(s.sync, hears);
+}
+
+/** Another member's clock, by the neighbours it reported last (every 10 s; only the mesh
+ * map asks for them). */
+export function memberMeshTime(m: MeshMemberInfo): MeshTime {
+  const fresh = m.topologyMsAgo !== undefined && m.topologyMsAgo <= QUIET_MS;
+  return meshTime(m.sync, fresh ? (m.neighbours?.length ?? 0) > 0 : null);
+}
+
+/** "not heard for 20 s" for another member that missed its report, else null. */
+export function quietText(m: MeshMemberInfo): string | null {
+  const ms = m.seenMsAgo ?? 0;
+  return ms > QUIET_MS ? `not heard for ${Math.round(ms / 1000)} s` : null;
+}
+
+/** As the first words of a line. */
+export function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 /** One line for the device card: "Meshed with 2 fixtures · time synced", or null. A bridge
  * in the mesh is named apart ("and the bridge"): it has no lights. */
@@ -634,7 +690,7 @@ export function meshSummary(s: MeshStateInfo | null | undefined): string | null 
   if (!s || !s.member || peers.length === 0) return null;
   const b = peers.filter((m) => isBridgeFirmware(m.firmware)).length;
   const n = peers.length - b;
-  const sync = SYNC_TEXT[s.sync ?? 0] ?? SYNC_TEXT[0];
+  const sync = MESH_TIME_TEXT[selfMeshTime(s)];
   const bridges = b === 0 ? "" : b === 1 ? "the bridge" : `${b} bridges`;
   if (n === 0) return `Meshed with ${bridges} · ${sync}`;
   return `Meshed with ${n} other fixture${n === 1 ? "" : "s"}${bridges ? ` and ${bridges}` : ""} · ${sync}`;

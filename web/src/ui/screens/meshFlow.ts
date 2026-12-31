@@ -20,7 +20,7 @@ import { installMeshStyles } from "./meshUi.css";
 import { deviceStore, type KnownDevice } from "../../store/deviceStore";
 import { meshStore, type MeshRecord } from "../../store/meshStore";
 import { meshSignerLookup } from "../../store/meshSession";
-import { deviceHasMesh, meshPeers, type MeshStateInfo } from "../../net/mesh";
+import { deviceHasMesh, memberMeshTime, MESH_TIME_TEXT, meshPeers, selfMeshTime, type MeshStateInfo } from "../../net/mesh";
 import { ensureUnlocked, isMemberOf, MeshAdminFailure, provisionFixture, waitForMember, type MeshAdminClient } from "../../net/meshAdmin";
 import { LedMapperClient } from "../../net/client";
 import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry";
@@ -333,17 +333,19 @@ export function MeshFlowScreen(router: Router, mode: MeshFlowMode, opts: { meshI
     for (const r of joined) {
       const self = r.node !== undefined && r.node === gwNode;
       const m = r.node !== undefined ? peers.get(r.node) : undefined;
-      const sync = self ? (s?.sync ?? 0) : (m?.sync ?? -1);
+      const time = self && s ? selfMeshTime(s) : m ? memberMeshTime(m) : null;
       const inMesh = self || m !== undefined;
-      if (inMesh && sync >= 2) synced++;
-      const state: RowState = inMesh && sync >= 2 ? "ok" : "busy";
+      if (time === "synced") synced++;
+      const state: RowState = time === "synced" ? "ok" : "busy";
       const text = !inMesh
         ? "Finding the others…"
-        : sync >= 2
+        : time === "synced"
           ? self
             ? "In the mesh · time synced · connected to this phone"
             : `In the mesh · time synced${m?.rssi ? ` · ${m.rssi} dBm` : ""}`
-          : "In the mesh · syncing time…";
+          : time === null || time === "unsynced" || time === "syncing"
+            ? "In the mesh · syncing time…"
+            : `In the mesh · ${MESH_TIME_TEXT[time]}`;
       const li = h("li", `mf-step mf-step--${state}`);
       const ic = h("span", "mf-step-icon");
       if (state === "ok") ic.append(icon("check"));
