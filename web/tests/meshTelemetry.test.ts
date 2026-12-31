@@ -92,7 +92,9 @@ test("the record decodes as the firmware packs it [rr:PR-49]", () => {
   assert.equal(t.reset, "software");
   assert.deepEqual(t.incident, { kind: "panic", bootsAgo: 1, code: 7, pc: 0x42001234 });
   const rows = new Map(telemetryRows(t));
-  assert.equal(rows.get("Time sync"), "time sync degraded");
+  assert.equal(rows.get("Time sync"), "its clock and the others' don't match");
+  const lost = telemetryRows({ ...t, time: { ...t.time!, sources: 0, agree: 0 } });
+  assert.deepEqual(lost[0], ["Time sync", "can't hear the other fixtures"]);
   assert.equal(rows.get("Loaded by"), "the gateway's catch-up, 2 s ago");
   assert.equal(rows.get("Loop stalls"), "12 (3 over 0.5 s), longest 730 ms");
   assert.equal(rows.get("Offset from peers"), "-312 µs ± 356 µs");
