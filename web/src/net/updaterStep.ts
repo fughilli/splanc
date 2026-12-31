@@ -68,6 +68,9 @@ export interface UpdaterStepOptions {
 export const RESTART_TEXT = "Restarting the lamp. The light goes off for a moment.";
 export const switchText = (n: number): string => `Switch the lamp off, then on again (${n} of ${MAX_RESTARTS}).`;
 export const leaveOnText = (n: number, s: number): string => `Now leave the lamp on (${n} of ${MAX_RESTARTS}): ${s} s`;
+/** Once, for a lamp that runs its new firmware but hasn't confirmed it: rare, and it doesn't get
+ * over it while it runs (#792). A start of its own does it. */
+const CONFIRM_TEXTS = [() => "Switch the lamp off, then on again.", (s: number) => `Now leave the lamp on: ${s} s`] as const;
 /** The lamp still counts too few starts: nothing more to switch now. */
 export const LATER_TEXT = "The lamp isn't ready for this yet. Leave it on; you can finish the update later on its page.";
 /** A start counts after 20 s. Off and on faster than 10 s is another thing altogether (the
@@ -105,9 +108,14 @@ export async function restartOnce(dev: OtaDevice, opts: UpdaterStepOptions): Pro
   return true;
 }
 
-/** The user switches the lamp off and on (the `n`th time) and leaves it on long enough. The
+/** The user switches the lamp off and on and leaves it on long enough. The
  * lamp's own uptime says that it did start again; a connection that only dropped doesn't count. */
-export async function switchedOnce(dev: OtaDevice, n: number, opts: UpdaterStepOptions, mayStop: () => void): Promise<void> {
+export async function switchedOnce(
+  dev: OtaDevice,
+  [ask, leaveOn]: readonly [() => string, (s: number) => string],
+  opts: UpdaterStepOptions,
+  mayStop: () => void,
+): Promise<void> {
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? pause;
   const t0 = now();
@@ -123,7 +131,7 @@ export async function switchedOnce(dev: OtaDevice, n: number, opts: UpdaterStepO
     }
     const on = startedAt === null || !w ? null : Math.floor((now() - startedAt) / 1000);
     if (on !== null && on >= LEAVE_ON_S) return;
-    opts.onStatus?.("switch", on === null ? switchText(n) : leaveOnText(n, LEAVE_ON_S - on), (n - 1) / MAX_RESTARTS);
+    opts.onStatus?.("switch", on === null ? ask() : leaveOn(LEAVE_ON_S - on));
     // A lamp without power doesn't close its connection: ask, so that it is noticed.
     if (w) await dev.getOtaStatus().catch((e: unknown) => (timedOut(e) ? dev.expectRestart?.() : undefined));
     await sleep(1000);
@@ -236,6 +244,7 @@ export async function finishUpdater(
     let restarts = 0;
     let asked = 0;
     let byHand = false;
+    let confirmed = false;
     for (let settle = 0; ; ) {
       mayStop();
       try {
@@ -251,6 +260,10 @@ export async function finishUpdater(
         if (e.code === "not_proven" && ++settle <= SETTLE_TRIES) {
           say("restart", "Waiting until the lamp has run for a moment…");
           await sleep(SETTLE_MS);
+        } else if (e.code === "not_proven" && !confirmed) {
+          confirmed = true;
+          settle = 0;
+          await switchedOnce(dev, CONFIRM_TEXTS, opts, mayStop);
         } else if (e.code === "needs_starts" && asked++ === 0) {
           // This start may be about to count.
           await sleep(SETTLE_MS);
@@ -262,7 +275,8 @@ export async function finishUpdater(
           if (!byHand) say("restart", RESTART_TEXT, (restarts - 1) / MAX_RESTARTS);
           if (byHand || !(await (opts.restart ?? restartOnce)(dev, opts))) {
             byHand = true;
-            await switchedOnce(dev, restarts, opts, mayStop);
+            const n = restarts;
+            await switchedOnce(dev, [() => switchText(n), (s) => leaveOnText(n, s)], opts, mayStop);
           }
         } else if (e.code === "needs_starts") {
           throw new OtaError("needs_starts", LATER_TEXT);

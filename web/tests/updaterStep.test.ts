@@ -52,11 +52,14 @@ class Lamp implements OtaDevice {
   plain = true;
   /** Not yet: it answers so this many times first. */
   notYet = 0;
+  /** It runs, but never confirmed its firmware: until its next start (#792). */
+  unconfirmed = false;
   dropAt = -1;
   /** Power cut at this point of the stream: the lamp restarts, with one more start. */
   cutAt = -1;
   cutDuringVisit = false;
   bootAt = clock - 3_600_000;
+  staysUnconfirmed = false;
   offers = 0;
   visits = 0;
   dark = 0;
@@ -95,6 +98,7 @@ class Lamp implements OtaDevice {
         await new Promise((r) => setTimeout(r, 3));
         this.mode = m;
         this.bootAt = clock;
+        this.unconfirmed &&= this.staysUnconfirmed;
         if (m === "app") this.good++;
         this.welcome = this.hello();
         for (const l of [...this.listeners]) if (l.pred(this.welcome)) (this.listeners.splice(this.listeners.indexOf(l), 1), l.ok(this.welcome));
@@ -126,6 +130,7 @@ class Lamp implements OtaDevice {
       this.go("loader", "app");
       return this.st("STATE_REBOOTING", "proving_loader");
     }
+    if (this.unconfirmed) return this.st("STATE_FAILED", "not_proven");
     if (version === NEW && this.place === "failed") return this.st("STATE_FAILED", "loader_failed_here");
     if ((this.place === "old" || this.place === "new" || this.place === "written") && this.good < 3) return this.st("STATE_FAILED", "needs_starts");
     if (version === NEW && this.place === "written") return this.st("STATE_INSTALLED");
@@ -208,6 +213,26 @@ test("a start that hasn't counted yet: the restart is asked for again, not left 
   const parts = new Set<string>();
   assert.equal(await finishUpdater(lamp, release(), opts({ onStatus: (p) => void parts.add(p) })), "new");
   assert.deepEqual([parts.has("switch"), lamp.dark], [false, 3]);
+});
+
+test("a lamp that never confirmed its new firmware: switched off and on once, then as usual", async () => {
+  for (const stays of [false, true]) {
+    const lamp = new Lamp();
+    lamp.unconfirmed = true;
+    lamp.staysUnconfirmed = stays;
+    let toggles = 0;
+    let last = "";
+    const o = opts({
+      onStatus: (p, t) => {
+        if (p === "switch" && t.startsWith("Switch") && t !== last) (toggles++, lamp.toggle());
+        last = t;
+      },
+    });
+    if (stays) await assert.rejects(finishUpdater(lamp, release(), o), code("not_proven"));
+    else assert.equal(await finishUpdater(lamp, release(), o), "new");
+    assert.equal(toggles, 1, "never asked twice for this");
+    assert.equal(lamp.place, stays ? "old" : "new");
+  }
 });
 
 test("a lamp in show mode: unlocked again after each restart, and left alone without its password", async () => {

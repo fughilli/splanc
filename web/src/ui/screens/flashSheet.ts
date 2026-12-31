@@ -1143,9 +1143,10 @@ async function runLastPart(sheet: SheetHandle, index: FirmwareIndex, entry: Firm
   const show = (part: UpdaterPart, text: string, fraction?: number): void => {
     const at = PARTS.findIndex(([p]) => p === (part === "switch" ? "restart" : part));
     rows.forEach((li, i) => (li.dataset.state = i < at ? "done" : i === at ? "now" : ""));
-    if (part === "switch") rows[0]!.textContent = "Switch the lamp off and on twice";
+    if (part === "switch") rows[0]!.textContent = "Switch the lamp off and on";
     status.textContent = text;
-    fill.style.width = `${Math.round(((at + (fraction ?? 0)) / PARTS.length) * 100)}%`;
+    const far = Math.round(((at + (fraction ?? 0)) / PARTS.length) * 100);
+    if (fraction !== undefined || part !== "switch") fill.style.width = `${far}%`;
     // A half-sent updater is finished, not left: the lamp couldn't be updated until then.
     later.style.display = part === "write" || part === "check" ? "none" : "";
   };

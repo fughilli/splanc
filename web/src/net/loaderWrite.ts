@@ -124,7 +124,7 @@ export function prepareText(code: string): string {
     case "wifi_only":
       return "Connect to this lamp over Wi-Fi to prepare it. Bluetooth is too slow to start this step.";
     case "not_proven":
-      return "The lamp isn't ready for this yet. Try again in a minute.";
+      return "The lamp isn't ready for this yet. Try again in a minute. If that doesn't help, switch the lamp off and on once and leave it on for a minute.";
     case "needs_starts":
       return "The lamp needs to have started up normally a few times since its last update. Switch it off and on again, then try again.";
     case "loader_failed_here":

@@ -883,7 +883,9 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       outcome,
       outcome === "rolled_back"
         ? rollbackMessage(inApp, final?.mode === "MODE_APP" ? final.loaderReason : "")
-        : "The device didn't confirm the new firmware in time. Reload this page and reconnect to check which version it runs.",
+        : final?.mode === "MODE_APP" && final.appVersion === info.version && final.lastResult === "installed"
+          ? "The new firmware is running, but the lamp hasn't confirmed it. Switch the lamp off and on once, then leave it on for a minute."
+          : "The device didn't confirm the new firmware in time. Reload this page and reconnect to check which version it runs.",
     );
   }
   return { version: info.version, outcome, resumes, final, transferMs };
