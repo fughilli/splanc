@@ -416,8 +416,11 @@ class AndroidDeviceTarget(PhoneTarget):
     def _close_previous_driver_tabs(self) -> None:
         """Close bench-owned app tabs before starting a fresh device session.
 
-        Old driven pages keep retrying their last WSS IP, competing with later
-        runs when DHCP reuses that address. Preserve all ordinary browser tabs.
+        The bench serves every app page from this phone's own localhost, driven
+        (`?driver=`) or not. A page left open keeps retrying its last WSS IP. DHCP
+        gives that address to a later lamp, and once this run has accepted the lamp's
+        certificate the old page connects first and holds its one session (#763).
+        Preserve all ordinary browser tabs.
         """
         proc = subprocess.run(
             _adb_prefix() + ["forward", "tcp:0", "localabstract:chrome_devtools_remote"],
@@ -435,8 +438,6 @@ class AndroidDeviceTarget(PhoneTarget):
             for tab in tabs:
                 url = urllib.parse.urlsplit(tab.get("url", ""))
                 if url.hostname not in ("127.0.0.1", "localhost"):
-                    continue
-                if not urllib.parse.parse_qs(url.query).get("driver"):
                     continue
                 target_id = urllib.parse.quote(str(tab["id"]), safe="")
                 with urllib.request.urlopen(base + "/json/close/" + target_id, timeout=10):

@@ -182,11 +182,12 @@ class CommandPlanTests(unittest.TestCase):
         reload.assert_called_once_with("ws://debug/app")
         self.assertEqual(adb.call_args_list[-1].args[0], ["adb", "forward", "--remove", "tcp:9222"])
 
-    def test_previous_run_cleanup_closes_only_local_driver_tabs(self) -> None:
+    def test_previous_run_cleanup_closes_every_bench_app_tab_and_no_other(self) -> None:
+        # The undriven page is the one that held the lamp's only session in #763.
         tabs = [
             {"id": "old", "url": "http://127.0.0.1:7000/?driver=ws://old/#/maps"},
             {"id": "personal", "url": "https://example.com/?driver=normal"},
-            {"id": "local", "url": "http://localhost:7000/"},
+            {"id": "undriven", "url": "http://localhost:7000/index.html#/new-fixture"},
             {"id": "cert", "url": "https://192.168.60.53/"},
         ]
         with (
@@ -200,12 +201,18 @@ class CommandPlanTests(unittest.TestCase):
                 side_effect=[
                     io.BytesIO(json.dumps(tabs).encode()),
                     io.BytesIO(b"Target closed"),
+                    io.BytesIO(b"Target closed"),
                 ],
             ) as http,
         ):
             AndroidDeviceTarget()._close_previous_driver_tabs()
-        self.assertEqual(http.call_args_list[1].args[0], "http://127.0.0.1:9222/json/close/old")
-        self.assertEqual(http.call_count, 2)
+        self.assertEqual(
+            [c.args[0] for c in http.call_args_list[1:]],
+            [
+                "http://127.0.0.1:9222/json/close/old",
+                "http://127.0.0.1:9222/json/close/undriven",
+            ],
+        )
         self.assertIn("--remove", adb.call_args_list[-1].args[0])
 
     def test_missing_app_tab_fails_and_removes_debug_forward(self) -> None:
