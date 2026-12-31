@@ -199,4 +199,18 @@ inline const char *unmet(const Health &h) {
   return "-";
 }
 
+// ota_reboot to the app on a running lamp (no restart into the loader to call off): a plain
+// restart, a clean start like a power cut's, so a loader write gets the starts it needs
+// without the user switching the lamp off and on. Only with confirmed firmware, no loader
+// write running, not in a safe start (its starts aren't good ones), and this start already
+// counted good (up 20 s+, ota_ldr_write.h poll): one restart can't follow another faster than
+// that. nullptr: restart; else why not (ota_status error, state idle).
+inline const char *plain_restart_refusal(bool proven, bool counted, bool writing, bool safe) {
+  if (writing) return "loader_writing";
+  if (safe) return "safe_start";
+  if (!proven) return "not_proven";
+  if (!counted) return "not_settled";
+  return nullptr;
+}
+
 }  // namespace lm_trial
