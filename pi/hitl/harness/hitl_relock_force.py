@@ -14,7 +14,7 @@ disturbed one is several % slower. The reference is the 10th percentile of the k
 values from the deck-B iterations; a kept lock more than 1/25 above it is a bad lock.
 
 Verdict: PASS = the deck-B frame under U_DECK_B_MAX unlocked, at least MIN_VERDICTS kept
-locks, none bad, and the reference under
+locks, none bad, none slower than its unlocked frame, no late frame, and the reference under
 L_CEILING (an absolute backstop: a frame-path change that grows the locked footprint moves
 every lock alike, which the relative check cannot see). FAIL otherwise, including a
 failed flash or provisioning (never a SKIP).
@@ -32,7 +32,7 @@ import time
 
 import hitl_ws
 from hitl_effect_store import _b64, _rlocation, compile_src, connect, hello, line_map
-from relock_force_core import PAUSE_S, judge, verdicts
+from relock_force_core import BAD_KEPT_INFO, PAUSE_S, judge, late_lines, verdicts
 
 RUN = """uniform float speed : 0.0 .. 4.0 = 1.0;
 void update() {}
@@ -157,10 +157,16 @@ def run(args) -> int:
         os.makedirs(args.out, exist_ok=True)
         with open(os.path.join(args.out, "serial.log"), "w") as f:
             f.write(text)
-    verdict, why, stats = judge(verdicts(text))
+    rows, late = verdicts(text), late_lines(text)
+    verdict, why, stats = judge(rows, late)
     if bench and verdict == "PASS":
         verdict, why = "FAIL", f"driver: {bench}"
     _log(f"[rlf] {stats}")
+    info, info_why, _ = judge(rows, late, BAD_KEPT_INFO)
+    _log(
+        f"[rlf] for information, not counted: with up to {BAD_KEPT_INFO} bad kept locks allowed "
+        f"this run is {info} {info_why}"
+    )
     if "cut_off" in stats:
         why = f"{why}{'; ' if why else ''}{stats['cut_off']} loads ended without a kept lock"
     _log(f"[rlf] RESULT {verdict} {why}")

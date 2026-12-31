@@ -15,6 +15,13 @@ PAUSE_S = 2.5
 MIN_VERDICTS = 80
 # A kept lock more than 1/BAD_FRACTION above the reference is a bad (disturbed) lock.
 BAD_FRACTION = 25
+# Bad locks allowed in a run.
+BAD_KEPT_MAX = 0
+# A lower bar under discussion (#2636), reported from the same run and never counted.
+BAD_KEPT_INFO = 2
+# One kept lock more than 15 % above the reference fails however many are allowed: the worst of the
+# 36 bad ones on record (kept locks of 6800 loads) was 10 % above.
+WORST_PCT = 15
 # A probe at u >= U_WRITE ran during a flash write (the effect store), not a plain deck-B frame:
 # it is skipped.
 U_WRITE = 250000
@@ -42,10 +49,15 @@ def verdicts(text: str) -> list[dict]:
     ]
 
 
-def judge(rows: list[dict]) -> tuple[str, str, dict]:
+def late_lines(text: str) -> int:
+    """The seconds in which the lamp started a frame late (`[late] n=...`). No run on record has one."""
+    return len(re.findall(r"\[late\] n=", text))
+
+
+def judge(rows: list[dict], late: int = 0, bad_max: int = BAD_KEPT_MAX) -> tuple[str, str, dict]:
     """The verdict over the deck-B generations (the first two verdicts are the setup
-    effect's, a different program). A deck-B frame over U_DECK_B_MAX fails as such; probes during
-    a flash write (u >= U_WRITE) are skipped."""
+    effect's, a different program); `late` is late_lines(). A deck-B frame over U_DECK_B_MAX
+    fails as such; probes during a flash write (u >= U_WRITE) are skipped."""
     deck_b = rows[2:]
     us = sorted(x["u"] for x in deck_b)
     if us and us[len(us) // 2] > U_DECK_B_MAX:
@@ -70,6 +82,12 @@ def judge(rows: list[dict]) -> tuple[str, str, dict]:
     stats = {
         "kept": len(kept),
         "bad": len(bad),
+        "bad_pct": round(100 * len(bad) / len(kept), 1),
+        "bad_relocks_pct": round(
+            100 * sum(x["l"] > ref + ref // BAD_FRACTION for x in rows) / len(rows), 1
+        ),
+        "slower": sum(x["l"] > x["u"] for x in kept),
+        "late": late,
         "cut_off": cut_off,
         "ref_l": ref,
         "max_l": ls[-1],
@@ -85,12 +103,16 @@ def judge(rows: list[dict]) -> tuple[str, str, dict]:
             "footprint grew (compare this image's frame-path symbols with main's)",
             stats,
         )
-    if bad:
-        worst = max(bad, key=lambda x: x["l"])
-        return (
-            "FAIL",
-            f"{len(bad)} of {len(kept)} kept locks bad (l > {ref + ref // BAD_FRACTION}; "
-            f"worst gen={worst['gen']} l={worst['l']} r={worst['r']})",
-            stats,
-        )
-    return "PASS", "", stats
+    worst = max(kept, key=lambda x: x["l"])
+    why = []
+    if len(bad) > bad_max:
+        why.append(f"{len(bad)} of {len(kept)} kept locks bad (l > {ref + ref // BAD_FRACTION})")
+    if 100 * worst["l"] > (100 + WORST_PCT) * ref:
+        why.append(f"a kept lock is more than {WORST_PCT} % above the reference")
+    if stats["slower"]:
+        why.append(f"{stats['slower']} kept locks slower than their unlocked frame")
+    if why:
+        why[-1] += f"; worst gen={worst['gen']} l={worst['l']} u={worst['u']} r={worst['r']}"
+    if late:
+        why.append(f"late frames in {late} s of the run")
+    return ("FAIL" if why else "PASS"), "; ".join(why), stats
