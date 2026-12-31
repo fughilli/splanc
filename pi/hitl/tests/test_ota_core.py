@@ -7,6 +7,8 @@ before it ever meets a rig."""
 import asyncio
 import hashlib
 import struct
+import subprocess
+import sys
 
 import ledmapper_pb2 as pb
 import ota_core as oc
@@ -286,6 +288,51 @@ def test_gate_verdicts():
         {**good, "migrated_files": 0},
     ):
         assert oc.verdict(oc.migration_checks(before, broken)) == "FAIL", broken
+
+
+def test_copied_files_come_from_the_flash_not_from_the_console():
+    before = {"cert_sha256": "ab" * 32, "map_leds": 120, "map_sha": "x"}
+    kept = {**before, "leased": True}
+
+    def gate(found, earlier=oc.AREA_READ):
+        n, how = oc.files_copied(found, earlier)
+        return oc.verdict(
+            oc.migration_checks(before, {**kept, "migrated_files": n, "migrated_how": how})
+        )
+
+    rec = "legacy=1 copied=5 failed=0\n"
+    assert gate(f"{oc.AREA_READ}\n{rec}") == "PASS"
+    assert gate(f"{oc.AREA_READ}\n{rec}{rec}") == "PASS"  # both copies of the metadata
+    # Nothing copied, although everything else looks kept: a formatted area without a record,
+    # nothing found to copy, an older record of a copy that moved nothing, an unread area.
+    assert gate(f"{oc.AREA_READ}\n") == "FAIL"
+    assert gate(f"{oc.AREA_READ}\nlegacy=0 copied=0 failed=0\n") == "FAIL"
+    assert gate(f"{oc.AREA_READ}\nlegacy=1 copied=0 failed=5\n") == "FAIL"
+    assert gate(f"{oc.AREA_READ}\n{rec}legacy=1 copied=0 failed=5\n") == "FAIL"
+    assert gate("") == "FAIL"
+    assert gate(rec) == "FAIL"
+    assert gate(f"{oc.AREA_READ}\n{rec}", earlier=rec) == "FAIL"  # left from before the move
+    assert gate(f"{oc.AREA_READ}\n{rec}", earlier="") == "FAIL"  # not read before the move
+
+
+def test_the_search_on_the_rig_finds_the_record_in_raw_flash(tmp_path):
+    def search(data):
+        area = tmp_path / "area.bin"
+        if data is None:
+            area.unlink()
+        else:
+            area.write_bytes(data)
+        p = subprocess.run(
+            [sys.executable, "-c", oc.FIND_RECORDS, str(area)], capture_output=True, text=True
+        )
+        return p.stdout
+
+    raw = b"\x00\x01littlefs/\xe0\x00\x10" + b"legacy=1 copied=5 failed=0\n" + b"\xff" * 4096
+    blank = search(b"\xff" * 4096)
+    assert oc.files_copied(blank, blank) == (0, "no record of a copy in the storage area")
+    assert oc.files_copied(search(raw), blank) == (5, "legacy=1 copied=5 failed=0")
+    # A search that breaks says "not read", never "no record".
+    assert oc.files_copied(search(None), blank) == (0, "the storage area could not be read")
 
 
 def test_boot_marks_parse_from_the_serial_log():
