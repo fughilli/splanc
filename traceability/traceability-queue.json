@@ -163,6 +163,14 @@
       "route": "autonomous"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-41",
+      "message": "14/16 passed; 2 not run (//pi/hitl/harness:save_freeze_netstack)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "no-implementation",
       "entity": "PR-41",
       "message": "no source annotation implements it",
