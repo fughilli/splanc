@@ -1129,6 +1129,11 @@
     padding-bottom: var(--sp-3);
     background: var(--bg);
   }
+  .screen--detail .detail-unsent {
+    align-self: stretch;
+    inline-size: auto;
+    margin: 0 var(--workspace-gutter) var(--workspace-gutter);
+  }
   .detail-stage .detail-viewtoggles {
     top: calc(var(--workspace-gutter) + var(--sp-2));
     right: calc(var(--workspace-gutter) + var(--sp-2));
