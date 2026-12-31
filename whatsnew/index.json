@@ -1,18 +1,18 @@
 {
  "schema": 2,
  "repo": "fughilli/splanc",
- "generated_at": "2026-12-30T13:34:58Z",
- "digest": "sha256:981ef504eededa36151864043bdeb8ab51569833c65dda702f84d2962f355f71",
+ "generated_at": "2026-12-31T23:03:48Z",
+ "digest": "sha256:cdedc456b183a19c54ce823298f2f8e6c44f8efa55db10ba2332b60d1e9a312a",
  "products": [
   {
    "id": "app",
    "name": "Splanc app",
    "label": "Splanc",
    "file": "app.json",
-   "count": 40,
+   "count": 41,
    "latest": {
-    "version": "1.24.0",
-    "date": "2026-12-30T13:16:16Z"
+    "version": "1.25.0",
+    "date": "2026-12-31T20:29:47Z"
    }
   },
   {

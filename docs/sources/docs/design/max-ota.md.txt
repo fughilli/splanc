@@ -401,7 +401,8 @@ envelopes overflow a worker stack.
 ## Release artifacts and cadence
 
 MAX images are built **alongside the firmware releases**: the `max` job runs on
-every `firmware-v*` tag, after the C6 job, onto the same release.
+every `firmware-v*` tag, after the C6 job, onto the same draft release
+([firmware-release.md](../firmware-release.md)).
 
 | Asset | |
 |---|---|

@@ -533,7 +533,10 @@ same frame.
 - **Back up this mesh** gives you one text with the mesh's admin key. Keep it like a password. On
   another phone, **Use a mesh from another phone** adds the mesh there, so both can manage it.
 - Without that backup only the phone or browser that created a mesh can manage it. If its data is
-  cleared, reset each fixture's mesh from its USB console (`MESH LEAVE`) and create a new one.
+  cleared, take each fixture out of the mesh yourself and create a new one: switch it off and on 6
+  times, on for about 3 seconds each time. It blinks, and its first light pulses for 2 minutes. In
+  that time open the fixture in the app and tap **Take it out of this mesh**. The switching alone
+  changes nothing.
 
 ### Flashing firmware
 
@@ -617,6 +620,9 @@ _Name physical knobs and bind them to effect parameters._
 Splanc can drive effect parameters from a hardware MIDI controller. Under Settings ▸ MIDI you enable
 MIDI, see connected devices, and give physical controls semantic names: wiggle a knob, type "speed",
 assign.
+
+The browser asks for access to MIDI devices when you enable MIDI. After that, Show Mode and Acid
+Mode turn it on by themselves, but only if you have mapped or named a control.
 
 Those names are global, so any effect with a matching uniform can bind to them. The per-effect
 binding itself lives in the effect editor's Uniforms pane.

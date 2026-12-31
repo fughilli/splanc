@@ -273,6 +273,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../firmware-release.html">Firmware releases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -425,7 +426,8 @@ instant, so the run is not restarted.</p></li>
 </ul>
 <p>With no valid clock (a power cut on a site without internet), the run starts on uptime, from
 its first entry. Once a clock comes, the run moves onto UTC without a visible change: the
-entry showing stays until the UTC time line’s next boundary. A run started with no clock
+entry showing stays until the UTC time line’s next boundary, and a boundary already queued on
+uptime is taken out. A run started with no clock
 gets its UTC anchor then, written once.</p>
 </section>
 <section id="a-boundary">
@@ -452,6 +454,21 @@ the same one.</p></li>
 and ramps the entry’s brightness alongside.</p></li>
 <li><p>It also arms the crossfade hold (<code class="docutils literal notranslate"><span class="pre">XF_GLIDE_DUE</span></code>), so the two-deck frame cost is paced
 one frame ahead.</p></li>
+</ul>
+</li>
+<li><p><strong>Follow the clock until then.</strong> The device time is worked out once, so every loop pass
+checks it against the clock (<code class="docutils literal notranslate"><span class="pre">follow_clock</span></code>): network time after a restart, a time set by
+hand or the mesh’s can correct it in those 2 s.</p>
+<ul class="simple">
+<li><p><strong>By more than a frame and a half:</strong> the queued frame moves to the boundary’s new device
+time, either way, or to the next frame if that has passed. Smaller corrections move
+nothing. The mesh’s correction is the same for every member, so all of them move or none.</p></li>
+<li><p><strong>Mesh time that comes after the staging:</strong> the frame moves onto the show grid, however
+little that is.</p></li>
+<li><p><strong>Out of reach</strong> (the entry is over already, or its boundary is more than 4 s away
+again): the queued frame is taken out, and the run plans anew.</p></li>
+<li><p><strong>After the boundary:</strong> a clock that goes back a little doesn’t glide a second time. One
+that goes back more than 4 s returns the run to the entry in force.</p></li>
 </ul>
 </li>
 </ol>
@@ -595,6 +612,8 @@ and DST.</p></li>
 <ul>
 <li><p>set, page and list;</p></li>
 <li><p>a boundary staged 2 s ahead and glided on its frame;</p></li>
+<li><p>the clock corrected before, while and after a boundary is planned, both ways, several
+times and on a mesh: the boundary comes once, at its corrected time;</p></li>
 <li><p>the manual pause and its resume, and a live hold;</p></li>
 <li><p>a reboot back in sync;</p></li>
 <li><p>flash writes only on a start or a stop.</p></li>
@@ -614,7 +633,8 @@ and the member reset mid-run back on the shared frame.</p></li>
 <li><p>HITL <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:loop_fire_netstack</span></code>, with its pure verdict in <code class="docutils literal notranslate"><span class="pre">loop_core.py</span></code>:</p>
 <ul>
 <li><p>the boundaries start on time and on their frame, with each entry’s crossfade;</p></li>
-<li><p>a soft reset resumes the run on the entry the time says;</p></li>
+<li><p>a soft reset resumes the run on the entry the time says, and a boundary planned before
+the clock was put right moves with it;</p></li>
 <li><p>render has no late frame throughout.</p></li>
 </ul>
 </li>

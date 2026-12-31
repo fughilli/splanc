@@ -96,37 +96,236 @@ loader (firmware/loader/loader_main.cpp), every boot:
        resume record in NVS (a transfer in progress)      -> recovery "incomplete"
        app handed over (NVS handoff): update / stay / crash loop -> recovery
        slot has no valid image                            -> recovery "no_app"
-       app aborted/invalid (rolled back):
-           power-on/brownout/external reset and retry unused -> boot it once more
-           otherwise                                       -> recovery "rolled_back"
+       app aborted (reset before it marked itself valid)  -> boot it again, 3 times per install
+       ... after that, or invalid                          -> recovery "rolled_back"
        else                                                -> select the app, restart
   2. recovery: join Wi-Fi with the stored credentials (NVS "ledmapper"/ssid,pass,
-     #311's keys; no BLE: a wired PROV line also works), serve wss:443 with the device's
+     #311's keys) and answer over Bluetooth as the app does, serve wss:443 with the device's
      own TLS identity (littlefs /lfs/tls_id.bin), answer mDNS (_splanc._tcp, TXT
      mode=loader), take an image (ota_begin/ota_chunk/ota_finish).
-     Reason "update" returns to the app after 5 min with no session, or 30 s after
-     a refused offer.
+     Back to the app after 5 min with nothing going on, whatever the reason, if it verifies;
+     30 s after a refused offer. Clients that connect or offer again put this off to 15 min
+     after the loader's start at most (after a refusal not at all); only an image that really
+     comes in puts it off further (idle_return.h). Without an intact app it stays, without a
+     limit.
 
 app (firmware/player_app/ota_app.cpp):
-  boot: crash-loop guard (safe_start.cpp, docs/design/safe-start.md: 3 failed starts in a
+  boot, first thing in setup(): the trial (trial.h, "The app's own trial" below): clear the
+        loader's retry note, write the trial note, mark the image valid. Then safe start
+        counts this start (safe_start.cpp, docs/design/safe-start.md: 3 failed starts in a
         row -> a safe start with small settings; 3 crashes in that too -> hand over to
-        the loader, reason crash_loop). Pending verify -> arm the
-        RTC (LP) watchdog for 150 s; Arduino's verifyRollbackLater() returns true,
-        so nothing is marked valid at boot.
-  loop: health (boot.rs health): up >= 20 s AND render task ticking AND TLS identity
-        ready AND (DHCP lease, if the loader itself had one when it booted us)
-        -> esp_ota_mark_app_valid_cancel_rollback(), disarm the watchdog,
-           NVS last_result="ok".
-        Not healthy by 120 s -> esp_ota_mark_app_invalid_rollback_and_reboot().
-        Wedged too hard to do even that -> the watchdog resets at 150 s, and the
-        bootloader rolls back.
+        the loader if Wi-Fi is stored). On trial -> arm the RTC (LP) watchdog for 150 s.
+  loop: on trial: up >= 20 s with the user's settings AND render task ticking AND reachable
+        (Bluetooth, or a DHCP lease with the TLS identity ready)
+        -> proven, disarm the watchdog, NVS last_result="ok".
+        At 120 s: reachable -> kept, last_result="unconfirmed"; not reachable at all and
+        Wi-Fi stored -> the loader, last_result="rolled_back".
+        "unconfirmed" and healthy like that at a later start -> last_result="ok".
+        Hung -> the watchdog resets at 150 s, which safe start counts as a crash.
   ota_begin: check the manifest's shape, size and version order, write NVS
         handoff=update, reply STATE_REBOOTING, select the factory app, restart.
 ```
 
-The network health check only counts when the loader was on the network when it
-booted the app (NVS `net`). An AP that is down during an update must not roll back
-a good image.
+### The app's own trial
+
+Pending verify alone locked lamps out: any second reset before the app had been healthy for
+20 s (two short power cuts, a cut and a restart after a changed setting) left the lamp in the
+loader for good, and the loader had no Bluetooth then. So the app marks itself valid at once and
+keeps the trial in its own NVS note. A power cut or a planned restart just continues it, and
+a router that is gone fails nobody. An image that dies before `setup()` is still the
+bootloader's to roll back. Safe start counts right behind the mark, so an image that crashes
+in the first steps of `setup()` still ends in a safe start or in the loader.
+
+A failed trial also clears `app_ver`: the image stays valid, and the loader refuses a package
+older than a valid app's version, so the previous release could not be installed over it.
+The same holds for an image that runs but hasn't proved itself ("unconfirmed", or still on
+trial): offered an older package, the app accepts it and clears `app_ver` as its last step
+before it restarts into the loader. A proven image keeps its version, and `sfloor` is never
+touched.
+
+Clearing leaves a note (`app_was`: the version and the start of `app_sha`). At every start past
+safe start's decision the app puts the version back if no other image was installed since. So an
+update that was offered and never finished leaves nothing behind, and no image proves itself
+without a version.
+
+What it can't cover: two early deaths in a row, both before the image is marked valid. The
+loader's three retries do, and its return after 5 minutes. Builds without a loader slot (legacy layout, the
+P4's radio-chip program) keep the old rule: `boot.rs` health, invalid at 120 s.
+
+### No way into a dead end
+
+Every state a lamp can be in with a loader of this version, and how its user gets back. No
+row needs a cable. "Bluetooth" and "Wi-Fi" are both ways into the loader: over either it
+takes a signed package and, where the table says so, new Wi-Fi details.
+
+| State | Loader starts because | What happens | The way back |
+|---|---|---|---|
+| App intact | `update` (the app handed over) | takes the package; nothing for 5 min: back to the app | by itself |
+| App intact | `requested` | the same | by itself |
+| App intact | `crash_loop` | also takes new Wi-Fi details; 5 min: the app again | by itself; install another version over either way in |
+| App rolled back, image intact | reset during its start | tried again, 3 times per install, each counted before it starts | by itself |
+| App rolled back, image intact | `rolled_back` (tries used up) | takes package and Wi-Fi details; 5 min: the app again, and back here if it fails | by itself if the app can start; else install over either way in |
+| ... and the settings store is full | the try can't be counted | counts as used up: the row above | as above |
+| Slot half written | `incomplete` (power cut, link lost) | the transfer goes on where it stopped, over either way in; no time limit | finish the update |
+| No app, or one that doesn't verify | `no_app`, or any other | stays reachable, no time limit | install over either way in |
+| Stored Wi-Fi gone or changed, no app | any | Bluetooth takes new details or the whole package | over Bluetooth |
+| Kiosk on, no app, its network there | any | no new Wi-Fi details; packages over either way in | finish the update over Wi-Fi or Bluetooth |
+| **Kiosk on, no app, its network gone** | any | no new Wi-Fi details, but packages over Bluetooth: signed, not older; settings and lock stay as they are | finish the update over Bluetooth |
+| **The loader can't start**, app intact | any | 3 failed starts (crash or hang), then the app is selected in flash; `ldr_fail` | by itself |
+| ... and the power goes while the app is being selected | any | the selection has a checksum and counts whole or not at all: if not, the loader starts, fails 3 times and selects again | by itself |
+| The loader can't start, no app | any | the next starts leave out Wi-Fi (3), then Bluetooth (3), then try both (3), and so on; one that works with one radio tries both again after 5 min with nothing going on | install over the way in that works |
+| ... and it fails with Wi-Fi alone and with Bluetooth alone too | any | goes on trying, 3 starts each, without an end | none while both radios fail; the first start in which one works is the way in |
+
+The last row is the only one without a sure way back. It takes a lamp whose app is gone and a
+loader that fails with either radio alone, though it brought up both when it was written
+(`probe`): in practice broken hardware.
+
+A loader that dies before it has counted its start (its first instructions, a damaged image)
+is not in the table: the bootloader starts it again and again, and no app code runs any more,
+so nothing on the lamp can bring the app back, the trial start (`probe`) included. Only
+prevention helps: the app checks a new loader's image header against the board before it
+erases the old one, and the release tests start every signed loader, `probe` included, on
+every board class.
+
+#### While the app writes a new loader (#1989)
+
+The app writes the factory partition itself (the loader can't replace itself); the loader in
+place is then one of four states (`ldr_write.rs` `loader_state`, host-tested, with a search
+that every state below reaches a working update by wireless moves alone). "Write a loader"
+means any signed loader for the board, over Wi-Fi or Bluetooth: the release's, a later one,
+or the lamp's own (the one it ran before the first write; its chain head is noted in NVS
+`splanc_ldrw/own` before anything is erased, and again whenever a written loader is proven).
+Writing its own back needs no marker and no visit: it has started on this lamp before. The
+release bundle carries both packages (`loader_package` and `loader_return_package`, the
+previous field release's loader), so this works without internet.
+
+**What "proven" means, and when the return package helps** (host tests in
+`firmware/ota/tests/ldr_write.rs`):
+
+- A loader is proven only by the full proving visit: it started here and reported back
+  (`ldr_up`). No write sets it. Writing back the lamp's own loader, or the return package,
+  doesn't set it either: the write record is dropped, so the lamp is as it came, and only
+  after the whole partition reads back as that loader (a cut before that leaves the record,
+  judged half written, and the same package is taken again).
+- The return package is the previous release's loader (1.19.5's), signed with
+  `FLAG_PUBLISHED` (`ota_sign sign --loader --published`; the release check allows it on
+  `loader_return_package` only, byte for byte the published loader). A lamp keeps the loader
+  of its last cable install, and every published loader differs, so on most lamps the
+  1.19.5 loader is not the lamp's own and has no marker: the flag is what lets it in. It
+  counts only when it is covered by the signature (it is part of the signed bytes) and only
+  while the loader in place is unproven, half written or failed. A missing or unknown flag
+  means not set; no other check (signature, chip, size, layout) is skipped for it.
+- So an unproven, half-written or failed new loader always takes the return package, and the
+  lamp's own loader too. The loader that failed here is refused again (`loader_failed_here`:
+  it was written and read back whole, then didn't start several times, so the same bytes
+  would only cost another dark visit); after the return package, the user may offer it
+  again, and it is written and visited as any new loader. A failed loader is never visited
+  by itself.
+- Once a new loader is proven, it is the lamp's own, and the return package is refused
+  (`no_marker`: the flag doesn't count over a proven loader): the lamp doesn't go back to an
+  older loader once a newer one has proven itself.
+- A proven loader still takes a newer signed loader, so a fault found later is fixed over the
+  air.
+- An offer refused at its first block (for example `no_marker`) has already replaced the
+  record, which then no longer says what is in place: unless the partition holds the lamp's
+  own loader, the loader in place counts as half written (never handed over to, never
+  visited) until a loader is written. The same holds for a write begun but not started
+  (record at block 0) followed by another complete loader by cable: app updates wait for a
+  loader written over the air (rare, and that write is always allowed, over any link).
+
+**The record against the partition.** A cable install (web flasher) keeps NVS, so the write
+record can outlive the loader it describes. The record is checked against the whole
+partition by chain head (`reconcile`, about 1 s for a whole loader on a C6) before each
+loader write, at a start after a write (a Writing or Written record), and right before every
+app update hands over to the loader (the lamp is about to go dark anyway). A start with no
+record or a proven one reads nothing (`start_reads_head`): nothing over the air changed the
+partition since, and a cable install is caught before the next hand-over. There a loader
+that doesn't verify answers `loader_unproven` (no hand-over, the app keeps running). One that
+verifies but isn't the record's or the own note's (the lamp was reinstalled by cable after a
+loader write over the air) drops the record and is noted as the lamp's own, as for a lamp
+that never had one written, and the update goes on in the same request. An unproven, torn or
+failed record keeps its rules: this never makes one of them trusted (a written loader still
+proves itself first). A power cut between dropping the record and the hand-over leaves no
+record and the old own note: the next offer does the same again. So that no check stops the app's loop for a second (control and
+status answers wait on it), the heads for the sizes the record and the own note name are read
+a block per loop pass after each start and after each write (`HeadWalk`); a check finds them
+there, and reads the partition itself only when they aren't ready yet. Any write to the
+partition drops them; a cable install restarts the lamp, so it can't leave a stale one. The
+check itself: a verifying loader that
+isn't the record's drops the record (it came by cable); every block in but the last store
+failed marks it written; no record with the lamp's own loader noted needs the partition to
+be that loader (else, if it verifies, it came by cable and is noted as the lamp's own; if
+not, it counts as half written). With no record and no own loader noted (a lamp as shipped,
+before any write over the air), "no record" rests on this: every write stores its record
+before its first erase and drops it only after a whole read-back, so nothing over the air has
+touched the partition since the loader the lamp came with.
+
+| State | What happens | The way back |
+|---|---|---|
+| Write begun, partition not touched yet | the old loader is in place: updates, crash loops and "restart into the loader" as always | none needed; the write resumes later |
+| **Half written** (power cut, link lost), or the partition doesn't verify | no hand-over to the loader; an app update is refused (`loader_unproven`); the app keeps running. A "forget Wi-Fi" wait is not wired at this version (`ota_app_forget_wifi_wait_ms` has no caller): the lamp has no command that forgets its Wi-Fi; Wi-Fi details change only by setting the lamp up again over Bluetooth, which stays reachable, and a half-written loader may be finished over Bluetooth (any flash size, no good starts needed) or over the new Wi-Fi; a power cut on the way keeps the record, and the same package resumes (host test `new_wifi_while_half_written_finishes_over_bluetooth_or_the_new_wifi`) | finish the write, or write another loader, over Wi-Fi or Bluetooth (Bluetooth allowed here even on 4 MB) |
+| Written, not yet started here | no hand-over yet. A visit (`probe`, seconds dark, back by itself) proves it: (a) when the lamp is off or dark and nobody uses it (no app, nothing timed within 2 min, not a mesh member playing the group's look), at most 3 automatic visits; (b) within an update the user starts (`proving_loader`), every time; (c) after 24 h without a chance, one lamp of a mesh at a time — off until the dark time is measured | by itself at the next dark moment, or the next update |
+| ... the visit gets no answer (power cut during it) | as above; automatic visits stop after 3 | the next update visits again; or write a loader |
+| **Written, started and gave up** (`ldr_fail` = its marker version) | never handed over to; app updates refused (`loader_unproven`); the same loader again is refused (`loader_failed_here`) | write the lamp's own loader back (the one it ran before the first write, noted then: it needs no marker and no visit; once it reads back whole its record is dropped and it is in place), or another release, over Wi-Fi or Bluetooth; then the update |
+| Written and proven (`ldr_up` = its marker version) | the loader in place, as always | none needed |
+| ... and the settings store is full | a write whose record can't be stored doesn't begin (nothing erased); a record that lags keeps at most one block to rewrite | the write resumes once a later start has room |
+
+**What the app does (#2615, `web/src/net/updaterStep.ts`).** An update over the air replaces
+only the firmware, so a lamp updated to 1.20.0 still has its first loader and would never
+refuse an update. The app therefore goes on after the firmware proved healthy, as the last part
+of the update the user started: it offers the release's loader; while the lamp answers
+`needs_starts` it restarts the lamp (`ota_reboot` to the app, answered with REBOOTING), at most
+twice, and asks again after each start; then the write; then the proving visit, by offering the
+installed firmware. Firmware that doesn't restart on request answers IDLE: the app asks the user
+to switch the lamp off and on, twice, 30 s apart (the lamp's uptime says that it happened). The
+app never sends a lamp into its old loader for this. Both loader packages have to be at hand
+before the first byte. If the new loader doesn't start on the lamp, the return package goes back.
+Left, interrupted or failed: the lamp runs its firmware, and its page offers the rest
+(`loader_version` in `ota_status` is below 1.20.0 until a new loader has started there; 0, never
+in its loader since a cable install, is not offered). Not while a show, a timer in the next 10
+minutes, a group's loop or another member's restart is in the way. Boards without this loader
+(ESP32-P4, Splanc MAX) and lamps reached over Bluetooth don't get it; over Bluetooth the page
+says that it needs Wi-Fi.
+
+### A loader that can't start
+
+The bootloader starts the loader again and again, whatever happens to it, so the loader
+counts its own starts (`start_guard_core.h`, host-tested): in RTC memory, right before the
+heap exists and before Wi-Fi, Bluetooth, the settings store and the file system. The RTC
+watchdog runs from the first line of the main task, so a start that hangs is one more
+failed start after 2 minutes. Serving for 30 s with both ways in, or handing over to the app,
+ends the row. A power-on clears the count, so switching a lamp off and on quickly is never
+taken for failed starts; the choice "the app first" is in otadata and
+outlives it.
+
+### The XIAO's antenna switch
+
+A XIAO ESP32-C6 needs two pins driven before its radio reaches the antenna (`board_id.h`).
+The app always did that; loaders up to 1.19.5 don't, so such a lamp may hear its network, or
+a phone's hotspot, less far in recovery than in the app. This loader drives them too.
+
+### The loader's LED
+
+Only without an intact app: the first LED on the lamp's stored pins, dim white. It blinks
+slowly while the loader waits, and is steady while it receives. It starts after the start
+count and both radios, and not at all after a bad start, without stored pins (the default differs per build, and the
+loader can't tell them apart), or on a pin no
+setting may take.
+
+### Bluetooth in the loader
+
+The same services as in the app. It takes only packages signed for this lamp, with the same
+version rules as over Wi-Fi. New Wi-Fi details: never from a kiosk, and not while the
+installed app can start and the loader is only here for an update or because somebody asked.
+Somebody within Bluetooth range can therefore do no more than with the app: install an
+official version that isn't older, or point a lamp that is already in trouble at another
+network.
+
+### The loader's marker
+
+`loader_marker.h`: 20 bytes at 0x120 of the loader's image say what it can do (Bluetooth,
+probe, returns by itself), so that the app doesn't send a lamp without stored Wi-Fi into a
+loader that only knows Wi-Fi. No marker: a loader from before it.
 
 ### Keeping the IP across the handoff
 
@@ -142,13 +341,17 @@ then drops the association before the same MAC comes back.
 | Key | Written by | Meaning |
 |---|---|---|
 | `job` | loader | resume record: the 108-byte manifest + the persisted offset (112 B) |
-| `handoff` | app | why the app restarted into the loader (1 update, 2 stay, 3 crash loop); one-shot |
-| `app_ver`, `app_size`, `app_sha` | loader | the installed image's manifest version, size and digest |
+| `handoff` | app | why the app restarted into the loader (1 update, 2 stay, 3 crash loop, 4 probe); one-shot |
+| `app_ver`, `app_size`, `app_sha` | loader | the installed image's manifest version, size and digest; the app clears and restores `app_ver` ("The app's own trial") |
+| `app_was` | app | the cleared `app_ver` and which image it was for, until the next start |
 | `pending` | loader / app | version installed but not yet proven healthy |
-| `retry` | loader | the one power-loss retry was used |
+| `retry` | loader / app | retries of the aborted app given for this install (at most 3); the app clears it at its first step |
+| `trial` | app | this image's ELF hash (8 bytes), low bit 1 = it proved itself |
 | `net` | loader | the loader had a lease when it booted the app |
-| `last` | both | `installed` → `ok` / `rolled_back` / `verify_failed` |
+| `last` | both | `installed` → `ok` / `unconfirmed` / `rolled_back` / `verify_failed` |
 | `ldr_ver` | loader | the loader's version, so the app can report it |
+| `ldr_up` | loader | its own version, once it served for 30 s or started for a probe with both radios up |
+| `ldr_fail` | loader | its own version when it couldn't start 3 times in a row; a later good start removes it |
 | `kepoch`, `krevoked` | loader | accepted key epoch and revoked key ids, never lowered ("Key rotation") |
 | `sfloor` | loader | security-version floor, raised at every install |
 
@@ -238,7 +441,20 @@ form.
    `ota_sign check-pub --in firmware/ota/keys/release.pub`. A wrong secret would
    sign images that every loader refuses.
 3. Signs with key id 0 (`tools/ota_release.py`, `--security-version` defaults to 0).
-4. Publishes `esp32c6-netstack-<ver>.ota`, `esp32c6-ota-<ver>.tar` and, when
+4. Puts two loader packages into the C6 bundle, for the app to replace the loader on lamps
+   in use: this release's (`loader_package`) and the way back (`loader_return_package`).
+   The way back is the published loader named in `firmware/ota/loader_return.json`, pinned
+   by its bundle's checksum. It is **never rebuilt**: a build of the same commit differs in
+   its build time and hashes, and lamps must get back exactly what ran in the field.
+   It helps only while the new loader is unproven, half written or failed: a proven one is
+   the lamp's own, and the 1.19.5 loader is then refused (`no_marker`). Every release's
+   loader differs, so most lamps never ran this one: it alone is signed as a published
+   loader (`ota_sign sign --loader --published`), which a lamp takes without a marker or a
+   visit.
+   The written bundle is read back, and the job fails if either package is missing, not
+   signed, or differs from its loader by a byte, if the way back isn't signed as published,
+   or if any other package is.
+5. Publishes `esp32c6-netstack-<ver>.ota`, `esp32c6-ota-<ver>.tar` and, when
    `firmware/ota/keys/epoch.bin` exists, `key-epoch.bin`.
 
 **Test keys:** `keys/test.key` (id 0) and `keys/test_backup.key` (id 1) are
@@ -453,6 +669,12 @@ The sensor core landed on client 48–56 and server 27–30, and #325's firmware
 ramps take client 60–62 and server 40. These numbers leave client 57–69 and
 server 31 free for other in-flight branches.
 
+`ota_reboot{TARGET_APP}` to a running C6 app restarts it plainly (`REBOOTING`, then a
+restart 0.4 s later, not through the loader), so a client can collect the clean starts a
+loader write needs. A pending restart into the loader is called off instead (`IDLE`).
+It is refused with `IDLE` and `not_proven`, `loader_writing`, `safe_start` or `not_settled`
+(this start not yet counted good, about 20 s after it).
+
 **Flow:**
 
 1. `ota_begin` to the app gets `REBOOTING`.
@@ -619,8 +841,8 @@ below drives the Python client, which can't see a bug in the browser path.
    with the same cert and the same stored map bytes.
 2. **upgrade:** A → B, which reports `+b`.
 3. **crash:** an image that aborts at boot rolls back; B over the air recovers it.
-4. **unhealthy:** an image with no render task fails health at 120 s and rolls
-   back; B recovers it.
+4. **unhealthy:** an image with no render task is still reachable, so it stays and reports
+   "unconfirmed" at 120 s; B replaces it.
 5. **powercut:** a chip reset half way through the transfer, then resume and
    verify. The rig can reset a DUT over USB but can't cut its power. The reset
    aborts the flash write the same way, and its reset reason is external, like a

@@ -273,6 +273,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../firmware-release.html">Firmware releases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -527,37 +528,330 @@ is the same mechanism the swarm loader uses.</p>
        <span class="n">resume</span> <span class="n">record</span> <span class="ow">in</span> <span class="n">NVS</span> <span class="p">(</span><span class="n">a</span> <span class="n">transfer</span> <span class="ow">in</span> <span class="n">progress</span><span class="p">)</span>      <span class="o">-&gt;</span> <span class="n">recovery</span> <span class="s2">&quot;incomplete&quot;</span>
        <span class="n">app</span> <span class="n">handed</span> <span class="n">over</span> <span class="p">(</span><span class="n">NVS</span> <span class="n">handoff</span><span class="p">):</span> <span class="n">update</span> <span class="o">/</span> <span class="n">stay</span> <span class="o">/</span> <span class="n">crash</span> <span class="n">loop</span> <span class="o">-&gt;</span> <span class="n">recovery</span>
        <span class="n">slot</span> <span class="n">has</span> <span class="n">no</span> <span class="n">valid</span> <span class="n">image</span>                            <span class="o">-&gt;</span> <span class="n">recovery</span> <span class="s2">&quot;no_app&quot;</span>
-       <span class="n">app</span> <span class="n">aborted</span><span class="o">/</span><span class="n">invalid</span> <span class="p">(</span><span class="n">rolled</span> <span class="n">back</span><span class="p">):</span>
-           <span class="n">power</span><span class="o">-</span><span class="n">on</span><span class="o">/</span><span class="n">brownout</span><span class="o">/</span><span class="n">external</span> <span class="n">reset</span> <span class="ow">and</span> <span class="n">retry</span> <span class="n">unused</span> <span class="o">-&gt;</span> <span class="n">boot</span> <span class="n">it</span> <span class="n">once</span> <span class="n">more</span>
-           <span class="n">otherwise</span>                                       <span class="o">-&gt;</span> <span class="n">recovery</span> <span class="s2">&quot;rolled_back&quot;</span>
+       <span class="n">app</span> <span class="n">aborted</span> <span class="p">(</span><span class="n">reset</span> <span class="n">before</span> <span class="n">it</span> <span class="n">marked</span> <span class="n">itself</span> <span class="n">valid</span><span class="p">)</span>  <span class="o">-&gt;</span> <span class="n">boot</span> <span class="n">it</span> <span class="n">again</span><span class="p">,</span> <span class="mi">3</span> <span class="n">times</span> <span class="n">per</span> <span class="n">install</span>
+       <span class="o">...</span> <span class="n">after</span> <span class="n">that</span><span class="p">,</span> <span class="ow">or</span> <span class="n">invalid</span>                          <span class="o">-&gt;</span> <span class="n">recovery</span> <span class="s2">&quot;rolled_back&quot;</span>
        <span class="k">else</span>                                                <span class="o">-&gt;</span> <span class="n">select</span> <span class="n">the</span> <span class="n">app</span><span class="p">,</span> <span class="n">restart</span>
   <span class="mf">2.</span> <span class="n">recovery</span><span class="p">:</span> <span class="n">join</span> <span class="n">Wi</span><span class="o">-</span><span class="n">Fi</span> <span class="k">with</span> <span class="n">the</span> <span class="n">stored</span> <span class="n">credentials</span> <span class="p">(</span><span class="n">NVS</span> <span class="s2">&quot;ledmapper&quot;</span><span class="o">/</span><span class="n">ssid</span><span class="p">,</span><span class="k">pass</span><span class="p">,</span>
-     <span class="c1">#311&#39;s keys; no BLE: a wired PROV line also works), serve wss:443 with the device&#39;s</span>
+     <span class="c1">#311&#39;s keys) and answer over Bluetooth as the app does, serve wss:443 with the device&#39;s</span>
      <span class="n">own</span> <span class="n">TLS</span> <span class="n">identity</span> <span class="p">(</span><span class="n">littlefs</span> <span class="o">/</span><span class="n">lfs</span><span class="o">/</span><span class="n">tls_id</span><span class="o">.</span><span class="n">bin</span><span class="p">),</span> <span class="n">answer</span> <span class="n">mDNS</span> <span class="p">(</span><span class="n">_splanc</span><span class="o">.</span><span class="n">_tcp</span><span class="p">,</span> <span class="n">TXT</span>
      <span class="n">mode</span><span class="o">=</span><span class="n">loader</span><span class="p">),</span> <span class="n">take</span> <span class="n">an</span> <span class="n">image</span> <span class="p">(</span><span class="n">ota_begin</span><span class="o">/</span><span class="n">ota_chunk</span><span class="o">/</span><span class="n">ota_finish</span><span class="p">)</span><span class="o">.</span>
-     <span class="n">Reason</span> <span class="s2">&quot;update&quot;</span> <span class="n">returns</span> <span class="n">to</span> <span class="n">the</span> <span class="n">app</span> <span class="n">after</span> <span class="mi">5</span> <span class="nb">min</span> <span class="k">with</span> <span class="n">no</span> <span class="n">session</span><span class="p">,</span> <span class="ow">or</span> <span class="mi">30</span> <span class="n">s</span> <span class="n">after</span>
-     <span class="n">a</span> <span class="n">refused</span> <span class="n">offer</span><span class="o">.</span>
+     <span class="n">Back</span> <span class="n">to</span> <span class="n">the</span> <span class="n">app</span> <span class="n">after</span> <span class="mi">5</span> <span class="nb">min</span> <span class="k">with</span> <span class="n">nothing</span> <span class="n">going</span> <span class="n">on</span><span class="p">,</span> <span class="n">whatever</span> <span class="n">the</span> <span class="n">reason</span><span class="p">,</span> <span class="k">if</span> <span class="n">it</span> <span class="n">verifies</span><span class="p">;</span>
+     <span class="mi">30</span> <span class="n">s</span> <span class="n">after</span> <span class="n">a</span> <span class="n">refused</span> <span class="n">offer</span><span class="o">.</span> <span class="n">Clients</span> <span class="n">that</span> <span class="n">connect</span> <span class="ow">or</span> <span class="n">offer</span> <span class="n">again</span> <span class="n">put</span> <span class="n">this</span> <span class="n">off</span> <span class="n">to</span> <span class="mi">15</span> <span class="nb">min</span>
+     <span class="n">after</span> <span class="n">the</span> <span class="n">loader</span><span class="s1">&#39;s start at most (after a refusal not at all); only an image that really</span>
+     <span class="n">comes</span> <span class="ow">in</span> <span class="n">puts</span> <span class="n">it</span> <span class="n">off</span> <span class="n">further</span> <span class="p">(</span><span class="n">idle_return</span><span class="o">.</span><span class="n">h</span><span class="p">)</span><span class="o">.</span> <span class="n">Without</span> <span class="n">an</span> <span class="n">intact</span> <span class="n">app</span> <span class="n">it</span> <span class="n">stays</span><span class="p">,</span> <span class="n">without</span> <span class="n">a</span>
+     <span class="n">limit</span><span class="o">.</span>
 
 <span class="n">app</span> <span class="p">(</span><span class="n">firmware</span><span class="o">/</span><span class="n">player_app</span><span class="o">/</span><span class="n">ota_app</span><span class="o">.</span><span class="n">cpp</span><span class="p">):</span>
-  <span class="n">boot</span><span class="p">:</span> <span class="n">crash</span><span class="o">-</span><span class="n">loop</span> <span class="n">guard</span> <span class="p">(</span><span class="n">safe_start</span><span class="o">.</span><span class="n">cpp</span><span class="p">,</span> <span class="n">docs</span><span class="o">/</span><span class="n">design</span><span class="o">/</span><span class="n">safe</span><span class="o">-</span><span class="n">start</span><span class="o">.</span><span class="n">md</span><span class="p">:</span> <span class="mi">3</span> <span class="n">failed</span> <span class="n">starts</span> <span class="ow">in</span> <span class="n">a</span>
+  <span class="n">boot</span><span class="p">,</span> <span class="n">first</span> <span class="n">thing</span> <span class="ow">in</span> <span class="n">setup</span><span class="p">():</span> <span class="n">the</span> <span class="n">trial</span> <span class="p">(</span><span class="n">trial</span><span class="o">.</span><span class="n">h</span><span class="p">,</span> <span class="s2">&quot;The app&#39;s own trial&quot;</span> <span class="n">below</span><span class="p">):</span> <span class="n">clear</span> <span class="n">the</span>
+        <span class="n">loader</span><span class="s1">&#39;s retry note, write the trial note, mark the image valid. Then safe start</span>
+        <span class="n">counts</span> <span class="n">this</span> <span class="n">start</span> <span class="p">(</span><span class="n">safe_start</span><span class="o">.</span><span class="n">cpp</span><span class="p">,</span> <span class="n">docs</span><span class="o">/</span><span class="n">design</span><span class="o">/</span><span class="n">safe</span><span class="o">-</span><span class="n">start</span><span class="o">.</span><span class="n">md</span><span class="p">:</span> <span class="mi">3</span> <span class="n">failed</span> <span class="n">starts</span> <span class="ow">in</span> <span class="n">a</span>
         <span class="n">row</span> <span class="o">-&gt;</span> <span class="n">a</span> <span class="n">safe</span> <span class="n">start</span> <span class="k">with</span> <span class="n">small</span> <span class="n">settings</span><span class="p">;</span> <span class="mi">3</span> <span class="n">crashes</span> <span class="ow">in</span> <span class="n">that</span> <span class="n">too</span> <span class="o">-&gt;</span> <span class="n">hand</span> <span class="n">over</span> <span class="n">to</span>
-        <span class="n">the</span> <span class="n">loader</span><span class="p">,</span> <span class="n">reason</span> <span class="n">crash_loop</span><span class="p">)</span><span class="o">.</span> <span class="n">Pending</span> <span class="n">verify</span> <span class="o">-&gt;</span> <span class="n">arm</span> <span class="n">the</span>
-        <span class="n">RTC</span> <span class="p">(</span><span class="n">LP</span><span class="p">)</span> <span class="n">watchdog</span> <span class="k">for</span> <span class="mi">150</span> <span class="n">s</span><span class="p">;</span> <span class="n">Arduino</span><span class="s1">&#39;s verifyRollbackLater() returns true,</span>
-        <span class="n">so</span> <span class="n">nothing</span> <span class="ow">is</span> <span class="n">marked</span> <span class="n">valid</span> <span class="n">at</span> <span class="n">boot</span><span class="o">.</span>
-  <span class="n">loop</span><span class="p">:</span> <span class="n">health</span> <span class="p">(</span><span class="n">boot</span><span class="o">.</span><span class="n">rs</span> <span class="n">health</span><span class="p">):</span> <span class="n">up</span> <span class="o">&gt;=</span> <span class="mi">20</span> <span class="n">s</span> <span class="n">AND</span> <span class="n">render</span> <span class="n">task</span> <span class="n">ticking</span> <span class="n">AND</span> <span class="n">TLS</span> <span class="n">identity</span>
-        <span class="n">ready</span> <span class="n">AND</span> <span class="p">(</span><span class="n">DHCP</span> <span class="n">lease</span><span class="p">,</span> <span class="k">if</span> <span class="n">the</span> <span class="n">loader</span> <span class="n">itself</span> <span class="n">had</span> <span class="n">one</span> <span class="n">when</span> <span class="n">it</span> <span class="n">booted</span> <span class="n">us</span><span class="p">)</span>
-        <span class="o">-&gt;</span> <span class="n">esp_ota_mark_app_valid_cancel_rollback</span><span class="p">(),</span> <span class="n">disarm</span> <span class="n">the</span> <span class="n">watchdog</span><span class="p">,</span>
-           <span class="n">NVS</span> <span class="n">last_result</span><span class="o">=</span><span class="s2">&quot;ok&quot;</span><span class="o">.</span>
-        <span class="n">Not</span> <span class="n">healthy</span> <span class="n">by</span> <span class="mi">120</span> <span class="n">s</span> <span class="o">-&gt;</span> <span class="n">esp_ota_mark_app_invalid_rollback_and_reboot</span><span class="p">()</span><span class="o">.</span>
-        <span class="n">Wedged</span> <span class="n">too</span> <span class="n">hard</span> <span class="n">to</span> <span class="n">do</span> <span class="n">even</span> <span class="n">that</span> <span class="o">-&gt;</span> <span class="n">the</span> <span class="n">watchdog</span> <span class="n">resets</span> <span class="n">at</span> <span class="mi">150</span> <span class="n">s</span><span class="p">,</span> <span class="ow">and</span> <span class="n">the</span>
-        <span class="n">bootloader</span> <span class="n">rolls</span> <span class="n">back</span><span class="o">.</span>
+        <span class="n">the</span> <span class="n">loader</span> <span class="k">if</span> <span class="n">Wi</span><span class="o">-</span><span class="n">Fi</span> <span class="ow">is</span> <span class="n">stored</span><span class="p">)</span><span class="o">.</span> <span class="n">On</span> <span class="n">trial</span> <span class="o">-&gt;</span> <span class="n">arm</span> <span class="n">the</span> <span class="n">RTC</span> <span class="p">(</span><span class="n">LP</span><span class="p">)</span> <span class="n">watchdog</span> <span class="k">for</span> <span class="mi">150</span> <span class="n">s</span><span class="o">.</span>
+  <span class="n">loop</span><span class="p">:</span> <span class="n">on</span> <span class="n">trial</span><span class="p">:</span> <span class="n">up</span> <span class="o">&gt;=</span> <span class="mi">20</span> <span class="n">s</span> <span class="k">with</span> <span class="n">the</span> <span class="n">user</span><span class="s1">&#39;s settings AND render task ticking AND reachable</span>
+        <span class="p">(</span><span class="n">Bluetooth</span><span class="p">,</span> <span class="ow">or</span> <span class="n">a</span> <span class="n">DHCP</span> <span class="n">lease</span> <span class="k">with</span> <span class="n">the</span> <span class="n">TLS</span> <span class="n">identity</span> <span class="n">ready</span><span class="p">)</span>
+        <span class="o">-&gt;</span> <span class="n">proven</span><span class="p">,</span> <span class="n">disarm</span> <span class="n">the</span> <span class="n">watchdog</span><span class="p">,</span> <span class="n">NVS</span> <span class="n">last_result</span><span class="o">=</span><span class="s2">&quot;ok&quot;</span><span class="o">.</span>
+        <span class="n">At</span> <span class="mi">120</span> <span class="n">s</span><span class="p">:</span> <span class="n">reachable</span> <span class="o">-&gt;</span> <span class="n">kept</span><span class="p">,</span> <span class="n">last_result</span><span class="o">=</span><span class="s2">&quot;unconfirmed&quot;</span><span class="p">;</span> <span class="ow">not</span> <span class="n">reachable</span> <span class="n">at</span> <span class="nb">all</span> <span class="ow">and</span>
+        <span class="n">Wi</span><span class="o">-</span><span class="n">Fi</span> <span class="n">stored</span> <span class="o">-&gt;</span> <span class="n">the</span> <span class="n">loader</span><span class="p">,</span> <span class="n">last_result</span><span class="o">=</span><span class="s2">&quot;rolled_back&quot;</span><span class="o">.</span>
+        <span class="s2">&quot;unconfirmed&quot;</span> <span class="ow">and</span> <span class="n">healthy</span> <span class="n">like</span> <span class="n">that</span> <span class="n">at</span> <span class="n">a</span> <span class="n">later</span> <span class="n">start</span> <span class="o">-&gt;</span> <span class="n">last_result</span><span class="o">=</span><span class="s2">&quot;ok&quot;</span><span class="o">.</span>
+        <span class="n">Hung</span> <span class="o">-&gt;</span> <span class="n">the</span> <span class="n">watchdog</span> <span class="n">resets</span> <span class="n">at</span> <span class="mi">150</span> <span class="n">s</span><span class="p">,</span> <span class="n">which</span> <span class="n">safe</span> <span class="n">start</span> <span class="n">counts</span> <span class="k">as</span> <span class="n">a</span> <span class="n">crash</span><span class="o">.</span>
   <span class="n">ota_begin</span><span class="p">:</span> <span class="n">check</span> <span class="n">the</span> <span class="n">manifest</span><span class="s1">&#39;s shape, size and version order, write NVS</span>
         <span class="n">handoff</span><span class="o">=</span><span class="n">update</span><span class="p">,</span> <span class="n">reply</span> <span class="n">STATE_REBOOTING</span><span class="p">,</span> <span class="n">select</span> <span class="n">the</span> <span class="n">factory</span> <span class="n">app</span><span class="p">,</span> <span class="n">restart</span><span class="o">.</span>
 </pre></div>
 </div>
-<p>The network health check only counts when the loader was on the network when it
-booted the app (NVS <code class="docutils literal notranslate"><span class="pre">net</span></code>). An AP that is down during an update must not roll back
-a good image.</p>
+<section id="the-app-s-own-trial">
+<h3>The app’s own trial<a class="headerlink" href="#the-app-s-own-trial" title="Link to this heading">¶</a></h3>
+<p>Pending verify alone locked lamps out: any second reset before the app had been healthy for
+20 s (two short power cuts, a cut and a restart after a changed setting) left the lamp in the
+loader for good, and the loader had no Bluetooth then. So the app marks itself valid at once and
+keeps the trial in its own NVS note. A power cut or a planned restart just continues it, and
+a router that is gone fails nobody. An image that dies before <code class="docutils literal notranslate"><span class="pre">setup()</span></code> is still the
+bootloader’s to roll back. Safe start counts right behind the mark, so an image that crashes
+in the first steps of <code class="docutils literal notranslate"><span class="pre">setup()</span></code> still ends in a safe start or in the loader.</p>
+<p>A failed trial also clears <code class="docutils literal notranslate"><span class="pre">app_ver</span></code>: the image stays valid, and the loader refuses a package
+older than a valid app’s version, so the previous release could not be installed over it.
+The same holds for an image that runs but hasn’t proved itself (“unconfirmed”, or still on
+trial): offered an older package, the app accepts it and clears <code class="docutils literal notranslate"><span class="pre">app_ver</span></code> as its last step
+before it restarts into the loader. A proven image keeps its version, and <code class="docutils literal notranslate"><span class="pre">sfloor</span></code> is never
+touched.</p>
+<p>Clearing leaves a note (<code class="docutils literal notranslate"><span class="pre">app_was</span></code>: the version and the start of <code class="docutils literal notranslate"><span class="pre">app_sha</span></code>). At every start past
+safe start’s decision the app puts the version back if no other image was installed since. So an
+update that was offered and never finished leaves nothing behind, and no image proves itself
+without a version.</p>
+<p>What it can’t cover: two early deaths in a row, both before the image is marked valid. The
+loader’s three retries do, and its return after 5 minutes. Builds without a loader slot (legacy layout, the
+P4’s radio-chip program) keep the old rule: <code class="docutils literal notranslate"><span class="pre">boot.rs</span></code> health, invalid at 120 s.</p>
+</section>
+<section id="no-way-into-a-dead-end">
+<h3>No way into a dead end<a class="headerlink" href="#no-way-into-a-dead-end" title="Link to this heading">¶</a></h3>
+<p>Every state a lamp can be in with a loader of this version, and how its user gets back. No
+row needs a cable. “Bluetooth” and “Wi-Fi” are both ways into the loader: over either it
+takes a signed package and, where the table says so, new Wi-Fi details.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>State</p></th>
+<th class="head"><p>Loader starts because</p></th>
+<th class="head"><p>What happens</p></th>
+<th class="head"><p>The way back</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>App intact</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">update</span></code> (the app handed over)</p></td>
+<td><p>takes the package; nothing for 5 min: back to the app</p></td>
+<td><p>by itself</p></td>
+</tr>
+<tr class="row-odd"><td><p>App intact</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">requested</span></code></p></td>
+<td><p>the same</p></td>
+<td><p>by itself</p></td>
+</tr>
+<tr class="row-even"><td><p>App intact</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">crash_loop</span></code></p></td>
+<td><p>also takes new Wi-Fi details; 5 min: the app again</p></td>
+<td><p>by itself; install another version over either way in</p></td>
+</tr>
+<tr class="row-odd"><td><p>App rolled back, image intact</p></td>
+<td><p>reset during its start</p></td>
+<td><p>tried again, 3 times per install, each counted before it starts</p></td>
+<td><p>by itself</p></td>
+</tr>
+<tr class="row-even"><td><p>App rolled back, image intact</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">rolled_back</span></code> (tries used up)</p></td>
+<td><p>takes package and Wi-Fi details; 5 min: the app again, and back here if it fails</p></td>
+<td><p>by itself if the app can start; else install over either way in</p></td>
+</tr>
+<tr class="row-odd"><td><p>… and the settings store is full</p></td>
+<td><p>the try can’t be counted</p></td>
+<td><p>counts as used up: the row above</p></td>
+<td><p>as above</p></td>
+</tr>
+<tr class="row-even"><td><p>Slot half written</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">incomplete</span></code> (power cut, link lost)</p></td>
+<td><p>the transfer goes on where it stopped, over either way in; no time limit</p></td>
+<td><p>finish the update</p></td>
+</tr>
+<tr class="row-odd"><td><p>No app, or one that doesn’t verify</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">no_app</span></code>, or any other</p></td>
+<td><p>stays reachable, no time limit</p></td>
+<td><p>install over either way in</p></td>
+</tr>
+<tr class="row-even"><td><p>Stored Wi-Fi gone or changed, no app</p></td>
+<td><p>any</p></td>
+<td><p>Bluetooth takes new details or the whole package</p></td>
+<td><p>over Bluetooth</p></td>
+</tr>
+<tr class="row-odd"><td><p>Kiosk on, no app, its network there</p></td>
+<td><p>any</p></td>
+<td><p>no new Wi-Fi details; packages over either way in</p></td>
+<td><p>finish the update over Wi-Fi or Bluetooth</p></td>
+</tr>
+<tr class="row-even"><td><p><strong>Kiosk on, no app, its network gone</strong></p></td>
+<td><p>any</p></td>
+<td><p>no new Wi-Fi details, but packages over Bluetooth: signed, not older; settings and lock stay as they are</p></td>
+<td><p>finish the update over Bluetooth</p></td>
+</tr>
+<tr class="row-odd"><td><p><strong>The loader can’t start</strong>, app intact</p></td>
+<td><p>any</p></td>
+<td><p>3 failed starts (crash or hang), then the app is selected in flash; <code class="docutils literal notranslate"><span class="pre">ldr_fail</span></code></p></td>
+<td><p>by itself</p></td>
+</tr>
+<tr class="row-even"><td><p>… and the power goes while the app is being selected</p></td>
+<td><p>any</p></td>
+<td><p>the selection has a checksum and counts whole or not at all: if not, the loader starts, fails 3 times and selects again</p></td>
+<td><p>by itself</p></td>
+</tr>
+<tr class="row-odd"><td><p>The loader can’t start, no app</p></td>
+<td><p>any</p></td>
+<td><p>the next starts leave out Wi-Fi (3), then Bluetooth (3), then try both (3), and so on; one that works with one radio tries both again after 5 min with nothing going on</p></td>
+<td><p>install over the way in that works</p></td>
+</tr>
+<tr class="row-even"><td><p>… and it fails with Wi-Fi alone and with Bluetooth alone too</p></td>
+<td><p>any</p></td>
+<td><p>goes on trying, 3 starts each, without an end</p></td>
+<td><p>none while both radios fail; the first start in which one works is the way in</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The last row is the only one without a sure way back. It takes a lamp whose app is gone and a
+loader that fails with either radio alone, though it brought up both when it was written
+(<code class="docutils literal notranslate"><span class="pre">probe</span></code>): in practice broken hardware.</p>
+<p>A loader that dies before it has counted its start (its first instructions, a damaged image)
+is not in the table: the bootloader starts it again and again, and no app code runs any more,
+so nothing on the lamp can bring the app back, the trial start (<code class="docutils literal notranslate"><span class="pre">probe</span></code>) included. Only
+prevention helps: the app checks a new loader’s image header against the board before it
+erases the old one, and the release tests start every signed loader, <code class="docutils literal notranslate"><span class="pre">probe</span></code> included, on
+every board class.</p>
+<section id="while-the-app-writes-a-new-loader-1989">
+<h4>While the app writes a new loader (#1989)<a class="headerlink" href="#while-the-app-writes-a-new-loader-1989" title="Link to this heading">¶</a></h4>
+<p>The app writes the factory partition itself (the loader can’t replace itself); the loader in
+place is then one of four states (<code class="docutils literal notranslate"><span class="pre">ldr_write.rs</span></code> <code class="docutils literal notranslate"><span class="pre">loader_state</span></code>, host-tested, with a search
+that every state below reaches a working update by wireless moves alone). “Write a loader”
+means any signed loader for the board, over Wi-Fi or Bluetooth: the release’s, a later one,
+or the lamp’s own (the one it ran before the first write; its chain head is noted in NVS
+<code class="docutils literal notranslate"><span class="pre">splanc_ldrw/own</span></code> before anything is erased, and again whenever a written loader is proven).
+Writing its own back needs no marker and no visit: it has started on this lamp before. The
+release bundle carries both packages (<code class="docutils literal notranslate"><span class="pre">loader_package</span></code> and <code class="docutils literal notranslate"><span class="pre">loader_return_package</span></code>, the
+previous field release’s loader), so this works without internet.</p>
+<p><strong>What “proven” means, and when the return package helps</strong> (host tests in
+<code class="docutils literal notranslate"><span class="pre">firmware/ota/tests/ldr_write.rs</span></code>):</p>
+<ul class="simple">
+<li><p>A loader is proven only by the full proving visit: it started here and reported back
+(<code class="docutils literal notranslate"><span class="pre">ldr_up</span></code>). No write sets it. Writing back the lamp’s own loader, or the return package,
+doesn’t set it either: the write record is dropped, so the lamp is as it came, and only
+after the whole partition reads back as that loader (a cut before that leaves the record,
+judged half written, and the same package is taken again).</p></li>
+<li><p>The return package is the previous release’s loader (1.19.5’s), signed with
+<code class="docutils literal notranslate"><span class="pre">FLAG_PUBLISHED</span></code> (<code class="docutils literal notranslate"><span class="pre">ota_sign</span> <span class="pre">sign</span> <span class="pre">--loader</span> <span class="pre">--published</span></code>; the release check allows it on
+<code class="docutils literal notranslate"><span class="pre">loader_return_package</span></code> only, byte for byte the published loader). A lamp keeps the loader
+of its last cable install, and every published loader differs, so on most lamps the
+1.19.5 loader is not the lamp’s own and has no marker: the flag is what lets it in. It
+counts only when it is covered by the signature (it is part of the signed bytes) and only
+while the loader in place is unproven, half written or failed. A missing or unknown flag
+means not set; no other check (signature, chip, size, layout) is skipped for it.</p></li>
+<li><p>So an unproven, half-written or failed new loader always takes the return package, and the
+lamp’s own loader too. The loader that failed here is refused again (<code class="docutils literal notranslate"><span class="pre">loader_failed_here</span></code>:
+it was written and read back whole, then didn’t start several times, so the same bytes
+would only cost another dark visit); after the return package, the user may offer it
+again, and it is written and visited as any new loader. A failed loader is never visited
+by itself.</p></li>
+<li><p>Once a new loader is proven, it is the lamp’s own, and the return package is refused
+(<code class="docutils literal notranslate"><span class="pre">no_marker</span></code>: the flag doesn’t count over a proven loader): the lamp doesn’t go back to an
+older loader once a newer one has proven itself.</p></li>
+<li><p>A proven loader still takes a newer signed loader, so a fault found later is fixed over the
+air.</p></li>
+<li><p>An offer refused at its first block (for example <code class="docutils literal notranslate"><span class="pre">no_marker</span></code>) has already replaced the
+record, which then no longer says what is in place: unless the partition holds the lamp’s
+own loader, the loader in place counts as half written (never handed over to, never
+visited) until a loader is written. The same holds for a write begun but not started
+(record at block 0) followed by another complete loader by cable: app updates wait for a
+loader written over the air (rare, and that write is always allowed, over any link).</p></li>
+</ul>
+<p><strong>The record against the partition.</strong> A cable install (web flasher) keeps NVS, so the write
+record can outlive the loader it describes. The record is checked against the whole
+partition by chain head (<code class="docutils literal notranslate"><span class="pre">reconcile</span></code>, about 1 s for a whole loader on a C6) before each
+loader write, at a start after a write (a Writing or Written record), and right before every
+app update hands over to the loader (the lamp is about to go dark anyway). A start with no
+record or a proven one reads nothing (<code class="docutils literal notranslate"><span class="pre">start_reads_head</span></code>): nothing over the air changed the
+partition since, and a cable install is caught before the next hand-over. There a loader
+that doesn’t verify answers <code class="docutils literal notranslate"><span class="pre">loader_unproven</span></code> (no hand-over, the app keeps running). One that
+verifies but isn’t the record’s or the own note’s (the lamp was reinstalled by cable after a
+loader write over the air) drops the record and is noted as the lamp’s own, as for a lamp
+that never had one written, and the update goes on in the same request. An unproven, torn or
+failed record keeps its rules: this never makes one of them trusted (a written loader still
+proves itself first). A power cut between dropping the record and the hand-over leaves no
+record and the old own note: the next offer does the same again. So that no check stops the app’s loop for a second (control and
+status answers wait on it), the heads for the sizes the record and the own note name are read
+a block per loop pass after each start and after each write (<code class="docutils literal notranslate"><span class="pre">HeadWalk</span></code>); a check finds them
+there, and reads the partition itself only when they aren’t ready yet. Any write to the
+partition drops them; a cable install restarts the lamp, so it can’t leave a stale one. The
+check itself: a verifying loader that
+isn’t the record’s drops the record (it came by cable); every block in but the last store
+failed marks it written; no record with the lamp’s own loader noted needs the partition to
+be that loader (else, if it verifies, it came by cable and is noted as the lamp’s own; if
+not, it counts as half written). With no record and no own loader noted (a lamp as shipped,
+before any write over the air), “no record” rests on this: every write stores its record
+before its first erase and drops it only after a whole read-back, so nothing over the air has
+touched the partition since the loader the lamp came with.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>State</p></th>
+<th class="head"><p>What happens</p></th>
+<th class="head"><p>The way back</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Write begun, partition not touched yet</p></td>
+<td><p>the old loader is in place: updates, crash loops and “restart into the loader” as always</p></td>
+<td><p>none needed; the write resumes later</p></td>
+</tr>
+<tr class="row-odd"><td><p><strong>Half written</strong> (power cut, link lost), or the partition doesn’t verify</p></td>
+<td><p>no hand-over to the loader; an app update is refused (<code class="docutils literal notranslate"><span class="pre">loader_unproven</span></code>); the app keeps running. A “forget Wi-Fi” wait is not wired at this version (<code class="docutils literal notranslate"><span class="pre">ota_app_forget_wifi_wait_ms</span></code> has no caller): the lamp has no command that forgets its Wi-Fi; Wi-Fi details change only by setting the lamp up again over Bluetooth, which stays reachable, and a half-written loader may be finished over Bluetooth (any flash size, no good starts needed) or over the new Wi-Fi; a power cut on the way keeps the record, and the same package resumes (host test <code class="docutils literal notranslate"><span class="pre">new_wifi_while_half_written_finishes_over_bluetooth_or_the_new_wifi</span></code>)</p></td>
+<td><p>finish the write, or write another loader, over Wi-Fi or Bluetooth (Bluetooth allowed here even on 4 MB)</p></td>
+</tr>
+<tr class="row-even"><td><p>Written, not yet started here</p></td>
+<td><p>no hand-over yet. A visit (<code class="docutils literal notranslate"><span class="pre">probe</span></code>, seconds dark, back by itself) proves it: (a) when the lamp is off or dark and nobody uses it (no app, nothing timed within 2 min, not a mesh member playing the group’s look), at most 3 automatic visits; (b) within an update the user starts (<code class="docutils literal notranslate"><span class="pre">proving_loader</span></code>), every time; (c) after 24 h without a chance, one lamp of a mesh at a time — off until the dark time is measured</p></td>
+<td><p>by itself at the next dark moment, or the next update</p></td>
+</tr>
+<tr class="row-odd"><td><p>… the visit gets no answer (power cut during it)</p></td>
+<td><p>as above; automatic visits stop after 3</p></td>
+<td><p>the next update visits again; or write a loader</p></td>
+</tr>
+<tr class="row-even"><td><p><strong>Written, started and gave up</strong> (<code class="docutils literal notranslate"><span class="pre">ldr_fail</span></code> = its marker version)</p></td>
+<td><p>never handed over to; app updates refused (<code class="docutils literal notranslate"><span class="pre">loader_unproven</span></code>); the same loader again is refused (<code class="docutils literal notranslate"><span class="pre">loader_failed_here</span></code>)</p></td>
+<td><p>write the lamp’s own loader back (the one it ran before the first write, noted then: it needs no marker and no visit; once it reads back whole its record is dropped and it is in place), or another release, over Wi-Fi or Bluetooth; then the update</p></td>
+</tr>
+<tr class="row-odd"><td><p>Written and proven (<code class="docutils literal notranslate"><span class="pre">ldr_up</span></code> = its marker version)</p></td>
+<td><p>the loader in place, as always</p></td>
+<td><p>none needed</p></td>
+</tr>
+<tr class="row-even"><td><p>… and the settings store is full</p></td>
+<td><p>a write whose record can’t be stored doesn’t begin (nothing erased); a record that lags keeps at most one block to rewrite</p></td>
+<td><p>the write resumes once a later start has room</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>What the app does (#2615, <code class="docutils literal notranslate"><span class="pre">web/src/net/updaterStep.ts</span></code>).</strong> An update over the air replaces
+only the firmware, so a lamp updated to 1.20.0 still has its first loader and would never
+refuse an update. The app therefore goes on after the firmware proved healthy, as the last part
+of the update the user started: it offers the release’s loader; while the lamp answers
+<code class="docutils literal notranslate"><span class="pre">needs_starts</span></code> it restarts the lamp (<code class="docutils literal notranslate"><span class="pre">ota_reboot</span></code> to the app, answered with REBOOTING), at most
+twice, and asks again after each start; then the write; then the proving visit, by offering the
+installed firmware. Firmware that doesn’t restart on request answers IDLE: the app asks the user
+to switch the lamp off and on, twice, 30 s apart (the lamp’s uptime says that it happened). The
+app never sends a lamp into its old loader for this. Both loader packages have to be at hand
+before the first byte. If the new loader doesn’t start on the lamp, the return package goes back.
+Left, interrupted or failed: the lamp runs its firmware, and its page offers the rest
+(<code class="docutils literal notranslate"><span class="pre">loader_version</span></code> in <code class="docutils literal notranslate"><span class="pre">ota_status</span></code> is below 1.20.0 until a new loader has started there; 0, never
+in its loader since a cable install, is not offered). Not while a show, a timer in the next 10
+minutes, a group’s loop or another member’s restart is in the way. Boards without this loader
+(ESP32-P4, Splanc MAX) and lamps reached over Bluetooth don’t get it; over Bluetooth the page
+says that it needs Wi-Fi.</p>
+</section>
+</section>
+<section id="a-loader-that-can-t-start">
+<h3>A loader that can’t start<a class="headerlink" href="#a-loader-that-can-t-start" title="Link to this heading">¶</a></h3>
+<p>The bootloader starts the loader again and again, whatever happens to it, so the loader
+counts its own starts (<code class="docutils literal notranslate"><span class="pre">start_guard_core.h</span></code>, host-tested): in RTC memory, right before the
+heap exists and before Wi-Fi, Bluetooth, the settings store and the file system. The RTC
+watchdog runs from the first line of the main task, so a start that hangs is one more
+failed start after 2 minutes. Serving for 30 s with both ways in, or handing over to the app,
+ends the row. A power-on clears the count, so switching a lamp off and on quickly is never
+taken for failed starts; the choice “the app first” is in otadata and
+outlives it.</p>
+</section>
+<section id="the-xiao-s-antenna-switch">
+<h3>The XIAO’s antenna switch<a class="headerlink" href="#the-xiao-s-antenna-switch" title="Link to this heading">¶</a></h3>
+<p>A XIAO ESP32-C6 needs two pins driven before its radio reaches the antenna (<code class="docutils literal notranslate"><span class="pre">board_id.h</span></code>).
+The app always did that; loaders up to 1.19.5 don’t, so such a lamp may hear its network, or
+a phone’s hotspot, less far in recovery than in the app. This loader drives them too.</p>
+</section>
+<section id="the-loader-s-led">
+<h3>The loader’s LED<a class="headerlink" href="#the-loader-s-led" title="Link to this heading">¶</a></h3>
+<p>Only without an intact app: the first LED on the lamp’s stored pins, dim white. It blinks
+slowly while the loader waits, and is steady while it receives. It starts after the start
+count and both radios, and not at all after a bad start, without stored pins (the default differs per build, and the
+loader can’t tell them apart), or on a pin no
+setting may take.</p>
+</section>
+<section id="bluetooth-in-the-loader">
+<h3>Bluetooth in the loader<a class="headerlink" href="#bluetooth-in-the-loader" title="Link to this heading">¶</a></h3>
+<p>The same services as in the app. It takes only packages signed for this lamp, with the same
+version rules as over Wi-Fi. New Wi-Fi details: never from a kiosk, and not while the
+installed app can start and the loader is only here for an update or because somebody asked.
+Somebody within Bluetooth range can therefore do no more than with the app: install an
+official version that isn’t older, or point a lamp that is already in trouble at another
+network.</p>
+</section>
+<section id="the-loader-s-marker">
+<h3>The loader’s marker<a class="headerlink" href="#the-loader-s-marker" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">loader_marker.h</span></code>: 20 bytes at 0x120 of the loader’s image say what it can do (Bluetooth,
+probe, returns by itself), so that the app doesn’t send a lamp without stored Wi-Fi into a
+loader that only knows Wi-Fi. No marker: a loader from before it.</p>
+</section>
 <section id="keeping-the-ip-across-the-handoff">
 <h3>Keeping the IP across the handoff<a class="headerlink" href="#keeping-the-ip-across-the-handoff" title="Link to this heading">¶</a></h3>
 <p>Since #326 the netstack joins with the chip’s <strong>factory</strong> Wi-Fi MAC, and clears any
@@ -584,19 +878,27 @@ then drops the association before the same MAC comes back.</p>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">handoff</span></code></p></td>
 <td><p>app</p></td>
-<td><p>why the app restarted into the loader (1 update, 2 stay, 3 crash loop); one-shot</p></td>
+<td><p>why the app restarted into the loader (1 update, 2 stay, 3 crash loop, 4 probe); one-shot</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">app_ver</span></code>, <code class="docutils literal notranslate"><span class="pre">app_size</span></code>, <code class="docutils literal notranslate"><span class="pre">app_sha</span></code></p></td>
 <td><p>loader</p></td>
-<td><p>the installed image’s manifest version, size and digest</p></td>
+<td><p>the installed image’s manifest version, size and digest; the app clears and restores <code class="docutils literal notranslate"><span class="pre">app_ver</span></code> (“The app’s own trial”)</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pending</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">app_was</span></code></p></td>
+<td><p>app</p></td>
+<td><p>the cleared <code class="docutils literal notranslate"><span class="pre">app_ver</span></code> and which image it was for, until the next start</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">pending</span></code></p></td>
 <td><p>loader / app</p></td>
 <td><p>version installed but not yet proven healthy</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">retry</span></code></p></td>
-<td><p>loader</p></td>
-<td><p>the one power-loss retry was used</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">retry</span></code></p></td>
+<td><p>loader / app</p></td>
+<td><p>retries of the aborted app given for this install (at most 3); the app clears it at its first step</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">trial</span></code></p></td>
+<td><p>app</p></td>
+<td><p>this image’s ELF hash (8 bytes), low bit 1 = it proved itself</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">net</span></code></p></td>
 <td><p>loader</p></td>
@@ -604,11 +906,19 @@ then drops the association before the same MAC comes back.</p>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">last</span></code></p></td>
 <td><p>both</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">installed</span></code> → <code class="docutils literal notranslate"><span class="pre">ok</span></code> / <code class="docutils literal notranslate"><span class="pre">rolled_back</span></code> / <code class="docutils literal notranslate"><span class="pre">verify_failed</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">installed</span></code> → <code class="docutils literal notranslate"><span class="pre">ok</span></code> / <code class="docutils literal notranslate"><span class="pre">unconfirmed</span></code> / <code class="docutils literal notranslate"><span class="pre">rolled_back</span></code> / <code class="docutils literal notranslate"><span class="pre">verify_failed</span></code></p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">ldr_ver</span></code></p></td>
 <td><p>loader</p></td>
 <td><p>the loader’s version, so the app can report it</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">ldr_up</span></code></p></td>
+<td><p>loader</p></td>
+<td><p>its own version, once it served for 30 s or started for a probe with both radios up</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">ldr_fail</span></code></p></td>
+<td><p>loader</p></td>
+<td><p>its own version when it couldn’t start 3 times in a row; a later good start removes it</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">kepoch</span></code>, <code class="docutils literal notranslate"><span class="pre">krevoked</span></code></p></td>
 <td><p>loader</p></td>
@@ -731,6 +1041,19 @@ form.</p>
 <code class="docutils literal notranslate"><span class="pre">ota_sign</span> <span class="pre">check-pub</span> <span class="pre">--in</span> <span class="pre">firmware/ota/keys/release.pub</span></code>. A wrong secret would
 sign images that every loader refuses.</p></li>
 <li><p>Signs with key id 0 (<code class="docutils literal notranslate"><span class="pre">tools/ota_release.py</span></code>, <code class="docutils literal notranslate"><span class="pre">--security-version</span></code> defaults to 0).</p></li>
+<li><p>Puts two loader packages into the C6 bundle, for the app to replace the loader on lamps
+in use: this release’s (<code class="docutils literal notranslate"><span class="pre">loader_package</span></code>) and the way back (<code class="docutils literal notranslate"><span class="pre">loader_return_package</span></code>).
+The way back is the published loader named in <code class="docutils literal notranslate"><span class="pre">firmware/ota/loader_return.json</span></code>, pinned
+by its bundle’s checksum. It is <strong>never rebuilt</strong>: a build of the same commit differs in
+its build time and hashes, and lamps must get back exactly what ran in the field.
+It helps only while the new loader is unproven, half written or failed: a proven one is
+the lamp’s own, and the 1.19.5 loader is then refused (<code class="docutils literal notranslate"><span class="pre">no_marker</span></code>). Every release’s
+loader differs, so most lamps never ran this one: it alone is signed as a published
+loader (<code class="docutils literal notranslate"><span class="pre">ota_sign</span> <span class="pre">sign</span> <span class="pre">--loader</span> <span class="pre">--published</span></code>), which a lamp takes without a marker or a
+visit.
+The written bundle is read back, and the job fails if either package is missing, not
+signed, or differs from its loader by a byte, if the way back isn’t signed as published,
+or if any other package is.</p></li>
 <li><p>Publishes <code class="docutils literal notranslate"><span class="pre">esp32c6-netstack-&lt;ver&gt;.ota</span></code>, <code class="docutils literal notranslate"><span class="pre">esp32c6-ota-&lt;ver&gt;.tar</span></code> and, when
 <code class="docutils literal notranslate"><span class="pre">firmware/ota/keys/epoch.bin</span></code> exists, <code class="docutils literal notranslate"><span class="pre">key-epoch.bin</span></code>.</p></li>
 </ol>
@@ -1034,6 +1357,11 @@ installed by accident.</p></li>
 <p>The sensor core landed on client 48–56 and server 27–30, and #325’s firmware
 ramps take client 60–62 and server 40. These numbers leave client 57–69 and
 server 31 free for other in-flight branches.</p>
+<p><code class="docutils literal notranslate"><span class="pre">ota_reboot{TARGET_APP}</span></code> to a running C6 app restarts it plainly (<code class="docutils literal notranslate"><span class="pre">REBOOTING</span></code>, then a
+restart 0.4 s later, not through the loader), so a client can collect the clean starts a
+loader write needs. A pending restart into the loader is called off instead (<code class="docutils literal notranslate"><span class="pre">IDLE</span></code>).
+It is refused with <code class="docutils literal notranslate"><span class="pre">IDLE</span></code> and <code class="docutils literal notranslate"><span class="pre">not_proven</span></code>, <code class="docutils literal notranslate"><span class="pre">loader_writing</span></code>, <code class="docutils literal notranslate"><span class="pre">safe_start</span></code> or <code class="docutils literal notranslate"><span class="pre">not_settled</span></code>
+(this start not yet counted good, about 20 s after it).</p>
 <p><strong>Flow:</strong></p>
 <ol class="arabic simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">ota_begin</span></code> to the app gets <code class="docutils literal notranslate"><span class="pre">REBOOTING</span></code>.</p></li>
@@ -1210,8 +1538,8 @@ then the two-phase USB migration. The device must rejoin with no provisioning,
 with the same cert and the same stored map bytes.</p></li>
 <li><p><strong>upgrade:</strong> A → B, which reports <code class="docutils literal notranslate"><span class="pre">+b</span></code>.</p></li>
 <li><p><strong>crash:</strong> an image that aborts at boot rolls back; B over the air recovers it.</p></li>
-<li><p><strong>unhealthy:</strong> an image with no render task fails health at 120 s and rolls
-back; B recovers it.</p></li>
+<li><p><strong>unhealthy:</strong> an image with no render task is still reachable, so it stays and reports
+“unconfirmed” at 120 s; B replaces it.</p></li>
 <li><p><strong>powercut:</strong> a chip reset half way through the transfer, then resume and
 verify. The rig can reset a DUT over USB but can’t cut its power. The reset
 aborts the flash write the same way, and its reset reason is external, like a
@@ -1416,6 +1744,16 @@ so the next boot’s join doesn’t have to wait on the guard.</p>
 <li><a class="reference internal" href="#constraints-that-set-the-design">Constraints that set the design</a></li>
 <li><a class="reference internal" href="#flash-layout">Flash layout</a></li>
 <li><a class="reference internal" href="#roles-and-boot-flow">Roles and boot flow</a><ul>
+<li><a class="reference internal" href="#the-app-s-own-trial">The app’s own trial</a></li>
+<li><a class="reference internal" href="#no-way-into-a-dead-end">No way into a dead end</a><ul>
+<li><a class="reference internal" href="#while-the-app-writes-a-new-loader-1989">While the app writes a new loader (#1989)</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#a-loader-that-can-t-start">A loader that can’t start</a></li>
+<li><a class="reference internal" href="#the-xiao-s-antenna-switch">The XIAO’s antenna switch</a></li>
+<li><a class="reference internal" href="#the-loader-s-led">The loader’s LED</a></li>
+<li><a class="reference internal" href="#bluetooth-in-the-loader">Bluetooth in the loader</a></li>
+<li><a class="reference internal" href="#the-loader-s-marker">The loader’s marker</a></li>
 <li><a class="reference internal" href="#keeping-the-ip-across-the-handoff">Keeping the IP across the handoff</a></li>
 <li><a class="reference internal" href="#state-nvs-namespace-splanc-ota">State (NVS namespace <code class="docutils literal notranslate"><span class="pre">splanc_ota</span></code>)</a></li>
 </ul>

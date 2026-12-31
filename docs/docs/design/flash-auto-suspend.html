@@ -273,6 +273,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../firmware-release.html">Firmware releases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -414,6 +415,37 @@ the controller for auto-suspend.</p></li>
 <code class="docutils literal notranslate"><span class="pre">[flash]</span> <span class="pre">auto-suspend</span> <span class="pre">on</span> <span class="pre">jedec=464016</span></code> or <code class="docutils literal notranslate"><span class="pre">off</span> <span class="pre">(flash</span> <span class="pre">not</span> <span class="pre">supported)</span> <span class="pre">jedec=...</span></code>.</p>
 <p>Each littlefs write is timed in the log (<code class="docutils literal notranslate"><span class="pre">[fs]</span> <span class="pre">wrote</span> <span class="pre">&lt;path&gt;</span> <span class="pre">&lt;bytes&gt;</span> <span class="pre">B</span> <span class="pre">us=&lt;µs&gt;</span></code>), and the
 render task reports late frames (<code class="docutils literal notranslate"><span class="pre">[late]</span></code>, #594).</p>
+</section>
+<section id="one-pause-per-stretch-of-drawing-867-the-c6-player">
+<h2>One pause per stretch of drawing (#867, the C6 player)<a class="headerlink" href="#one-pause-per-stretch-of-drawing-867-the-c6-player" title="Link to this heading">¶</a></h2>
+<p>With the controller resuming the erase after every read, each cache miss of the drawing task
+costs about 55 µs, and one frame has hundreds: a frame of 8 ms took 35 to 50 ms when it was
+drawn during an erase. Nearly every save that erased a used block showed one gap of 50 to 110 ms
+between two LED outputs. Fewer misses (the cache lock, link order) only move that number.</p>
+<p><code class="docutils literal notranslate"><span class="pre">lm_one_pause.c</span></code> keeps the automatic pause and drops the automatic resume. The first miss pauses
+the erase; every later one finds the flash readable at once. The task that waits for the erase
+resumes it the next time it runs, so after everything more urgent. That was 28 pauses per erase
+instead of about 600, and the frame takes 9 ms again.</p>
+<ul class="simple">
+<li><p><strong>When is an erase done?</strong> A paused chip also reports BUSY = 0, so BUSY alone would call a
+paused erase finished. The wait looks at the controller’s pause flag, BUSY, the chip’s own SUS
+bit, BUSY and the pause flag again. <code class="docutils literal notranslate"><span class="pre">lm_pause_test</span></code> walks through every order of a pause and a
+resume between those five looks.</p></li>
+<li><p><strong>It always ends.</strong> After 60 ms of paused time in one erase the 1 kHz tick interrupt goes back
+to the automatic resume for the rest of it. Most saves of an effect reach that, and their
+erases take up to about 100 ms; with an effect that never stops drawing the longest was 292 ms.</p></li>
+<li><p><strong>Waits.</strong> The flash’s own table (SFDP) asks for 512 µs between a resume and the next pause, its
+data sheet for 22 µs after a pause. The controller is set to 800 µs and 25 µs.</p></li>
+<li><p><strong>A restart during a pause.</strong> The flash isn’t reset with the chip and stays paused. The
+second-stage bootloader, the same file in every published C6 package, resumes it and waits until
+it is idle before any program starts. Files stay whole: littlefs only erases blocks no file uses.</p></li>
+<li><p><strong>Only the C6 player.</strong> The updater, the C3 and the P4 are unchanged. The method needs the
+waiting and the drawing task on one core.</p></li>
+<li><p><strong>A new ESP-IDF</strong> stops the build in <code class="docutils literal notranslate"><span class="pre">lm_one_pause.c</span></code>: the wait has to be compared with the
+vendor’s again.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">save_freeze_netstack</span></code> is the board test: 42 effect changes on storage whose blank blocks were
+filled first.</p>
 </section>
 <section id="what-runs-while-the-flash-can-t-be-read-2109">
 <h2>What runs while the flash can’t be read (#2109)<a class="headerlink" href="#what-runs-while-the-flash-can-t-be-read-2109" title="Link to this heading">¶</a></h2>
@@ -1024,6 +1056,40 @@ priority and at least 8 frames apart: worst case about 6 ms of boosted time per 
 spread over at least 36 frames. Usually there are 2 relocks per generation. If the last try
 is faster than unlocked but never agreed, it is kept as before and logged <code class="docutils literal notranslate"><span class="pre">keep-last</span></code>. The
 log line also carries <code class="docutils literal notranslate"><span class="pre">best=</span></code> and <code class="docutils literal notranslate"><span class="pre">redone=</span></code> (locks relocked because they did not agree).</p>
+<p><strong>Two are not enough for a light effect (#2404).</strong> Some relocks catch a worse set of lines even
+when nothing disturbs them. In <code class="docutils literal notranslate"><span class="pre">relock_force_netstack</span></code> a good lock probes at 140 k and a bad one at
+153 k. One board, one hold, images in turn: 15 of 338 relocks were bad as shipped, 11 of 325 with
+interrupts off from the end of the frame to the lock, and 13 of 255 with interrupts off for the
+whole relock frame. The relock frame of a bad one takes no longer (<code class="docutils literal notranslate"><span class="pre">r</span></code>), and the bad costs are a
+few fixed levels, so two bad relocks can agree. How often it happens depends on the image: 1-3 % of
+the relocks on main, with 0-3 bad locks kept per run of 100; 8 % and 3-7 on train 1229-629.</p>
+<p>One relock says nothing about the next: after a bad first one, 5 of 104 second ones were bad,
+after a good one 63 of 1718. So the best of several is a good lock. A light effect (unlocked frame
+at most <code class="docutils literal notranslate"><span class="pre">kBoostMaxCycles</span></code>) relocks at least <code class="docutils literal notranslate"><span class="pre">kConfirm</span></code> = 5 times and keeps a lock that is within
+1/40 of the best once <code class="docutils literal notranslate"><span class="pre">kMatches</span></code> = 3 earlier relocks agree with it. A best from lighter frames is
+outvoted when <code class="docutils literal notranslate"><span class="pre">kOutvote</span></code> = 6 relocks agree with the slower one. A best that two relocks agreed on is
+the cost of a real lock; from then on only a lock at that cost can outvote anything (train 1231-716:
+good relocks that agreed were outvoted by 7 and 8 bad ones in a row). There are at most <code class="docutils literal notranslate"><span class="pre">kLightTries</span></code> = 16
+relock frames, about 20 ms of boosted time in single frames at least 8 frames apart; usually 5 to 8.
+If none of the first <code class="docutils literal notranslate"><span class="pre">kRejectTries</span></code> = 8 is faster than unlocked, it stops there. A heavy effect keeps
+the two-relock rule.</p>
+<p>The first version of this rule (four relocks, one other agreeing) was sized for 8 % bad relocks. On
+30 December 26-29 % were bad (trains 1230-654 and 655, four boards), and 2 of the 4 runs kept a bad
+lock, 5 % slow. Each relock was still independent of the one before. Drawn from those runs’ costs,
+the old rule keeps a bad lock in 0.48 % of the generations, the new one in 0.05 %, for 5.9 relocks on
+average instead of 4.4.</p>
+<p>On a board (c6-70c6bc, one hold, the image shifted by 1, 2, 4 and 6 KB): 20 to 35 % of the relocks
+were bad, 26 % over all four, and none of 347 kept locks. The old rule, applied to the same relocks,
+keeps 2 bad ones. The relock frame is as long as before (median 203 k cycles, worst 237.5 k; before
+237.2 k). A lock is kept a median of 1.2 s after the first relock’s result instead of 0.8 to 1.0 s,
+at worst after 2.6 s instead of 1.6 s; in between the effect runs locked, except for the relock
+frames.</p>
+<p><strong>A kept lock is rechecked.</strong> <code class="docutils literal notranslate"><span class="pre">kRecheckFrames</span></code> = 240 frames after a light effect’s lock was kept,
+in a quiet stretch with no flash write in progress, one more relock frame runs. As fast as the old
+lock: done. Faster by more than 1/40: the old one was bad, and is now repaired (<code class="docutils literal notranslate"><span class="pre">recheck-repaired</span></code>
+in the log). Slower: this relock was a bad one, and the recheck runs again in the next quiet
+stretch, 4 times at most; then the generation is probed afresh. There are two rechecks per
+generation, the second 2400 frames after the first.</p>
 <p><strong>The boost is capped to light frames.</strong> The serial logs from #1628’s merge train showed
 that a heavy effect’s relock frame holds the top priority for a whole heavy frame. The worst
 <code class="docutils literal notranslate"><span class="pre">r</span></code> per test was wifi_cadence 147.7 ms, fx_bench 122.5 ms, loaded_tls 66.9 ms and
@@ -1151,6 +1217,13 @@ lighter frames than the effect settles to: an OSC deck or a kiosk look whose inp
 after the load probed u = 50 k and every lock at 112 k, and the next generation of the same
 look probed u = 167 k and kept that 112 k lock. Its relock frame is boosted and about 1 ms
 long, so the retry costs no visible frame. A heavy effect isn’t retried.</p>
+<p>In the logs of 27 to 30 December, 557 of the 607 light cuts with a logged retry had such a
+stale u (more than 1.2x lower than the fresh one), and the lamp ran up to twice as slow until
+the retry (#2485). A lock less far above a stale u was rejected try after try instead, and
+after the eighth the generation stayed unlocked. So the <code class="docutils literal notranslate"><span class="pre">kProbe</span></code> frames after a light effect’s
+first lock slower than u measure u again. If it is more than a quarter above the old one, the
+relocks start over at once on the new u. This happens once per generation and not during a
+flash write. Otherwise the relocks go on, or a cut waits for the retry above.</p>
 <p>fx_bench now prints the run’s counts from the serial log (<code class="docutils literal notranslate"><span class="pre">[cachelock]</span> <span class="pre">N</span> <span class="pre">generations:</span> <span class="pre">kept,</span> <span class="pre">rejected,</span> <span class="pre">cut;</span> <span class="pre">bad</span> <span class="pre">relock</span> <span class="pre">tries</span></code>), so a rising rate stays visible while the gate is green. A
 cut effect is measured unlocked: its window minimum is an unlocked frame, a few % above a
 kept lock (sinM +0.8 %, signf2M +3 % against the golden numbers).</p>
@@ -1200,6 +1273,7 @@ retries a slower one up to 3 times, 8 frames each, and never boosts the relock f
 <li><a class="reference internal" href="#">Flash auto-suspend: flash writes never stall the render task</a><ul>
 <li><a class="reference internal" href="#problem">Problem</a></li>
 <li><a class="reference internal" href="#what-changed">What changed</a></li>
+<li><a class="reference internal" href="#one-pause-per-stretch-of-drawing-867-the-c6-player">One pause per stretch of drawing (#867, the C6 player)</a></li>
 <li><a class="reference internal" href="#what-runs-while-the-flash-can-t-be-read-2109">What runs while the flash can’t be read (#2109)</a></li>
 <li><a class="reference internal" href="#handlers-that-write-under-the-player-mutex">Handlers that write under the player mutex</a></li>
 <li><a class="reference internal" href="#writes-off-looptask-ctrldrop-c13">Writes off loopTask (ctrldrop C13)</a></li>

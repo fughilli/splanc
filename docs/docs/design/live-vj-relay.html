@@ -273,6 +273,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../firmware-release.html">Firmware releases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -742,6 +743,25 @@ fixtures is the difference of their bridge → player hops (LAN, a few ms), not 
 app → bridge path.</p></li>
 </ul>
 </section>
+<section id="moves-during-a-reconnect">
+<h3>Moves during a reconnect<a class="headerlink" href="#moves-during-a-reconnect" title="Link to this heading">¶</a></h3>
+<p>A slider’s last move must not get lost because the fixture’s connection dropped for a second
+(#2567; <code class="docutils literal notranslate"><span class="pre">agent/src/bridge/heldMoves.ts</span></code>). While a fixture is away, and when the connection goes with
+a move unconfirmed, the bridge keeps the newest value of each uniform, the brightness and the
+crossfade, nothing else: a keypoint morph is not repeated. When the fixture is back each goes out
+once, through the same path as a new move, so the fixture’s own rules (a locked kiosk) apply as it
+arrives. A kept move is dropped when</p>
+<ul class="simple">
+<li><p>it is 5 s old, counted from the user’s move. The app then gets <code class="docutils literal notranslate"><span class="pre">err</span> <span class="pre">offline</span></code>.</p></li>
+<li><p>something newer decided the control: another move, or any write to it over this bridge’s session
+(an agent, an app’s own frames, a morph). The bridge can’t see a change made on the fixture itself
+or by a client connected to it directly.</p></li>
+<li><p>the effect was changed (uniforms and crossfade; the brightness doesn’t depend on it).</p></li>
+<li><p>another client took a Show Mode lock, even if it let go again.</p></li>
+<li><p>another client took the fixture over, or the app’s credential was revoked.</p></li>
+</ul>
+<p>At most 64 controls per fixture are kept, each value up to 1 KiB; the oldest makes room.</p>
+</section>
 <section id="when-things-drop">
 <h3>When things drop<a class="headerlink" href="#when-things-drop" title="Link to this heading">¶</a></h3>
 <div class="table-wrapper colwidths-auto docutils container">
@@ -753,7 +773,7 @@ app → bridge path.</p></li>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>A fixture drops</p></td>
-<td><p>Its chip greys out (<code class="docutils literal notranslate"><span class="pre">players</span></code> push within 2 s); controls for it get <code class="docutils literal notranslate"><span class="pre">err</span> <span class="pre">offline</span></code> (rate-limited) and are dropped, not queued; the session reconnects with backoff, and the mux re-dials a player down &gt; 20 s. Effect state is the device’s (re-cue if it rebooted blank).</p></td>
+<td><p>Its chip greys out (<code class="docutils literal notranslate"><span class="pre">players</span></code> push within 2 s); the last move of each control is kept for up to 5 s (“Moves during a reconnect”), then it gets <code class="docutils literal notranslate"><span class="pre">err</span> <span class="pre">offline</span></code> (rate-limited); keypoint morphs get it at once; the session reconnects with backoff, and the mux re-dials a player down &gt; 20 s. Effect state is the device’s (re-cue if it rebooted blank).</p></td>
 </tr>
 <tr class="row-odd"><td><p>The bridge loses the relay</p></td>
 <td><p>The relay keeps the app’s socket and tells it <code class="docutils literal notranslate"><span class="pre">bridge</span> <span class="pre">offline</span></code>; app messages meanwhile get the same notice. When the bridge reconnects it sends <code class="docutils literal notranslate"><span class="pre">caps</span></code>, the relay re-opens every live session, says <code class="docutils literal notranslate"><span class="pre">online</span></code>, and the app says hello again. Locks wait out the 30 s grace.</p></td>
@@ -925,6 +945,7 @@ already delivered over the relay).</p></li>
 <li><a class="reference internal" href="#auth">Auth</a></li>
 <li><a class="reference internal" href="#arbitration-multiple-apps-mcp-agents-on-one-bridge">Arbitration (multiple apps + MCP agents on one bridge)</a></li>
 <li><a class="reference internal" href="#multi-fixture-sync">Multi-fixture sync</a></li>
+<li><a class="reference internal" href="#moves-during-a-reconnect">Moves during a reconnect</a></li>
 <li><a class="reference internal" href="#when-things-drop">When things drop</a></li>
 <li><a class="reference internal" href="#ui">UI</a></li>
 </ul>

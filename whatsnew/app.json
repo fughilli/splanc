@@ -3,10 +3,494 @@
  "product": "app",
  "releases": [
   {
+   "version": "1.25.0",
+   "tag": "app-v1.25.0",
+   "name": "app-v1.25.0",
+   "date": "2026-12-31T20:29:47Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.25.0",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "p",
+     "c": [
+      "Gets your lamps ready for firmware 1.20.0, and says more clearly what is wrong when a lamp",
+      {
+       "t": "br"
+      },
+      "\ndoesn't do what you expect. Update the app first, then the lamps."
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Ready for firmware 1.20.0"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "The update brings the newer updater too."
+         ]
+        },
+        " The updater is the small part of the lamp that installs updates. After the firmware, the app puts the newer one on the lamp and shows both parts in one list of steps. The light goes off a few times. If you put it off, the lamp works normally, and its page offers to finish later. This part needs Wi-Fi. For ESP32-C6 lamps. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2619"
+         },
+         "c": [
+          "#2619"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "An interrupted update can be finished over Bluetooth,"
+         ]
+        },
+        " also when the lamp's Wi-Fi is gone. For lamps that have the newer updater. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2423"
+         },
+         "c": [
+          "#2423"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Updating a lamp locked in kiosk mode works."
+         ]
+        },
+        " The app unlocks it with the password it keeps, and the lamp is locked again afterwards. Without the password, the app says at once what to do. Before, the update only waited. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2619"
+         },
+         "c": [
+          "#2619"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Clean up saved looks."
+         ]
+        },
+        " If a lamp has no room for another look, the app shows the looks of effects it doesn't know, and you choose which ones to remove. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2393"
+         },
+         "c": [
+          "#2393"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Forgot the kiosk password?"
+         ]
+        },
+        " A locked lamp's page shows how its power switch opens it again. You can turn this off in the kiosk setup. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2415"
+         },
+         "c": [
+          "#2415"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A lamp left in an old mesh"
+         ]
+        },
+        " can be taken out without a USB cable. Its page shows the steps. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2639"
+         },
+         "c": [
+          "#2639"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "ESP32-P4 lamps:"
+         ]
+        },
+        " a lamp that couldn't start and is waiting for an update says so and has an Update button. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2460"
+         },
+         "c": [
+          "#2460"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Maps and previews"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "The map page says when the lamp doesn't have the map,"
+         ]
+        },
+        " why, and has a button to send it again. The line stays until the lamp has confirmed the map. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2563"
+         },
+         "c": [
+          "#2563"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Previews know the lamp's LED groups."
+         ]
+        },
+        " Effects that use groups now look right in the editor, the effects list, Show mode and Acid Mode, and the AI sees them the same way. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2579"
+         },
+         "c": [
+          "#2579"
+         ]
+        },
+        " ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2611"
+         },
+         "c": [
+          "#2611"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Meshes"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A lamp that can't hear the others"
+         ]
+        },
+        " says so in words, and what helps: move it closer, or check that the others are on. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2602"
+         },
+         "c": [
+          "#2602"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A lamp with an older mesh key"
+         ]
+        },
+        " says so, and you can remove it and add it again. A lamp that is still joining can be removed too. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2439"
+         },
+         "c": [
+          "#2439"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A lamp that can't join its mesh"
+         ]
+        },
+        " says after a minute that it isn't in yet, and what to do: remove it and add it again. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2452"
+         },
+         "c": [
+          "#2452"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Bringing a lamp back"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "An Android phone's hotspot works too,"
+         ]
+        },
+        " if you don't have a second router. The page shows the steps and where to find the lamp's address. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2411"
+         },
+         "c": [
+          "#2411"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Fixed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "The setup for a new fixture no longer opens for a lamp that is already set up. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2424"
+         },
+         "c": [
+          "#2424"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "With an effect that has very many controls (about 15 or more), the app no longer keeps reconnecting. With firmware up to 1.19.5 the connection can still drop twice; then the app says that it can't show this effect's controls. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2432"
+         },
+         "c": [
+          "#2432"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "The app asks for access to MIDI devices only if you have set up a controller. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2601"
+         },
+         "c": [
+          "#2601"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "The AI's cost hints for an effect no longer name work the effect doesn't do. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2564"
+         },
+         "c": [
+          "#2564"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "If a lamp refuses a firmware version for a reason the app doesn't know, the app now says what to do and shows the code. Before, you saw only the code. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2619"
+         },
+         "c": [
+          "#2619"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "A lamp that can't go back to an older firmware version now says why. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2367"
+         },
+         "c": [
+          "#2367"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Settings, Splanc AI credits and About link to the privacy notice. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2528"
+         },
+         "c": [
+          "#2528"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.24.0",
    "tag": "app-v1.24.0",
    "name": "app-v1.24.0",
-   "date": "2026-12-30T13:16:16Z",
+   "date": "2026-12-30T13:35:57Z",
    "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.24.0",
    "prerelease": false,
    "body": [

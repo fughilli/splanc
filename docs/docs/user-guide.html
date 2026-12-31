@@ -273,6 +273,7 @@
 <li class="toctree-l1"><a class="reference internal" href="runbook.html">Runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="firmware-release.html">Firmware releases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -907,7 +908,10 @@ fixture, <strong>Block it for good</strong> (the mesh changes its keys).</p></li
 <li><p><strong>Back up this mesh</strong> gives you one text with the mesh’s admin key. Keep it like a password. On
 another phone, <strong>Use a mesh from another phone</strong> adds the mesh there, so both can manage it.</p></li>
 <li><p>Without that backup only the phone or browser that created a mesh can manage it. If its data is
-cleared, reset each fixture’s mesh from its USB console (<code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">LEAVE</span></code>) and create a new one.</p></li>
+cleared, take each fixture out of the mesh yourself and create a new one: switch it off and on 6
+times, on for about 3 seconds each time. It blinks, and its first light pulses for 2 minutes. In
+that time open the fixture in the app and tap <strong>Take it out of this mesh</strong>. The switching alone
+changes nothing.</p></li>
 </ul>
 </section>
 </section>
@@ -991,6 +995,8 @@ not fit; packed types (<code class="docutils literal notranslate"><span class="p
 <p>Splanc can drive effect parameters from a hardware MIDI controller. Under Settings ▸ MIDI you enable
 MIDI, see connected devices, and give physical controls semantic names: wiggle a knob, type “speed”,
 assign.</p>
+<p>The browser asks for access to MIDI devices when you enable MIDI. After that, Show Mode and Acid
+Mode turn it on by themselves, but only if you have mapped or named a control.</p>
 <p>Those names are global, so any effect with a matching uniform can bind to them. The per-effect
 binding itself lives in the effect editor’s Uniforms pane.</p>
 <section id="endless-encoders">

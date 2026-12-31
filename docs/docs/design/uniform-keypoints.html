@@ -273,6 +273,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../firmware-release.html">Firmware releases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -492,6 +493,18 @@ changed since the save. Uniforms the keypoint doesn’t name keep their live val
 read from the manifest; uniforms past the bound are not keypointed (they keep
 their live value on recall).</p></li>
 <li><p>A 17th keypoint fails with <code class="docutils literal notranslate"><span class="pre">keypoint_full</span></code>.</p></li>
+<li><p>A save the lamp has no room for fails with <code class="docutils literal notranslate"><span class="pre">keypoint_no_space</span></code>. With the feature
+<code class="docutils literal notranslate"><span class="pre">look_cleanup</span></code> the app then offers “Clean up saved looks”: the looks of effects that are
+neither in its library nor in use on the lamp (<code class="docutils literal notranslate"><span class="pre">web/src/net/savedLooks.ts</span></code>). A lamp only
+keeps the FNV-1a of an effect’s id, so they are listed as “Unknown effect” with the looks’
+names. The lamp’s device information offers the same while there are any.
+The app waits 1 s between two removals.</p></li>
+<li><p>A lamp that is busy with its storage can miss a change made for the whole mesh. The app
+sends a let-go slider value, an effect, the brightness or the crossfade that a lamp didn’t
+confirm again, to that lamp only (<code class="docutils literal notranslate"><span class="pre">web/src/net/meshResend.ts</span></code>): at most three times, 2 s
+apart, and none later than about 6 s after the change. A later choice wins: before each
+repeat the app asks the lamp it is connected to for its current value, and drops the repeat
+if that is another one, or if a scene, a loop, a look or another effect came in between.</p></li>
 </ul>
 <p><strong>Storage.</strong></p>
 <ul class="simple">

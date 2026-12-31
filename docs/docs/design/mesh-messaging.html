@@ -273,6 +273,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../firmware-release.html">Firmware releases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -744,9 +745,9 @@ typical member is 2-4 pages (about a second through a gateway behind controls). 
 front end does not serve it yet (it answers <code class="docutils literal notranslate"><span class="pre">unsupported</span></code>).</p></li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">set_topic</span></code></strong> (ClientMessage 170, relayed): <code class="docutils literal notranslate"><span class="pre">values</span></code> set a topic on the member as if
 heard (origin “control”, never re-published; the next real value replaces it); <code class="docutils literal notranslate"><span class="pre">publish</span></code>
-replaces the member’s publish settings (hz 0..50, scope, prefix ≤ 11 bytes; a prefix
-past 4 bytes pushes the IMU’s last topics out of its packet, and the records say which
-were sent). No reply.</p></li>
+replaces the member’s publish settings (hz 0..50, scope, prefix ≤ 11 bytes). Topics that
+don’t fit one packet take turns, the one sent longest ago first; the records give each
+topic’s own rate and age. The member keeps these settings across a restart. No reply.</p></li>
 <li><p>A gateway shares <code class="docutils literal notranslate"><span class="pre">mesh_send{inner:</span> <span class="pre">submit_driver}</span></code> to the named members as a blob, like
 a group module; each loads it on arrival and answers (<code class="docutils literal notranslate"><span class="pre">submit_driver.name</span></code> is what the
 records report).</p></li>

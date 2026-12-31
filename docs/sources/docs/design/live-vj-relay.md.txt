@@ -246,11 +246,30 @@ stored as SHA-256 in `<state dir>/live-clients.json` (mode 0600), one per `clien
   fixtures is the difference of their bridge → player hops (LAN, a few ms), not the
   app → bridge path.
 
+### Moves during a reconnect
+
+A slider's last move must not get lost because the fixture's connection dropped for a second
+(#2567; `agent/src/bridge/heldMoves.ts`). While a fixture is away, and when the connection goes with
+a move unconfirmed, the bridge keeps the newest value of each uniform, the brightness and the
+crossfade, nothing else: a keypoint morph is not repeated. When the fixture is back each goes out
+once, through the same path as a new move, so the fixture's own rules (a locked kiosk) apply as it
+arrives. A kept move is dropped when
+
+- it is 5 s old, counted from the user's move. The app then gets `err offline`.
+- something newer decided the control: another move, or any write to it over this bridge's session
+  (an agent, an app's own frames, a morph). The bridge can't see a change made on the fixture itself
+  or by a client connected to it directly.
+- the effect was changed (uniforms and crossfade; the brightness doesn't depend on it).
+- another client took a Show Mode lock, even if it let go again.
+- another client took the fixture over, or the app's credential was revoked.
+
+At most 64 controls per fixture are kept, each value up to 1 KiB; the oldest makes room.
+
 ### When things drop
 
 | Event | What happens |
 | --- | --- |
-| A fixture drops | Its chip greys out (`players` push within 2 s); controls for it get `err offline` (rate-limited) and are dropped, not queued; the session reconnects with backoff, and the mux re-dials a player down > 20 s. Effect state is the device's (re-cue if it rebooted blank). |
+| A fixture drops | Its chip greys out (`players` push within 2 s); the last move of each control is kept for up to 5 s ("Moves during a reconnect"), then it gets `err offline` (rate-limited); keypoint morphs get it at once; the session reconnects with backoff, and the mux re-dials a player down > 20 s. Effect state is the device's (re-cue if it rebooted blank). |
 | The bridge loses the relay | The relay keeps the app's socket and tells it `bridge offline`; app messages meanwhile get the same notice. When the bridge reconnects it sends `caps`, the relay re-opens every live session, says `online`, and the app says hello again. Locks wait out the 30 s grace. |
 | The bridge restarts | Same, plus in-memory locks are gone; LAN tickets persist. |
 | The app loses its network | Reconnects with backoff (0.5 → 15 s), direct first if it has a ticket. |

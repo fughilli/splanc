@@ -273,6 +273,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../docs/runbook.html">Runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../docs/firmware-release.html">Firmware releases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -563,7 +564,7 @@ within 9 ms. Nobody has recorded a run with a real rock yet.</p>
 <p>The piece with the touch module runs this driver. The <code class="docutils literal notranslate"><span class="pre">topic</span></code> in the first line publishes the
 tap counter to the other pieces:</p>
 <div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="c1">// Driver: read one splanc.touch and publish its tap counter to the other pieces.</span>
-<span class="k">export</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">taps</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="s">&quot;pad/taps&quot;</span><span class="p">;</span>
+<span class="k">export</span><span class="w"> </span><span class="kt">float</span><span class="w"> </span><span class="n">taps</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">topic</span><span class="w"> </span><span class="s">&quot;pad/taps&quot;</span><span class="p">;</span>
 
 <span class="kt">int</span><span class="w"> </span><span class="nf">cfg_addr</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="mi">48</span><span class="p">;</span><span class="w"> </span><span class="p">}</span><span class="w">  </span><span class="c1">// 0x30</span>
 

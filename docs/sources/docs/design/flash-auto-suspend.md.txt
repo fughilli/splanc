@@ -43,6 +43,38 @@ Any other flash or chip keeps the stock behaviour (the boot line says why):
 Each littlefs write is timed in the log (`[fs] wrote <path> <bytes> B us=<µs>`), and the
 render task reports late frames (`[late]`, #594).
 
+## One pause per stretch of drawing (#867, the C6 player)
+
+With the controller resuming the erase after every read, each cache miss of the drawing task
+costs about 55 µs, and one frame has hundreds: a frame of 8 ms took 35 to 50 ms when it was
+drawn during an erase. Nearly every save that erased a used block showed one gap of 50 to 110 ms
+between two LED outputs. Fewer misses (the cache lock, link order) only move that number.
+
+`lm_one_pause.c` keeps the automatic pause and drops the automatic resume. The first miss pauses
+the erase; every later one finds the flash readable at once. The task that waits for the erase
+resumes it the next time it runs, so after everything more urgent. That was 28 pauses per erase
+instead of about 600, and the frame takes 9 ms again.
+
+- **When is an erase done?** A paused chip also reports BUSY = 0, so BUSY alone would call a
+  paused erase finished. The wait looks at the controller's pause flag, BUSY, the chip's own SUS
+  bit, BUSY and the pause flag again. `lm_pause_test` walks through every order of a pause and a
+  resume between those five looks.
+- **It always ends.** After 60 ms of paused time in one erase the 1 kHz tick interrupt goes back
+  to the automatic resume for the rest of it. Most saves of an effect reach that, and their
+  erases take up to about 100 ms; with an effect that never stops drawing the longest was 292 ms.
+- **Waits.** The flash's own table (SFDP) asks for 512 µs between a resume and the next pause, its
+  data sheet for 22 µs after a pause. The controller is set to 800 µs and 25 µs.
+- **A restart during a pause.** The flash isn't reset with the chip and stays paused. The
+  second-stage bootloader, the same file in every published C6 package, resumes it and waits until
+  it is idle before any program starts. Files stay whole: littlefs only erases blocks no file uses.
+- **Only the C6 player.** The updater, the C3 and the P4 are unchanged. The method needs the
+  waiting and the drawing task on one core.
+- **A new ESP-IDF** stops the build in `lm_one_pause.c`: the wait has to be compared with the
+  vendor's again.
+
+`save_freeze_netstack` is the board test: 42 effect changes on storage whose blank blocks were
+filled first.
+
 ## What runs while the flash can't be read (#2109)
 
 Whenever auto-suspend is off (a flash it doesn't support, a chip below v0.2, or the switch-on
@@ -414,6 +446,45 @@ spread over at least 36 frames. Usually there are 2 relocks per generation. If t
 is faster than unlocked but never agreed, it is kept as before and logged `keep-last`. The
 log line also carries `best=` and `redone=` (locks relocked because they did not agree).
 
+**Two are not enough for a light effect (#2404).** Some relocks catch a worse set of lines even
+when nothing disturbs them. In `relock_force_netstack` a good lock probes at 140 k and a bad one at
+153 k. One board, one hold, images in turn: 15 of 338 relocks were bad as shipped, 11 of 325 with
+interrupts off from the end of the frame to the lock, and 13 of 255 with interrupts off for the
+whole relock frame. The relock frame of a bad one takes no longer (`r`), and the bad costs are a
+few fixed levels, so two bad relocks can agree. How often it happens depends on the image: 1-3 % of
+the relocks on main, with 0-3 bad locks kept per run of 100; 8 % and 3-7 on train 1229-629.
+
+One relock says nothing about the next: after a bad first one, 5 of 104 second ones were bad,
+after a good one 63 of 1718. So the best of several is a good lock. A light effect (unlocked frame
+at most `kBoostMaxCycles`) relocks at least `kConfirm` = 5 times and keeps a lock that is within
+1/40 of the best once `kMatches` = 3 earlier relocks agree with it. A best from lighter frames is
+outvoted when `kOutvote` = 6 relocks agree with the slower one. A best that two relocks agreed on is
+the cost of a real lock; from then on only a lock at that cost can outvote anything (train 1231-716:
+good relocks that agreed were outvoted by 7 and 8 bad ones in a row). There are at most `kLightTries` = 16
+relock frames, about 20 ms of boosted time in single frames at least 8 frames apart; usually 5 to 8.
+If none of the first `kRejectTries` = 8 is faster than unlocked, it stops there. A heavy effect keeps
+the two-relock rule.
+
+The first version of this rule (four relocks, one other agreeing) was sized for 8 % bad relocks. On
+30 December 26-29 % were bad (trains 1230-654 and 655, four boards), and 2 of the 4 runs kept a bad
+lock, 5 % slow. Each relock was still independent of the one before. Drawn from those runs' costs,
+the old rule keeps a bad lock in 0.48 % of the generations, the new one in 0.05 %, for 5.9 relocks on
+average instead of 4.4.
+
+On a board (c6-70c6bc, one hold, the image shifted by 1, 2, 4 and 6 KB): 20 to 35 % of the relocks
+were bad, 26 % over all four, and none of 347 kept locks. The old rule, applied to the same relocks,
+keeps 2 bad ones. The relock frame is as long as before (median 203 k cycles, worst 237.5 k; before
+237.2 k). A lock is kept a median of 1.2 s after the first relock's result instead of 0.8 to 1.0 s,
+at worst after 2.6 s instead of 1.6 s; in between the effect runs locked, except for the relock
+frames.
+
+**A kept lock is rechecked.** `kRecheckFrames` = 240 frames after a light effect's lock was kept,
+in a quiet stretch with no flash write in progress, one more relock frame runs. As fast as the old
+lock: done. Faster by more than 1/40: the old one was bad, and is now repaired (`recheck-repaired`
+in the log). Slower: this relock was a bad one, and the recheck runs again in the next quiet
+stretch, 4 times at most; then the generation is probed afresh. There are two rechecks per
+generation, the second 2400 frames after the first.
+
 **The boost is capped to light frames.** The serial logs from #1628's merge train showed
 that a heavy effect's relock frame holds the top priority for a whole heavy frame. The worst
 `r` per test was wifi_cadence 147.7 ms, fx_bench 122.5 ms, loaded_tls 66.9 ms and
@@ -487,6 +558,14 @@ lighter frames than the effect settles to: an OSC deck or a kiosk look whose inp
 after the load probed u = 50 k and every lock at 112 k, and the next generation of the same
 look probed u = 167 k and kept that 112 k lock. Its relock frame is boosted and about 1 ms
 long, so the retry costs no visible frame. A heavy effect isn't retried.
+
+In the logs of 27 to 30 December, 557 of the 607 light cuts with a logged retry had such a
+stale u (more than 1.2x lower than the fresh one), and the lamp ran up to twice as slow until
+the retry (#2485). A lock less far above a stale u was rejected try after try instead, and
+after the eighth the generation stayed unlocked. So the `kProbe` frames after a light effect's
+first lock slower than u measure u again. If it is more than a quarter above the old one, the
+relocks start over at once on the new u. This happens once per generation and not during a
+flash write. Otherwise the relocks go on, or a cut waits for the retry above.
 
 fx_bench now prints the run's counts from the serial log (`[cachelock] N generations: kept,
 rejected, cut; bad relock tries`), so a rising rate stays visible while the gate is green. A

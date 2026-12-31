@@ -273,6 +273,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../firmware-release.html">Firmware releases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -859,14 +860,24 @@ thousands of captures, page reads and reply encodings: zero.</p>
 <td><p>PC (the panic handler’s, or the ROM’s saved PC)</p></td>
 </tr>
 <tr class="row-even"><td><p>11 storage_lost</p></td>
-<td><p>stored data was lost (<code class="docutils literal notranslate"><span class="pre">lm_incident_storage_lost</span></code>). Tag <code class="docutils literal notranslate"><span class="pre">storage</span></code> / <code class="docutils literal notranslate"><span class="pre">storage-c6</span></code>: the storage did not mount and was left untouched. Else the tag is the file: <code class="docutils literal notranslate"><span class="pre">map.pb</span></code> or <code class="docutils literal notranslate"><span class="pre">fx.pb</span></code> refused at start, <code class="docutils literal notranslate"><span class="pre">tls_id.bin</span></code> damaged and made again. No second record while the ring holds one with the same tag and arg, so a file that stays broken takes one, not one per start</p></td>
-<td><p>1 = the storage was full</p></td>
+<td><p>stored data was lost (<code class="docutils literal notranslate"><span class="pre">lm_incident_storage_lost</span></code>). Tag <code class="docutils literal notranslate"><span class="pre">storage</span></code> / <code class="docutils literal notranslate"><span class="pre">storage-c6</span></code>: the storage did not mount and was left untouched. Else the tag is the file: <code class="docutils literal notranslate"><span class="pre">map.pb</span></code> or <code class="docutils literal notranslate"><span class="pre">fx.pb</span></code> refused at start, <code class="docutils literal notranslate"><span class="pre">tls_id.bin</span></code> damaged and made again. <code class="docutils literal notranslate"><span class="pre">driver.pb</span></code>: the saved sensor driver did not start (it stays stored; the next start tries it again). No second record while the ring holds one with the same tag and arg, so a file that stays broken takes one, not one per start</p></td>
+<td><p>1 = the storage was full, 2 = no memory for it</p></td>
 <td><p>0 not loaded at start, 1 not saved</p></td>
 </tr>
 <tr class="row-odd"><td><p>12 effect_cut</p></td>
 <td><p>the running effect gave no colour for some LEDs: <code class="docutils literal notranslate"><span class="pre">shade()</span></code> ran over the VM’s step limit (a loop that never ends) or is faulty. Those LEDs keep their last colour. One record per load of an effect</p></td>
 <td><p></p></td>
 <td><p>LEDs in that frame</p></td>
+</tr>
+<tr class="row-even"><td><p>13 kiosk_off</p></td>
+<td><p>kiosk mode was turned off with the power rhythm (kiosk-mode.md “Recovery”); taken in the start that did it</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>14 mesh_way_out</p></td>
+<td><p>taken out of its mesh, or added to one, through the way out (mesh.md “The way out”); tag <code class="docutils literal notranslate"><span class="pre">left</span></code> or <code class="docutils literal notranslate"><span class="pre">added</span></code>, then <code class="docutils literal notranslate"><span class="pre">:wifi</span></code> or <code class="docutils literal notranslate"><span class="pre">:ble</span></code>. Listed again at the next 20 power-ons, since the ring is lost with the power</p></td>
+<td><p>unix time, 0 = unknown</p></td>
+<td><p>1 left, 2 added</p></td>
 </tr>
 <tr class="row-even"><td><p>15 test</p></td>
 <td><p>the console’s <code class="docutils literal notranslate"><span class="pre">INCIDENT</span> <span class="pre">TEST</span></code></p></td>

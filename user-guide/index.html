@@ -408,7 +408,7 @@
 <li>A fixture asking to join shows up with <strong>Admit</strong>. Admit only your own.</li>
 <li>Tap a member to <strong>Remove</strong> it (it leaves and can be added again) or, for a lost or given-away fixture, <strong>Block it for good</strong> (the mesh changes its keys).</li>
 <li><strong>Back up this mesh</strong> gives you one text with the mesh's admin key. Keep it like a password. On another phone, <strong>Use a mesh from another phone</strong> adds the mesh there, so both can manage it.</li>
-<li>Without that backup only the phone or browser that created a mesh can manage it. If its data is cleared, reset each fixture's mesh from its USB console (<code>MESH LEAVE</code>) and create a new one.</li>
+<li>Without that backup only the phone or browser that created a mesh can manage it. If its data is cleared, take each fixture out of the mesh yourself and create a new one: switch it off and on 6 times, on for about 3 seconds each time. It blinks, and its first light pulses for 2 minutes. In that time open the fixture in the app and tap <strong>Take it out of this mesh</strong>. The switching alone changes nothing.</li>
 </ul>
 </div>
 </article>
@@ -466,6 +466,7 @@
 <h3>MIDI controllers</h3>
 <p class="summary">Name physical knobs and bind them to effect parameters.</p>
 <p>Splanc can drive effect parameters from a hardware MIDI controller. Under Settings ▸ MIDI you enable MIDI, see connected devices, and give physical controls semantic names: wiggle a knob, type &quot;speed&quot;, assign.</p>
+<p>The browser asks for access to MIDI devices when you enable MIDI. After that, Show Mode and Acid Mode turn it on by themselves, but only if you have mapped or named a control.</p>
 <p>Those names are global, so any effect with a matching uniform can bind to them. The per-effect binding itself lives in the effect editor's Uniforms pane.</p>
 <h4>Endless encoders</h4>
 <p>Show Mode's MIDI map binds encoders to browse the effects list, in absolute or relative mode (see Show Mode &amp; the mixing deck). <strong>Set up Midi Fighter Twister</strong> switches a Twister's encoders to relative mode from here.</p>
