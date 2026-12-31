@@ -123,5 +123,36 @@ class FramePathRefs(unittest.TestCase):
         self.assertEqual(stray(), {})
 
 
+RULES = """flash-first: .text._ZL10shade_leds* .text.lm_fx_update
+# --- main.cpp's own frame code, LAST
+flash-first: .text._ZL11render_taskPv
+"""
+LOOP = "_ZL10shade_ledsmbPN12lm_longframe4HoldEm.constprop.0"
+
+
+class ShadeLoop(unittest.TestCase):
+    """frame_path_pinned_test's check that the per-LED loop stays out of main.cpp's frame code."""
+
+    def run_check(self, syms, block, g):
+        return gate.shade_loop_pinned(syms, block, g, RULES)
+
+    def test_a_pinned_loop_passes(self):
+        syms = {LOOP: (0x100, 80), "_ZL11render_taskPv": (0x9000, 4000)}
+        g = {LOOP: {"lm_fx_shade"}, "_ZL11render_taskPv": {LOOP}}
+        self.assertEqual(self.run_check(syms, set(syms), g), {})
+
+    def test_an_inlined_loop_fails(self):
+        syms = {"_ZL11render_taskPv": (0x9000, 4000)}
+        g = {"_ZL11render_taskPv": {"lm_fx_shade"}}
+        bad = self.run_check(syms, set(syms), g)
+        self.assertIn("_ZL10shade_leds", bad)
+        self.assertIn("_ZL11render_taskPv", bad)
+
+    def test_an_unpinned_loop_fails(self):
+        syms = {LOOP: (0x40000, 80), "_ZL11render_taskPv": (0x9000, 4000)}
+        bad = self.run_check(syms, {"_ZL11render_taskPv"}, {LOOP: {"lm_fx_shade"}})
+        self.assertEqual(list(bad), [LOOP])
+
+
 if __name__ == "__main__":
     unittest.main()
