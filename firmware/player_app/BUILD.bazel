@@ -2352,6 +2352,7 @@ cc_library(
         "systimer_guard.h",
         "cache_lock.h",
         "long_frame.h",
+        "heap_fail_log.h",
         "main.cpp",
         "safe_start.cpp",
         "safe_start.h",
@@ -2696,6 +2697,7 @@ cc_library(
         "devlog_keep.h",
         "devlog_wire.h",
         "dhcp_reply.h",
+        "heap_fail_log.h",
         "icmp_echo.h",
         "join_guard.h",
         "mdns_schedule.h",
@@ -3095,6 +3097,7 @@ P4_PLAYER_MODULES = select({
         "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "heap_fail_log.h",
         "improv_ble.h",
         "led_config.h",
         "link_stubs.cpp",
@@ -3413,6 +3416,7 @@ cc_binary(
         "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "heap_fail_log.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -3524,6 +3528,7 @@ cc_binary(
         "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "heap_fail_log.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -3832,6 +3837,18 @@ cc_test(
 cc_library(
     name = "safe_start_core",
     hdrs = ["safe_start_core.h"],
+)
+
+cc_library(
+    name = "heap_fail_log",
+    hdrs = ["heap_fail_log.h"],
+)
+
+cc_test(
+    name = "heap_fail_log_test",
+    srcs = ["heap_fail_log_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [":heap_fail_log"],
 )
 
 cc_test(
@@ -4502,6 +4519,7 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "heap_fail_log.h",
         "mesh_block_class.h",
         "mesh_disc_pause.h",
         "mesh_glue.h",
@@ -4635,6 +4653,7 @@ py_test(
         "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "heap_fail_log.h",
         "link_transport.cpp",
         "look_cleanup.h",
         "main.cpp",
@@ -4685,6 +4704,7 @@ py_test(
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "look_cleanup.h",
+        "heap_fail_log.h",
         "main.cpp",
         "mesh_glue.h",  # the mesh tick stack (#2126)
         "mini_board.cpp",
