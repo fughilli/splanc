@@ -76,7 +76,9 @@ function lamp(state: MeshStateInfo, token: Uint8Array | null = TOKEN): Lamp {
 }
 
 const member = (keyEpoch: number): MeshStateInfo => ({ member: true, phase: 3, keyEpoch });
-const joining: MeshStateInfo = { member: false, phase: 2, keyEpoch: 1 };
+const joining: MeshStateInfo = { member: false, phase: 2, keyEpoch: 1, siteSecret: false };
+const cantJoin: MeshStateInfo = { ...joining, siteSecret: true };
+const STUCK = /Not in “Home” yet\. If this doesn't change, remove the lamp from the mesh and add it again\./;
 
 /** `admin`: this app holds the mesh's admin key. `token`: the lamp's token it kept. */
 async function open(l: Lamp, o: { admin?: boolean; token?: Uint8Array | null; keyEpoch?: number } = {}): Promise<{ el: HTMLElement; dropped: number[] }> {
@@ -218,5 +220,58 @@ test("still joining, another phone's mesh: only with the lamp's own token", asyn
   await press(held.el, "Take it out of this mesh", "Take it out");
   assert.equal(l.state.on, false);
   held.el.remove();
+  await advance(3500);
+});
+
+test("doesn't get in, and nobody has to approve it: said after a minute, then removed", async () => {
+  const l = lamp(cantJoin);
+  const { el } = await open(l, { token: TOKEN });
+  assert.match(text(el), /Joining “Home”…/);
+  await advance(55_000);
+  assert.doesNotMatch(text(el), STUCK, "a normal join passes through this");
+  await advance(10_000);
+  assert.match(text(el), STUCK);
+  assert.doesNotMatch(text(el), /Waiting to be admitted/);
+  assert.equal(el.querySelectorAll("button").length, 1, "removing it is the only action");
+  await press(el, "Remove from mesh", "Remove");
+  assert.equal(l.state.on, false);
+  el.remove();
+  await advance(3500);
+});
+
+test("the line goes as soon as the lamp is in, or looks for its mesh again", async () => {
+  for (const next of [member(2), { ...cantJoin, phase: 1 }]) {
+    const l = lamp(cantJoin);
+    const { el } = await open(l);
+    await advance(65_000);
+    assert.match(text(el), STUCK);
+    Object.assign(l.state, next);
+    await advance(3500);
+    assert.doesNotMatch(text(el), STUCK);
+    Object.assign(l.state, cantJoin);
+    await advance(30_000);
+    assert.doesNotMatch(text(el), STUCK, "and the minute starts again");
+    el.remove();
+    await advance(3500);
+  }
+});
+
+test("a lamp someone has to let in, or one joining an open mesh, never gets that line", async () => {
+  for (const [state, line] of [[joining, /Waiting to be admitted to “Home”/], [{ ...cantJoin, discovering: true }, /Joining an open mesh nearby/]] as const) {
+    const { el } = await open(lamp(state));
+    await advance(70_000);
+    assert.match(text(el), line);
+    assert.doesNotMatch(text(el), STUCK);
+    el.remove();
+    await advance(3500);
+  }
+});
+
+test("no key for its mesh here: the way out is shown, not a \"remove it\" this app can't do", async () => {
+  const { el } = await open(lamp({ ...cantJoin, adminKey: true }), { admin: false, token: null });
+  await advance(70_000);
+  assert.doesNotMatch(text(el), /remove the lamp from the mesh/);
+  assert.match(text(el), /update this fixture first/);
+  el.remove();
   await advance(3500);
 });

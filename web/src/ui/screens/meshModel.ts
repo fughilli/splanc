@@ -82,21 +82,31 @@ export interface MeshSectionModel {
   /** In a mesh this app has no key for: whether its way out is open now, only by the off/on
    * steps, or not in its firmware. null: not such a lamp. */
   wayOut: "open" | "steps" | "update" | null;
+  /** Joining, though it was given everything it needs to be in the mesh: nobody has to approve
+   * it. Every join passes through this for a few seconds; OlderKeyWait says when to tell the
+   * user it is stuck. */
+  cantJoin: boolean;
 }
 
-/** How long a fixture gets to catch up by itself before the section says its key is older. */
+/** The status line of a fixture that stays in `cantJoin`. */
+export function cantJoinLine(meshName: string): string {
+  return `Not in “${meshName}” yet. If this doesn't change, remove the lamp from the mesh and add it again.`;
+}
+
+/** How long a fixture gets to catch up (or join) by itself before the section says it didn't. */
 export const OLDER_KEY_WAIT_MS = 60_000;
 /** Not looked at for this long (the sheet was closed; the poll is 3 s): the wait starts again. */
 const OLDER_KEY_GAP_MS = 15_000;
 
-/** The wait before the older-key note, for one connection: it outlives a re-rendered sheet. */
+/** The wait before the older-key note (or the can't-join line), for one connection: it outlives
+ * a re-rendered sheet. */
 export class OlderKeyWait {
   private since = 0;
   private seen = 0;
 
-  /** Note what the fixture said now; true once it has been so for OLDER_KEY_WAIT_MS. */
-  due(olderKey: boolean, nowMs: number): boolean {
-    if (!olderKey) {
+  /** Note whether it is so now; true once it has been so for OLDER_KEY_WAIT_MS. */
+  due(now: boolean, nowMs: number): boolean {
+    if (!now) {
       this.seen = 0;
       return false;
     }
@@ -339,7 +349,7 @@ export function meshListenNote(l: MeshListenInfo | undefined): MeshListenNote | 
 /** The section for `s` (the connected fixture's state), `rec` (this app's record of its
  * mesh, if any) and `selfName` (the connected fixture's name). */
 export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | undefined, selfName: string, canWayOut = false): MeshSectionModel {
-  const base: MeshSectionModel = { kind: "none", meshName: "", node: 0, status: "", members: [], pending: [], canControl: false, bridgeMember: false, mode: null, nearby: [], nearbyMeshes: 0, listenNote: null, olderKey: false, wayOut: null };
+  const base: MeshSectionModel = { kind: "none", meshName: "", node: 0, status: "", members: [], pending: [], canControl: false, bridgeMember: false, mode: null, nearby: [], nearbyMeshes: 0, listenNote: null, olderKey: false, cantJoin: false, wayOut: null };
   if (!s || !s.on) {
     const link = "Link this fixture with your other Splanc fixtures so they change together, on the same frame.";
     return { ...base, status: s?.discovering ? `${link} Until then it joins any open mesh (show mode) it hears nearby.` : link, listenNote: meshListenNote(s?.listen) };
@@ -349,12 +359,14 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
   const wayOut = !locked ? null : (s.wayOutS ?? 0) > 0 ? "open" : canWayOut ? "steps" : "update";
   if (!isMemberOf(s)) {
     const waiting = s.phase === 2;
+    const cantJoin = waiting && !!s.siteSecret && !s.discovering;
     return {
       ...base,
       kind: "joining",
       meshName,
       node: s.node ?? 0,
-      status: s.discovering ? "Joining an open mesh nearby…" : waiting ? `Waiting to be admitted to “${meshName}”` : `Looking for “${meshName}”…`,
+      cantJoin,
+      status: s.discovering ? "Joining an open mesh nearby…" : cantJoin ? `Joining “${meshName}”…` : waiting ? `Waiting to be admitted to “${meshName}”` : `Looking for “${meshName}”…`,
       wayOut,
     };
   }
@@ -401,6 +413,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
     listenNote: s.listen?.state === 7 ? meshListenNote(s.listen) : null,
     olderKey: kind === "admin" && n === 1 && keyEpochOlder(s.keyEpoch, rec?.keyEpoch),
     wayOut,
+    cantJoin: false,
   };
 }
 
