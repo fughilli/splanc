@@ -998,6 +998,13 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       },
       {
         body: [
+          "The browser asks for access to MIDI devices when you enable MIDI. After that, Show " +
+            "Mode and Acid Mode turn it on by themselves, but only if you have mapped or named " +
+            "a control.",
+        ],
+      },
+      {
+        body: [
           "Those names are global, so any effect with a matching uniform can bind to them. " +
             "The per-effect binding itself lives in the effect editor's Uniforms pane.",
         ],
