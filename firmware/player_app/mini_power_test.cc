@@ -63,36 +63,155 @@ static void test_ina_tmp() {
   assert(exp_out1(false, false) == 0xF0 && exp_out1(true, false) == 0xF1 && exp_out1(true, true) == 0xF3);
 }
 
+// A port that comes on at `t`; returns the time of its first round as "on".
+static uint32_t port_on(Port &p, uint32_t t) {
+  while (p.state() != Port::kOn) {
+    assert(p.step(t, true, false));
+    t += 50;
+  }
+  return t;
+}
+
+// Rounds of 50 ms with the fault line held low until the port goes off; returns how long it took.
+static uint32_t until_off(Port &p, uint32_t &t) {
+  const uint32_t t0 = t;
+  while (p.step(t, true, true)) t += 50;
+  return t - t0;
+}
+
 static void test_port() {
-  PortPolicy pol;
+  const PortPolicy pol;
   Port p;
   // Off -> ramping; the fault line is low during the ramp and means nothing.
-  assert(p.step(0, true, true, pol) && p.state() == Port::kRamping);
-  assert(p.step(50, true, true, pol) && p.state() == Port::kRamping);
-  assert(p.step(100, true, false, pol) && p.state() == Port::kOn);
-  // A trip: EN low, back off 1 s, ramp again.
-  assert(!p.step(200, true, true, pol) && p.state() == Port::kBackoff && p.tries() == 1);
-  assert(!p.step(1100, true, false, pol));
-  assert(p.step(1200, true, false, pol) && p.state() == Port::kRamping);
-  assert(p.step(1300, true, false, pol) && p.state() == Port::kOn);
+  assert(p.step(0, true, true) && p.state() == Port::kRamping);
+  assert(p.step(50, true, true) && p.state() == Port::kRamping);
+  assert(p.step(100, true, false) && p.state() == Port::kOn);
+  // A real trip: the eFuse is latched, so the line stays low. After 2 s of it EN goes low (which
+  // is what clears the latch), 1 s of back-off, then a new ramp.
+  uint32_t t = 200;
+  assert(until_off(p, t) == 2000 && p.state() == Port::kBackoff && p.tries() == 1 && p.trips() == 1);
+  assert(!p.tripped_over() && p.dips() == 0);
+  assert(!p.step(t + 900, true, true));
+  assert(p.step(t + 1000, true, true) && p.state() == Port::kRamping);
+  assert(p.step(t + 1100, true, false) && p.state() == Port::kOn);
   // Healthy for 10 s: the count resets.
-  assert(p.step(11300, true, false, pol) && p.tries() == 0);
-  // Repeated trips back off doubling and lock out after max_tries.
-  uint32_t t = 20000;
+  assert(p.step(t + 11100, true, false) && p.tries() == 0);
+  // Trips in a row back off doubling and lock out after max_tries.
+  t = 20000;
   for (int i = 1; i <= pol.max_tries; i++) {
-    assert(!p.step(t, true, true, pol) && p.state() == Port::kBackoff && p.tries() == i);
-    t += (pol.backoff_ms << (i - 1));
-    assert(p.step(t, true, false, pol) && p.state() == Port::kRamping);
+    assert(until_off(p, t) == 2000 && p.state() == Port::kBackoff && p.tries() == i);
+    t += pol.backoff_ms << (i - 1);
+    assert(p.step(t, true, true) && p.state() == Port::kRamping);
     t += pol.ramp_ms;
-    assert(p.step(t, true, false, pol) && p.state() == Port::kOn);
+    assert(p.step(t, true, false) && p.state() == Port::kOn);
     t += 10;
   }
-  assert(!p.step(t, true, true, pol) && p.state() == Port::kLockout);
-  assert(!p.step(t + 100000, true, false, pol) && p.state() == Port::kLockout);
+  assert(until_off(p, t) == 2000 && p.state() == Port::kLockout);
+  assert(!p.step(t + 100000, true, false) && p.state() == Port::kLockout);
   // Only the user turning it off clears the lockout.
-  assert(!p.step(t + 100001, false, false, pol) && p.state() == Port::kOff);
-  assert(p.step(t + 100002, true, true, pol) && p.state() == Port::kRamping);
+  assert(!p.step(t + 100001, false, false) && p.state() == Port::kOff);
+  assert(p.step(t + 100002, true, true) && p.state() == Port::kRamping);
   assert(p.trips() == (uint32_t)pol.max_tries + 2);
+  // A strip that is shorted from the start: the line never comes up. Off 2 s after the ramp time.
+  Port s;
+  uint32_t u = 0;
+  assert(until_off(s, u) == pol.ramp_ms + pol.confirm_ms && s.state() == Port::kBackoff);
+  // Long rounds: 2 s with fewer than ten reads are not enough.
+  Port l;
+  uint32_t v = port_on(l, 0);
+  for (int i = 0; i < 9; i++) assert(l.step(v += 400, true, true));
+  assert(!l.step(v += 400, true, true));
+  // Across the clock's wrap.
+  Port w;
+  uint32_t x = port_on(w, 0xfffffa00u);
+  assert(until_off(w, x) == 2000);
+}
+
+// A port without a strip beside one with a strip: the eFuse blocks reverse current and pulls the
+// line low for a moment, again and again. The port stays on, nothing counts as a trip, and the
+// limiter both ports share never dims the strip.
+static void test_port_dips() {
+  uint32_t seed = 7;
+  auto rnd = [&](uint32_t n) {  // xorshift: two draws in a round must not hang together
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return seed % n;
+  };
+  for (uint32_t percent : {1u, 30u, 85u}) {  // of the reads that find the line low
+    Port empty, strip;
+    Limiter lim;
+    uint32_t now = 0, low = 0, off_edges = 0;
+    bool was_e = false, was_s = false;
+    for (int i = 0; i < 2 * 3600 * 20; i++, now += 50) {
+      // As in the driver: a low line is read a second time in the same round.
+      const bool first = i > 10 && rnd(100) < percent, line_low = first && rnd(100) < percent;
+      if (first && !line_low) empty.glimpsed();
+      low += first;
+      const bool e = empty.step(now, true, line_low), s = strip.step(now, true, false);
+      if (i > 10 && ((e && !was_e) || (s && !was_s))) lim.at_most(26);  // a port that comes on
+      if (i > 10) lim.step(256, true);
+      off_edges += was_e && !e;
+      was_e = e;
+      was_s = s;
+      assert(e && s && lim.q8() == 256);
+    }
+    assert(off_edges == 0 && empty.trips() == 0 && empty.tries() == 0 && empty.state() == Port::kOn);
+    uint32_t ms = 0;
+    const uint32_t dips = empty.take_dips(&ms);
+    assert(low > 0 && dips > 0 && dips <= low && ms < 2000);
+    assert(empty.dips() == 0 && strip.take_dips(&ms) == 0);
+  }
+  // Exactly: low for 1.95 s and high once is a dip, and the 2 s start over.
+  Port p;
+  uint32_t t = port_on(p, 0);
+  for (int k = 0; k < 3; k++) {
+    for (int i = 0; i < 40; i++, t += 50) assert(p.step(t, true, true));
+    assert(p.step(t, true, false) && p.state() == Port::kOn && p.trips() == 0);
+    t += 50;
+  }
+  uint32_t ms = 0;
+  assert(p.take_dips(&ms) == 3 && ms == 2000);
+  assert(until_off(p, t) == 2000 && p.trips() == 1);
+  // Switched off by the user with the line low: off at once, and nothing is carried over.
+  Port q;
+  t = port_on(q, 0);
+  for (int i = 0; i < 30; i++, t += 50) assert(q.step(t, true, true));
+  assert(!q.step(t, false, true) && q.state() == Port::kOff);
+  t = port_on(q, t + 50);
+  assert(until_off(q, t) == 2000);
+}
+
+// A slow part needs 160 ms for 12 V, more than the 100 ms of the ramp time: no trip.
+static void test_port_slow_start() {
+  for (uint32_t up_ms : {60u, 100u, 160u, 400u}) {
+    Port p;
+    for (uint32_t t = 0; t < 1000; t += 50) {
+      assert(p.step(t, true, t < up_ms));
+      const bool on = t >= up_ms && t >= 100;
+      assert(p.state() == (on ? Port::kOn : Port::kRamping));
+    }
+    assert(p.trips() == 0 && p.dips() == 0 && p.tries() == 0);
+  }
+}
+
+// Over-current: the monitor's alert pulls the line, off in the round that sees both.
+static void test_port_over_current() {
+  Port a;
+  uint32_t u = port_on(a, 0);
+  assert(a.step(u, true, false, true) && a.trips() == 0);  // the line is high: a garbled read
+  assert(!a.step(u + 50, true, true, true) && a.state() == Port::kBackoff);
+  assert(a.trips() == 1 && a.tripped_over());
+  // In the middle of a wait for a latched trip, too.
+  Port p;
+  uint32_t t = port_on(p, 0);
+  for (int i = 0; i < 5; i++, t += 50) assert(p.step(t, true, true));
+  assert(!p.step(t, true, true, true) && p.tripped_over());
+  // Charging a strip's capacitors during the ramp is none, at its end it is.
+  Port q;
+  assert(q.step(0, true, true, true) && q.step(50, true, true, true));
+  assert(!q.step(100, true, true, true) && q.state() == Port::kBackoff);
+  assert(kPortTripMa == 1700 && kPortTripMa > (int32_t)kPortMaxMa);
 }
 
 static void test_rail() {
@@ -524,9 +643,10 @@ static void test_lost_reads() {
       assert(en && port.state() == Port::kOn && rail.state() == Rail::kReady);
     }
     assert(lost > 10000);
-    // A fault flag acts with the first good read.
-    while (!round(5000, true)) assert(en);
-    assert(!en && port.state() == Port::kBackoff);
+    // A latched trip is found although reads get lost: only good ones count.
+    const uint32_t t_low = now;
+    while (en) round(5000, true);
+    assert(port.state() == Port::kBackoff && now - t_low >= 2000 && now - t_low <= 2600);
     for (int i = 0; i < 200; i++) round(5000, false);
     assert(en);
     // The chip disappears: off within 0.5 s, and no fault that stays.
@@ -672,6 +792,9 @@ int main() {
   test_contract();
   test_ina_tmp();
   test_port();
+  test_port_dips();
+  test_port_slow_start();
+  test_port_over_current();
   test_rail();
   test_rail_comes_back();
   test_uptime();

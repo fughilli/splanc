@@ -207,11 +207,23 @@ inline uint8_t exp_out1(bool en0, bool en1) { return 0xF0 | (en0 ? 1 : 0) | (en1
 
 // ---------------------------------------------------------------- port enable / fault policy
 // One eFuse port. The fault line is low while the port is off or still ramping (PG below
-// 4.04 V), so it only means a fault once the port has been on for the ramp time. A trip
-// latches the eFuse: drive EN low, back off (doubling), retry; after kMaxTries trips in a row
-// the port locks out until the user turns it off and on again.
+// 4.04 V), so it only means a fault once the port has been on for the ramp time.
+//
+// One low read is no trip. The eFuse also pulls PG low while it blocks reverse current (TI
+// SLVSFC9C, Table 7-5), and it does that on a port without a strip: its output keeps its charge
+// (4.7 uF into 142k) while the other port's load pulls the rail down for a moment. That ends by
+// itself; a tripped TPS259474L stays off until EN goes low (Table 7-3). So a trip is a line that
+// reads low throughout confirm_ms, and one high read proves there is none. Waiting costs nothing:
+// the eFuse has switched off or limits the current without us. A low line at kPortTripMa or more
+// (the monitor's alert pulls it) switches the port off at once.
+//
+// After a trip: drive EN low, back off (doubling), retry; after max_tries trips in a row the
+// port locks out until the user turns it off and on again.
+constexpr int32_t kPortTripMa = 1700;  // below the eFuse's 1.80 A minimum trip
 struct PortPolicy {
-  uint32_t ramp_ms = 100;        // dV/dt 0.2 V/ms: 12 V in ~60 ms
+  uint32_t ramp_ms = 100;        // dV/dt 0.2 V/ms: 12 V in ~60 ms (a slow part: ~160 ms)
+  uint32_t confirm_ms = 2000;    // the line reads low throughout: a trip
+  uint8_t confirm_reads = 10;    // and at least this many times
   uint32_t backoff_ms = 1000;    // first retry
   uint32_t max_backoff_ms = 30000;
   uint8_t max_tries = 5;
@@ -231,31 +243,36 @@ class Port {
     }
   }
   // want: the user/effect wants the port on AND the rail allows it. fault_low: the fault line
-  // reads low. Returns EN.
-  bool step(uint32_t now, bool want, bool fault_low, const PortPolicy &p = PortPolicy()) {
+  // reads low. over: its monitor reads kPortTripMa or more; without a low
+  // line that is a garbled read. Returns EN.
+  bool step(uint32_t now, bool want, bool fault_low, bool over = false, const PortPolicy &p = PortPolicy()) {
     if (!want) {
       st_ = kOff;
       tries_ = 0;
+      reads_ = 0;
       return false;
     }
+    over = over && fault_low;
     switch (st_) {
       case kOff:
         start_ramp(now, p);
         break;
       case kRamping:
         if ((int32_t)(now - t_) >= 0) {
-          if (fault_low) {
-            trip(now, p);
-          } else {
+          if (over || latched(now, fault_low, p)) {
+            trip(now, over, p);
+          } else if (!fault_low) {
             st_ = kOn;
             t_ = now;
+            reads_ = 0;
           }
         }
         break;
       case kOn:
-        if (fault_low) {
-          trip(now, p);
-        } else if (tries_ && (int32_t)(now - t_) >= (int32_t)p.healthy_ms) {
+        if (!fault_low && reads_) dipped(now - low_at_);
+        if (over || latched(now, fault_low, p)) {
+          trip(now, over, p);
+        } else if (!fault_low && tries_ && (int32_t)(now - t_) >= (int32_t)p.healthy_ms) {
           tries_ = 0;
         }
         break;
@@ -270,14 +287,44 @@ class Port {
   State state() const { return st_; }
   uint8_t tries() const { return tries_; }
   uint32_t trips() const { return trips_; }
+  bool tripped_over() const { return over_; }  // the last trip was an over-current
+  // The caller saw the line low and high again within one round.
+  void glimpsed() {
+    if (st_ == kOn && reads_ == 0) dipped(0);  // else step() counts the one it ends
+  }
+  // The dips since the last call, and the longest one (0: shorter than a round).
+  uint32_t take_dips(uint32_t *longest_ms) {
+    const uint32_t n = dips_;
+    *longest_ms = longest_ms_;
+    dips_ = longest_ms_ = 0;
+    return n;
+  }
+  uint32_t dips() const { return dips_; }
 
  private:
+  void dipped(uint32_t ms) {
+    dips_++;
+    if (ms > longest_ms_) longest_ms_ = ms;
+  }
+  // The line has read low every time for confirm_ms.
+  bool latched(uint32_t now, bool fault_low, const PortPolicy &p) {
+    if (!fault_low) {
+      reads_ = 0;
+      return false;
+    }
+    if (reads_ == 0) low_at_ = now;
+    if (reads_ < 255) reads_++;
+    return reads_ >= p.confirm_reads && now - low_at_ >= p.confirm_ms;
+  }
   void start_ramp(uint32_t now, const PortPolicy &p) {
     st_ = kRamping;
     t_ = now + p.ramp_ms;
+    reads_ = 0;
   }
-  void trip(uint32_t now, const PortPolicy &p) {
+  void trip(uint32_t now, bool over, const PortPolicy &p) {
     trips_++;
+    over_ = over;
+    reads_ = 0;
     if (++tries_ > p.max_tries) {
       st_ = kLockout;
       return;
@@ -291,6 +338,9 @@ class Port {
   uint8_t tries_ = 0;
   uint32_t trips_ = 0;
   uint32_t t_ = 0;
+  bool over_ = false;
+  uint8_t reads_ = 0;  // low reads in a row since low_at_
+  uint32_t low_at_ = 0, dips_ = 0, longest_ms_ = 0;
 };
 
 // ---------------------------------------------------------------- LED rail 5 / 12 V

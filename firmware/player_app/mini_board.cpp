@@ -38,8 +38,8 @@ constexpr uint32_t kPeriodMs = 50;
 constexpr uint32_t kPdPeriodMs = 2000;
 constexpr uint32_t kTempPeriodMs = 1000;
 // Fault lines are only trusted with the expander answering; without it the ports stay off.
-constexpr uint16_t kAlertMa = 1700;
-constexpr uint16_t kSoftStartQ8 = 26;  // ~1/10  // INA soft alert per port, below the eFuse's 1.80 A min trip
+constexpr uint16_t kSoftStartQ8 = 26;  // ~1/10
+constexpr uint32_t kDipLogMs = 60000;
 
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 Snapshot g_snap;                       // published under g_mux
@@ -302,7 +302,7 @@ bool ina_setup(int i, bool log = true) {
   if (ok && i < 2) {
     // Port monitors: a soft over-current alert onto the port's fault line (active low, the
     // wire-OR with the eFuse PG), below the eFuse's trip.
-    ok = wr(kInaRegLimit, ina_sol_limit(kAlertMa, kInas[i].shunt_uohm)) && wr(kInaRegMask, kInaMaskSol);
+    ok = wr(kInaRegLimit, ina_sol_limit(kPortTripMa, kInas[i].shunt_uohm)) && wr(kInaRegMask, kInaMaskSol);
   }
   return ok;
 }
@@ -407,6 +407,7 @@ void task(void *) {
   bool drain_wait = false, drain_said = false, stayed = false;
   bool r12_try = false;  // mini_r12try is set
   Port ports[2];
+  Every dip_log[2];
   PortPolicy pol;
   Snapshot s;
   bool en_out[2] = {false, false};
@@ -533,6 +534,18 @@ void task(void *) {
     if (g_exp_up) {
       uint8_t in0 = 0, o = 0, c = 0;
       exp_fresh = rd8(kAddrExpander, kExpRegIn0, &in0) || rd8(kAddrExpander, kExpRegIn0, &in0);
+      // Low on a port that is on: a second look 5 ms later. High then: no trip (Port, mini_power.h).
+      const uint8_t on = (en_out[0] ? kExpFault0 : 0) | (en_out[1] ? kExpFault1 : 0);
+      if (exp_fresh && (on & ~in0)) {
+        vTaskDelay(pdMS_TO_TICKS(5));
+        uint8_t again = 0;
+        if (rd8(kAddrExpander, kExpRegIn0, &again)) {
+          for (int i = 0; i < 2; i++) {
+            if (on & ~in0 & again & (i ? kExpFault1 : kExpFault0)) ports[i].glimpsed();
+          }
+          in0 |= again & on;
+        }
+      }
       if (exp_fresh) s.exp_in0 = in0;
       // A port that is on and reads as tripped: the expander may have reset between two reads
       // and switched it off. No trip is counted before its setup was read.
@@ -558,7 +571,7 @@ void task(void *) {
     if (g_clear) {
       g_clear = false;
       rail.clear_fault();
-      for (auto &p : ports) p.step(now, false, false, pol);  // off clears a lockout
+      for (auto &p : ports) p.step(now, false, false, false, pol);  // off clears a lockout
     }
     // Any supply: the ramped switch (rail_soft_ramp) keeps the converter's inrush off the input,
     // so 12 V from a plain 5 V USB source works too (the budget then caps the strips at ~0.2 A).
@@ -654,7 +667,21 @@ void task(void *) {
       const bool want = ((g_port_want >> i) & 1) && ro.ports_allowed && s.exp_ok && s.ina_ok[i];
       const bool fault_low = !(s.exp_in0 & fault_bits[i]);
       // Only a fresh read may move a port that is wanted: after a ramp, an old one still says "off".
-      if (exp_fresh || !want) en_out[i] = ports[i].step(now, want, fault_low, pol);
+      const bool over = fresh[i] && s.ma[i] >= kPortTripMa;
+      const uint32_t trips = ports[i].trips();
+      if (exp_fresh || !want) en_out[i] = ports[i].step(now, want, fault_low, over, pol);
+      if (ports[i].trips() != trips) {
+        Log().printf("[mini] port %d TRIPPED (%s) at %ld mA: off, %s\n", i,
+                     ports[i].tripped_over() ? "over-current" : "fault line low for 2 s", (long)s.ma[i],
+                     ports[i].state() == Port::kLockout ? "LOCKOUT until it is switched off and on" : "retries by itself");
+      }
+      if (ports[i].dips() && dip_log[i].due(now, kDipLogMs)) {
+        dip_log[i].mark(now);
+        uint32_t ms = 0;
+        const uint32_t n = ports[i].take_dips(&ms);
+        Log().printf("[mini] port %d: fault line low for a moment, %lu times, longest %lu ms, %ld mA: no trip\n", i,
+                     (unsigned long)n, (unsigned long)ms, (long)s.ma[i]);
+      }
       s.port_want[i] = (g_port_want >> i) & 1;
       s.port[i] = ports[i].state();
       s.port_tries[i] = ports[i].tries();
