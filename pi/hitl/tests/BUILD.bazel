@@ -246,6 +246,7 @@ py_test(
         "//pi/hitl/ci:verdict_core",
         "//pi/hitl/harness",
         "//pi/hitl/harness:hitl_e2e_lib",
+        "//pi/hitl/harness:hitl_led_capture_lib",
         "//pi/hitl/observability/metrics:ingest_lib",
         "@rules_python//python/runfiles",
         "@rules_requirements//python",

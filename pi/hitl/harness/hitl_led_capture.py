@@ -65,7 +65,7 @@ from typing import Dict, List, Tuple
 import hitl_ws
 from hardware_config_pattern import expected_decoded_pixels
 from hitl_client import Reservation, ReserveError, daemon_call
-from led_capture_core import aborted_twice, acquisition_aborted, reacquired_note
+from led_capture_core import AbortWait, aborted_twice, acquisition_aborted, reacquired_note
 from led_pattern import (
     best_structural_capture,
     counting_message,
@@ -340,30 +340,43 @@ def capture_via_daemon(server: str, device: str, samples: int) -> List[Tuple[int
     return [(p["r"], p["g"], p["b"]) for p in (res_json.get("pixels") or [])]
 
 
+_ABORT_WAIT = AbortWait()  # one per test run: it counts and bounds over all captures
+
+
 def capture(res: Reservation, device: str, samples: int) -> List[Tuple[int, int, int]]:
-    """Run `hitl-capture` in the reservation container; return decoded pixels."""
+    """Run `hitl-capture` in the reservation container; return decoded pixels.
+
+    For a lamp showing a picture that stays: after a double abort of the analyzer this
+    waits and acquires again (led_capture_core.AbortWait), so the pixels can be up to a
+    minute younger than the call."""
     argv = ["hitl-capture", "--json"]
     if device:
         argv += ["--dut", device]
     if samples:
         argv += ["--samples", str(samples)]
-    for attempt in (1, 2):
+
+    def once() -> Tuple[int, str]:
         proc = res.ssh(argv, capture=True, timeout=120)
-        out = (proc.stdout or "") + (proc.stderr or "")
-        if proc.returncode == 0:
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+    for attempt in (1, 2):
+        rc, out = _ABORT_WAIT.acquire(once)
+        if rc == 0:
             break
         # An empty acquisition (led_capture_core.acquisition_aborted) is the analyzer's
         # fault, not the DUT's: acquire once more. A trigger that never fired "after Ns"
-        # is a wire finding and fails at once, as does a second abort.
+        # is a wire finding and fails at once.
         if aborted_twice(out):
+            more = f", and in {_ABORT_WAIT.retries} later tries" if _ABORT_WAIT.retries else ""
             raise SystemExit(
                 "[capture] the logic analyzer returned no samples twice (the broker acquired"
-                f" again itself): an analyzer failure, not a finding about the lamp\n{out[-2000:]}"
+                f" again itself){more}: an analyzer failure, not a finding about the lamp"
+                f"\n{out[-2000:]}"
             )
         if attempt == 1 and acquisition_aborted(out):
             print("[capture] analyzer acquisition aborted (empty capture); again", flush=True)
             continue
-        raise SystemExit(f"[capture] hitl-capture failed (rc={proc.returncode})\n{out[-2000:]}")
+        raise SystemExit(f"[capture] hitl-capture failed (rc={rc})\n{out[-2000:]}")
     # The tool prints one JSON object (pixels live under "pixels").
     line = next((ln for ln in out.splitlines() if ln.strip().startswith("{")), "")
     if not line:
