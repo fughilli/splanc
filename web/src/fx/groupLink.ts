@@ -16,7 +16,7 @@ import type { LedMapperClient } from "../net/client";
 import type { MeshResultInfo } from "../net/mesh";
 import { MESH_MEMBER_BAD_MODULE, MESH_MEMBER_MODULE_TOO_LARGE, MESH_MEMBER_STALE_MODULE } from "../net/meshEffect";
 import type { LedGroupsDoc } from "../geom/ledGroups";
-import { generateGroupModule, type FxGroupModule, type FxGroups } from "./preview";
+import { GROUP_MODULE_MAX_BYTES_WIDE, generateGroupModule, type FxGroupModule, type FxGroups, type FxPreview } from "./preview";
 
 /** What the link steps need of a device connection (LedMapperClient has it all; tests
  * pass a fake). */
@@ -175,13 +175,32 @@ export function canLink(features: Iterable<string>): boolean {
 
 /** A device's module size cap: its FX_MAX_BYTES (16 KiB with "fx_wide", else 4 KiB). */
 export function maxModuleBytesFor(features: Iterable<string>): number {
-  for (const f of features) if (f === "fx_wide") return 16384;
+  for (const f of features) if (f === "fx_wide") return GROUP_MODULE_MAX_BYTES_WIDE;
   return 4096;
 }
 
 /** D-705: a group effect on firmware that can't link it is refused on that lamp. */
 export function linkUnsupportedMessage(name: string): string {
   return `${name}: update firmware to use groups (this firmware can't run effects that use LED groups)`;
+}
+
+/** Bind a fixture's groups into a host preview VM running `fxb`, so its group queries
+ * answer as they do on the lamp; without groups they read their defaults. `live` says
+ * whether the VM is still wanted once the module is generated (it may be disposed by
+ * then). Effects without group queries are left alone. */
+export async function linkPreview(
+  vm: Pick<FxPreview, "linkModule" | "clearLink">,
+  fxb: Uint8Array,
+  groups: LedGroupsDoc | null,
+  ledCount: number,
+  live: () => boolean = () => true,
+  gen: ModuleGenerator = generateGroupModule,
+): Promise<void> {
+  if (!usesGroups(fxb)) return;
+  const m = groups && groups.groups.length > 0 ? await gen(fxb, toFxGroups(groups), ledCount, 0, GROUP_MODULE_MAX_BYTES_WIDE) : null;
+  if (!live()) return;
+  if (m?.ok && m.fxm.length > 0) vm.linkModule(m.fxm, ledCount);
+  else vm.clearLink();
 }
 
 /** An `.fxm` with every slot empty: binding it puts every group query of the core at its

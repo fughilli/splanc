@@ -13,7 +13,7 @@ import type { UniformValueFlat } from "../../net/proto";
 
 export type PeerClient = Pick<
   LedMapperClient,
-  "isConnected" | "welcome" | "submitEffect" | "setEffect" | "sendCrossfade" | "syncClock" | "setTimeBase"
+  "isConnected" | "welcome" | "peekStoredMap" | "pullStoredMap" | "submitModule" | "submitEffect" | "setEffect" | "sendCrossfade" | "syncClock" | "setTimeBase"
 > & { live: Pick<LedMapperClient["live"], "setUniform" | "setUniforms" | "commit"> };
 
 /** What a deck should do. A paused one keeps its effect loaded and doesn't run. */
@@ -32,6 +32,8 @@ export interface PeerHost {
   /** Open a connection to the lamp `key`; `changed` on every (dis)connect. */
   open(key: string, changed: () => void): PeerLink | null;
   compile(source: string): Promise<Uint8Array | null>;
+  /** Send what `code` needs on the lamp first (its LED group module, fx/groupSend.ts). */
+  beforeSend(client: PeerClient, code: Uint8Array): Promise<unknown>;
   /** Something about a lamp changed that the screen shows. */
   onChange(): void;
   now?: () => number;
@@ -157,6 +159,7 @@ class Peer {
     } else {
       const code = await this.show.host.compile(want.source);
       if (!code) throw new Error("the effect doesn't compile");
+      await this.show.host.beforeSend(c, code);
       await c.submitEffect(want.effectId, code, true, deck);
       this.given[deck] = program;
     }

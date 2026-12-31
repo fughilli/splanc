@@ -265,6 +265,7 @@ function host(log: string[]): WatchHost {
     live: () => null,
     uniforms: () => [{ slot: 0, value: [1] }],
     topology: () => null,
+    linkGroups: async (_vm, fxb) => void log.push(`groups for ${fxb.length} B`),
     showColors: (c) => log.push(c ? `show ${c[0]}` : "show live"),
     stepLive: () => log.push("step"),
     pausedChanged: (p) => log.push(p ? "paused" : "resumed"),
