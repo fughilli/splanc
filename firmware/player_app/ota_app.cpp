@@ -57,6 +57,7 @@ bool g_network_required = false; // the loader was online when it booted us
 const esp_partition_t *g_loader = nullptr;
 const esp_partition_t *g_slot = nullptr;
 uint32_t g_handoff_at = 0;       // restart into the loader then (0 = none)
+bool g_plain = false;            // ... or a plain restart, the loader not involved
 bool g_older_offer = false;      // ... with an older package, over an image that isn't proven
 uint32_t g_app_version = 0;      // manifest version of this image (0 unknown)
 bool g_version_checked = false;
@@ -109,10 +110,19 @@ void schedule_handoff(uint8_t handoff) {
     p.putUChar("handoff", handoff);
     p.end();
   }
+  g_plain = false;
   g_handoff_at = millis() + 400;  // after the reply is on the wire
   if (g_handoff_at == 0) g_handoff_at = 1;
   // In a mesh: the gateway stops waiting for this fixture now, not one timeout per
   // operation for as long as the update takes (ctrldrop C11). Out with the next tick.
+  if (netstack_mesh_leaving) netstack_mesh_leaving();
+}
+
+// A plain restart in 400 ms (no note: the next start is the app's, as after a power cut).
+void schedule_handoff_plain() {
+  g_handoff_at = millis() + 400;
+  if (g_handoff_at == 0) g_handoff_at = 1;
+  g_plain = true;
   if (netstack_mesh_leaving) netstack_mesh_leaving();
 }
 
@@ -445,19 +455,21 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable
   uint32_t now = millis();
   if (g_handoff_at != 0 && (int32_t)(now - g_handoff_at) >= 0) {
     g_handoff_at = 0;
-    Log().printf("[ota] restarting into the loader\n");
+    const bool plain = g_plain;
+    g_plain = false;
+    Log().printf(plain ? "[ota] restarting (asked for)\n" : "[ota] restarting into the loader\n");
     delay(50);
     planned_restart_prep();
     // As late as possible, and not if the image has just proved itself. If it isn't cleared, the
     // loader refuses the package.
-    if (g_older_offer && !lm_trial::version_is_floor(g_pending >= kTrial, g_last)) {
+    if (!plain && g_older_offer && !lm_trial::version_is_floor(g_pending >= kTrial, g_last)) {
       Preferences p;
       if (p.begin(kOtaNs, false)) {
         lm_trial::note_older_offer(p);
         p.end();
       }
     }
-    if (g_loader) esp_ota_set_boot_partition(g_loader);
+    if (!plain && g_loader) esp_ota_set_boot_partition(g_loader);
     esp_restart();
   }
   if (g_later) later_poll(now, render_alive, reachable);
@@ -578,9 +590,21 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
         schedule_handoff(OTA_HANDOFF_STAY);
         return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
       }
-      g_handoff_at = 0;
+      // A restart into the loader still to come is called off, as always.
+      if (g_handoff_at != 0 && !g_plain) {
+        g_handoff_at = 0;
+        lm_ldrw::cancel_stay();
+        return status_reply(OTA_STATE_IDLE, nullptr, out, cap);
+      }
       lm_ldrw::cancel_stay();
-      return status_reply(OTA_STATE_IDLE, nullptr, out, cap);
+      if (g_handoff_at != 0) return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
+      // Otherwise a plain restart (the clean starts a loader write needs, without a power cut).
+      if (const char *why = lm_trial::plain_restart_refusal(ota_app_proven(), lm_ldrw::counted(),
+                                                            lm_ldrw::active()))
+        return status_reply(OTA_STATE_IDLE, why, out, cap);
+      Log().printf("[ota] restart asked for: in 400 ms\n");
+      schedule_handoff_plain();
+      return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
     default:
       return 0;
   }

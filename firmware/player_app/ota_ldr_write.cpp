@@ -595,6 +595,8 @@ bool poll(uint32_t now, bool stable, const Situation &sit) {
   return true;
 }
 
+bool counted() { return g_counted; }
+
 uint8_t update_way() {
   const uint8_t w = ota_ldrw_update_way(g_loader);
   if (w == OTA_LDRW_WAY_PROVE_FIRST) {
