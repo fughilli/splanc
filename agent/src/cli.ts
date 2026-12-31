@@ -125,7 +125,7 @@ function sweepHostsFromEnv(): (() => string[]) | undefined {
   };
 }
 
-function makeHub(p: Parsed, root: string, opts: { allow?: () => PlayerAllow } = {}): Hub {
+function makeHub(p: Parsed, root: string, opts: { allow?: () => PlayerAllow; onlyHosts?: boolean } = {}): Hub {
   const hz = flag(p, "stream-hz");
   const pin = flag(p, "pin");
   const sweepHosts = sweepHostsFromEnv();
@@ -133,6 +133,7 @@ function makeHub(p: Parsed, root: string, opts: { allow?: () => PlayerAllow } = 
   return new Hub({
     root,
     hosts: p.flags.get("host") ?? [],
+    ...(opts.onlyHosts ? { onlyHosts: true } : {}),
     mdns: !flag(p, "no-mdns"),
     ...(hz ? { streamHz: Number(hz) } : {}),
     ...(pin ? { pin } : {}),
@@ -152,7 +153,7 @@ async function oneShot(p: Parsed, root: string): Promise<number> {
     return 0;
   }
   const t0 = performance.now();
-  const hub = makeHub(p, root);
+  const hub = makeHub(p, root, { onlyHosts: true });
   setFxHostRoot(root); // the wasm loads on the first compile/preview, not here
   const telemetry = hubTelemetry(root);
   const server = createServer(hub, { library: localLibrary(), compileTelemetry: telemetry });

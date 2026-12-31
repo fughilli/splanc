@@ -96,6 +96,9 @@ export const BUSY_RETRY_MS = [250, 500, 750, 1000, 1250, 1500];
 
 export interface HubOptions {
   hosts?: string[];
+  /** A call that names no players goes to `hosts` only, not to every player this hub
+   * remembers (a CLI command with --host). */
+  onlyHosts?: boolean;
   /** Bundle root (compiler/, simulator/, bundle.json). */
   root: string;
   streamHz?: number;
@@ -339,6 +342,8 @@ export class Hub {
     }
     const want = sel === undefined ? [] : Array.isArray(sel) ? sel : [sel];
     if (want.length === 0) {
+      const hosts = this.opts.onlyHosts ? (this.opts.hosts ?? []) : [];
+      if (hosts.length > 0) return this.atHosts(hosts);
       if (all.length === 1) return all;
       // The implicit target is the players that answer; a lost one is still
       // targeted by name (and its error says why it's unreachable).
@@ -347,6 +352,18 @@ export class Hub {
       return this.defaultTarget(all);
     }
     return this.selectNamed(all, want);
+  }
+
+  /** The players at these hosts. A host nobody was found at is an error, never a reason to
+   * fall back to other players. */
+  private atHosts(hosts: string[]): PlayerRecord[] {
+    const out = new Map<string, PlayerRecord>();
+    for (const h of hosts) {
+      const p = this.registry.forHost(h);
+      if (!p) throw new ToolError(`no player found at ${h}`);
+      out.set(p.id, p);
+    }
+    return [...out.values()];
   }
 
   private defaultTarget(all: PlayerRecord[]): PlayerRecord[] {

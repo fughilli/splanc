@@ -108,12 +108,13 @@ Demo night (docs/guides/demo-stage.md):
                                        --api-key-file f). --lan serves the LAN too, behind a key
 
 Every device command takes --players <name|room|mac|all>[,...] (default: the
-only player, or all of them when they form one room); keypoint commands also
-take --deck 0|1 (FX deck A/B, default 0).
+--host players; without --host the only player, or all of them when they form
+one room); keypoint commands also take --deck 0|1 (FX deck A/B, default 0).
 
 Options:
   --host <name|ip[:port]>  a player (repeatable). With hosts given there is no
-                           mDNS wait or sweep: the call goes straight to them
+                           mDNS wait or sweep, and a command without --players
+                           goes to these players only
   --no-mdns                don't browse mDNS
   --quiet                  no progress lines on stderr
   --pin <sha256>           pin the TLS certificate (default: the one first seen)
