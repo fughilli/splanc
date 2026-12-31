@@ -43,6 +43,7 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager
 
+import console_ask
 from hitl_mesh_spike import Dut, _flash, _runfile
 from mesh_gang import acquire_gang
 from mesh_smoke_core import (
@@ -92,19 +93,10 @@ class MeshDut(Dut):
         return self.since(i)
 
     def nb(self) -> dict:
-        # The console drops what its CDC buffer can't hold, input included: a MESH NB the
-        # firmware never saw has no reply at all (CI: c's third NB of a formation poll got no
-        # `nbend`, and the TimeoutError failed a mesh that had formed). One resend, like stats().
-        for attempt in (1, 2):
-            m = self.mark()
-            self.send("MESH NB")
-            try:
-                self.mesh("nbend", m, 5.0)
-                break
-            except TimeoutError:
-                if attempt == 2:
-                    raise
-        return neighbours(self.since(m))
+        def read(lines: list[str]) -> dict | None:
+            return neighbours(lines) if any("[mesh] nbend" in t for t in lines) else None
+
+        return console_ask.ask(self, "MESH NB", read, second_s=5.0)
 
     def stats(self) -> dict:  # type: ignore[override]
         # The console drops what its CDC buffer can't hold (input and output), end marker or

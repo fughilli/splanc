@@ -45,6 +45,7 @@ import sys
 import time
 from contextlib import ExitStack
 
+import console_ask
 import hitl_metrics
 from hitl_mesh_range import RangeDut, _bring_up, _effect, _key
 from mesh_smoke_core import is_reset, render
@@ -66,19 +67,10 @@ def _log(msg: str) -> None:
 
 
 def _nb(d: RangeDut, peer: str):
-    for attempt in (1, 2):
-        m = d.mark()
-        d.send("MESH NB")
-        try:
-            d.mesh("nbend", m, 5.0)
-        except TimeoutError:
-            if attempt == 2:
-                raise
-            continue
-        s = link(d.since(m), peer)
-        if s is not None:
-            return s
-    raise RuntimeError(f"{d.label}: no nb line for {peer}")
+    def read(lines: list[str]):
+        return link(lines, peer) if any("[mesh] nbend" in t for t in lines) else None
+
+    return console_ask.ask(d, "MESH NB", read, second_s=5.0)
 
 
 def _stream(a: RangeDut, b_id: str, n: int, iv_us: int, tag: int) -> None:
@@ -112,23 +104,18 @@ def _lift_cap(duts: list[RangeDut], db: int, stack: ExitStack, record: dict) -> 
     reset: the release park, the next flash or a crash bring the rig's cap back. On any other
     exit (pass, failure, exception, SIGTERM) the ExitStack restores it here."""
     for d in duts:
-        m = d.mark()
-        d.send("WIFI TXATTEN")
-        rig = int(re.search(_CAP, d.wait_raw(_CAP, 5.0, m)).group(1))
+        rig = int(re.search(_CAP, console_ask.ask(d, "WIFI TXATTEN")).group(1))
         record[f"txatten_rig_{d.label}"] = rig
 
         def restore(d: RangeDut = d, rig: int = rig) -> None:
             try:
-                m = d.mark()
-                d.send(f"WIFI TXATTEN {rig} temp")
-                _log(f"{d.label}: cap restored: {d.wait_raw(_CAP, 5.0, m)}")
+                got = console_ask.ask(d, f"WIFI TXATTEN {rig} temp")
+                _log(f"{d.label}: cap restored: {got}")
             except Exception as e:  # noqa: BLE001 — the DUT's persisted cap returns on reset
                 _log(f"{d.label}: cap not restored ({e!r}); it returns on the DUT's next reset")
 
         stack.callback(restore)
-        m = d.mark()
-        d.send(f"WIFI TXATTEN {db} temp")
-        got = d.wait_raw(_CAP, 5.0, m)
+        got = console_ask.ask(d, f"WIFI TXATTEN {db} temp")
         record[f"txatten_{d.label}"] = got
         _log(f"{d.label}: rig cap {rig} dB; for the test: {got}")
 
@@ -145,7 +132,7 @@ def _held(a: RangeDut, b_id: str, args: argparse.Namespace) -> tuple[Phase, Phas
     for k in range(args.held_blocks):
         got: dict[str, tuple[int, int]] = {}
         for j, mode in enumerate(("auto", "fixed") if k % 2 == 0 else ("fixed", "auto")):
-            a.cmd(f"MESH TXP {mode}", "ok", 5.0)
+            a.ask(f"MESH TXP {mode}")
             _stream(a, b_id, args.block_frames, args.iv_us, (100 + 2 * k + j) & 0xFF)
             time.sleep(0.5)
             s1 = _nb(a, b_id)
@@ -160,7 +147,7 @@ def _held(a: RangeDut, b_id: str, args: argparse.Namespace) -> tuple[Phase, Phas
                 ref.tx_fail += lost
             s = s1
         pairs.append(Pair(*got["auto"], *got["fixed"], *loop))
-    a.cmd("MESH TXP auto", "ok", 5.0)
+    a.ask("MESH TXP auto")
     held.attempts = sum(p.held_attempts for p in pairs)
     ref.attempts = sum(p.ref_attempts for p in pairs)
     held.rate = sum(p.held_ok for p in pairs) / max(held.attempts, 1)
@@ -174,6 +161,7 @@ def _held(a: RangeDut, b_id: str, args: argparse.Namespace) -> tuple[Phase, Phas
 
 
 def run(args: argparse.Namespace) -> int:
+    console_ask.report_at_exit("mesh_txpower")
     record: dict = {"args": {k: v for k, v in vars(args).items() if k != "fxb_bytes"}}
     R = Result()
     with ExitStack() as stack:
@@ -196,7 +184,7 @@ def run(args: argparse.Namespace) -> int:
                 # Diagnostics: the per-attempt ACK rate at fixed levels, with discovery's
                 # BLE scan as it is and capped to 0 on both DUTs (is the loss the power, or
                 # the radio time BLE takes?).
-                a.cmd("MESH TXP fixed", "ok", 5.0)
+                a.ask("MESH TXP fixed")
                 rows = []
                 for scan in ("auto", "0"):
                     for d in duts:
@@ -227,7 +215,7 @@ def run(args: argparse.Namespace) -> int:
                 # Diagnostics: fixed 0x14 against fixed --ab-low, interleaved ABBA in short
                 # blocks so the channel's load (other rigs, BLE, the AP) hits both alike:
                 # does the low level itself cost ACKs, or did the time between phases?
-                a.cmd("MESH TXP fixed", "ok", 5.0)
+                a.ask("MESH TXP fixed")
                 tot = {0x14: [0, 0], args.ab_low: [0, 0]}
                 blocks = []
                 for k in range(args.ab_blocks):
@@ -251,14 +239,14 @@ def run(args: argparse.Namespace) -> int:
                 for p, (ok, att) in tot.items():
                     _log(f"ab total pwr=0x{p:02x}: {ok}/{att} = {ok / max(att, 1):.4f}")
             # Baseline: adaptive off, every frame at the top level.
-            a.cmd("MESH TXP fixed", "ok", 5.0)
+            a.ask("MESH TXP fixed")
             a.cmd(f"MESH PWR {0x14}", "ok", 5.0)
             mk = a.mark()
             R.fixed = _phase("fixed", a, b_id, args.frames, args.iv_us, 71)
             R.render_fixed = render(a.since(mk))
             # Adaptive from the top: the loop at work, then settled.
             a.cmd(f"MESH TXP start {0x14}", "ok", 5.0)
-            a.cmd("MESH TXP auto", "ok", 5.0)
+            a.ask("MESH TXP auto")
             mk = a.mark()
             R.converge = _phase("converge", a, b_id, args.converge_frames, args.iv_us, 72)
             R.held, R.ref, R.pairs, R.rssi = _held(a, b_id, args)

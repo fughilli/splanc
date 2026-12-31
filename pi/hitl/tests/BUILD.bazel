@@ -49,6 +49,7 @@ py_test(
         "test_clock_rtc_absent_core.py",
         "test_clock_sntp_core.py",
         "test_connect_render_core.py",
+        "test_console_ask.py",
         "test_ctrl_budget.py",
         "test_daemon_restart.py",
         "test_darwin_session_env.py",

@@ -39,6 +39,7 @@ import threading
 import time
 from contextlib import ExitStack
 
+import console_ask
 from hitl_mesh_smoke import MeshDut, _flash, _load_effect, _runfile, _start_bridge, _wait_lease
 from mesh_gang import acquire_gang
 from mesh_range_core import (
@@ -149,9 +150,8 @@ def _effect(duts: list[RangeDut], args: argparse.Namespace) -> bool:
 
 def _key(duts: list[RangeDut], args: argparse.Namespace, mesh_id: str, site: str) -> dict:
     for d in duts:
+        console_ask.ask(d, "MESH ON", first_s=10.0)
         m = d.mark()
-        d.send("MESH ON")
-        d.mesh("ok", m, 10.0)
         d.send(f"MESH KEY {mesh_id} {site}", secret=True)
         d.mesh("ok", m, 5.0, mesh_id=mesh_id)
     for d in duts:
