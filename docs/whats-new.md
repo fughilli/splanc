@@ -12,10 +12,6 @@ doesn't do what you expect. Update the app first, then the lamps.
 
 #### Ready for firmware 1.20.0
 
-- **The update brings the newer updater too.** The updater is the small part of the lamp that
-  installs updates. After the firmware, the app puts the newer one on the lamp and shows both
-  parts in one list of steps. The light goes off a few times. If you stop in between, the
-  lamp works normally, and its page offers to finish. This part needs Wi-Fi. (#2619 #2428)
 - **An interrupted update can be finished over Bluetooth,** also when the lamp's Wi-Fi is
   gone. For lamps that have the newer updater. (#2423)
 - **Clean up saved looks.** If a lamp has no room for another look, the app shows the looks
