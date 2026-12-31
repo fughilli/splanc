@@ -70,6 +70,7 @@ import {
   validateMidiMappings,
 } from "../../midi/agentSummary";
 import { midiStore } from "../../store/midiStore";
+import { enableIfMapped, hasNamedControls } from "../../midi/autoEnable";
 import { midiManager } from "../../midi/manager";
 import { effectStore } from "../../store/effectStore";
 import { chatLogStore, newChatLogSessionId } from "../../store/chatLogStore";
@@ -974,7 +975,6 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   }
 
   function midiListSummary(): string {
-    void midiManager.enable().catch(() => undefined);
     return sharedMidiListSummary({
       uniforms: lastUniforms,
       semantics: midiStore.semantics(),
@@ -1193,6 +1193,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
       void initMap();
       raf = requestAnimationFrame(tick);
       midiRouter.attach();
+      enableIfMapped(hasNamedControls());
       // Remote chat drive (repro-on-device): feed queued prompts into ask().
       unregisterChatDriver = registerChatDriver((text) => ask(text));
       freeNote.hidden = isAiConfigured();
