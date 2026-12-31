@@ -69,6 +69,9 @@ export interface KnownDevice {
   wifiSetup?: WifiSetup;
   /** An update that was started and not seen to finish (store/lampRecovery.ts). */
   unfinishedUpdate?: UnfinishedUpdate;
+  /** The release whose updater didn't start on this lamp (net/updaterStep.ts "earlier"): that
+   * one isn't offered again. */
+  updaterTried?: string;
   /** ISO timestamp of the last successful connection. */
   lastSeen: string;
 }
@@ -151,6 +154,7 @@ function normalize(d: Partial<KnownDevice> & { id: string; wssUrl: string }): Kn
     ...(d.fwGitCommit !== undefined ? { fwGitCommit: d.fwGitCommit } : {}),
     ...(d.fwGitDirty !== undefined ? { fwGitDirty: d.fwGitDirty } : {}),
     ...(d.fwVersion !== undefined ? { fwVersion: d.fwVersion } : {}),
+    ...(typeof d.updaterTried === "string" ? { updaterTried: d.updaterTried } : {}),
     ...(d.captureStride !== undefined ? { captureStride: d.captureStride } : {}),
     ...(d.lanUrl ? { lanUrl: d.lanUrl } : {}),
     ...(d.lastAddr ? { lastAddr: d.lastAddr } : {}),
@@ -510,6 +514,13 @@ class DeviceStore {
     this.mutate(id, (d) => {
       if (update) d.unfinishedUpdate = update;
       else delete d.unfinishedUpdate;
+    });
+  }
+
+  setUpdaterTried(id: string, version: string): void {
+    if (!this.get(id) || this.get(id)?.updaterTried === version) return;
+    this.mutate(id, (d) => {
+      d.updaterTried = version;
     });
   }
 
