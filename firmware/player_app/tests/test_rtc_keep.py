@@ -26,17 +26,19 @@ import unittest
 # The heap-failure records (main.cpp g_heap_fail_slots, heap_fail_log.h Slots) are cleared at
 # every boot and need not survive anything: they go past everything else.
 ALLOW_PAST = ("g_keep_store", "s_seq_carryE", "s_deaf_next_bootE", "g_heap_fail_slots")
-# Where the kept records and the retained device log sit (offset, size into .rtc_noinit) on main
-# since #1880 (safe start's g_kept took the place of 1.19.5's OTA crash counter, s_crash_count
-# + s_crash_magic at +0x3E8). A device that updates reads what the old version left at these
-# offsets, so nothing may move them without a reviewed edit here.
+# Where the kept records and the retained device log sit (offset, size into .rtc_noinit) in
+# 1.20.0. Safe start's g_kept (#1880) took the place of 1.19.5's OTA crash counter at +0x3E8,
+# and grew to 16 B with #2456, which moved the clock carry and the device log after it (each
+# has a magic and a check: across that update they read empty, never wrong). A device that
+# updates reads what the old version left at these offsets, so nothing may move them without
+# a reviewed edit here.
 PINNED = {
     "_ZL11g_boot_mark": (0x000, 0x18),
     "_ZN12_GLOBAL__N_17g_storeE": (0x018, 0x3D0),
-    "_ZN12_GLOBAL__N_16g_keptE": (0x3E8, 0xC),
-    "_ZL13g_clock_carry": (0x3F4, 0x1C),
-    "_ZN9lm_devlogL13g_close_storeE": (0x410, 0xB0),
-    "_ZN9lm_devlogL12g_keep_storeE": (0x4C0, 0xC18),
+    "_ZN12_GLOBAL__N_16g_keptE": (0x3E8, 0x10),
+    "_ZL13g_clock_carry": (0x3F8, 0x1C),
+    "_ZN9lm_devlogL13g_close_storeE": (0x414, 0xB0),
+    "_ZN9lm_devlogL12g_keep_storeE": (0x4D8, 0xC18),
 }
 # Objects the C6 player must keep (mangled-name substrings).
 MUST_KEEP = ("g_boot_mark", "N12_GLOBAL__N_17g_storeE", "N12_GLOBAL__N_16g_keptE")
