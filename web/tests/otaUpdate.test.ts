@@ -24,7 +24,9 @@ import {
   type OtaDevice,
   type OtaProgress,
   type UpdateLink,
+  pullUpdate,
 } from "../src/net/otaUpdate";
+import { rescueErrorText } from "../src/net/bleRescue";
 
 function u32le(n: number): number[] {
   return [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
@@ -846,10 +848,77 @@ test("a P4 lamp that can't take an old version says why, without a code", async 
   });
 });
 
-test("a refusal without a text of its own still shows its code", async () => {
-  const dev = FakeDevice.inAppDevice();
-  dev.otaBegin = async () => dev.status("STATE_FAILED", "bad_signature");
-  await assert.rejects(updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7, true, 16), fast), /refused the image: bad_signature/);
+const REFUSED = "The lamp refused this version (code made_up_code). Pick a newer one, or tell us the code.";
+
+test("a refusal this app has no words for: what to do, and the code", async () => {
+  // To the app, to a lamp in its updater, to one that updates in its app and to one that
+  // downloads by itself; over Wi-Fi and over Bluetooth.
+  const inUpdater = new FakeDevice();
+  inUpdater.mode = "loader";
+  inUpdater.welcome = inUpdater.makeWelcome();
+  for (const dev of [new FakeDevice(), inUpdater, FakeDevice.inAppDevice()]) {
+    for (const overBluetooth of [false, true]) {
+      (dev as FakeDevice & { overBluetooth?: boolean }).overBluetooth = overBluetooth;
+      dev.otaBegin = async () => dev.status("STATE_FAILED", "made_up_code");
+      await assert.rejects(updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7, true, dev.inApp ? 16 : 0), fast), (e: unknown) => {
+        assert.ok(e instanceof OtaError);
+        assert.equal(e.code, "made_up_code");
+        assert.equal(e.message, REFUSED);
+        assert.equal(rescueErrorText(e), REFUSED, "the Bluetooth rescue says the same");
+        return true;
+      });
+    }
+  }
+  const pulls = new FakeDevice();
+  pulls.otaBegin = async () => pulls.status("STATE_FAILED", "made_up_code");
+  await assert.rejects(pullUpdate(pulls, pkg(new Uint8Array(9000).fill(0xe9), 7).slice(0, 108), fast), (e: unknown) => (e as Error).message === REFUSED);
+});
+
+test("refused after everything was sent, or stopped on the way: the code too", async () => {
+  const end = FakeDevice.inAppDevice();
+  end.otaFinish = async () => end.status("STATE_FAILED", "made_up_code");
+  await assert.rejects(updateFirmware(end, pkg(new Uint8Array(9000).fill(0xe9), 7, true, 16), fast), (e: unknown) => (e as Error).message === REFUSED);
+  const mid = FakeDevice.inAppDevice();
+  mid.otaChunk = async () => mid.status("STATE_FAILED", "made_up_code");
+  await assert.rejects(updateFirmware(mid, pkg(new Uint8Array(9000).fill(0xe9), 7, true, 16), fast), /The lamp stopped the update \(code made_up_code\)\. Try again\./);
+});
+
+/** Locked (kiosk mode): every new connection starts locked, the updater has no lock. */
+function lockedDevice(dev: FakeDevice): { dev: FakeDevice; unlock: () => Promise<boolean>; asked: () => number } {
+  const begin = dev.otaBegin.bind(dev);
+  let open: WelcomeMessage | null = null;
+  let asked = 0;
+  dev.otaBegin = async (m) => {
+    if (dev.mode === "app" && open !== dev.welcome) throw new ServerErrorReply("kiosk_locked", "not available while the kiosk is locked");
+    return begin(m);
+  };
+  return { dev, unlock: async () => (asked++, (open = dev.welcome), true), asked: () => asked };
+}
+
+test("a lamp in kiosk mode is unlocked with the password this app knows, and updated", async () => {
+  for (const make of [() => new FakeDevice(), () => FakeDevice.inAppDevice()]) {
+    const l = lockedDevice(make());
+    const r = await updateFirmware(l.dev, pkg(compressibleImage(20_000), 1_014_000, true, l.dev.inApp ? 16 : 0), { ...fast, unlock: l.unlock });
+    assert.equal(r.outcome, "ok");
+    assert.equal(l.asked(), 1);
+  }
+});
+
+test("a locked lamp without its password here: said at once, not after a wait", async () => {
+  for (const make of [() => new FakeDevice(), () => FakeDevice.inAppDevice()]) {
+    for (const unlock of [undefined, async () => false]) {
+      const l = lockedDevice(make());
+      const opts = { ...fast, reconnectMs: 60_000, ...(unlock ? { unlock } : {}) };
+      const t0 = Date.now();
+      await assert.rejects(updateFirmware(l.dev, pkg(compressibleImage(20_000), 1_014_000, true, l.dev.inApp ? 16 : 0), opts), (e: unknown) => {
+        assert.ok(e instanceof OtaError);
+        assert.equal(e.code, "kiosk_locked");
+        assert.match(e.message, /in kiosk mode, and this app doesn't have its password/);
+        return true;
+      });
+      assert.ok(Date.now() - t0 < 30_000, "it didn't wait for a restart that never comes");
+    }
+  }
 });
 
 /** A P4 over Bluetooth whose frame buffer drops a chunk over 1536 bytes unanswered, though it

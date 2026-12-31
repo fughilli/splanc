@@ -25,6 +25,7 @@ import { deviceHasSchedule } from "../../net/schedule";
 import { deviceHasLoops } from "../../net/loop";
 import { LoopCard } from "./loopCard";
 import { appState } from "../app/state";
+import { updateLeft } from "../app/updateLeft";
 import { openScreen } from "../app/openScreen";
 import { deviceProber } from "../../net/deviceProber";
 import { CHIP_UPDATING_TEXT, chipUpdates } from "../../net/chipUpdate";
@@ -1051,6 +1052,7 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
         if (waitsForUpdate(welcome)) {
           // Its card above has the one thing it takes: the update.
         } else if (!welcome || !inLoader(welcome)) {
+          if (updateLeft(appState.client, sync) && record.updaterTried !== welcome?.fwVersion) notices.append(updateLeftCard(appState.client, closeSummary));
           connectionActions.append(Button({
             label: "Choose an effect",
             icon: "sparkles",
@@ -1126,6 +1128,29 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
   }
   sync();
   const subscriptions = [appState, deviceStore, discovery, deviceProber, chipUpdates, bridgeHub].map((source) => source.subscribe(sync));
+}
+
+/** The last part of an update is left (net/updaterStep.ts): said calmly, the lamp works. */
+function updateLeftCard(client: { overBluetooth?: boolean } | null, close: () => void): HTMLElement {
+  const card = document.createElement("div");
+  card.className = "k-card update-left";
+  const title = document.createElement("div");
+  title.className = "update-left-title";
+  title.textContent = "One part of the last update is left";
+  const p = document.createElement("div");
+  const ble = client?.overBluetooth === true;
+  p.textContent = `The lamp works normally. ${ble ? "Connect to it over Wi-Fi to finish the update; this part needs Wi-Fi." : "Finish the update when it suits you; the light goes off a few times."}`;
+  card.append(title, p);
+  if (!ble) {
+    card.append(Button({
+      label: "Finish the update",
+      onClick: () => {
+        close();
+        void openScreen(() => import("./flashSheet"), (m) => m.openFinishUpdate());
+      },
+    }));
+  }
+  return card;
 }
 
 /** The bridge found a lamp with another certificate than it remembers: only the user knows

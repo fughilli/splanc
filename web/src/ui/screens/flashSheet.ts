@@ -56,9 +56,11 @@ import {
 import type { FirmwareEntry, FirmwareIndex } from "../../flash/manifest";
 import { appState } from "../app/state";
 import { openScreen } from "../app/openScreen";
+import { kioskSecretFor } from "../../halloween/kioskSecrets";
 import { deviceStore } from "../../store/deviceStore";
 import { pendingName } from "../../store/newFixture";
 import type { LedMapperClient } from "../../net/client";
+import type { OtaStatusFlat } from "../../net/proto";
 import { rescueIntro } from "../../net/bleRescue";
 import {
   boardLabel,
@@ -73,7 +75,9 @@ import {
   keepPoweredText,
   maxManifestAsset,
   LOADER_UNPROVEN_TEXT,
+  MANIFEST_LEN,
   OtaError,
+  versionNumber,
   pullsImage,
   startInstalled,
   timeLeftText,
@@ -86,6 +90,8 @@ import {
   type OtaProgress,
 } from "../../net/otaUpdate";
 import { prepareUpdater } from "../../net/loaderWrite";
+import { finishUpdater, lampBusy, stepProblemText, unlocking, UPDATER_SINCE, updaterDue, type UpdaterPart } from "../../net/updaterStep";
+import { updateUnlock } from "../../net/updateUnlock";
 import { keepAwake } from "../app/keepAwake";
 import { waitsForUpdate, WAITING_TEXT } from "../../net/safeStart";
 
@@ -401,6 +407,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
         sheet.body.append(note(target.url.startsWith("ble:") ? rescueIntro(name, loaderReason(w)) : updaterText(name, w, up.kind === "current")));
       }
       if (waiting) sheet.body.append(note(WAITING_TEXT));
+      if (hasSecondPart(w, otaEntry) && !target.overBluetooth) sheet.body.append(note(SECOND_PART_TEXT));
       if (choose) sheet.body.append(note(chooseText(choose)));
       // The app advertises "ota" even on the legacy (pre-OTA) partition layout, where
       // an update over Wi-Fi can only be refused: ask the device up front and, if it
@@ -906,7 +913,9 @@ async function startOtaUpdate(
   const log = document.createElement("pre");
   log.className = "flash-log";
   const keepOn = note(powerText(client));
-  sheet.body.append(status, bar, keepOn, log);
+  sheet.body.append(status, bar);
+  if (hasSecondPart(client.welcome, entry)) sheet.body.append(partsList({ version: entry.version ?? "", done: false }).list);
+  sheet.body.append(keepOn, log);
   const appendLog = (line: string): void => {
     log.textContent += line + "\n";
     log.scrollTop = log.scrollHeight;
@@ -949,6 +958,7 @@ async function startOtaUpdate(
   };
   /** The first bytes of this run, for the time left. */
   let began: { at: number; sent: number } | null = null;
+  const owner = updateUnlock(client, kioskSecretFor);
   const sleepAgain = keepAwake();
   try {
     // The connection may be down right now, above all after "Update anyway" on unsteady Wi-Fi.
@@ -972,6 +982,7 @@ async function startOtaUpdate(
         : `Package: ${fmtKB(pkg.length)} (${entry.label}).`,
     );
     const result = await updateFirmware(client, pkg, {
+      unlock: () => owner.unlock(),
       ...(keyEpoch ? { keyEpoch } : {}),
       // Its updater keeps what arrived and rejoins its network by itself: go on whenever it
       // is back, for as long as this page is open and stays with this lamp.
@@ -1013,8 +1024,13 @@ async function startOtaUpdate(
     keepOn.remove();
     settled();
     appendLog(`Running version ${result.version} (sent in ${(result.transferMs / 1000).toFixed(0)} s, ${result.resumes} resume(s)).`);
-    sheet.body.append(Button({ label: "Done", block: true, onClick: () => sheet.close() }));
     toast("Firmware updated");
+    const tried = lampId ? deviceStore.get(lampId)?.updaterTried : undefined;
+    if (tried !== (entry.version ?? "") && updaterDue(client.welcome, await client.getOtaStatus().catch(() => result.final ?? NO_STATUS))) {
+      await runLastPart(sheet, index, entry, client, true);
+      return;
+    }
+    sheet.body.append(Button({ label: "Done", block: true, onClick: () => sheet.close() }));
   } catch (err) {
     const msg = errText(err);
     appendLog(`\nError: ${msg}`);
@@ -1036,8 +1052,171 @@ async function startOtaUpdate(
     toast(msg, { error: true });
   } finally {
     sleepAgain();
+    void owner.lock();
   }
 }
+
+/** No answer: nothing is due as far as anyone knows (its page asks again). */
+const NO_STATUS = { mode: "", error: "", slotSize: 0, loaderVersion: 0 } as unknown as OtaStatusFlat;
+
+/** Updating to `entry` goes on with the lamp's updater (net/updaterStep.ts). */
+function hasSecondPart(w: LedMapperClient["welcome"], entry: FirmwareEntry): boolean {
+  const from = versionNumber(installedVersion(w));
+  return deviceBoard(w) === "esp32c6" && from !== null && from < UPDATER_SINCE && (versionNumber(entry.version ?? "") ?? 0) >= UPDATER_SINCE;
+}
+const SECOND_PART_TEXT =
+  "This update has two parts. After the new firmware, the lamp also gets a new updater, the part that installs updates. " +
+  "The light goes off a few times. The second part takes about 3 minutes, and you can leave it for later.";
+
+const PARTS: readonly [UpdaterPart, string][] = [
+  ["restart", "Restart the lamp"],
+  ["write", "Send the new updater"],
+  ["check", "Check it"],
+];
+
+/** The parts of the whole update; the first row is the firmware, where that belongs to it. */
+function partsList(firmware: { version: string; done: boolean } | null): { list: HTMLElement; rows: HTMLElement[] } {
+  const list = document.createElement("ol");
+  list.className = "flash-parts";
+  const row = (text: string, state = ""): HTMLElement => {
+    const li = document.createElement("li");
+    li.textContent = text;
+    li.dataset.state = state;
+    list.append(li);
+    return li;
+  };
+  if (firmware) row(`New firmware ${firmware.version}`.trim(), firmware.done ? "done" : "now");
+  return { list, rows: PARTS.map(([, text]) => row(text)) };
+}
+
+/** The lamp whose last part is under way; it goes on when its sheet is closed while sending. */
+let finishing: LedMapperClient | null = null;
+
+/** The device page's offer: the last part of an update that was left (or that something else
+ * than this app did). With newer firmware out, that update comes first and ends with this. */
+export async function openFinishUpdate(): Promise<void> {
+  const client = otaTarget();
+  if (!client) return;
+  openHandle?.close();
+  const sheet = Sheet("Finish the update", { onClose: () => (openHandle = null) });
+  sheet.body.classList.add("flash-sheet");
+  openHandle = sheet;
+  sheet.body.append(loadingLine("Looking for the newest firmware…"));
+  const index = (await loadIndexForSource("release")) ?? (await loadIndexForSource("bundled"));
+  if (openHandle !== sheet) return;
+  const entry = index ? entriesForBoard(index.entries, deviceBoard(client.welcome))[0] : undefined;
+  sheet.body.innerHTML = "";
+  if (!index || !entry) {
+    sheet.body.append(note("The newest firmware couldn't be loaded. That needs a network connection. Try again later; the lamp works normally."));
+    return;
+  }
+  if ((versionNumber(entry.version ?? "") ?? 0) > (versionNumber(installedVersion(client.welcome)) ?? 0)) {
+    sheet.close();
+    await openFlashSheet();
+    return;
+  }
+  const go = Button({
+    label: "Finish the update",
+    variant: "primary",
+    block: true,
+    onClick: () => {
+      sheet.body.innerHTML = "";
+      void runLastPart(sheet, index, entry, client, false);
+    },
+  });
+  sheet.body.append(
+    note("The lamp gets a new updater, the part that installs updates. The light goes off a few times. It takes about 3 minutes, and the lamp's settings are kept."),
+    go,
+    Button({ label: "Later", variant: "quiet", block: true, onClick: () => sheet.close() }),
+  );
+}
+
+/** The last part of an update, below the update's own progress or on its own. Whatever ends it
+ * early, the lamp runs its firmware, and its page keeps offering the rest. */
+async function runLastPart(sheet: SheetHandle, index: FirmwareIndex, entry: FirmwareEntry, client: LedMapperClient, afterFirmware: boolean): Promise<void> {
+  sheet.body.innerHTML = "";
+  const status = document.createElement("div");
+  status.className = "flash-status";
+  status.setAttribute("role", "status");
+  const bar = document.createElement("div");
+  bar.className = "flash-bar";
+  const fill = document.createElement("div");
+  fill.className = "flash-bar-fill";
+  bar.append(fill);
+  const { list, rows } = partsList(afterFirmware ? { version: entry.version ?? "", done: true } : null);
+  const show = (part: UpdaterPart, text: string, fraction?: number): void => {
+    const at = PARTS.findIndex(([p]) => p === (part === "switch" ? "restart" : part));
+    rows.forEach((li, i) => (li.dataset.state = i < at ? "done" : i === at ? "now" : ""));
+    if (part === "switch") rows[0]!.textContent = "Switch the lamp off and on";
+    status.textContent = text;
+    const far = Math.round(((at + (fraction ?? 0)) / PARTS.length) * 100);
+    if (fraction !== undefined || part !== "switch") fill.style.width = `${far}%`;
+    // A half-sent updater is finished, not left: the lamp couldn't be updated until then.
+    later.style.display = part === "write" || part === "check" ? "none" : "";
+  };
+  let stop = false;
+  const later = Button({
+    label: "Do this later",
+    variant: "quiet",
+    block: true,
+    onClick: () => {
+      stop = true;
+      later.disabled = true;
+      later.textContent = "Stopping…";
+    },
+  });
+  const buttons = document.createElement("div");
+  buttons.className = "sheet-stack";
+  buttons.append(later);
+  const text = note("Keep the lamp switched on, except when this page asks you to switch it off. Leave this page open.");
+  sheet.body.append(status, bar, list, text, buttons);
+
+  const ended = (title: string, why: string, again: boolean): void => {
+    status.textContent = title;
+    text.textContent = why;
+    buttons.replaceChildren(
+      ...(again
+        ? [Button({ label: "Try again", variant: "primary", block: true, onClick: () => void runLastPart(sheet, index, entry, client, afterFirmware) })]
+        : []),
+      Button({ label: again ? "Later" : "Done", variant: again ? "quiet" : "primary", block: true, onClick: () => sheet.close() }),
+    );
+  };
+  const finished = (why: string): void => {
+    rows.forEach((li) => (li.dataset.state = "done"));
+    fill.style.width = "100%";
+    fill.classList.add("flash-bar-fill--done");
+    status.classList.add("flash-status--ok");
+    ended("✓ Update finished", why, false);
+  };
+  const lampId = deviceStore.activeId();
+  if (finishing === client) return ended(LEFT_TITLE, "It is still being finished. Try again in a minute.", true);
+  finishing = client;
+  const owner = updateUnlock(client, kioskSecretFor);
+  const sleepAgain = keepAwake();
+  try {
+    show("restart", "Getting ready…");
+    const busy = await lampBusy(client.welcome, client);
+    if (busy) return ended(LEFT_TITLE, busy, true);
+    const req = await loadFlashRequest(entry);
+    if (!req.otaPackage) throw new OtaError("no_package", "This firmware file can't finish the update. Pick the newest firmware version.");
+    // Also without a network the way back has to be at hand, for this page and the next visit.
+    if (!(await cachedIds()).has(entry.id)) await downloadFirmwareToCache(entry, true).catch(() => null);
+    const which = await finishUpdater(
+      unlocking(client, () => owner.unlock()),
+      { loaders: req.loaders ?? {}, manifest: req.otaPackage.slice(0, MANIFEST_LEN), ...(req.keyEpoch ? { keyEpoch: req.keyEpoch } : {}) },
+      { onStatus: show, stopAsked: () => stop || openHandle !== sheet, stillWanted: () => appState.client === client },
+    );
+    if (which === "earlier" && lampId) deviceStore.setUpdaterTried(lampId, entry.version ?? "");
+    finished(which === "new" ? "The lamp has its new firmware and its new updater." : "The new updater didn't start on this lamp, so it has its earlier one back. The lamp works, and updates work as before.");
+  } catch (err) {
+    ended(LEFT_TITLE, stepProblemText(err), !(err instanceof OtaError && ["stopped", "needs_wifi", "kiosk_locked"].includes(err.code)));
+  } finally {
+    finishing = null;
+    sleepAgain();
+    void owner.lock();
+  }
+}
+const LEFT_TITLE = "One part of the update is left";
 
 /** The update was refused because the lamp has no usable updater: one step comes first
  * (net/loaderWrite.ts). `problem`: what the last try ran into. */
