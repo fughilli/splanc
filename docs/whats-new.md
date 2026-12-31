@@ -108,6 +108,7 @@ together.
 - If a lamp's storage is completely full, it can pause for about 2 to 3 seconds at start or
   when joining a mesh. Removing saved looks then can make it answer slowly, usually for about
   half a second per look, up to about 1.7 seconds. The LEDs keep running. (#2474)
+- Very heavy effects can run slower while a lamp has a lot of network traffic.
 
 ### App 1.25.0
 
