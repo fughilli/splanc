@@ -56,8 +56,18 @@ class NeverPins(unittest.TestCase):
 
     def test_only_the_user_sets_the_strips_voltage(self):
         src = read("mini_board.cpp")
-        self.assertEqual(re.findall(r'(?:nvs_put\(|putUChar\()"mini_rail".*', src), ['putUChar("mini_rail", v12 ? 1 : 0);'])
-        self.assertEqual(re.findall(r"g_want_12v = .*", src), ["g_want_12v = false, g_sel_12v = false;", 'g_want_12v = p.getUChar("mini_rail", 0) != 0;', "g_want_12v = v12;"])
+        self.assertEqual(
+            re.findall(r'(?:nvs_put\(|putUChar\()"mini_rail".*', src),
+            ['putUChar("mini_rail", v12 ? 1 : 0);'],
+        )
+        self.assertEqual(
+            re.findall(r"g_want_12v = .*", src),
+            [
+                "g_want_12v = false, g_sel_12v = false;",
+                'g_want_12v = p.getUChar("mini_rail", 0) != 0;',
+                "g_want_12v = rail_12v != 0;",
+            ],
+        )
 
     def test_a_rail_fault_reaches_the_ports_first(self):
         # From the rail's decision to the write that switches the ports off nothing may wait,

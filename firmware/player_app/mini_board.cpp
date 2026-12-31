@@ -577,7 +577,9 @@ void task(void *) {
     }
     // Any supply: the ramped switch (rail_soft_ramp) keeps the converter's inrush off the input,
     // so 12 V from a plain 5 V USB source works too (the budget then caps the strips at ~0.2 A).
-    const bool wish = g_want_12v && !g_hold;
+    taskENTER_CRITICAL(&g_mux);
+    const bool held = g_hold, wish = g_want_12v && !held;  // the same for the whole round
+    taskEXIT_CRITICAL(&g_mux);
     if (wish != rail.want_12v()) r12_ok = false;  // set_rail_12v cleared it
     rail.request(wish);
     // What the expander says, not what it was told: a write can get lost, and 12 V on a port
@@ -607,8 +609,9 @@ void task(void *) {
     const bool was_refused = rail.refused_12v();
     const Rail::Out ro = s.ina_ok[2] ? rail.step(now, ports_off, s.mv[2], fresh[2], wires_off) : rail.blind();
     if (rail.refused_12v() && !was_refused) {
-      g_refused_12v = true;
-      g_hold = true;  // the setting stays; a strip fed from elsewhere may be a 5 V one
+      taskENTER_CRITICAL(&g_mux);
+      g_refused_12v = g_hold = true;  // the setting stays; a strip fed from elsewhere may be a 5 V one
+      taskEXIT_CRITICAL(&g_mux);
       if (r12_try) nvs_put("mini_r12try", 0);
       r12_try = false;
       Log().printf("[mini] 12 V REFUSED: a port that is switched off doesn't read as off (faults %02x): ports stay off. "
@@ -666,7 +669,7 @@ void task(void *) {
     const uint8_t fault_bits[2] = {kExpFault0, kExpFault1};
     for (int i = 0; i < 2; i++) {
       // Without its own current monitor a port has no limiter: off, the other one stays.
-      const bool want = ((g_port_want >> i) & 1) && !g_hold && ro.ports_allowed && s.exp_ok && s.ina_ok[i];
+      const bool want = ((g_port_want >> i) & 1) && !held && !g_hold && ro.ports_allowed && s.exp_ok && s.ina_ok[i];
       const bool fault_low = !(s.exp_in0 & fault_bits[i]);
       // Only a fresh read may move a port that is wanted: after a ramp, an old one still says "off".
       const bool over = fresh[i] && s.ma[i] >= kPortTripMa;
@@ -1017,11 +1020,15 @@ void snapshot(Snapshot *out) {
   taskEXIT_CRITICAL(&g_mux);
 }
 
-// A user's action ends the hold: 12 V gets another try.
-static void release() {
+// A user's action ends the hold: 12 V gets another try. Together with the setting, so that the
+// task never sees one without the other.
+static void release(int rail_12v = -1) {
+  taskENTER_CRITICAL(&g_mux);
+  if (rail_12v >= 0) g_want_12v = rail_12v != 0;
   g_refused_12v = false;
   g_failsafe = false;
   g_hold = false;
+  taskEXIT_CRITICAL(&g_mux);
 }
 
 void set_rail_12v(bool v12) {
@@ -1035,8 +1042,7 @@ void set_rail_12v(bool v12) {
     p.putUChar("mini_rail", v12 ? 1 : 0);
     p.end();
   }
-  g_want_12v = v12;
-  release();
+  release(v12);
 }
 
 void set_port(int port, bool on) {
