@@ -4,6 +4,7 @@ the exact formats mesh_spike_impl.h prints."""
 import re
 from datetime import date, timedelta
 
+import pytest
 from mesh_spike_core import (
     DISCOVERY_ANSWER,
     IDLE_CHANNEL_FALLBACK,
@@ -20,6 +21,7 @@ from mesh_spike_core import (
     rate_hist,
     retries_proven,
     sound_pair,
+    split_lines,
     timestamp_found,
     verdict,
 )
@@ -58,6 +60,27 @@ def test_rx_and_tx_stats():
     assert (t.frames, t.attempts, t.confirmed, t.st_ack_timeout, t.retried) == (30, 120, 0, 120, 0)
     assert t.compl_us == (2950, 3010, 3300)
     assert rate_hist("1,0,0,2|0,0,0,0,5,0,0,0|1") == {"1": 1, "11": 2, "24": 5, "?": 1}
+
+
+def test_rx_line_whose_end_the_console_lost():
+    # HITL run 52434218646: the same line lost its end three times in a row, and 200 of 200
+    # frames counted as none.
+    got = "[mesh] got tag=7 src=0a:5c:4d:00:00:01 bits=ffffffff"
+    cut = RX[: RX.index(" ia_err_avg")]
+    first, second = split_lines("209680 " + cut + got)
+    assert parse_line(second) == ("got", {"tag": "7", "src": "0a:5c:4d:00:00:01", "bits": "f" * 8})
+    r = RxStat.from_kv(parse_line(first)[1])
+    whole = RxStat.from_kv(parse_line(RX)[1])
+    assert (r.frames, r.uniq, r.ts_lag_max) == (whole.frames, whole.uniq, whole.ts_lag_max)
+    assert (r.ia_n, r.ia_err_avg, r.ia_err_max) == (None, None, None)
+    assert not timestamp_found(r)
+    assert split_lines(RX) == [RX] and split_lines("[fx] t=1") == ["[fx] t=1"]
+    early = RxStat.from_kv(parse_line(RX[: RX.index("00 ia_n")])[1])  # "ts_lag=180/42"
+    assert (early.uniq, early.ts_lag_min, early.ts_lag_max) == (30, None, None)
+    # A cut inside the counts the gate needs is still no result.
+    for end in (" rxst_bad", " len_ok", " uniq"):
+        with pytest.raises(KeyError):
+            RxStat.from_kv(parse_line(RX[: RX.index(end)])[1])
 
 
 def test_ghost_retry_proof():
@@ -160,7 +183,7 @@ def test_pick_idle_channel_falls_back():
 
 
 DAY = date(2026, 12, 27)
-BAD = (BadPath(frozenset({"a", "b"}), DAY, DAY + timedelta(days=14), "evidence"),)
+BAD = (BadPath(frozenset({"a", "b"}), DAY, DAY + timedelta(days=14), "evidence", 1),)
 
 
 def test_a_known_bad_path_is_the_pair_in_either_order_until_it_expires():
@@ -182,13 +205,16 @@ def test_the_replacement_pair_is_sound_and_free_if_possible():
 
 def test_every_listed_path_is_two_boards_with_evidence_and_ends_within_14_days():
     for p in KNOWN_BAD_PATHS:
-        assert len(p.units) == 2 and p.evidence
+        assert len(p.units) == 2 and p.evidence and p.issue
         assert timedelta(0) < p.expires - p.found <= timedelta(days=14)
 
 
-def test_rig_2_keeps_sound_pairs_while_both_its_bad_paths_are_listed():
-    rig2 = {u: True for u in ("c6-003f08", "c6-10ffcc", "c6-11f914", "c6-fa0324")}
-    pair = sound_pair(rig2, DAY)
-    assert pair is not None and bad_path(pair, DAY) is None
-    for bad in (["c6-10ffcc", "c6-003f08"], ["c6-003f08", "c6-11f914"]):
-        assert bad_path(bad, DAY) is not None
+def test_rig_2_keeps_a_sound_pair_while_its_bad_paths_are_listed():
+    rig2 = ["c6-003f08", "c6-10ffcc", "c6-11f914", "c6-fa0324"]
+    day = date(2026, 12, 31)
+    bad = (["c6-10ffcc", "c6-003f08"], ["c6-003f08", "c6-11f914"], ["c6-10ffcc", "c6-fa0324"])
+    assert all(bad_path(b, day) for b in bad)
+    # Whichever one board is missing, a sound pair is left to measure.
+    for gone in [None, *rig2]:
+        pair = sound_pair({u: True for u in rig2 if u != gone}, day)
+        assert pair is not None and bad_path(pair, day) is None, gone
