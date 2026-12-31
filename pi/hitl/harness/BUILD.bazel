@@ -1478,6 +1478,7 @@ py_binary(
         "improv.py",
         "mesh_serial_bridge.py",
         "plasmaHueFixed.fxb",
+        "//fx_compiler:fx_compile",  # the plain phase's effect
         "@hitl_reserve//cmd/hitl",
     ],
     imports = ["."],

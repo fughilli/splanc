@@ -706,6 +706,10 @@ def phase_stay(h: Hold, a, r) -> None:
     h.update(a.app_ota, "an update through the loader the stay proved")
 
 
+PLAIN_FX = """uniform float level : 0.0 .. 1.0 = 0.5;
+void update() {}
+vec3 shade(Led led) { return vec3(level, led.pos.x, 0.2); }
+"""
 GOOD = re.compile(r"\[ldrw\] start counted good \((\d+) in a row\)")
 
 
@@ -717,11 +721,15 @@ def phase_plain(h: Hold, a, r) -> None:
     reboot = oc.client(ota_reboot=oc.pb.OtaReboot(target=oc.pb.OtaReboot.TARGET_APP))
     tp = time.monotonic()
     port = h.tunnel()
-    asyncio.run(
-        _setup(
-            f"wss://localhost:{port}/ws", base64.b64encode(open(a.fxb, "rb").read()).decode(), 64, 0
-        )
-    )
+    # An effect with a uniform (the saved / live checks below need one).
+    with tempfile.TemporaryDirectory() as d:
+        src, out = os.path.join(d, "e.fx"), os.path.join(d, "e.fxb")
+        with open(src, "w") as f:
+            f.write(PLAIN_FX)
+        subprocess.run([a.fx_compile, src, out], check=True, capture_output=True)
+        with open(out, "rb") as f:
+            fxb = base64.b64encode(f.read()).decode()
+    asyncio.run(_setup(f"wss://localhost:{port}/ws", fxb, 64, 0))
     time.sleep(8)
     # Right after a start: not yet counted good, so no restart.
     t0 = time.monotonic()
@@ -743,7 +751,9 @@ def phase_plain(h: Hold, a, r) -> None:
         u = asyncio.run(
             h._rpc(oc.client(get_effect_uniforms=oc.pb.GetEffectUniforms()), "effect_uniforms")
         )
-        v = next(x for x in u.current if x.value)
+        v = next((x for x in u.current if x.value), None)
+        if v is None:
+            raise AssertionError(f"the effect reports no uniform value ({u})")
         return v.slot, v.value[0]
 
     def set_uniform(slot: int, value: float, commit: bool) -> None:
@@ -1080,6 +1090,7 @@ def main() -> int:
     ap.add_argument(
         "--fxb", default="_main/pi/hitl/harness/plasmaHueFixed.fxb"
     )  # the handover phase's effect
+    ap.add_argument("--fx-compile", default="_main/fx_compiler/fx_compile")  # the plain phase
     ap.add_argument("--loader-version", default="1020000")
     ap.add_argument("--restore-version", default="1.19.5")
     ap.add_argument("--restore-build", default="5cace5a7")  # firmware-v1.19.5
@@ -1089,6 +1100,7 @@ def main() -> int:
     if "handover" in a.phases and not (a.old_loader and a.app_1195_ota):
         ap.error("the handover phase needs --old-loader and --app-1195-ota")
     a.fxb = _runfile(a.fxb) or a.fxb
+    a.fx_compile = _runfile(a.fx_compile) or a.fx_compile
     for f in (
         "bundle",
         "app_ota",
