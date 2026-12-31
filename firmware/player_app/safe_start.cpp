@@ -72,7 +72,7 @@ void remember(uint8_t cause) {
 
 }  // namespace
 
-lm_safestart::Start safe_start_boot(bool watch, bool has_loader) {
+lm_safestart::Start safe_start_boot(bool watch, bool has_loader, bool bare_ok) {
   Preferences p;
   if (p.begin(kNs, true)) {  // no namespace on a healthy lamp
     g_cause = p.getUChar(kKey, 0);
@@ -90,27 +90,37 @@ lm_safestart::Start safe_start_boot(bool watch, bool has_loader) {
     tried = false;
   }
   g_loader_tried = tried;
-  const Start s = g_safe.begin(g_kept, reset, g_remembered, watch, has_loader, tried);
+  const Start s = g_safe.begin(g_kept, reset, g_remembered, watch, has_loader, tried, bare_ok);
   if (s == Start::kLoader && !tried && !loader_note(true))
     Log().printf("[safe] loader visit not noted (NVS): the next streak visits again\n");
   if (g_safe.cause() != Cause::kNone) g_cause = (uint8_t)g_safe.cause();
-  if (g_safe.failed() || s != Start::kNormal) {
-    Log().printf("[safe] start=%s failed=%u cause=%u remembered=%d\n",
-                 s == Start::kSafe ? "safe" : s == Start::kLoader ? "loader" : "normal",
-                 (unsigned)g_safe.failed(), (unsigned)g_cause, (int)g_remembered);
+  if (g_safe.failed() || s != Start::kNormal || g_safe.trial()) {
+    Log().printf("[safe] start=%s failed=%u cause=%u remembered=%d%s\n",
+                 s == Start::kSafe     ? "safe"
+                 : s == Start::kLoader ? "loader"
+                 : s == Start::kBare   ? "bare"
+                                       : "normal",
+                 (unsigned)g_safe.failed(), (unsigned)g_cause, (int)g_remembered,
+                 g_safe.trial() ? " (a trial from the bare start)" : "");
   }
-  if (s != Start::kSafe) return s;
-  // SafeStart { reason = 1; failed_starts = 3; } then `off` (2) as things are left off.
+  if (s == Start::kBare) {
+    Log().printf("[safe] bare start (try %u): status and an update only, no settings read\n",
+                 (unsigned)g_kept.tries);
+  }
+  if (s != Start::kSafe && s != Start::kBare) return s;
+  // SafeStart { reason = 1; failed_starts = 3; waiting_for_update = 4 } then `off` (2) as
+  // things are left off.
   g_msg = static_cast<uint8_t *>(malloc(kMsgCap));
   if (g_msg) {
-    const uint8_t head[] = {0x08, g_cause, 0x18, g_safe.failed()};
-    memcpy(g_msg, head, sizeof head);
-    g_msg_len = sizeof head;
+    const uint8_t head[] = {0x08, g_cause, 0x18, g_safe.failed(), 0x20, 1};
+    g_msg_len = s == Start::kBare ? sizeof head : 4;
+    memcpy(g_msg, head, g_msg_len);
   }
   return s;
 }
 
 bool safe_start_active(void) { return g_safe.safe(); }
+bool safe_start_bare(void) { return g_safe.bare(); }
 extern "C" bool lm_safe_start_active(void) { return g_safe.safe(); }
 
 void safe_start_left_off(const char *what) {
@@ -129,8 +139,8 @@ void safe_start_publish(void) {
   if (g_msg) lm_player_set_safe_start(g_msg, g_msg_len);
 }
 
-void safe_start_poll(bool way_out, bool rendering, bool bt_up) {
-  const Act act = g_safe.poll(g_kept, millis(), way_out, rendering, bt_up);
+void safe_start_poll(bool way_out, bool rendering, bool bt_up, bool busy, bool active) {
+  const Act act = g_safe.poll(g_kept, millis(), way_out, rendering, bt_up, busy, active);
   if (g_loader_tried && g_safe.stable()) {  // a good start: the next streak may visit the loader
     g_loader_tried = false;
     loader_note(false);
@@ -147,6 +157,13 @@ void safe_start_poll(bool way_out, bool rendering, bool bt_up) {
                    (unsigned)g_kept.fails);
       delay(100);  // let the log drain
       lm_planned_restart();
+      return;
+    case Act::kTrial:
+      Log().printf("[safe] bare start: nothing going on for a while, a trial normal start (try %u)\n",
+                   (unsigned)g_kept.tries);
+      delay(100);
+      lm_planned_restart();
+      return;
   }
 }
 

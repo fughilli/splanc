@@ -18,7 +18,7 @@
 
 namespace lm_safestart {
 
-constexpr uint32_t kMagic = 0x32534C53;  // "SLS2"
+constexpr uint32_t kMagic = 0x33534C53;  // "SLS3"
 constexpr uint8_t kFails = 3;            // failed starts in a row before the next step
 constexpr uint32_t kStableMs = 60 * 1000;  // up, reachable and rendering this long: a good start
 // Bluetooth up this long in one start: a phone could have got in. On rig-4 a request from
@@ -29,6 +29,18 @@ constexpr uint32_t kBtUsableMs = 20 * 1000;
 // a C6's image blocks it. Longer than the P4 link's own recovery (a reset, then its flasher).
 constexpr uint32_t kNoWayMs = 90 * 1000;
 constexpr uint32_t kMaxStepMs = 2000;  // a longer gap between two polls was a blocked loop
+// A bare start (P4, #2435) tries a normal start again after this pause without anybody's
+// help: 10, 20, 40 minutes, then every 2 hours. Once the pause is over, one hold, however often
+// clients come and go: connected clients keep the trial off for at most kBareHoldMs, an update
+// that is moving on (a new, higher offset at most kBareQuietMs ago) for at most kBareUpdateHoldMs,
+// both counted from the hold's start. After that the trial comes even during an update.
+// The full P4 package (2.66 MB) takes about 2-4 minutes over Bluetooth at the 11-25 kB/s that
+// phones reach (#1156); the board run of #2435 measures it.
+constexpr uint32_t kBarePauseMs[] = {10 * 60 * 1000, 20 * 60 * 1000, 40 * 60 * 1000, 120 * 60 * 1000};
+constexpr uint8_t kBareTries = sizeof kBarePauseMs / sizeof kBarePauseMs[0];
+constexpr uint32_t kBareHoldMs = 30 * 60 * 1000;
+constexpr uint32_t kBareUpdateHoldMs = 60 * 60 * 1000;
+constexpr uint32_t kBareQuietMs = 60 * 1000;
 
 // Why the chip was reset. A brownout is the power going away: the settings aren't to blame.
 enum class Reset : uint8_t { kPower, kCrash, kPlanned };
@@ -36,12 +48,16 @@ enum class Start : uint8_t {
   kNormal,
   kSafe,
   kLoader,  // a safe start failed too: hand over to the update loader (has_loader only)
+  // A safe start crashed too, on a board without a loader (the P4): no storage, no effect, no
+  // LED output; only the link and the update path, until an update, a power cut, or a trial.
+  kBare,
 };
 enum class Cause : uint8_t { kNone = 0, kNoWayOut = 1, kCrash = 2 };  // SafeStart.Reason
 enum class Act : uint8_t {
   kNone,
   kRemember,  // the safe start works: later starts are safe too, until a setting changes
   kRestart,   // this start failed: restart
+  kTrial,     // a bare start's pause is over: restart for a normal start (Kept says so)
 };
 
 // In .rtc_noinit: random after a power cut, hence the check.
@@ -51,25 +67,31 @@ struct Kept {
   uint8_t cause;     // Cause of the last one
   uint8_t given_up;  // a safe start failed too: the settings aren't the cause
   uint8_t flags;     // Flag
+  uint8_t bare;      // 1: in the bare stage of this streak (P4); cleared by a stable start
+  uint8_t tries;     // trial starts out of the bare stage that crashed (the pause grows)
+  uint8_t pad[2];
   uint32_t check;
 };
-static_assert(sizeof(Kept) == 12, "RTC no-init is scarce");
+static_assert(sizeof(Kept) == 16, "RTC no-init is scarce");
 enum Flag : uint8_t {
   kOurs = 1 << 0,     // the restart was ours (Act::kRestart) and is counted already
   kWasSafe = 1 << 1,  // the last start was a safe one
   kBtUsable = 1 << 2,  // since the last loader decision, a start had Bluetooth up for kBtUsableMs
+  kTrialNext = 1 << 3,  // the bare start's pause ran out: the next start is a normal trial
+  kNoWayStreak = 1 << 4,  // a start of this streak had no way out, none since did: no bare start
+  kWasTrial = 1 << 5,   // the last start was a trial out of the bare stage
 };
 
 inline uint32_t check_of(const Kept &k) {
   uint32_t h = 0x811C9DC5u;  // FNV-1a
   for (uint32_t b : {k.magic & 0xFFFFu, k.magic >> 16, (uint32_t)k.fails, (uint32_t)k.cause,
-                     (uint32_t)k.given_up, (uint32_t)k.flags})
+                     (uint32_t)k.given_up, (uint32_t)k.flags, (uint32_t)k.bare, (uint32_t)k.tries})
     h = (h ^ b) * 0x01000193u;
   return h;
 }
 inline void seal(Kept &k) { k.check = check_of(k); }
 inline void clear(Kept &k) {
-  k = Kept{kMagic, 0, 0, 0, 0, 0};
+  k = Kept{kMagic, 0, 0, 0, 0, 0, 0, {0, 0}, 0};
   seal(k);
 }
 
@@ -88,9 +110,20 @@ class SafeStart {
   //    in the loader for each visit;
   //  - if it wasn't, the loader again, without end: the only way in, and it answers as soon as
   //    the stored network is back.
+  //
+  // `bare_ok` (#2435): a board without a loader (the P4) whose running image is confirmed. A
+  // streak of crashes only (no start without a way out among them: a dead C6 can't bring an
+  // update) that a safe start didn't end leads to a bare start, and the lamp stays in that
+  // stage until a power cut, a confirmed new image, or a trial normal start that lasts
+  // kStableMs. A crash of the trial goes straight back to it.
   Start begin(Kept &k, Reset reset, bool remembered, bool watch, bool has_loader,
-              bool loader_tried = false) {
+              bool loader_tried = false, bool bare_ok = false) {
     if (k.magic != kMagic || k.check != check_of(k) || reset == Reset::kPower) clear(k);
+    if (k.bare && !bare_ok) {
+      // A new image waits for its health check (or a loader board): it decides, not this.
+      clear(k);
+    }
+    if (k.bare) return bare_begin(k, reset, watch);
     if (k.flags & kOurs) {
       // counted by poll()
     } else if (reset == Reset::kCrash) {
@@ -98,6 +131,7 @@ class SafeStart {
       k.cause = (uint8_t)Cause::kCrash;
     } else {
       k.fails = 0;
+      k.flags &= (uint8_t)~kNoWayStreak;
     }
     const bool was_safe = k.flags & kWasSafe;
     failed_ = k.fails;
@@ -113,6 +147,22 @@ class SafeStart {
         if (has_loader && (!loader_tried || !bt)) {  // it brings the lamp back with a clean count
           clear(k);
           start_ = Start::kLoader;
+        } else if (!has_loader && bare_ok && !(k.flags & kNoWayStreak) &&
+                   k.cause == (uint8_t)Cause::kCrash) {
+          k.bare = 1;
+          k.tries = 0;
+          k.given_up = 0;
+          failed_ = 2 * kFails;
+          k.flags &= (uint8_t)kNoWayStreak;
+          seal(k);
+          start_ = Start::kBare;
+          watch_ = false;
+          return start_;
+        } else {
+          // Not a bare start this time: the next decision looks at the starts after this one
+          // only, so an old start without a way out doesn't block it for good (it would, with
+          // every later start crashing before the front end is up).
+          k.flags &= (uint8_t)~kNoWayStreak;
         }
       } else {
         start_ = Start::kSafe;
@@ -120,7 +170,7 @@ class SafeStart {
     } else if (was_safe && k.fails > 0 && !k.given_up) {
       start_ = Start::kSafe;  // a crash in a safe start: it gets kFails of them too
     }
-    k.flags = (uint8_t)((k.flags & kBtUsable) | (start_ == Start::kSafe ? kWasSafe : 0));
+    k.flags = (uint8_t)((k.flags & (kBtUsable | kNoWayStreak)) | (start_ == Start::kSafe ? kWasSafe : 0));
     seal(k);
     watch_ = watch && !k.given_up;
     return start_;
@@ -129,12 +179,28 @@ class SafeStart {
   // From the loop, `now_ms` any steady clock. `way_out`: the lamp can be reached as far as it
   // can tell by itself. `rendering`: frames advance.
   // `bt_up`: Bluetooth is up (advertising or connected).
-  Act poll(Kept &k, uint32_t now_ms, bool way_out, bool rendering, bool bt_up = false) {
+  //
+  // In a bare start (#2435) `busy`: a client is connected; `active`: an update reached a new,
+  // higher offset since the last poll (the glue counts these; a begin, an abort or a chunk sent
+  // again is no progress).
+  Act poll(Kept &k, uint32_t now_ms, bool way_out, bool rendering, bool bt_up = false,
+           bool busy = false, bool active = false) {
     const uint32_t gap = started_ ? now_ms - last_ms_ : 0;
     const uint32_t step = gap < kMaxStepMs ? gap : kMaxStepMs;
+    if (!started_) pause_from_ = now_ms;
     started_ = true;
     last_ms_ = now_ms;
-    if (way_out) had_way_ = true;
+    if (start_ == Start::kBare) return bare_poll(k, now_ms, busy, active);
+    if (way_out) {
+      // A way out in a later start of the streak: the front end is there after all (it was
+      // late, not gone), so a crash from here may still lead to the bare start. Without this, a
+      // late C6 in the first start of a crash loop kept the lamp crashing until a power cut.
+      if (!had_way_ && (k.flags & kNoWayStreak)) {
+        k.flags &= (uint8_t)~kNoWayStreak;
+        seal(k);
+      }
+      had_way_ = true;
+    }
     bt_ms_ = bt_up ? bt_ms_ + step : 0;
     if (bt_ms_ >= kBtUsableMs && !(k.flags & kBtUsable)) {
       k.flags |= kBtUsable;
@@ -143,9 +209,12 @@ class SafeStart {
     good_ms_ = way_out && rendering ? good_ms_ + step : 0;
     if (good_ms_ >= kStableMs && !stable_) {
       stable_ = true;
-      if (k.fails || k.given_up) {
+      if (k.fails || k.given_up || k.bare || (k.flags & kNoWayStreak)) {
         k.fails = 0;
         k.given_up = 0;
+        k.bare = 0;  // a trial out of the bare stage lasted: the streak is over
+        k.tries = 0;
+        k.flags &= (uint8_t)~kNoWayStreak;
         seal(k);
       }
     }
@@ -160,7 +229,7 @@ class SafeStart {
     if (without_ms_ < kNoWayMs) return Act::kNone;
     without_ms_ = 0;
     k.cause = (uint8_t)Cause::kNoWayOut;
-    k.flags = (uint8_t)(kOurs | (k.flags & kBtUsable));
+    k.flags = (uint8_t)(kOurs | kNoWayStreak | (k.flags & (kBtUsable | kWasTrial)));
     if (start_ == Start::kSafe) {
       k.given_up = 1;  // back to the user's settings: they light the lamp
       k.fails = 0;
@@ -176,18 +245,114 @@ class SafeStart {
   // Up, reachable and rendering for kStableMs this start.
   bool stable() const { return stable_; }
   bool safe() const { return start_ == Start::kSafe; }
+  bool bare() const { return start_ == Start::kBare; }
+  // A normal start out of the bare stage: a crash before kStableMs goes straight back to it.
+  bool trial() const { return trial_; }
   // What led to this safe start, for the app. After a power cut only that it was remembered is
   // known: the glue keeps the cause next to the remembered flag.
   Cause cause() const { return cause_; }
   uint8_t failed() const { return failed_; }
 
  private:
+  // In the bare stage (k.bare): a bare start, or the normal trial its pause asked for.
+  Start bare_begin(Kept &k, Reset reset, bool watch) {
+    failed_ = (uint8_t)(2 * kFails + (k.tries < 200 ? k.tries : 200));
+    cause_ = Cause::kCrash;
+    const bool was_trial = k.flags & kWasTrial;
+    bool trial = false;
+    if (k.flags & kTrialNext) {
+      trial = true;  // the bare start's pause ran out
+    } else if (was_trial && reset == Reset::kPlanned && !(k.flags & kOurs)) {
+      // A planned restart of a trial (a setting that needs one, an update's own restart): not
+      // a failure of it, so a trial again, uncounted.
+      trial = true;
+    } else {
+      // Back from a trial that didn't last (a crash, or no way out): the next pause is longer.
+      if (was_trial) {
+        if (k.tries < 255) k.tries++;
+        k.fails = 0;  // (a trial without a way out counted one)
+      }
+      if (!was_trial) {  // the bare start itself: its crashes in a row
+        if (reset != Reset::kCrash) {
+          k.fails = 0;
+        } else if (k.fails < 255) {
+          k.fails++;
+        }
+      }
+      if (k.fails >= kFails) {
+        // The bare start crashes too: it can't be what holds the lamp, so try the normal one.
+        // `tries` grows only if that trial fails (below, on the next start), once per round.
+        k.fails = 0;
+        trial = true;
+      }
+    }
+    k.flags = (uint8_t)(k.flags & ~(kTrialNext | kOurs | kWasSafe | kWasTrial));
+    if (trial) {
+      k.fails = 0;
+      k.flags |= kWasTrial;
+      trial_ = true;
+      start_ = Start::kNormal;
+      watch_ = watch;
+    } else {
+      start_ = Start::kBare;
+      watch_ = false;
+    }
+    seal(k);
+    return start_;
+  }
+  // `active`: an update reached a new, higher offset since the last poll.
+  Act bare_poll(Kept &k, uint32_t now_ms, bool busy, bool active) {
+    if (active) {
+      moved_ = true;
+      moved_at_ = now_ms;
+    }
+    const uint32_t pause = kBarePauseMs[k.tries < kBareTries ? k.tries : kBareTries - 1];
+    if (now_ms - pause_from_ < pause) return Act::kNone;
+    const bool updating = moved_ && now_ms - moved_at_ < kBareQuietMs;
+    if (busy || updating) {
+      if (!held_) {
+        held_ = true;
+        hold_from_ = now_ms;  // one allowance, whoever comes and goes
+      }
+      const uint32_t held = now_ms - hold_from_;
+      if (updating && held < kBareUpdateHoldMs) return Act::kNone;
+      if (busy && held < kBareHoldMs) return Act::kNone;
+    }
+    k.flags |= kTrialNext;
+    seal(k);
+    return Act::kTrial;
+  }
+
   Start start_ = Start::kNormal;
   Cause cause_ = Cause::kNone;
   uint8_t failed_ = 0;
   bool watch_ = false, started_ = false, told_ = false, had_way_ = false, stable_ = false;
+  bool trial_ = false, held_ = false, moved_ = false;
   uint32_t last_ms_ = 0, without_ms_ = 0, good_ms_ = 0, bt_ms_ = 0;
+  uint32_t pause_from_ = 0, hold_from_ = 0, moved_at_ = 0;
 };
+
+// The version floor of an update in a bare start: the installed image's version as NVS records
+// it, else (a USB-flashed image has none) the version the image was built as, "X.Y.Z[-...]"
+// (major * 1000000 + minor * 1000 + patch, firmware/ota/src/manifest.rs). 0: no floor (a dev
+// build), as for any start; the key's own floor still holds.
+inline uint32_t bare_floor(uint32_t nvs_version, const char *built) {
+  if (nvs_version) return nvs_version;
+  uint32_t part[3] = {0, 0, 0};
+  const char *c = built && *built == 'v' ? built + 1 : built;
+  for (int i = 0; i < 3; i++) {
+    int digits = 0;
+    while (c && *c >= '0' && *c <= '9') {
+      if (++digits > 4) return 0;
+      part[i] = part[i] * 10 + (uint32_t)(*c++ - '0');
+    }
+    if (!digits) return 0;
+    if (i < 2 && *c++ != '.') return 0;
+  }
+  if (*c && *c != '-' && *c != '+') return 0;
+  if (part[1] > 999 || part[2] > 999 || part[0] > 4293) return 0;
+  return part[0] * 1000000u + part[1] * 1000u + part[2];
+}
 
 // The files whose contents a safe start leaves off (/lfs/<name>).
 inline bool holds_setting(const char *path) {

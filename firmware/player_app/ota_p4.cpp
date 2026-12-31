@@ -34,7 +34,9 @@
 
 #include "firmware/loader/ota_kat.h"
 #include "carried_bundle.h"
+#include "firmware/player_app/safe_start.h"
 #include "firmware/p4/frontend_area/frontend_area.h"
+#include "firmware/blehost/ble_frame.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/ota/ota_key.h"
 #include "firmware/player_app/build_info.h"
@@ -73,6 +75,22 @@ const esp_partition_t *g_next = nullptr;  // the slot an update goes to (never t
 bool g_pending = false;                   // this boot is a fresh install, pending verify
 uint32_t g_restart_at = 0;                // a reply is in flight; restart then (0 = none)
 uint32_t g_app_version = 0;               // manifest version of the running image (0 unknown)
+uint32_t g_progress = 0;  // ota_app_progress(): times an update reached a new, higher offset
+// The furthest offset of the update in progress (by version and size): a begin, an abort or a
+// chunk sent again is no progress, so they can't keep holding off a bare start's trial.
+uint32_t g_reach_version = 0, g_reach_size = 0, g_reach = 0;
+
+void note_progress() {
+  if (ota_session_version() != g_reach_version || ota_session_size() != g_reach_size) {
+    g_reach_version = ota_session_version();
+    g_reach_size = ota_session_size();
+    g_reach = 0;
+  }
+  if (ota_session_offset() > g_reach) {
+    g_reach = ota_session_offset();
+    g_progress++;
+  }
+}
 bool g_version_checked = false;
 char g_last[24] = "";
 // Why the last install rolled back (p4_health.h codes: render, c6_link, c6_quiet, panic,
@@ -361,7 +379,9 @@ int reply_status(uint8_t state, uint8_t *out, size_t cap) {
   const p4h::LinkView link = link_c6_view();
   s.loader_reason = strcmp(g_last, "rolled_back") == 0 ? g_rb_why : link.up && !link.current ? "c6_stale" : "";
   s.last_result = g_last;
-  s.max_chunk = OTA_MAX_CHUNK;  // 4 KB: see MAX_CHUNK_P4 (firmware/ota/src/session.rs)
+  // 4 KB (see MAX_CHUNK_P4, firmware/ota/src/session.rs), less on a Bluetooth link: its
+  // frames are at most BLE_PLAYER_FRAME_MAX, and a client sends chunks of max_chunk.
+  s.max_chunk = lm_dispatch_over_ble() ? BLE_OTA_MAX_CHUNK : OTA_MAX_CHUNK;
   s.slot_size = g_next ? g_next->size : 0;
   s.key_epoch = g_keys.epoch;
   s.revoked_keys = g_keys.revoked;
@@ -455,8 +475,14 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
   // Room for the payload: the slot for the image, the slot's area for the front end after it.
   const uint32_t room =
       g_next->size + (frontend_areas_usable() && fe_area::area_for_slot(g_next->address) ? fe_area::kAreaSize : 0);
+  // A bare start (#2435) takes the same version or newer only: allow_downgrade is ignored, and
+  // the floor is this image's version as NVS records it, else (USB-flashed) the version it was
+  // built as (bare_floor). The key epoch above holds as ever.
+  const bool bare = safe_start_bare();
+  const bool downgrade_ok = m.allow_downgrade && !bare;
+  const uint32_t floor = bare ? lm_safestart::bare_floor(app_version(), LM_VERSION) : app_version();
   const char *err = ota_session_begin(mf, m.manifest_len, key_err == nullptr, room, OTA_CHIP_ESP32P4,
-                                      app_version(), m.allow_downgrade, resume ? rec : nullptr,
+                                      floor, downgrade_ok, resume ? rec : nullptr,
                                       resume ? sizeof rec : 0);
   if (err != nullptr) return refuse(err, out, cap);
   // Persist the session before the first erase, so a dropped link or a power cut resumes.
@@ -637,6 +663,7 @@ int on_chunk(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
   g_ct.bytes += p.len;
   g_ct.last_us = t3;
   if (ota_session_commit(&p)) save_job();
+  note_progress();
   g_error = nullptr;
   return reply_status(OTA_STATE_RECEIVING, out, cap);
 }
@@ -770,6 +797,7 @@ void ota_app_boot() {
 bool ota_app_pending() { return g_pending; }
 // This image is confirmed and nothing is being installed: the C6 may be updated now.
 bool ota_app_idle() { return !g_pending && !ota_session_active() && g_restart_at == 0; }
+uint32_t ota_app_progress() { return g_progress; }
 
 void ota_app_poll(bool render_alive, bool, bool, bool) {
   work_release_idle();
@@ -840,6 +868,7 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
       return reply_status(OTA_STATE_IDLE, out, cap);
     case OTA_ARM_REBOOT:
       if (m.target == 1) return refuse("no_loader", out, cap);  // the P4 has none (§5.1)
+      if (safe_start_bare()) return refuse("bare_start", out, cap);  // (lm_bare_start_gate too)
       g_restart_at = millis() + 400;
       return reply_status(OTA_STATE_REBOOTING, out, cap);
     default:

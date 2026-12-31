@@ -294,6 +294,31 @@ py_test(
     ],
 )
 
+# The P4 bare-start board script (#2435), dry run against a fake rig as strict as the
+# board holds showed the lamp to be: every phase to the end, clean-up included; no port
+# open resets the loop; a failed phase does not stop the next.
+py_test(
+    name = "p4_bare_start_test",
+    size = "medium",
+    # 12 dry runs against a fake that keeps lamp time 5x wall time: ~270 s unloaded, so the
+    # medium default (300 s) is too close.
+    timeout = "long",
+    srcs = ["test_p4_bare_start.py"],
+    data = [
+        "//firmware/blehost:ble_frame.h",
+        "//firmware/ota:keys/test.key",
+        "//firmware/ota:ota_ffi.h",
+        "//firmware/ota:ota_sign",
+        "//firmware/ota:src/session.rs",
+        "//firmware/player_app:main.cpp",
+    ],
+    main = "test_p4_bare_start.py",
+    deps = [
+        "//pi/hitl/harness:p4_bare_start_lib",
+        requirement("websockets"),
+    ],
+)
+
 # The P4 mesh member gate against two fake boards in one fake mesh: the fixed member
 # rule passes, the old one fails its catch-ups, an unsynced mesh is not a pass.
 py_test(

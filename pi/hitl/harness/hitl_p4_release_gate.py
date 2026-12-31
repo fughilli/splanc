@@ -657,7 +657,9 @@ class Gate:
         self.console_checks(ph, txt, allow=("link_reopen",))
         return ph
 
-    async def _ask(self, flat: dict, expect: str, timeout: float = 15.0, tries: int = 4) -> dict:
+    async def _ask(
+        self, flat: dict, expect: str, timeout: float = 15.0, tries: int = 4, within: float = 120.0
+    ) -> dict:
         """One request on the held session; on a timeout or a dropped session, reopen
         and ask again (the OLD release reopens its C6 link when Ethernet comes up)."""
         last = None
@@ -665,7 +667,7 @@ class Gate:
             try:
                 if self._c is None:
                     port = await asyncio.to_thread(self.port)
-                    self._c, w = await Conn.open(port, 120, self.verify)
+                    self._c, w = await Conn.open(port, within, self.verify)
                 return await self._c.call(flat, expect, timeout)
             except Exception as e:  # noqa: BLE001
                 last = e
@@ -674,7 +676,8 @@ class Gate:
                 if self._c is not None:
                     await self._c.close()
                 self._c = None
-                await asyncio.sleep(5.0)
+                if i + 1 < tries:
+                    await asyncio.sleep(5.0)
         raise HarnessError(f"{flat['type']}: no answer after {tries} tries ({last})")
 
     async def _submit_map(self, flat: dict) -> dict:
