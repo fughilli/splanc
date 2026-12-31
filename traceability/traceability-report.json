@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6587,
+    "test_cases": 6588,
     "test_cases_owned": 1106,
-    "test_cases_unowned": 5481,
+    "test_cases_unowned": 5482,
     "test_cases_quarantined": 0,
     "gaps": 175
   },
@@ -1455,6 +1455,14 @@
         "ran": true
       },
       "//firmware/player_app:driver_ab_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:driver_no_memory_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -11736,6 +11744,16 @@
     {
       "case": "//firmware/player_app:driver_ab_test#[target]",
       "target": "//firmware/player_app:driver_ab_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:driver_no_memory_test#[target]",
+      "target": "//firmware/player_app:driver_no_memory_test",
       "path": "[target]",
       "owner": null,
       "via": null,
