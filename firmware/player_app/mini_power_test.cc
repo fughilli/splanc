@@ -494,6 +494,7 @@ struct Board12 {
   int weak = 0, resets = 0, writes = 0;
   uint32_t after = 100, now = 0, up = 0, down = 0;
   bool en = false, going = false;
+  bool wires = true;  // the eFuses report "off" while their ports are off
   double v = 5000;
   Rail r;
   Tries t;
@@ -529,7 +530,7 @@ struct Board12 {
       hold = t.hold(now);
       r.hold_12v(hold != Tries::kNone);
       const bool was = r.sel_12v(), was_en = en;
-      const Rail::Out o = r.step(now, !en, (uint32_t)v);
+      const Rail::Out o = r.step(now, !en, (uint32_t)v, true, wires);
       if (o.sel_12v && !was) {
         keep(t.raise(now, true));
         if (on_12v) fails();
@@ -659,6 +660,44 @@ static void test_tries_wait(uint32_t t0) {
   assert(h.resets == 1 && h.nvs.v12 && !h.nvs.ok && !h.en);
   h.run(30000);
   assert(h.en && h.r.held_12v() && h.nvs.ok);
+}
+
+// A new 12 V with a port that reads as on although it is off: something else may feed that strip.
+static void test_refused_12v(uint32_t t0) {
+  Board12 a(t0);
+  a.nvs.v12 = a.nvs.ok = false;
+  a.boot();
+  a.run(70000);
+  assert(a.en && a.nvs.tries == 0);
+  const int w = a.writes;
+  a.wires = false;
+  a.choose(true);
+  a.run(3600000);
+  // The setting stays 12 V; no 12 V, no port on (run() checks that in every round), no write.
+  assert(a.r.refused_12v() && a.nvs.v12 && !a.nvs.ok && !a.en && !a.r.sel_12v() && a.writes == w);
+  // The same after a restart, however often: it is no broken start.
+  for (int i = 0; i < 5; i++) {
+    a.boot();
+    a.run(20000);
+    assert(a.r.refused_12v() && !a.en && !a.r.sel_12v() && a.nvs.v12 && a.nvs.tries == 0);
+  }
+  // Chosen again, still not off: refused again.
+  a.choose(true);
+  a.run(20000);
+  assert(a.r.refused_12v() && !a.en && !a.r.sel_12v());
+  // 5 V instead: the port comes on at 5 V.
+  a.choose(false);
+  a.run(2000);
+  assert(!a.r.refused_12v() && a.en && !a.r.sel_12v() && !a.nvs.v12);
+  // 12 V once more; what fed the strip goes away: 12 V by itself, and confirmed after its 5 s.
+  a.choose(true);
+  a.run(20000);
+  assert(a.r.refused_12v() && !a.en);
+  a.wires = true;
+  a.run(Rail::kWiresBackMs - 200);
+  assert(!a.r.sel_12v() && !a.en);
+  a.run(8000);
+  assert(a.en && a.r.held_12v() && a.nvs.ok && a.resets == 0);
 }
 
 static void test_tries_user(uint32_t t0) {
@@ -836,6 +875,7 @@ static void test_uptime() {
     test_tries(t0);
     test_tries_wait(t0);
     test_tries_user(t0);
+    test_refused_12v(t0);
     test_over_current_keeps_12v(t0);
   }
 }
