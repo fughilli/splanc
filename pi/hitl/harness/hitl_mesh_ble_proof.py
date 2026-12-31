@@ -14,6 +14,10 @@ Wi-Fi (MESH KEY). c is a Bluetooth-only lamp (`MESH AIR off`, `MESH IP off`).
   stale    c's mesh goes off with its link up: its parent stops counting it (the link
            closes with c's mesh; before, the parent counted c for minutes).
 
+Only links between a, b and c are timed and counted: each lamp's console names its peer, and
+boards on other rigs are in Bluetooth range (#1855). While such a stranger holds one of the
+three lamps' only connection, the foreign case waits that much longer.
+
 No DUT may reset. Writes results.json under --out; exit 0 iff every case passes.
 """
 
@@ -33,14 +37,20 @@ from hitl_mesh_apply_at_skew import TimeDut
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_ble_proof_core import (
+    ble_address,
     colliding_id,
     foreign_problems,
     genuine_peers_problem,
+    held_by_stranger,
+    link_spans,
     member_link_problem,
     mesh_tag,
+    own_durations,
+    own_foreign_closes,
     parse_ble,
     peers_of,
     prove_problem,
+    stranger_s,
 )
 from mesh_smoke_core import formed, is_reset
 from provision import ble_advertising
@@ -116,12 +126,15 @@ def run(args: argparse.Namespace) -> int:
             raise SystemExit("rig serves no AP")
         ssid, psk = wifi
         boot: dict[str, str] = {}
+        addr: dict[str, str] = {}
 
         def flash(d: TimeDut) -> None:
             try:
-                boot[d.label] = _flash(d.res, bundle, d.label)
-            except SystemExit as e:
-                _log(str(e))
+                log = _flash(d.res, bundle, d.label)
+                addr[d.label] = ble_address(log)
+                boot[d.label] = log
+            except (SystemExit, ValueError) as e:
+                _log(f"{d.label}: {e}")
 
         ts = [threading.Thread(target=flash, args=(d,)) for d in duts]
         for t in ts:
@@ -189,6 +202,20 @@ def run(args: argparse.Namespace) -> int:
             for d in (a, b):
                 d.info3()
                 ids[d.label] = d.node_id
+            own = {"a": {addr["c"]}, "b": {addr["c"]}, "c": {addr["a"], addr["b"]}}
+
+            def rig_now() -> float:
+                return max((x.host_us for d in duts for x in d.stamped[-1:]), default=0) / 1e6
+
+            def spans(d: TimeDut, since: float = 0.0) -> list[dict]:
+                """d's links that were up at rig-clock second `since` or came later."""
+                got = link_spans(d.since_timed(start[d.label]))
+                return [x for x in got if x["down"] is None or x["down"] > since]
+
+            def linked(d: TimeDut, bl: dict) -> bool:
+                """d holds a link, and not with a board from outside this test."""
+                return bool(bl.get("link")) and not held_by_stranger(spans(d), own[d.label])
+
             end = time.monotonic() + args.form_timeout
             while time.monotonic() < end and not (
                 formed(a.nb(), [ids["b"]]) and formed(b.nb(), [ids["a"]])
@@ -231,19 +258,24 @@ def run(args: argparse.Namespace) -> int:
             f["base"] = base
             base_peers = {d.label: peers(d) for d in (a, b)}
             f["base_peers"] = base_peers
+            at = rig_now()
             key(c, mesh_f, site_f, False)
+            base["c"] = ble_line(c)
             _log(
                 f"foreign: c keyed into F (tag {mesh_tag(mesh_f):04x} = A's), peers before {base_peers}"
             )
             t0 = time.monotonic()
             trace = []
-            up: dict[str, float | None] = {"a": None, "b": None}
-            durations = []
+            durations: list[dict] = []
+            strangers = 0.0
             max_peers = {"a": 0, "b": 0}
             c_peers_max = 0
             # Until --foreign-links links have come and gone (each held ~PROVE_US), at most
-            # --foreign-s.
-            while time.monotonic() - t0 < args.foreign_s and len(durations) < args.foreign_links:
+            # --foreign-s, and as long again as strangers held a lamp (at most twice in all).
+            while (
+                time.monotonic() - t0 < args.foreign_s + min(strangers, args.foreign_s)
+                and len(durations) < args.foreign_links
+            ):
                 now = round(time.monotonic() - t0, 1)
                 row = {"t": now}
                 for d in (a, b):
@@ -257,17 +289,6 @@ def run(args: argparse.Namespace) -> int:
                     }
                     if p is not None:
                         max_peers[d.label] = max(max_peers[d.label], p)
-                    if bl.get("link") and up[d.label] is None:
-                        up[d.label] = now - (bl["link"]["up_ms"] / 1000.0)
-                    elif not bl.get("link") and up[d.label] is not None:
-                        durations.append(
-                            {
-                                "dut": d.label,
-                                "s": round(now - up[d.label], 1),
-                                "foreign": bl.get("foreign"),
-                            }
-                        )
-                        up[d.label] = None
                 pc = peers(c)
                 row["c_peers"] = pc
                 # c listened (in no mesh, counting every lamp it heard) until its key: those
@@ -275,9 +296,19 @@ def run(args: argparse.Namespace) -> int:
                 if now >= args.settle_s:
                     c_peers_max = max(c_peers_max, pc or 0)
                 trace.append(row)
+                got_links = {d.label: spans(d, at) for d in duts}
+                durations = [
+                    {"dut": x, "s": s_}
+                    for x in ("a", "b")
+                    for s_ in own_durations(got_links[x], own[x])
+                ]
+                strangers = sum(stranger_s(v, own[k], at, rig_now()) for k, v in got_links.items())
                 time.sleep(0.5)
             f["trace"] = trace
             f["durations"] = durations
+            f["links"] = got_links
+            f["addr"] = addr
+            f["strangers_s"] = round(strangers, 1)
             f["max_peers"] = max_peers
             f["c_peers_max"] = c_peers_max
             end_ble = {d.label: ble_line(d) for d in (a, b, c)}
@@ -286,8 +317,13 @@ def run(args: argparse.Namespace) -> int:
             # Either end closes it at PROVE_US: the member (no frame of A came) or c (no frame
             # of F came); c's link waited from slightly earlier, so it is usually c.
             closed = sum(
-                end_ble[x].get("foreign", 0) - base[x].get("foreign", 0) for x in ("a", "b")
-            ) + end_ble["c"].get("foreign", 0)
+                own_foreign_closes(
+                    end_ble[d.label].get("foreign", 0) - base[d.label].get("foreign", 0),
+                    spans(d, at),
+                    own[d.label],
+                )
+                for d in duts
+            )
             other = sum(
                 end_ble[x].get("other_mesh", 0) - base[x].get("other_mesh", 0) for x in ("a", "b")
             )
@@ -298,7 +334,8 @@ def run(args: argparse.Namespace) -> int:
             }
             _log(
                 f"foreign: durations={durations} closed_foreign={closed} other_mesh={other} "
-                f"max_peers={max_peers} c_peers_max={c_peers_max} c_end={c_end}"
+                f"max_peers={max_peers} c_peers_max={c_peers_max} c_end={c_end} "
+                f"strangers held a lamp for {strangers:.1f} s"
             )
             why += foreign_problems(base_peers, max_peers, durations, closed, c_peers_max)
             if not (formed(a.nb(), [ids["b"]]) and formed(b.nb(), [ids["a"]])):
@@ -312,13 +349,14 @@ def run(args: argparse.Namespace) -> int:
             c.info3()
             ids["c"] = c.node_id
             before = {d.label: ble_line(d).get("foreign", 0) for d in (a, b, c)}
+            at = rig_now()
             t0 = time.monotonic()
             got = None
             samples = []
             while time.monotonic() - t0 < args.link_timeout:
                 bc = ble_line(c)
                 samples.append({"t": round(time.monotonic() - t0, 1), "c": bc})
-                if bc.get("link") and bc.get("prove_ms", 0) > 0:
+                if linked(c, bc) and bc.get("prove_ms", 0) > 0:
                     got = bc
                     break
                 time.sleep(2.0)
@@ -333,7 +371,7 @@ def run(args: argparse.Namespace) -> int:
                 )
                 time.sleep(3.0)
                 bl = {d.label: ble_line(d) for d in (a, b, c)}
-                par = next((x for x in (a, b) if bl[x.label].get("link")), None)
+                par = next((x for x in (a, b) if linked(x, bl[x.label])), None)
                 g["ble"] = bl
                 g["parent"] = par.label if par else None
                 pe = {d.label: peers(d) for d in (a, b, c)}
@@ -353,9 +391,16 @@ def run(args: argparse.Namespace) -> int:
                 time.sleep(args.hold_s)
                 bh = {d.label: ble_line(d) for d in (a, b, c)}
                 g["after_hold"] = bh
-                if not bh["c"].get("link"):
+                if not linked(c, bh["c"]):
                     why.append("genuine: c's link dropped during the hold")
-                fg = {k: v.get("foreign", 0) - before[k] for k, v in bh.items()}
+                fg = {
+                    d.label: own_foreign_closes(
+                        bh[d.label].get("foreign", 0) - before[d.label],
+                        spans(d, at),
+                        own[d.label],
+                    )
+                    for d in duts
+                }
                 if any(fg.values()):
                     why.append(f"genuine: a proven link closed as foreign: {fg}")
                 g["peers_after_hold"] = {d.label: peers(d) for d in (a, b, c)}
@@ -375,7 +420,7 @@ def run(args: argparse.Namespace) -> int:
                 got = None
                 while time.monotonic() - t0 < args.link_timeout:
                     bc = ble_line(c)
-                    if bc.get("link") and bc.get("prove_ms", 0) > 0:
+                    if linked(c, bc) and bc.get("prove_ms", 0) > 0:
                         got = bc
                         break
                     if bc.get("link"):
@@ -420,7 +465,7 @@ def run(args: argparse.Namespace) -> int:
                 cy["link_s"] = round(time.monotonic() - t0, 1)
                 cy["c_prove_ms"] = got["prove_ms"]
                 time.sleep(1.0)
-                par_k = next((x for x in (a, b) if ble_line(x).get("link")), None)
+                par_k = next((x for x in (a, b) if linked(x, ble_line(x))), None)
                 cy["parent"] = par_k.label if par_k else None
                 cy["parent_prove_ms"] = ble_line(par_k).get("prove_ms") if par_k else None
                 _log(
@@ -449,7 +494,7 @@ def run(args: argparse.Namespace) -> int:
             t0 = time.monotonic()
             while time.monotonic() - t0 < args.link_timeout:
                 if ble_line(c).get("prove_ms", 0) > 0:
-                    par = next((x for x in (a, b) if ble_line(x).get("link")), None)
+                    par = next((x for x in (a, b) if linked(x, ble_line(x))), None)
                     break
                 time.sleep(1.0)
 
