@@ -1367,6 +1367,37 @@ touch effects as long as the render task keeps its higher priority on the single
 **Recovery.** USB console `mesh admin reset` clears the admin public key on that device; the
 app re-provisions it. (As built in M7: `MESH LEAVE` erases the whole membership.)
 
+**The way out (without USB).** A lamp whose administrator is gone (a lost phone, a lamp that
+came with somebody else's mesh) must not need a cable. Switching it off and on six times, on
+for one to ten seconds each, opens a window of two minutes (`power_rhythm_core.h`). During it the
+app, over Wi-Fi or Bluetooth, may use `mesh_admin.leave` or `provision` without a grant
+or the provisioner token, once.
+
+- The rhythm changes nothing by itself: a loose plug or a series of power cuts only opens the
+  window. A start counts when it was a power-on or a brownout (a quick replug on
+  large capacitors looks like one) and the lamp then ran for a second; crashes and restarts
+  never count. The log says how far the count is.
+- The lamp shows it: three dim flashes as the window opens, then a soft pulse on its first
+  light over the running effect until it is used. It works the same with no effect running or
+  the lamp switched off in the app. `MeshState.way_out_s` tells the app the seconds left; the
+  feature is "mesh_way_out".
+- It allows leaving and adding, nothing else: no Wi-Fi details, firmware, kiosk unlock or other
+  setting, and effects, maps and Wi-Fi stay on the lamp. A locked kiosk refuses it, as
+  before: turn kiosk mode off first.
+- The app proves nothing: the person it is for has no key left. Six short power outages in a row
+  open the window on every lamp of a circuit, healthy ones too; it matters only if somebody in
+  range acts within the two minutes.
+- Each use is in the lamp's event list (`kMeshWayOut`: leave or add, Wi-Fi or Bluetooth, when).
+  The settings keep the last one, since the list is lost with the power.
+- One of Wi-Fi or Bluetooth has the window at a time: the one that asks first, for 20 s or until
+  it closes. Asking again doesn't extend that, then the other gets a turn. A Wi-Fi connection that
+  replaces another one keeps its turn. Somebody else in Bluetooth
+  range in those two minutes can still be faster: the app then shows that the lamp is in
+  another mesh, and the rhythm can be repeated.
+- The count is one byte in the settings store, written once per power-on (after 1 s) and removed
+  again after 10 s. On a P4 lamp the P4 counts, since its C6 sees every reset by the P4 as a power-on, and
+  sends the C6 `MESH WAYOUT <ms>`.
+
 **M7 on hardware** ([mesh-m7.md](mesh-m7.md)): the app's `mesh_admin` provisions, unlocks with
 a signed grant, admits, revokes and ejects; the device key is the per-device TLS key; the
 membership persists in littlefs and survives reboots. On three C6s: a closed mesh forms from

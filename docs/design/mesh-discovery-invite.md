@@ -485,8 +485,8 @@ within 10 minutes of you powering it on, and before you do. They would have to s
 their own Nearby list in that window and tap Join on it. If that happens:
 
 - the lamp shows in their app, not yours;
-- recovery is a factory reset (power-cycle it 5 times within 10 s, or `MESH LEAVE` on the
-  console). That erases the mesh state and reopens the window.
+- recovery is the way out ([mesh.md](mesh.md) §7.9): switch it off and on six times, then take
+  it out of the mesh in the app (or `MESH LEAVE` on the console).
 
 Options weighed (desk D-A):
 

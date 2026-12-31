@@ -56,6 +56,7 @@ extern "C" void lm_link_identity(const char *mac, const char *name);  // main.cp
 extern "C" void lm_link_waiting(void);                                 // main.cpp
 // main.cpp: the front end's LK_FE_* features (its HELLO), for the Welcome's features.
 extern "C" void lm_link_frontend_features(uint32_t bits);
+extern "C" void lm_mesh_way_out_used(uint8_t how) __attribute__((weak));  // main.cpp: stop showing it
 // main.cpp: the front end's image (the first 4 bytes of its ELF SHA-256) and whether it is
 // the one this P4 carries, for the Welcome's features ("fe:<hex>", "fe_stale"): the app says
 // when a lamp's C6 front end is out of date instead of failing quietly.
@@ -758,6 +759,8 @@ void on_frame(const lk_header &h, const uint8_t *p) {
         g_stats.time_pings++;
       } else if (p[0] == LK_OP_TIMEBASE && lk_timebase_parse(p + 1, h.len - 1, &g_tb_pending)) {
         g_tb_have_pending = true;  // applied in the loop, under the player mutex
+      } else if (p[0] == LK_OP_WAY_OUT_USED && h.len >= 2 && lm_mesh_way_out_used) {
+        lm_mesh_way_out_used(p[1]);
       }
       return;
     default:
@@ -1613,6 +1616,19 @@ extern "C" uint32_t link_kiosk_conns(void) { return host_alive(esp_timer_get_tim
 extern "C" bool link_push_src(uint8_t src, const uint8_t *data, size_t len) {
   if (!g_up || src >= kSrcs || !(link_kiosk_conns() & (1u << src))) return false;
   send_msg(LK_PUSH, g_src_session[src], data, len);
+  return true;
+}
+
+// The mesh is the C6's, which may still be starting: count until it says it knows no way out.
+extern "C" bool lm_mesh_way_out_wanted() { return !g_c6_sha_valid || (g_c6_features & LK_FE_WAY_OUT); }
+// The mesh runs on the C6: it gets the open way out as a console line (false: link down, ask
+// again).
+extern "C" bool lm_mesh_way_out(uint32_t ms) {
+  if (!g_up) return false;
+  char p[32];
+  p[0] = LK_OP_CONSOLE;
+  const int n = snprintf(p + 1, sizeof p - 1, "MESH WAYOUT %lu", (unsigned long)ms);
+  send_msg(LK_LINK, 0, reinterpret_cast<uint8_t *>(p), 1 + n);
   return true;
 }
 

@@ -7008,16 +7008,53 @@ static void kiosk_return(uint32_t now) {
   Log().printf("[kiosk] back to the show: %s at=%lld relay=%d\n", how, (long long)due, relay ? 1 : 0);
 }
 
+// The way out of an old mesh (docs/design/mesh.md "The way out"): the same rhythm opens it. The
+// app does the rest (MeshAdmin.leave / provision); nothing changes by itself.
+extern "C" bool lm_mesh_way_out(uint32_t ms) __attribute__((weak));
+// It is worth counting for: this lamp is (or on a P4: may be) in a mesh.
+extern "C" bool lm_mesh_way_out_wanted() __attribute__((weak));
+static bool g_way_out_used = false;  // since this start: the first light says so no more
+// The event list is lost with the power, and the way out is six power-ons: the last use is
+// kept in the settings too, and listed again after each of the next 20 power-ons.
+extern "C" uint32_t lm_clock_wall_get(int64_t *unix_us, int64_t *at_us, int64_t *err_us, uint8_t *source);
+static void way_out_event(uint64_t rec) {
+  const uint8_t how = (uint8_t)(rec >> 32);
+  char tag[12];
+  snprintf(tag, sizeof tag, "%s:%s", how >> 4 == 1 ? "left" : "added", (how & 15) == LM_KIOSK_SRC_BLE ? "ble" : "wifi");
+  if (lm_incident_capture) lm_incident_capture(lm_incident::kMeshWayOut, tag, (int32_t)(uint32_t)rec, how >> 4);
+}
+extern "C" void lm_mesh_way_out_used(uint8_t how) {
+  g_way_out_used = true;
+  if (how >> 4 == 0) return;
+  int64_t unix_us = 0, at_us = 0, err_us = 0;
+  uint8_t src = 0;
+  const bool ok = lm_clock_wall_get(&unix_us, &at_us, &err_us, &src) && unix_us > 0;
+  const uint64_t rec = (uint64_t)how << 32 | (uint32_t)(ok ? unix_us / 1000000 : 0);
+  Log().printf("[way out] used: %s, connection %u\n", how >> 4 == 1 ? "left the mesh" : "added to a mesh", how & 15);
+  way_out_event(rec);
+  prefs.putULong64("way_out_ev", rec);
+}
+// At a start after the power was gone: list the last use again.
+static void way_out_relist() {
+  const uint64_t rec = prefs.getULong64("way_out_ev", 0);
+  if (rec == 0) return;
+  way_out_event(rec);
+  const uint64_t next = rec + (1ull << 40);  // bits 40+: how often it was listed again
+  if (next >> 40 < 20) prefs.putULong64("way_out_ev", next);
+  else prefs.remove("way_out_ev");
+}
+
 // The way back in when the owner secret is lost: the lamp switched off and on in a set rhythm
 // (power_rhythm_core.h) turns kiosk mode off, if its owner left that allowed. Everything else
-// on the lamp stays.
+// on the lamp stays. Until the switch-off that confirms it, it also holds the mesh's way out open.
 static const char kRhythmKey[] = "pwr_rhythm";
 static lm_rhythm::Rhythm g_rhythm;
 static bool g_rhythm_blink = false;  // owed to the first call from loop()
+static bool g_rhythm_tell = false;   // the mesh doesn't know yet that the way out is open
+static bool way_out_wanted() { return !g_way_out_used && lm_mesh_way_out_wanted && lm_mesh_way_out_wanted(); }
 #if defined(LM_NETSTACK) && !defined(LM_LINK)
 static lm_rhythm::Handover g_rhythm_handover;
 static TaskHandle_t g_rhythm_task = nullptr;
-static bool g_rhythm_stack_lost = false;  // it would not end: its memory is never used again
 static bool rhythm_task_gone(uint32_t limit_ms);
 #endif
 static void rhythm_save(lm_rhythm::Act a, uint32_t now, bool starting) {
@@ -7067,10 +7104,14 @@ static void poll_power_rhythm(bool starting = false) {
     }
 #endif
     g_rhythm.begin(rr, prefs.getUChar(kRhythmKey, 0));
+    if (lm_rhythm::power_was_gone(rr)) way_out_relist();
   }
   using lm_rhythm::Act;
-  const Act a = g_rhythm.poll(now, lm_kiosk_power_unlock_on());
+  const bool mesh = way_out_wanted();
+  const Act a = g_rhythm.poll(now, mesh || lm_kiosk_power_unlock_on());
   g_rhythm_open = g_rhythm.open();
+  if (a == Act::kOpen) g_rhythm_tell = mesh;
+  if (g_rhythm_tell && (!g_rhythm_open || (!starting && lm_mesh_way_out && lm_mesh_way_out(lm_rhythm::kOpenMs - now)))) g_rhythm_tell = false;
   if (a == Act::kNone) return;
   if (a == Act::kSave || a == Act::kOpen) {
     rhythm_save(a, now, starting);
@@ -7103,14 +7144,29 @@ extern "C" void lm_link_waiting(void) {
 #elif defined(LM_NETSTACK)
 // Elsewhere setup() is busy in one piece for up to 2.4 s (the first network scan), and the count
 // must not wait for that. If this start may count, a task of its own does it after a second: only
-// on a lamp with a lock the rhythm may take off, and only after the power was gone. Anything else
-// starts exactly as without it. The switch-off that confirms the rhythm is loop()'s.
+// on a lamp in a mesh or with a lock the rhythm may take off, and only after the power was gone.
+// Anything else starts exactly as without it. The switch-off that confirms the rhythm is loop()'s.
 static void rhythm_task(void *) {
   while (millis() < lm_rhythm::kSaveMs) vTaskDelay(1);
   if (g_rhythm_handover.take()) {
-    const uint32_t now = millis();
-    const lm_rhythm::Act a = g_rhythm.poll(now, true);
-    if (a != lm_rhythm::Act::kNone) rhythm_save(a, now, /*starting=*/true);
+    // A write that never ends would leave the lamp dark, and may hold up setup() or loop() too: a
+    // timer then restarts it. That start is no power-on, so it has no such task and nothing to
+    // wait for: once per power-on. If there can be no timer, loop() counts.
+    static esp_timer_handle_t s_stuck;
+    const esp_timer_create_args_t args = {.callback = [](void *) {
+                                            Log().printf("[rhythm] the count is stuck: restarting\n");
+                                            esp_rom_software_reset_system();
+                                          }, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "pwr_stuck", .skip_unhandled_events = false};
+    if (esp_timer_create(&args, &s_stuck) == ESP_OK) {
+      if (esp_timer_start_once(s_stuck, lm_rhythm::kStuckMs * 1000ull) == ESP_OK) {
+        const uint32_t now = millis();
+        const lm_rhythm::Act a = g_rhythm.poll(now, true);
+        if (a == lm_rhythm::Act::kOpen) g_rhythm_tell = way_out_wanted();  // loop() tells it
+        if (a != lm_rhythm::Act::kNone) rhythm_save(a, now, /*starting=*/true);
+        esp_timer_stop(s_stuck);
+      }
+      esp_timer_delete(s_stuck);
+    }
     g_rhythm_handover.done();
   }
   for (;;) vTaskDelay(portMAX_DELAY);  // rhythm_task_gone() ends it
@@ -7118,7 +7174,7 @@ static void rhythm_task(void *) {
 // Early in setup(), once the settings are readable. If the task can't be created, loop() counts.
 static void rhythm_task_start() {
   poll_power_rhythm(/*starting=*/true);
-  if (!g_rhythm.due() || !lm_kiosk_power_unlock_on()) return;
+  if (!g_rhythm.due() || !(way_out_wanted() || lm_kiosk_power_unlock_on())) return;
   constexpr size_t kTcb = (sizeof(StaticTask_t) + 15) & ~(size_t)15;
   static_assert(kTcb + kRhythmTaskStack <= sizeof g_render_stack);
   g_rhythm_handover.ready();
@@ -7130,15 +7186,17 @@ static void rhythm_task_start() {
 static bool rhythm_task_gone(uint32_t limit_ms) {
   if (!g_rhythm_task) return true;
   return lm_rhythm::take_back(g_rhythm_handover, limit_ms, [] { vTaskDelay(pdMS_TO_TICKS(1)); }, [] {
-    const TaskHandle_t t = g_rhythm_task;
+    static bool s_told = false;  // to end: once. If the scheduler still has it, look again later.
+    if (!s_told) {
+      s_told = true;
+      const unsigned unused = (unsigned)uxTaskGetStackHighWaterMark(g_rhythm_task);
+      vTaskDelete(g_rhythm_task);
+      Log().printf("[rhythm] early task ended, %u of %u B stack used at most\n",
+                   (unsigned)kRhythmTaskStack - unused, (unsigned)kRhythmTaskStack);
+    }
+    if (eTaskGetState(g_rhythm_task) != eDeleted) return false;  // in none of the scheduler's lists
     g_rhythm_task = nullptr;
-    const unsigned unused = (unsigned)uxTaskGetStackHighWaterMark(t);
-    vTaskDelete(t);
-    const bool gone = eTaskGetState(t) == eDeleted;  // in none of the scheduler's lists
-    g_rhythm_stack_lost = !gone;
-    Log().printf("[rhythm] early task %s, %u of %u B stack used at most\n", gone ? "ended" : "NOT ENDED",
-                 (unsigned)kRhythmTaskStack - unused, (unsigned)kRhythmTaskStack);
-    return gone;
+    return true;
   });
 }
 #endif
@@ -8520,22 +8578,21 @@ static void drv_boot_poll() {
 #endif
 
 #if !CONFIG_IDF_TARGET_ESP32P4 && LM_OTA_FAULT != 2
-// Start the render task on g_render_stack, once the rhythm's early task has let go of it. If that
-// takes longer than `wait_ms`, light first: on a stack from the heap, for this start. Without
-// that memory either, loop() tries again: never two tasks on one stack, and never a hang.
+// Start the render task, once the rhythm's early task has let go of its stack. It never gets other
+// memory: a mesh lamp with many LEDs has none to spare. The early task is only in the way while it
+// writes the count; if that takes longer than `wait_ms`, setup() goes on and loop() tries again.
 static bool g_render_launched = false;
 static void render_task_launch(uint32_t wait_ms) {
   static StaticTask_t s_tcb;
-  StackType_t *stack = g_render_stack;
 #if defined(LM_NETSTACK) && !defined(LM_LINK)
-  if (!rhythm_task_gone(wait_ms) || g_rhythm_stack_lost) {
-    stack = (StackType_t *)heap_caps_malloc(kRenderTaskStack, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (wait_ms || stack) Log().printf("[rhythm] render stack from the heap: %s\n", stack ? "ok" : "FAILED");
-    if (!stack) return;
+  if (!rhythm_task_gone(wait_ms)) {
+    if (wait_ms) Log().printf("[rhythm] the light waits for the count\n");
+    return;
   }
 #endif
   g_render_launched = true;
-  xTaskCreateStatic(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio, stack, &s_tcb);
+  xTaskCreateStatic(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio,
+                    lm_rhythm::fixed(g_render_stack), &s_tcb);
 }
 #endif
 
@@ -9232,9 +9289,11 @@ static void frontend_features_apply() {
   // LK_FE_MESH_GW: the front end is the mesh gateway too (relay_main.cpp mesh_send), so the
   // app may route whole-mesh control through this fixture ("mesh_gw"; 1.19 front ends: no).
   const bool gw = mesh && (g_fe_bits & 2);
+  // LK_FE_WAY_OUT: it takes the off/on rhythm this P4 counts (poll_power_rhythm).
+  const char *way = mesh && (g_fe_bits & 16) ? ",mesh_way_out" : "";
   // The extra features, comma-separated (Player::set_extra_feature).
   char f[64];
-  int n = snprintf(f, sizeof f, "%s", gw ? "mesh,mesh_gw" : mesh ? "mesh" : "");
+  int n = snprintf(f, sizeof f, "%s%s", gw ? "mesh,mesh_gw" : mesh ? "mesh" : "", way);
   if (g_fe_known) {
     n += snprintf(f + n, sizeof f - n, "%sfe:%02x%02x%02x%02x%s", n ? "," : "", g_fe_sha4[0], g_fe_sha4[1],
                   g_fe_sha4[2], g_fe_sha4[3], g_fe_current      ? ""
@@ -9251,7 +9310,7 @@ extern "C" void lm_link_frontend_features(uint32_t bits) {
   static int32_t applied = -1;
   const bool mesh = bits & 1;
   const bool gw = mesh && (bits & 2);
-  const int32_t now = (int32_t)mesh | ((int32_t)gw << 1);
+  const int32_t now = (int32_t)mesh | ((int32_t)gw << 1) | (int32_t)(bits & 16);
   g_fe_bits = bits;
   if (now == applied) return;
   applied = now;

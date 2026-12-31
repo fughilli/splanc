@@ -240,6 +240,7 @@ The snapshot sources:
 | 11 storage_lost | stored data was lost (`lm_incident_storage_lost`). Tag `storage` / `storage-c6`: the storage did not mount and was left untouched. Else the tag is the file: `map.pb` or `fx.pb` refused at start, `tls_id.bin` damaged and made again. `driver.pb`: the saved sensor driver did not start (it stays stored; the next start tries it again). No second record while the ring holds one with the same tag and arg, so a file that stays broken takes one, not one per start | 1 = the storage was full, 2 = no memory for it | 0 not loaded at start, 1 not saved |
 | 12 effect_cut | the running effect gave no colour for some LEDs: `shade()` ran over the VM's step limit (a loop that never ends) or is faulty. Those LEDs keep their last colour. One record per load of an effect | | LEDs in that frame |
 | 13 kiosk_off | kiosk mode was turned off with the power rhythm (kiosk-mode.md "Recovery"); taken in the start that did it | | |
+| 14 mesh_way_out | taken out of its mesh, or added to one, through the way out (mesh.md "The way out"); tag `left` or `added`, then `:wifi` or `:ble`. Listed again at the next 20 power-ons, since the ring is lost with the power | unix time, 0 = unknown | 1 left, 2 added |
 | 15 test | the console's `INCIDENT TEST` | | |
 
 The panic hook runs in IRAM. It takes a record only if the flash cache is on, because

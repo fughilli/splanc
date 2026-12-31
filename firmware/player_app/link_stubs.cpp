@@ -71,3 +71,4 @@ extern "C" void lm_mesh_note_time_base(uint32_t) {}
 extern "C" void lm_mesh_sessions(uint32_t, uint32_t) {}
 extern "C" int64_t lm_mesh_visitor_return(uint32_t, uint32_t) { return -1; }
 extern "C" bool lm_mesh_on() { return false; }
+extern "C" bool lm_mesh_way_out(uint32_t) { return true; }

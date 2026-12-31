@@ -2710,6 +2710,7 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   const int32_t r =
       ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
   if (ns_mesh_get(g_mesh, 19) != sends) lm_mesh::send_now();  // the members first
+  lm_mesh::way_out_poll_used(conn);
   return r;
 }
 // The kiosk's return to the show, relayed to the group a visitor played (D-720): the device
@@ -2721,6 +2722,16 @@ extern "C" int64_t lm_mesh_visitor_return(uint32_t group, uint32_t lead_ms) {
 }
 // Whether this fixture is in a mesh right now (the kiosk advert's mesh bit).
 extern "C" bool lm_mesh_on() { return g_mesh != nullptr; }
+// This lamp is in a mesh, so the off/on rhythm is worth counting (main.cpp poll_power_rhythm).
+extern "C" bool lm_mesh_way_out_wanted() {
+  static const bool s_in_mesh = lm_mesh::has_state();  // at the start: that is what counts
+  return s_in_mesh;
+}
+// The rhythm was completed: true once taken.
+extern "C" bool lm_mesh_way_out(uint32_t ms) {
+  lm_mesh::way_out(ms);
+  return true;
+}
 // Our leased address (the mesh's caps broadcast: the app reaches a member it never saved).
 extern "C" bool lm_lan_ipv4(uint8_t out[4]) {
   if (!g_leased) return false;
