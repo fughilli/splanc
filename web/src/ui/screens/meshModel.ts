@@ -3,7 +3,25 @@
  * the meshes this app administers (pure: no DOM, unit-tested).
  */
 
-import { isBridgeFirmware, memberLanUrl, meshModeName, meshPeers, type MeshMemberInfo, type MeshListenInfo, type MeshModeName, type MeshNearbyInfo, type MeshPendingInfo, type MeshStateInfo } from "../../net/mesh";
+import {
+  capitalized,
+  isBridgeFirmware,
+  memberLanUrl,
+  memberMeshTime,
+  MESH_TIME_ADVICE,
+  MESH_TIME_TEXT,
+  meshModeName,
+  meshPeers,
+  quietText,
+  selfMeshTime,
+  type MeshListenInfo,
+  type MeshMemberInfo,
+  type MeshModeName,
+  type MeshNearbyInfo,
+  type MeshPendingInfo,
+  type MeshStateInfo,
+  type MeshTime,
+} from "../../net/mesh";
 import { canInvite, isMemberOf, keyEpochOlder } from "../../net/meshAdmin";
 import type { MeshRecord } from "../../store/meshStore";
 
@@ -26,6 +44,8 @@ export interface MeshMemberRow {
   /** "Time synced · −42 dBm · 80 fps". */
   detail: string;
   synced: boolean;
+  /** What its clock's state means for the user, when there is something to say. */
+  advice: string | null;
   /** Its device-key hash when this app knows it (what removing it needs). */
   keyHash: string | null;
   /** Its own app server, from the address it told the mesh (null: none said; the
@@ -245,9 +265,6 @@ export function meshModeLine(mode: MeshModeName): string {
   }
 }
 
-// 3: synced, but no quorum of peers for 5 s (#1424; older firmware never reports it).
-const SYNC = ["time not synced yet", "syncing time", "time synced", "time sync degraded"];
-
 export function nodeLabel(node: number): string {
   return `Fixture ${node.toString(16).toUpperCase().padStart(4, "0")}`;
 }
@@ -260,10 +277,11 @@ export function pendingLabel(p: MeshPendingInfo): string {
   return isBridgeFirmware(p.firmware) ? BRIDGE_LABEL : nodeLabel(p.node ?? 0);
 }
 
-function memberDetail(m: MeshMemberInfo, self: boolean): string {
+function memberDetail(m: MeshMemberInfo, time: MeshTime, self: boolean): string {
   const parts: string[] = isBridgeFirmware(m.firmware) ? ["Bridge"] : [];
-  const sync = m.sync ?? 0;
-  parts.push(sync === 3 ? "Time sync degraded" : sync === 2 ? "Time synced" : sync === 1 ? "Syncing time" : "Not synced yet");
+  parts.push(capitalized(MESH_TIME_TEXT[time]));
+  const quiet = self ? null : quietText(m);
+  if (quiet) parts.push(quiet);
   if (self) parts.push("connected to this phone");
   else if (m.rssi) parts.push(`${m.rssi} dBm`);
   else parts.push("via another fixture");
@@ -341,12 +359,14 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
   const rows: MeshMemberRow[] = [selfState, ...meshPeers(s)].map((m, i) => {
     const self = i === 0;
     const r = byNode.get(m.node);
+    const time = self ? selfMeshTime(s) : memberMeshTime(m);
     return {
       node: m.node,
       name: self ? selfName : r?.label || (isBridgeFirmware(m.firmware) ? BRIDGE_LABEL : nodeLabel(m.node)),
       self,
-      detail: memberDetail(m, self),
-      synced: m.sync === 2,
+      detail: memberDetail(m, time, self),
+      synced: time === "synced" && (self || quietText(m) === null),
+      advice: MESH_TIME_ADVICE[time] ?? null,
       keyHash: r?.keyHash ?? null,
       lanUrl: self ? null : memberLanUrl(m),
     };
@@ -355,7 +375,9 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
   // A bridge in the mesh (issue #697) is not a fixture: counted apart.
   const b = [selfState, ...meshPeers(s)].filter((m) => isBridgeFirmware(m.firmware)).length;
   const f = n - b;
-  const status = `${f} fixture${f === 1 ? "" : "s"}${b ? (b === 1 ? " and the bridge" : ` and ${b} bridges`) : ""} · ${SYNC[s.sync ?? 0] ?? SYNC[0]}`;
+  const time = selfMeshTime(s);
+  const advice = MESH_TIME_ADVICE[time];
+  const status = `${f} fixture${f === 1 ? "" : "s"}${b ? (b === 1 ? " and the bridge" : ` and ${b} bridges`) : ""} · ${MESH_TIME_TEXT[time]}${advice ? `. ${advice}` : ""}`;
   return {
     kind,
     meshName: kind === "dev" ? "Mesh" : kind === "foreign" ? "A mesh from another device" : meshName,
