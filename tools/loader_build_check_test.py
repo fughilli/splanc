@@ -1,5 +1,6 @@
 """loader_build_check: header, link options, SDK configuration (#1989)."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -99,6 +100,49 @@ class Check(unittest.TestCase):
         finally:
             b.PINNED["sdkconfig"] = pin
         self.assertEqual(rc, 1)
+
+    def query(self, flags, links=1):
+        """`bazel aquery --output=jsonproto`: options on the command line and in its file."""
+        first, *rest = flags.split()
+        link = {
+            "mnemonic": "CppLink",
+            "arguments": ["g++", first, "@x.params"],
+            "paramFiles": [{"execPath": "x.params", "arguments": ["-o", "x", *rest]}],
+        }
+        return json.dumps(
+            {"actions": [{"mnemonic": "CppCompile", "arguments": []}] + [link] * links}
+        )
+
+    def test_reads_a_bazel_query(self):
+        image_, app = image(), self.query(self.APP)
+        self.assertEqual(self.run_check(image_, image_, self.query(self.LOADER), app), 0)
+        more = self.query(self.LOADER + " -Wl,--defsym=x=1")
+        self.assertEqual(self.run_check(image_, image_, more, app), 1)
+
+    def test_the_apps_own_options_may_be_missing(self):
+        app = self.APP + " -Wl,-u,ns_mesh_rx -Wl,--wrap=panicHandler -Wl,--wrap=lfs_rename"
+        self.assertEqual(self.run_check(image(), image(), self.LOADER, app), 0)
+        for more in (
+            " -Wl,--wrap=new_one",
+            " -Wl,--wrap=lfs_new",
+            " -Wl,--defsym=x=1",
+            " -Wl,-T,x.ld",
+        ):
+            with self.subTest(more):
+                self.assertEqual(self.run_check(image(), image(), self.LOADER, app + more), 1)
+
+    def test_the_linker_scripts_must_match(self):
+        same, other = " @external/sdk/flags/ld_scripts", " @external/sdk2/flags/ld_scripts"
+        app = self.query(self.APP + same)
+        self.assertEqual(self.run_check(image(), image(), self.query(self.LOADER + same), app), 0)
+        for wrong in ("", other):
+            loader = self.query(self.LOADER + wrong)
+            self.assertEqual(self.run_check(image(), image(), loader, app), 1)
+
+    def test_a_query_that_found_nothing_is_an_error(self):
+        for bad in (self.query(self.APP, links=0), self.query(self.APP, links=2), "{}", ""):
+            with self.subTest(bad[:40]), self.assertRaises(ValueError):
+                self.run_check(image(), image(), bad, bad)
 
     def test_not_an_image(self):
         with self.assertRaises(ValueError):
