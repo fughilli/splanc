@@ -8,13 +8,15 @@ proved this board starts, apart from what the loader needs on purpose. Three che
    except the segment count (1) and the entry address (4..7), and the IDF version in the
    app description, equal those of the app from the same build and of the 1.19.5 loader
    and app (the field's proven pair).
-2. Link options: only an allowlist may differ from the app's link.
+2. Link options, the SDK's flags files (linker scripts) included: only an allowlist may
+   differ from the app's link.
 3. The SDK configuration: sha256 of sdkconfig and the compiled sdkconfig.h are pinned.
 
 Exit 0 when all hold; each failure is printed.
 """
 import argparse
 import hashlib
+import json
 import sys
 import tarfile
 
@@ -25,6 +27,33 @@ ALLOWED_LINK_DIFF = {
 }
 # --allow-multiple-definition: the loader overrides some Arduino symbols, the app doesn't.
 ALLOWED_LINK_DIFF_LOADER_ONLY = {"-Wl,--allow-multiple-definition"}
+# What only the app has: functions it wraps for itself, each by name, so a new one is looked at.
+# The loader must not get the two panic wraps: they write the app's panic note into memory kept
+# over a restart, so a panic of the loader would be blamed on the app. The two flash wraps only
+# time the app's saves (fs_flash_time.cpp), and the littlefs ones let it go on after a write that
+# a full storage refused (lfs_cache_guard.cpp); the loader does without both.
+ALLOWED_LINK_DIFF_APP_ONLY = {
+    "-Wl,--wrap=esp_netif_create_default_wifi_ap",
+    "-Wl,--wrap=esp_partition_erase_range",
+    "-Wl,--wrap=esp_partition_write",
+    "-Wl,--wrap=esp_wifi_set_config",
+    "-Wl,--wrap=esp_wifi_set_mode",
+    "-Wl,--wrap=lfs_file_close",
+    "-Wl,--wrap=lfs_file_opencfg",
+    "-Wl,--wrap=lfs_file_seek",
+    "-Wl,--wrap=lfs_file_sync",
+    "-Wl,--wrap=lfs_file_truncate",
+    "-Wl,--wrap=lfs_file_write",
+    "-Wl,--wrap=lfs_mkdir",
+    "-Wl,--wrap=lfs_remove",
+    "-Wl,--wrap=lfs_rename",
+    "-Wl,--wrap=lfs_setattr",
+    "-Wl,--wrap=panicHandler",
+    "-Wl,--wrap=xTaskCreatePinnedToCore",
+    "-Wl,--wrap=xt_unhandled_exception",
+}
+# "Keep this symbol" (the mesh's entry points): changes nothing in a program without it.
+APP_ONLY_KEEP = "-Wl,-u,"
 
 PINNED = {
     "sdkconfig": "293fc44b74520566ccddf7e367329dd50a7d1710ff40b93a5cd4dd0a1e16f6bd",
@@ -58,8 +87,24 @@ def read_image(spec: str) -> bytes:
 
 
 def link_args(path: str):
+    """The linker options of one link, from `bazel aquery --output=jsonproto
+    --include_param_files 'mnemonic(CppLink, <the cc_binary>)'`, or from a plain list."""
     with open(path) as f:
-        return {a for a in f.read().split() if a.startswith("-Wl,") or a in ("-u",)}
+        text = f.read()
+    args = text.split()
+    if text.lstrip().startswith("{"):
+        links = [a for a in json.loads(text).get("actions", []) if a.get("mnemonic") == "CppLink"]
+        if len(links) != 1:
+            raise ValueError(f"{path}: {len(links)} link actions, expected one")
+        args = list(links[0].get("arguments", []))
+        for p in links[0].get("paramFiles", []):
+            args += p.get("arguments", [])
+    # "@external/…": the SDK's own flags files, the linker scripts among them. (The link's
+    # own parameter file is "@bazel-out/…"; its content is in paramFiles.)
+    found = {a for a in args if a.startswith(("-Wl,", "@external/")) or a in ("-u",)}
+    if not found:
+        raise ValueError(f"{path}: no linker options, so nothing to compare")
+    return found
 
 
 def sha(path: str) -> str:
@@ -94,7 +139,7 @@ def main(argv=None) -> int:
 
     la, aa = link_args(a.loader_link), link_args(a.app_link)
     extra = la - aa - ALLOWED_LINK_DIFF - ALLOWED_LINK_DIFF_LOADER_ONLY
-    missing = aa - la
+    missing = {a for a in aa - la - ALLOWED_LINK_DIFF_APP_ONLY if not a.startswith(APP_ONLY_KEEP)}
     if extra:
         bad.append(f"link: loader only, not allowed: {sorted(extra)}")
     if missing:
