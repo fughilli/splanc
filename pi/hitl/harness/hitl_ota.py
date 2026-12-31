@@ -377,7 +377,7 @@ def run(args) -> int:
             before = asyncio.run(_device_state(port))
         _log(f"[migrate] before: {json.dumps(before)}")
         stale = copy_record()  # must say nothing yet: this lamp has not been moved
-        _log(f"[migrate] on the flash before: {oc.files_copied(stale)[1]}")
+        _log(f"[migrate] on the flash before: {oc.files_copied(stale, stale)[1]}")
         _log(
             "[migrate] USB phase 1: table + erased otadata + loader (nothing at/after the app slot)"
         )
