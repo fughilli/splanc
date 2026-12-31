@@ -91,6 +91,7 @@ import {
 } from "../../net/otaUpdate";
 import { prepareUpdater } from "../../net/loaderWrite";
 import { finishUpdater, lampBusy, stepProblemText, unlocking, UPDATER_SINCE, updaterDue, type UpdaterPart } from "../../net/updaterStep";
+import { updateUnlock } from "../../net/updateUnlock";
 import { keepAwake } from "../app/keepAwake";
 import { waitsForUpdate, WAITING_TEXT } from "../../net/safeStart";
 
@@ -957,6 +958,7 @@ async function startOtaUpdate(
   };
   /** The first bytes of this run, for the time left. */
   let began: { at: number; sent: number } | null = null;
+  const owner = updateUnlock(client, kioskSecretFor);
   const sleepAgain = keepAwake();
   try {
     // The connection may be down right now, above all after "Update anyway" on unsteady Wi-Fi.
@@ -980,7 +982,7 @@ async function startOtaUpdate(
         : `Package: ${fmtKB(pkg.length)} (${entry.label}).`,
     );
     const result = await updateFirmware(client, pkg, {
-      unlock: () => ownerUnlock(client),
+      unlock: () => owner.unlock(),
       ...(keyEpoch ? { keyEpoch } : {}),
       // Its updater keeps what arrived and rejoins its network by itself: go on whenever it
       // is back, for as long as this page is open and stays with this lamp.
@@ -1050,6 +1052,7 @@ async function startOtaUpdate(
     toast(msg, { error: true });
   } finally {
     sleepAgain();
+    void owner.lock();
   }
 }
 
@@ -1188,6 +1191,7 @@ async function runLastPart(sheet: SheetHandle, index: FirmwareIndex, entry: Firm
   const lampId = deviceStore.activeId();
   if (finishing === client) return ended(LEFT_TITLE, "It is still being finished. Try again in a minute.", true);
   finishing = client;
+  const owner = updateUnlock(client, kioskSecretFor);
   const sleepAgain = keepAwake();
   try {
     show("restart", "Getting ready…");
@@ -1198,7 +1202,7 @@ async function runLastPart(sheet: SheetHandle, index: FirmwareIndex, entry: Firm
     // Also without a network the way back has to be at hand, for this page and the next visit.
     if (!(await cachedIds()).has(entry.id)) await downloadFirmwareToCache(entry, true).catch(() => null);
     const which = await finishUpdater(
-      unlocking(client, () => ownerUnlock(client)),
+      unlocking(client, () => owner.unlock()),
       { loaders: req.loaders ?? {}, manifest: req.otaPackage.slice(0, MANIFEST_LEN), ...(req.keyEpoch ? { keyEpoch: req.keyEpoch } : {}) },
       { onStatus: show, stopAsked: () => stop || openHandle !== sheet, stillWanted: () => appState.client === client },
     );
@@ -1209,6 +1213,7 @@ async function runLastPart(sheet: SheetHandle, index: FirmwareIndex, entry: Firm
   } finally {
     finishing = null;
     sleepAgain();
+    void owner.lock();
   }
 }
 const LEFT_TITLE = "One part of the update is left";
@@ -1300,19 +1305,6 @@ export async function c6Package(entry: FirmwareEntry): Promise<{ pkg: Uint8Array
     );
   }
   return { pkg: req.otaPackage, ...(req.keyEpoch ? { keyEpoch: req.keyEpoch } : {}) };
-}
-
-/** Unlocks a lamp in show mode for this connection. False: this app doesn't know its password. */
-async function ownerUnlock(client: LedMapperClient): Promise<boolean> {
-  const secret = kioskSecretFor(client.welcome?.mac ?? "");
-  if (!secret) return false;
-  return client.kioskUnlock(secret).then(
-    (k) => k.ownerUnlocked === true,
-    (e: { code?: string }) => {
-      if (e.code === "kiosk_bad_secret") return false;
-      throw e;
-    },
-  );
 }
 
 /** A Splanc MAX (pull device, docs/design/max-ota.md): just the release's signed
