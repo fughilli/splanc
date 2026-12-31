@@ -238,6 +238,63 @@ void four_bad_relocks_in_a_row_are_not_kept() {
   }
 }
 
+// Relocks at the given costs after a light u; none before the last is kept. Its verdict.
+template <size_t N>
+Prober::Verdict relocks(Prober &p, uint32_t u, const uint32_t (&ls)[N]) {
+  std::vector<A> acts;
+  Prober::Verdict v;
+  frames(p, 1, Prober::kProbe, u, &acts);
+  for (size_t i = 0; i < N; i++) {
+    v = relock(p, 1, 203684, ls[i], &acts);
+    if (i + 1 < N) assert(!v.keep && v.retry);
+  }
+  return v;
+}
+
+void bad_relocks_in_a_row_do_not_outvote_a_real_best() {
+  // Train 1231-716, relock_force: gen 55 on c6-c9f54c and gen 77 on c6-711130. Good relocks that
+  // agree came first, then 7 and 8 bad ones. The last agreed with six bad ones and was kept.
+  const uint32_t c9f54c[] = {140614, 138910, 142189, 140693, 153157, 153076, 153252, 153451, 153283, 148500, 150611};
+  const uint32_t c711130[] = {148026, 140597, 140613, 153159, 152948, 153286, 153020, 152945, 164228, 153070, 153178};
+  std::vector<A> acts;
+  Prober p, q;
+  auto v = relocks(p, 184963, c9f54c);
+  assert(!v.keep && v.retry && !p.locked());
+  v = relock(p, 1, 203684, 140700, &acts);
+  assert(v.keep && v.agreed && p.l() == 140700);
+  v = relocks(q, 202804, c711130);
+  assert(!v.keep && v.retry && "one partner is enough: the best is a real lock's cost");
+  v = relock(q, 1, 203684, 140600, &acts);
+  assert(!v.keep && v.retry && "a good lock still needs kMatches");
+  v = relock(q, 1, 203684, 140650, &acts);
+  assert(v.keep && v.agreed && q.l() == 140650);
+}
+
+void a_lone_light_best_does_not_end_the_protection() {
+  // Two relocks agree at 140k, bad ones follow, then one from lighter frames at 130k is the best.
+  // The bad level still outvotes nothing. Without agreement the last fast lock is kept, as before.
+  for (uint32_t light : {3u, 10u, 15u}) {
+    Prober p;
+    std::vector<A> acts;
+    frames(p, 1, Prober::kProbe, 188000, &acts);
+    Prober::Verdict v;
+    for (uint32_t t = 1; t <= Prober::kLightTries; t++) {
+      v = relock(p, 1, 203684, t <= 2 ? 140000 : t == light ? 130000 : 153000, &acts);
+      assert(t < Prober::kLightTries ? !v.keep && v.retry : v.keep && !v.agreed);
+    }
+  }
+  // A lock at the agreed level may outvote the lone best, with the same kOutvote partners.
+  const uint32_t good[] = {140000, 140100, 130000, 140200, 140000, 140300, 140100, 140200};
+  Prober q;
+  auto v = relocks(q, 188000, good);
+  assert(v.keep && v.agreed && q.l() == 140200 && q.tries() == Prober::kOutvote + 2);
+  // The next generation starts without the agreed level.
+  std::vector<A> acts;
+  frames(q, 2, Prober::kProbe, 188000, &acts);
+  for (uint32_t i = 0; i < Prober::kConfirm; i++) v = relock(q, 2, 203684, 153000, &acts);
+  assert(v.keep && v.agreed);
+}
+
 void locks_that_never_agree_keep_the_last_fast_one() {
   Prober p;
   std::vector<A> acts;
@@ -741,6 +798,8 @@ int main() {
   a_heavy_cut_retries_only_when_its_worst_lock_fits_a_frame();
   two_bad_locks_do_not_confirm_each_other();
   four_bad_relocks_in_a_row_are_not_kept();
+  bad_relocks_in_a_row_do_not_outvote_a_real_best();
+  a_lone_light_best_does_not_end_the_protection();
   a_bad_kept_lock_is_repaired_later();
   a_good_kept_lock_is_rechecked_kRechecks_times();
   a_bad_recheck_runs_again_and_never_during_a_write();
