@@ -30,6 +30,7 @@ import { deviceGroupsLink } from "./groupDevice";
 import { MapView } from "../mapview";
 import { Button, Card, Slider, TabHighlight, toast, icon, type IconName } from "../kit";
 import { mapStore, type StoredMap } from "../../store/mapStore";
+import { MAP_NOT_ON_LAMP_TEXT, mapNotOnLamp } from "../../store/mapNotOnLamp";
 import { appState } from "../app/state";
 import { openDeviceSheet } from "./deviceSheet";
 import { openMapExportSheet } from "./mapExportSheet";
@@ -165,7 +166,19 @@ export function MapDetailScreen(
   const controls = document.createElement("div");
   controls.className = "detail-controls";
   controls.append(dock);
-  el.append(stage, controls);
+  // The lamp doesn't have this map yet: why, and a way to send it again. Stays until the
+  // lamp has confirmed the map (store/mapNotOnLamp.ts).
+  const unsent = document.createElement("div");
+  unsent.className = "detail-unsent";
+  unsent.setAttribute("role", "status");
+  unsent.hidden = true;
+  const unsentText = document.createElement("p");
+  const sendAgain = Button({ label: "Send again", onClick: () => void sendToDevice() });
+  unsent.append(unsentText, sendAgain);
+  el.append(stage, unsent, controls);
+  let sending = false;
+  let stopUnsent: (() => void)[] = [];
+  let askedLamp: unknown = null;
 
   // The map + topology being edited live on `rec`/`currentTopology` (in memory);
   // transforms mutate those and re-render, and Save persists them. `dirty` gates
@@ -338,6 +351,7 @@ export function MapDetailScreen(
       return;
     }
     rec = saved;
+    paintUnsent();
     title.textContent = rec.name || "Map";
     title.title = title.textContent;
     appState.setSelectedMap(mapId);
@@ -1082,7 +1096,26 @@ export function MapDetailScreen(
     );
   }
 
+  function paintUnsent(): void {
+    if (disposed) return;
+    const e = opts.preview || rec === null ? null : mapNotOnLamp.get(mapId);
+    unsent.hidden = e === null;
+    sendAgain.disabled = sending;
+    if (e === null) return;
+    const text = sending ? "Sending the map to the lamp…" : `${MAP_NOT_ON_LAMP_TEXT} ${e.reason}`;
+    if (unsentText.textContent !== text) unsentText.textContent = text;
+    // The answer to the upload was lost, not necessarily the map: ask the lamp, once per
+    // connection, which map it holds.
+    const client = appState.client;
+    if (!e.maybeThere || sending || !client?.isConnected || askedLamp === client.welcome) return;
+    askedLamp = client.welcome;
+    void deviceMaps.probe(client).then((s) => {
+      if (!disposed && "info" in s && s.info.mapId === rec?.map.mapId) mapNotOnLamp.clear(mapId);
+    });
+  }
+
   async function sendToDevice(): Promise<void> {
+    if (sending) return;
     const client = appState.client;
     if (client === null || !client.isConnected) {
       toast("No device connected", { error: true });
@@ -1096,9 +1129,13 @@ export function MapDetailScreen(
       toast(PARTIAL_MAP_SEND_TEXT, { error: true, ms: 9000 });
       return;
     }
+    sending = true;
+    paintUnsent();
     try {
       // Owner (§9 Q3): the device should get both the 3D map AND the topology.
-      await client.submitMap(rec.map);
+      const failed = await mapNotOnLamp.trySend(client, rec.map, mapNotOnLamp.get(mapId)?.maybeThere);
+      mapNotOnLamp.record(mapId, failed);
+      if (failed !== null) return; // the line above the tools says why
       if (currentTopology && currentTopology.segments.length > 0) {
         await client.submitTopology(currentTopology);
       }
@@ -1114,6 +1151,9 @@ export function MapDetailScreen(
       }
     } catch (e) {
       toast(`Send failed: ${e instanceof Error ? e.message : e}`, { error: true });
+    } finally {
+      sending = false;
+      paintUnsent();
     }
   }
 
@@ -1135,10 +1175,12 @@ export function MapDetailScreen(
         dockObserver.observe(actionRow);
         dockObserver.observe(actions);
       }
+      if (!opts.preview) stopUnsent = [mapNotOnLamp.subscribe(paintUnsent), appState.subscribe(paintUnsent)];
       void load();
     },
     onUnmount: () => {
       disposed = true;
+      for (const stop of stopUnsent) stop();
       dockObserver?.disconnect();
       stopCalibrationCheck?.();
       topoAbort?.abort();

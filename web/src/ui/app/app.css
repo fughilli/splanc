@@ -987,6 +987,30 @@ body.is-locked {
   margin: 0 0 var(--sp-3);
   color: var(--text-dim);
 }
+/* The lamp doesn't have this map yet (store/mapNotOnLamp.ts). */
+.detail-unsent {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  box-sizing: border-box;
+  inline-size: min(100%, 44rem);
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+.detail-unsent[hidden] {
+  display: none;
+}
+.detail-unsent > p {
+  flex: 1 1 14rem;
+  margin: 0;
+}
 .detail-dock {
   flex: 0 0 auto;
   align-self: center;
