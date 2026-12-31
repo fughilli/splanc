@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6576,
-    "test_cases_owned": 1103,
-    "test_cases_unowned": 5473,
+    "test_cases": 6642,
+    "test_cases_owned": 1109,
+    "test_cases_unowned": 5533,
     "test_cases_quarantined": 0,
     "gaps": 175
   },
@@ -1082,6 +1082,15 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/ota:ldr_write_test": {
+        "cases": 38,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
         "ran": true,
         "in_lane": true
       },
@@ -4645,7 +4654,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1912,
+        "cases": 1914,
         "owned": 231,
         "quarantined": 0,
         "owners": [
@@ -4661,6 +4670,15 @@
           "PR-56"
         ],
         "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//pi/hitl/tests:loader_write_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true,
         "in_lane": true
       },
@@ -5349,6 +5367,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//tools:loader_build_check_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//tools:p4_link_test": {
         "cases": 1,
         "owned": 0,
@@ -5616,6 +5643,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:bluetoothRescue_test": {
+        "cases": 10,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:boardMatch_test": {
         "cases": 16,
         "owned": 0,
@@ -5727,8 +5763,8 @@
         "in_lane": true
       },
       "//web:captureDeviceDrop_test": {
-        "cases": 5,
-        "owned": 5,
+        "cases": 11,
+        "owned": 11,
         "quarantined": 0,
         "owners": [
           "PR-31"
@@ -7170,6 +7206,15 @@
       },
       "//web:mapExport_test": {
         "cases": 12,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:mapNotOnLamp_test": {
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -9582,7 +9627,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 845,
+      "owned_by_pattern": 851,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -10842,6 +10887,348 @@
       "status": "passed",
       "declared": [],
       "synthetic": true
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_cut_mid_sector_is_rewritten_from_that_block",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_cut_mid_sector_is_rewritten_from_that_block",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_damaged_block_is_refused_before_its_sector_is_touched_and_the_write_resumes",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_damaged_block_is_refused_before_its_sector_is_touched_and_the_write_resumes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_different_loader_mid_write_starts_again_at_block_0_never_a_mix",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_different_loader_mid_write_starts_again_at_block_0_never_a_mix",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_failed_loader_is_refused_alone_then_taken_again_after_the_return",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_failed_loader_is_refused_alone_then_taken_again_after_the_return",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_failed_store_after_block_0_is_judged_again_never_left_usable",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_failed_store_after_block_0_is_judged_again_never_left_usable",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_flash_that_doesnt_verify_after_the_last_block_starts_over",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_flash_that_doesnt_verify_after_the_last_block_starts_over",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_full_store_refuses_before_any_sector_is_erased",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_full_store_refuses_before_any_sector_is_erased",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_head_walked_a_block_at_a_time_is_the_whole_read",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_head_walked_a_block_at_a_time_is_the_whole_read",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_lamp_reinstalled_by_cable_after_an_air_write_carries_on",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_lamp_reinstalled_by_cable_after_an_air_write_carries_on",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_plain_start_reads_no_head",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_plain_start_reads_no_head",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_power_cut_at_every_step_of_the_return_leaves_it_takeable_again",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_power_cut_at_every_step_of_the_return_leaves_it_takeable_again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_power_cut_between_dropping_the_record_and_the_hand_over_carries_on_after_it",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_power_cut_between_dropping_the_record_and_the_hand_over_carries_on_after_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_proven_loader_refuses_the_return_package",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_proven_loader_refuses_the_return_package",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_record_that_outlived_a_cable_install_is_dropped",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_record_that_outlived_a_cable_install_is_dropped",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_store_that_fails_every_write_never_touches_flash",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_store_that_fails_every_write_never_touches_flash",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_store_that_fills_up_mid_write_stops_and_the_write_resumes_from_the_record",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_store_that_fills_up_mid_write_stops_and_the_write_resumes_from_the_record",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::a_whole_image_goes_in_and_verifies",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::a_whole_image_goes_in_and_verifies",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::an_offer_refused_at_block_0_never_turns_a_failed_loader_usable",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::an_offer_refused_at_block_0_never_turns_a_failed_loader_usable",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::forgetting_wifi_waits_only_while_there_is_no_loader_in_place",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::forgetting_wifi_waits_only_while_there_is_no_loader_in_place",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::lengths_and_the_end_of_the_chain",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::lengths_and_the_end_of_the_chain",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::new_wifi_while_half_written_finishes_over_bluetooth_or_the_new_wifi",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::new_wifi_while_half_written_finishes_over_bluetooth_or_the_new_wifi",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::no_record_is_usable_only_when_the_partition_holds_the_own_loader",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::no_record_is_usable_only_when_the_partition_holds_the_own_loader",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::no_state_ends_in_a_cable",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::no_state_ends_in_a_cable",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::only_c6_loaders",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::only_c6_loaders",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::only_chained_loader_images",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::only_chained_loader_images",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::only_the_proving_visit_proves_a_loader",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::only_the_proving_visit_proves_a_loader",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::proving_visits_in_order_dark_then_the_users_update_then_overdue",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::proving_visits_in_order_dark_then_the_users_update_then_overdue",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::restart_into_the_updater_proves_a_written_loader_and_stays",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::restart_into_the_updater_proves_a_written_loader_and_stays",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::the_gates",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::the_gates",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::the_own_loader_written_back_drops_the_record_only_after_a_whole_read_back",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::the_own_loader_written_back_drops_the_record_only_after_a_whole_read_back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::the_published_flag_survives_its_stored_form",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::the_published_flag_survives_its_stored_form",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::the_record_survives_its_stored_form",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::the_record_survives_its_stored_form",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::the_return_package_and_newer_loaders_in_every_state",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::the_return_package_and_newer_loaders_in_every_state",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::the_return_package_over_another_1_1x_loader_in_every_unproven_state",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::the_return_package_over_another_1_1x_loader_in_every_unproven_state",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::the_way_out_is_another_loader_write_never_the_app_slot",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::the_way_out_is_another_loader_write_never_the_app_slot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::unproven_torn_and_failed_records_are_never_made_trusted_at_the_hand_over",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::unproven_torn_and_failed_records_are_never_made_trusted_at_the_hand_over",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::without_a_loader_in_place_any_link_may_write_one_with_one_only_the_usual_rules",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::without_a_loader_in_place_any_link_may_write_one_with_one_only_the_usual_rules",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ldr_write_test#ldr_write_test::written_is_not_proven_and_only_a_usable_loader_is_handed_over_to",
+      "target": "//firmware/ota:ldr_write_test",
+      "path": "ldr_write_test::written_is_not_proven_and_only_a_usable_loader_is_handed_over_to",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
     },
     {
       "case": "//firmware/ota:ota_test#keyring_tests::epochs_revoke_monotonically",
@@ -37062,6 +37449,26 @@
       "file": "pi/hitl/tests/test_ota_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_a_written_loader_proven_first_then_the_update_goes_on",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ota_core::test_a_written_loader_proven_first_then_the_update_goes_on",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ota_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_an_app_that_keeps_proving_ends_the_push",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ota_core::test_an_app_that_keeps_proving_ends_the_push",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ota_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_boot_marks_parse_from_the_serial_log",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ota_core::test_boot_marks_parse_from_the_serial_log",
@@ -43433,6 +43840,16 @@
       "file": "pi/hitl/tests/test_wifi_stations.py"
     },
     {
+      "case": "//pi/hitl/tests:loader_write_test#[target]",
+      "target": "//pi/hitl/tests:loader_write_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/tests:p4_mesh_member_test#[target]",
       "target": "//pi/hitl/tests:p4_mesh_member_test",
       "path": "[target]",
@@ -47519,6 +47936,16 @@
       "synthetic": true
     },
     {
+      "case": "//tools:loader_build_check_test#[target]",
+      "target": "//tools:loader_build_check_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//tools:p4_link_test#[target]",
       "target": "//tools:p4_link_test",
       "path": "[target]",
@@ -49975,6 +50402,106 @@
       "file": "web/dist-test/tests/bleTransport.test.js"
     },
     {
+      "case": "//web:bluetoothRescue_test#bluetoothRescue::a lamp that already runs has nothing to finish",
+      "target": "//web:bluetoothRescue_test",
+      "path": "bluetoothRescue::a lamp that already runs has nothing to finish",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bluetoothRescue.test.js"
+    },
+    {
+      "case": "//web:bluetoothRescue_test#bluetoothRescue::a lamp with whole firmware can start it, and isn't offered new Wi-Fi",
+      "target": "//web:bluetoothRescue_test",
+      "path": "bluetoothRescue::a lamp with whole firmware can start it, and isn't offered new Wi-Fi",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bluetoothRescue.test.js"
+    },
+    {
+      "case": "//web:bluetoothRescue_test#bluetoothRescue::a refused package says what to do, and the way back stays",
+      "target": "//web:bluetoothRescue_test",
+      "path": "bluetoothRescue::a refused package says what to do, and the way back stays",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bluetoothRescue.test.js"
+    },
+    {
+      "case": "//web:bluetoothRescue_test#bluetoothRescue::after a dropped connection it goes on where it stopped, and says so",
+      "target": "//web:bluetoothRescue_test",
+      "path": "bluetoothRescue::after a dropped connection it goes on where it stopped, and says so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bluetoothRescue.test.js"
+    },
+    {
+      "case": "//web:bluetoothRescue_test#bluetoothRescue::an interrupted update finishes over Bluetooth",
+      "target": "//web:bluetoothRescue_test",
+      "path": "bluetoothRescue::an interrupted update finishes over Bluetooth",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bluetoothRescue.test.js"
+    },
+    {
+      "case": "//web:bluetoothRescue_test#bluetoothRescue::another lamp picked by mistake is left alone",
+      "target": "//web:bluetoothRescue_test",
+      "path": "bluetoothRescue::another lamp picked by mistake is left alone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bluetoothRescue.test.js"
+    },
+    {
+      "case": "//web:bluetoothRescue_test#bluetoothRescue::closing the page stops the transfer and frees the lamp",
+      "target": "//web:bluetoothRescue_test",
+      "path": "bluetoothRescue::closing the page stops the transfer and frees the lamp",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bluetoothRescue.test.js"
+    },
+    {
+      "case": "//web:bluetoothRescue_test#bluetoothRescue::texts for the person at the lamp never send them to its Wi-Fi",
+      "target": "//web:bluetoothRescue_test",
+      "path": "bluetoothRescue::texts for the person at the lamp never send them to its Wi-Fi",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bluetoothRescue.test.js"
+    },
+    {
+      "case": "//web:bluetoothRescue_test#bluetoothRescue::the Wi-Fi dialog offers no blinking while the lamp is in its updater: it can't there",
+      "target": "//web:bluetoothRescue_test",
+      "path": "bluetoothRescue::the Wi-Fi dialog offers no blinking while the lamp is in its updater: it can't there",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bluetoothRescue.test.js"
+    },
+    {
+      "case": "//web:bluetoothRescue_test#bluetoothRescue::which firmware is sent",
+      "target": "//web:bluetoothRescue_test",
+      "path": "bluetoothRescue::which firmware is sent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bluetoothRescue.test.js"
+    },
+    {
       "case": "//web:boardMatch_test#boardMatch::a P4 on the cable with a C6 image selected: the same release's P4 image",
       "target": "//web:boardMatch_test",
       "path": "boardMatch::a P4 on the cable with a C6 image selected: the same release's P4 image",
@@ -51450,9 +51977,87 @@
       "file": "web/dist-test/tests/captureDeviceDrop.test.js"
     },
     {
+      "case": "//web:captureDeviceDrop_test#captureDeviceDrop::a new scan cut off on its way to the lamp is saved with that reason",
+      "target": "//web:captureDeviceDrop_test",
+      "path": "captureDeviceDrop::a new scan cut off on its way to the lamp is saved with that reason",
+      "owner": "PR-31",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-31"
+      ],
+      "file": "web/dist-test/tests/captureDeviceDrop.test.js"
+    },
+    {
+      "case": "//web:captureDeviceDrop_test#captureDeviceDrop::a new scan the lamp refuses is saved with the lamp's reason, not as offline",
+      "target": "//web:captureDeviceDrop_test",
+      "path": "captureDeviceDrop::a new scan the lamp refuses is saved with the lamp's reason, not as offline",
+      "owner": "PR-31",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-31"
+      ],
+      "file": "web/dist-test/tests/captureDeviceDrop.test.js"
+    },
+    {
       "case": "//web:captureDeviceDrop_test#captureDeviceDrop::a player that never acknowledges stop does not hold the phone solve hostage",
       "target": "//web:captureDeviceDrop_test",
       "path": "captureDeviceDrop::a player that never acknowledges stop does not hold the phone solve hostage",
+      "owner": "PR-31",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-31"
+      ],
+      "file": "web/dist-test/tests/captureDeviceDrop.test.js"
+    },
+    {
+      "case": "//web:captureDeviceDrop_test#captureDeviceDrop::a player that takes the map leaves nothing to say on its page",
+      "target": "//web:captureDeviceDrop_test",
+      "path": "captureDeviceDrop::a player that takes the map leaves nothing to say on its page",
+      "owner": "PR-31",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-31"
+      ],
+      "file": "web/dist-test/tests/captureDeviceDrop.test.js"
+    },
+    {
+      "case": "//web:captureDeviceDrop_test#captureDeviceDrop::an added scan cut off on its way to the lamp is saved with that reason",
+      "target": "//web:captureDeviceDrop_test",
+      "path": "captureDeviceDrop::an added scan cut off on its way to the lamp is saved with that reason",
+      "owner": "PR-31",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-31"
+      ],
+      "file": "web/dist-test/tests/captureDeviceDrop.test.js"
+    },
+    {
+      "case": "//web:captureDeviceDrop_test#captureDeviceDrop::an added scan finished without a lamp says that none was connected",
+      "target": "//web:captureDeviceDrop_test",
+      "path": "captureDeviceDrop::an added scan finished without a lamp says that none was connected",
+      "owner": "PR-31",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-31"
+      ],
+      "file": "web/dist-test/tests/captureDeviceDrop.test.js"
+    },
+    {
+      "case": "//web:captureDeviceDrop_test#captureDeviceDrop::an added scan the lamp refuses is saved with the lamp's reason, not as offline",
+      "target": "//web:captureDeviceDrop_test",
+      "path": "captureDeviceDrop::an added scan the lamp refuses is saved with the lamp's reason, not as offline",
       "owner": "PR-31",
       "via": "model",
       "status": "passed",
@@ -65740,6 +66345,86 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/mapExport.test.js"
+    },
+    {
+      "case": "//web:mapNotOnLamp_test#mapNotOnLamp::a cut-off upload the lamp got after all: the lamp is asked, and the line goes",
+      "target": "//web:mapNotOnLamp_test",
+      "path": "mapNotOnLamp::a cut-off upload the lamp got after all: the lamp is asked, and the line goes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/mapNotOnLamp.test.js"
+    },
+    {
+      "case": "//web:mapNotOnLamp_test#mapNotOnLamp::cut off: the map page says so until the lamp has confirmed the map",
+      "target": "//web:mapNotOnLamp_test",
+      "path": "mapNotOnLamp::cut off: the map page says so until the lamp has confirmed the map",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/mapNotOnLamp.test.js"
+    },
+    {
+      "case": "//web:mapNotOnLamp_test#mapNotOnLamp::offline: the map page says so until the lamp has confirmed the map",
+      "target": "//web:mapNotOnLamp_test",
+      "path": "mapNotOnLamp::offline: the map page says so until the lamp has confirmed the map",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/mapNotOnLamp.test.js"
+    },
+    {
+      "case": "//web:mapNotOnLamp_test#mapNotOnLamp::one send at a time: the button waits for the lamp's answer",
+      "target": "//web:mapNotOnLamp_test",
+      "path": "mapNotOnLamp::one send at a time: the button waits for the lamp's answer",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/mapNotOnLamp.test.js"
+    },
+    {
+      "case": "//web:mapNotOnLamp_test#mapNotOnLamp::reasons in words; an unknown refusal keeps the lamp's own text",
+      "target": "//web:mapNotOnLamp_test",
+      "path": "mapNotOnLamp::reasons in words; an unknown refusal keeps the lamp's own text",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/mapNotOnLamp.test.js"
+    },
+    {
+      "case": "//web:mapNotOnLamp_test#mapNotOnLamp::refused: the map page says so until the lamp has confirmed the map",
+      "target": "//web:mapNotOnLamp_test",
+      "path": "mapNotOnLamp::refused: the map page says so until the lamp has confirmed the map",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/mapNotOnLamp.test.js"
+    },
+    {
+      "case": "//web:mapNotOnLamp_test#mapNotOnLamp::the line is about the lamp the map was meant for",
+      "target": "//web:mapNotOnLamp_test",
+      "path": "mapNotOnLamp::the line is about the lamp the map was meant for",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/mapNotOnLamp.test.js"
+    },
+    {
+      "case": "//web:mapNotOnLamp_test#mapNotOnLamp::the page's own Push says it on the same line, not in a toast",
+      "target": "//web:mapNotOnLamp_test",
+      "path": "mapNotOnLamp::the page's own Push says it on the same line, not in a toast",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/mapNotOnLamp.test.js"
     },
     {
       "case": "//web:mapStoreGroups_test#mapStoreGroups::.binpb export / import round-trips the groups",
@@ -88329,8 +89014,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 17,
-        "passed": 17,
+        "members": 23,
+        "passed": 23,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -88449,7 +89134,61 @@
           "level": "simulation"
         },
         {
+          "case": "//web:captureDeviceDrop_test#captureDeviceDrop::a new scan cut off on its way to the lamp is saved with that reason",
+          "target": "//web:captureDeviceDrop_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:captureDeviceDrop_test#captureDeviceDrop::a new scan the lamp refuses is saved with the lamp's reason, not as offline",
+          "target": "//web:captureDeviceDrop_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:captureDeviceDrop_test#captureDeviceDrop::a player that never acknowledges stop does not hold the phone solve hostage",
+          "target": "//web:captureDeviceDrop_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:captureDeviceDrop_test#captureDeviceDrop::a player that takes the map leaves nothing to say on its page",
+          "target": "//web:captureDeviceDrop_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:captureDeviceDrop_test#captureDeviceDrop::an added scan cut off on its way to the lamp is saved with that reason",
+          "target": "//web:captureDeviceDrop_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:captureDeviceDrop_test#captureDeviceDrop::an added scan finished without a lamp says that none was connected",
+          "target": "//web:captureDeviceDrop_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:captureDeviceDrop_test#captureDeviceDrop::an added scan the lamp refuses is saved with the lamp's reason, not as offline",
           "target": "//web:captureDeviceDrop_test",
           "selector": "*",
           "via": "model",
