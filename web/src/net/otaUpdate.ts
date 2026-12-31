@@ -58,6 +58,8 @@ export interface OtaDevice {
    * matched in order): the driver then keeps OtaOptions.window chunks in flight. */
   readonly otaPipelined?: boolean;
   otaFinish(): Promise<OtaStatusFlat>;
+  /** Drop a transfer that nobody finishes. */
+  otaAbort?(): Promise<OtaStatusFlat>;
   /** Restart into the installed firmware, or into the updater. */
   otaReboot?(target: "TARGET_APP" | "TARGET_LOADER"): Promise<OtaStatusFlat>;
   /** One round trip (ms); rejects without an answer within `timeoutMs`. */
@@ -127,6 +129,9 @@ export interface OtaProgress {
 }
 
 export interface OtaOptions {
+  /** Unlocks a lamp in kiosk mode with its owner password, which this app may know. False: it
+   * doesn't. Asked whenever the lamp says that it is locked: that is per connection. */
+  unlock?: () => Promise<boolean>;
   /** The lamp is about to be sent to its separate updater (never called for a device that
    * updates in its app): `ssid` is the network it needs until it is done, "" if unknown. */
   onLeavingApp?: (ssid: string) => void;
@@ -414,6 +419,20 @@ export function updateWifiProblem(link: UpdateLink, waiting = false): string | n
   return null;
 }
 
+/** The offer of a version, to a lamp that may be locked. */
+async function unlockedBegin(dev: OtaDevice, manifest: Uint8Array, opts: OtaOptions, sourceUrl?: string): Promise<OtaStatusFlat> {
+  const begin = (): Promise<OtaStatusFlat> => dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch, sourceUrl);
+  try {
+    return await begin();
+  } catch (e) {
+    if ((e as { code?: string } | null)?.code !== "kiosk_locked") throw e;
+    if (!(await opts.unlock?.())) {
+      throw new OtaError("kiosk_locked", "This lamp is in kiosk mode, and this app doesn't have its password. Start the update on the phone or computer that set up kiosk mode, or unlock the lamp first: its details show how. Nothing was changed.");
+    }
+    return begin();
+  }
+}
+
 function failed(st: OtaStatusFlat): boolean {
   return st.state === "STATE_FAILED";
 }
@@ -515,8 +534,8 @@ export const LOADER_UNPROVEN_TEXT =
 /** The lamp starts a newly written updater once before it relies on it: 8.0 s without light, measured on four C6 boards. */
 export const PROVING_TEXT = "Checking the lamp's new updater. The light goes off for about 8 seconds.";
 
-/** What the user reads for a lamp's refusal (OtaStatus.error); a code without a text is shown
- * as it is. */
+/** What the user reads for a lamp's refusal (OtaStatus.error); refusalText has a
+ * sentence for every other code. */
 export const OTA_REFUSALS: Readonly<Record<string, string>> = {
   loader_unproven: LOADER_UNPROVEN_TEXT,
   downgrade:
@@ -526,8 +545,19 @@ export const OTA_REFUSALS: Readonly<Record<string, string>> = {
   radio_layout: "This lamp can't go back to a version before 1.19.4.",
 };
 
-function refusalText(error: string, what: string): string {
-  return OTA_REFUSALS[error] ?? `${what}: ${error}`;
+/** The lamp didn't take the version. Newer firmware may refuse with a code this app doesn't
+ * know yet: the user still learns what to do, and the code is there to report. */
+export function refusalText(error: string): string {
+  return OTA_REFUSALS[error] ?? `The lamp refused this version${codeNote(error)}. Pick a newer one, or tell us the code.`;
+}
+
+/** It took the version, but the update ended on the way. */
+function brokenOffText(error: string): string {
+  return OTA_REFUSALS[error] ?? `The lamp stopped the update${codeNote(error)}. Try again. If it happens again, tell us the code.`;
+}
+
+function codeNote(error: string): string {
+  return ` (code ${error || "unknown"})`;
 }
 
 /** How many times the app is asked to restart into the updater before giving up
@@ -678,8 +708,12 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       const back = dev.waitForWelcome(() => true, reconnectMs);
       let r: OtaStatusFlat;
       try {
-        r = await dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch);
+        r = await unlockedBegin(dev, manifest, opts);
       } catch (e) {
+        if (e instanceof OtaError) {
+          back.catch(() => undefined);
+          throw e;
+        }
         // The reply was lost (the app may already be restarting): find out from
         // whatever comes back.
         report("handoff", 0, `No answer to the update offer (${String(e)}); waiting for the device…`);
@@ -691,7 +725,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       }
       if (failed(r)) {
         back.catch(() => undefined);
-        throw new OtaError(r.error, refusalText(r.error, "The device refused the update"));
+        throw new OtaError(r.error, refusalText(r.error));
       }
       if (r.error === "proving_loader") {
         // It visits its new updater and comes back to the app by itself; then the same offer
@@ -724,8 +758,8 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   for (;;) {
     try {
       if (offset < 0) {
-        const st = await dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch);
-        if (failed(st)) throw new OtaError(st.error, refusalText(st.error, "The updater refused the image"));
+        const st = await unlockedBegin(dev, manifest, opts);
+        if (failed(st)) throw new OtaError(st.error, refusalText(st.error));
         offset = st.offset;
         chunk = Math.min(opts.chunkBytes ?? st.maxChunk ?? 4096, st.maxChunk || 4096);
         // Older lamps report 4096 over Bluetooth too, and drop a frame that big unanswered.
@@ -757,7 +791,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
             next = end;
           }
           const st = await flight.shift()!;
-          if (failed(st) && st.error !== "out_of_order") throw new OtaError(st.error, refusalText(st.error, `Chunk at ${offset}`));
+          if (failed(st) && st.error !== "out_of_order") throw new OtaError(st.error, brokenOffText(st.error));
           if (failed(st)) {
             // The device wants st.offset: what's still in flight follows the gap and is
             // refused too. Let it drain, then go on from there.
@@ -815,7 +849,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
     const fin = await dev.otaFinish();
     if (fin.state !== "STATE_INSTALLED") {
       backAfterInstall.catch(() => undefined);
-      throw new OtaError(fin.error || "not_installed", `The image didn't install: ${fin.error}`);
+      throw new OtaError(fin.error || "not_installed", refusalText(fin.error));
     }
   } catch (e) {
     if (e instanceof OtaError) throw e;
@@ -883,7 +917,9 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       outcome,
       outcome === "rolled_back"
         ? rollbackMessage(inApp, final?.mode === "MODE_APP" ? final.loaderReason : "")
-        : "The device didn't confirm the new firmware in time. Reload this page and reconnect to check which version it runs.",
+        : final?.mode === "MODE_APP" && final.appVersion === info.version && final.lastResult === "installed"
+          ? "The new firmware is running, but the lamp hasn't confirmed it. Switch the lamp off and on once, then leave it on for a minute."
+          : "The device didn't confirm the new firmware in time. Reload this page and reconnect to check which version it runs.",
     );
   }
   return { version: info.version, outcome, resumes, final, transferMs };
@@ -942,8 +978,8 @@ export async function pullUpdate(dev: OtaDevice, manifest: Uint8Array, opts: Ota
     opts.onProgress?.({ phase, sent, total, version: info.version, ...(message ? { message } : {}) });
 
   const t0 = Date.now();
-  const begun = await dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch, opts.sourceUrl);
-  if (failed(begun)) throw new OtaError(begun.error, refusalText(begun.error, "The device refused the update"));
+  const begun = await unlockedBegin(dev, manifest, opts, opts.sourceUrl);
+  if (failed(begun)) throw new OtaError(begun.error, refusalText(begun.error));
   report("download", begun.offset, "The device is downloading the firmware…");
 
   const deadline = t0 + (opts.pullMs ?? 30 * 60_000);
@@ -958,7 +994,7 @@ export async function pullUpdate(dev: OtaDevice, manifest: Uint8Array, opts: Ota
       final = st;
       const mine = st.version === info.version;
       if (st.state === "STATE_FAILED" && !installed) {
-        throw new OtaError(st.error || "failed", refusalText(st.error, "The update failed on the device"));
+        throw new OtaError(st.error || "failed", brokenOffText(st.error));
       } else if (st.state === "STATE_DOWNLOADING") {
         report("download", st.offset);
       } else if (st.state === "STATE_VERIFYING") {

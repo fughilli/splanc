@@ -265,3 +265,10 @@ test("a release's flash.json names its updater packages", () => {
   assert.equal(m.ota?.loaderPackage, "l.ota");
   assert.equal(m.ota?.loaderReturnPackage, "r.ota");
 });
+
+test("a refused updater without words of its own: what to do, and the code", async () => {
+  assert.equal(
+    prepareText("made_up_code"),
+    "The lamp refused this part of the update (code made_up_code). It keeps running as it is. Pick a newer version, or tell us the code.",
+  );
+});
