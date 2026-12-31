@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6759,
+    "test_cases": 6746,
     "test_cases_owned": 1123,
-    "test_cases_unowned": 5636,
+    "test_cases_unowned": 5623,
     "test_cases_quarantined": 0,
     "gaps": 181
   },
@@ -4710,7 +4710,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1983,
+        "cases": 1976,
         "owned": 238,
         "quarantined": 0,
         "owners": [
@@ -4757,15 +4757,6 @@
         "in_lane": true
       },
       "//pi/hitl/tests:p4_release_gate_test": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true,
-        "in_lane": true
-      },
-      "//pi/hitl/tests:relock_force_rules_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -7527,15 +7518,6 @@
       },
       "//web:meshTopology_test": {
         "cases": 10,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": false,
-        "ran": true,
-        "in_lane": true
-      },
-      "//web:meshWayOut_test": {
-        "cases": 5,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -39922,76 +39904,6 @@
       "file": "pi/hitl/tests/test_rejoin_loop_core.py"
     },
     {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_a_bad_lock_counts_when_it_is_kept_even_if_a_recheck_repairs_it",
-      "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_relock_force_core::test_a_bad_lock_counts_when_it_is_kept_even_if_a_recheck_repairs_it",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "pi/hitl/tests/test_relock_force_core.py"
-    },
-    {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_a_very_bad_or_slower_lock_and_a_late_frame_fail",
-      "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_relock_force_core::test_a_very_bad_or_slower_lock_and_a_late_frame_fail",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "pi/hitl/tests/test_relock_force_core.py"
-    },
-    {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_good_locks_pass_and_loads_without_one_are_counted",
-      "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_relock_force_core::test_good_locks_pass_and_loads_without_one_are_counted",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "pi/hitl/tests/test_relock_force_core.py"
-    },
-    {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_the_ceilings_hold",
-      "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_relock_force_core::test_the_ceilings_hold",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "pi/hitl/tests/test_relock_force_core.py"
-    },
-    {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_the_next_load_comes_before_the_first_recheck",
-      "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_relock_force_core::test_the_next_load_comes_before_the_first_recheck",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "pi/hitl/tests/test_relock_force_core.py"
-    },
-    {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_too_few_kept_locks_fail_with_the_count",
-      "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_relock_force_core::test_too_few_kept_locks_fail_with_the_count",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "pi/hitl/tests/test_relock_force_core.py"
-    },
-    {
-      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_two_bad_locks_pass_with_the_share_shown_and_three_fail",
-      "target": "//pi/hitl/tests:hitl_test",
-      "path": "pi.hitl.tests.test_relock_force_core::test_two_bad_locks_pass_with_the_share_shown_and_three_fail",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "pi/hitl/tests/test_relock_force_core.py"
-    },
-    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_a_result_of_this_attempt_beats_a_carried_one",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_repeat_run::test_a_result_of_this_attempt_beats_a_carried_one",
@@ -44807,16 +44719,6 @@
     {
       "case": "//pi/hitl/tests:p4_release_gate_test#[target]",
       "target": "//pi/hitl/tests:p4_release_gate_test",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/tests:relock_force_rules_test#[target]",
-      "target": "//pi/hitl/tests:relock_force_rules_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -69371,56 +69273,6 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/meshTopology.test.js"
-    },
-    {
-      "case": "//web:meshWayOut_test#meshWayOut::a lamp that can't reach its mesh yet isn't shown as an error",
-      "target": "//web:meshWayOut_test",
-      "path": "meshWayOut::a lamp that can't reach its mesh yet isn't shown as an error",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "web/dist-test/tests/meshWayOut.test.js"
-    },
-    {
-      "case": "//web:meshWayOut_test#meshWayOut::a refused join says how to open the way out",
-      "target": "//web:meshWayOut_test",
-      "path": "meshWayOut::a refused join says how to open the way out",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "web/dist-test/tests/meshWayOut.test.js"
-    },
-    {
-      "case": "//web:meshWayOut_test#meshWayOut::only a lamp in a mesh without a key here has a way out to show",
-      "target": "//web:meshWayOut_test",
-      "path": "meshWayOut::only a lamp in a mesh without a key here has a way out to show",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "web/dist-test/tests/meshWayOut.test.js"
-    },
-    {
-      "case": "//web:meshWayOut_test#meshWayOut::the lamp's event list says what the way out was used for",
-      "target": "//web:meshWayOut_test",
-      "path": "meshWayOut::the lamp's event list says what the way out was used for",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "web/dist-test/tests/meshWayOut.test.js"
-    },
-    {
-      "case": "//web:meshWayOut_test#meshWayOut::the section shows the steps, then the button while it is open",
-      "target": "//web:meshWayOut_test",
-      "path": "meshWayOut::the section shows the steps, then the button while it is open",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "web/dist-test/tests/meshWayOut.test.js"
     },
     {
       "case": "//web:mesh_test#mesh::ASCII and binary STL load equivalent triangles even with a solid binary header",
