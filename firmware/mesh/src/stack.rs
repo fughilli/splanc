@@ -2992,13 +2992,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         let mesh_id = self.node.guard.mesh_id;
         let mut packets = 0;
+        if self.keep_for.is_some() && n <= per && admin::COMMAND_HEADER + n * admin::ENTRY_LEN + body.len() <= RESEND_BYTES {
+            // (Before this command has its sequence: a copy sealed anew takes one as well, and a
+            // lamp refuses what is older than the last it took.)
+            self.resend_displaced(now_us);
+        }
         for chunk in rec[..n].chunks(per) {
             let seq = self.node.guard.next_sequence().ok_or(SendError::Counter)?;
             let mut buf = [0u8; 256];
             let len = admin::seal_command(mesh_id, session, seq, port as u8, body, chunk, &mut buf).ok_or(SendError::TooBig)?;
-            if packets == 0 && n <= per && len <= RESEND_BYTES && self.keep_for.is_some() {
-                self.resend_displaced(now_us);
-            }
             self.node.net.send(BROADCAST, port as u8, &buf[..len], false).ok_or(SendError::QueueFull)?;
             packets += 1;
             if packets == 1 && n <= per {
@@ -3088,7 +3090,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             return;
         }
         let Some(r) = self.resend.iter().flatten().min_by_key(|r| r.due_us).copied() else { return };
-        let overdue = r.left < RESEND_TRIES && self.fanout.still_waiting(r.conn, r.op_id).is_some_and(|(n, _)| n > 0);
+        let in_time = |deadline| now_us + RESEND_US / 2 < deadline; // (as in `resend_due`)
+        let overdue = r.left < RESEND_TRIES && self.fanout.still_waiting(r.conn, r.op_id).is_some_and(|(n, d)| n > 0 && in_time(d));
         if overdue && self.resend_copies(now_us, &r).0 == Some(true) {
             self.fanout.stats.resent += 1;
         }

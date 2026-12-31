@@ -6337,3 +6337,42 @@ fn a_full_outbox_sends_the_new_command_not_the_old_one_again() {
     assert!(commit(&mut w, 9_022).is_ok(), "the last free place is the new command's");
     assert_eq!(w.nodes[GW].stack.fanout.stats.resent, resent);
 }
+
+/// A lamp joins the session between a command and the next one. The extra copy of the first is
+/// sealed anew for it, and must be older than the next command: else the lamp keeps the old value.
+#[test]
+fn a_lamp_that_joins_between_two_commands_ends_on_the_newer_one() {
+    let mut between = 0;
+    for wait_ms in (0..5_000).step_by(250) {
+        let mut w = World::new(RadioModel::default(), 87);
+        for i in 0..3 {
+            w.add(id(i), Placement::at(i as f64 * 3.0, 0.0));
+        }
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+        // The last lamp is away while the gateway unlocks: listed, but not in the session yet.
+        w.set_online(2, false);
+        w.unlock_and_sync(GW, SESSION, &[0, 1], 10_000).expect("synced");
+        report_status(&mut w, 1);
+        w.run_ms(wait_ms);
+        w.set_online(2, true);
+        report_status(&mut w, 2);
+        w.run_until(3_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(2))).expect("listed");
+        // The other lamp hears nothing, so the first command stays unanswered.
+        w.air.link_loss_oneway(GW, 1, 1.0);
+        w.air.link_loss_oneway(2, 1, 1.0);
+        let commit = |w: &mut World, op: u32, v: f32| {
+            let t = w.local(GW);
+            w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, v)], true, 0), 23, 3_000_000).expect("sent");
+        };
+        commit(&mut w, 9_041, 0.25);
+        w.run_ms(1_000);
+        let before = w.nodes[GW].stack.fanout.stats.resealed;
+        commit(&mut w, 9_042, 0.75);
+        between += w.nodes[GW].stack.fanout.stats.resealed - before;
+        w.run_ms(3_000);
+        assert_eq!(member_state(&w, 2).0.get(&3), Some(&0.75), "waited {wait_ms} ms: the newer value stands");
+    }
+    eprintln!("joined between the two commands: {between} times");
+    assert!(between > 0, "no lamp joined between the two commands");
+}
