@@ -12,8 +12,10 @@ The phases run in ONE reservation, each on the device the previous one left:
             map, LED config and the effect must survive.
   rollback  OTA NEW -> BAD (a package known to fail its trial boot at 1620 LEDs, 1.19.0):
             the bootloader must roll back to NEW, which puts its own C6 back. If BAD
-            does NOT fail on this board the phase says so and re-installs NEW.
-  downgrade OTA NEW -> OLD (allow_downgrade), healthy; then OLD -> NEW again, healthy.
+            does NOT fail on this board the phase says so and re-installs NEW. NEW refuses
+            a BAD from before 1.19.4; the phase then checks that and says NOT_VERIFIED.
+  downgrade OTA NEW -> OLD (allow_downgrade), healthy; then OLD -> NEW again, healthy. A
+            released, proven NEW from 1.20.0 on refuses an OLD from before 1.20.0: checked.
   ddp       the DDP channel's frames: ethernet_state.tx_frames advance at the render
             rate; a UDP listener in the reservation container counts packets when the
             board can reach it.
@@ -259,6 +261,17 @@ class WssLink:
             except Exception:  # noqa: BLE001
                 pass
             self.sock = None
+
+
+def refusal(running: str, version: int) -> str | None:
+    """How the healthy new firmware `running` (its fwVersion) answers a package of `version`
+    sent with allow_downgrade: a refusal code, or None if it takes it (firmware/ota/src/
+    manifest.rs: C6_FLASHER_FLOOR, version_floor; a development build has no floor)."""
+    if version < 1_019_004:
+        return "radio_layout"
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(-rc\d*)?", running)
+    own = int(m[1]) * 1_000_000 + int(m[2]) * 1000 + int(m[3]) if m else 0
+    return "security_floor" if own >= 1_020_000 > version else None
 
 
 def from_in_app_updater(st) -> bool:
@@ -545,6 +558,7 @@ class Gate:
         self._c, w = await Conn.open(port, 120, self.verify)
         try:
             st = {"welcome": w}
+            self.running = w.get("fwVersion") or ""
             st["hw"] = await self._ask({"type": "get_hardware_config"}, "hardware_config_state")
             st["fx"] = await self._ask({"type": "get_effect_uniforms"}, "effect_uniforms")
             st["eth"] = await self._ask({"type": "get_ethernet_state"}, "ethernet_state", 5)
@@ -865,8 +879,37 @@ class Gate:
                 )
         return ph, r
 
+    def refused(self, pkg_path: str) -> str | None:
+        """The answer the firmware running now must give to this package (None: taken)."""
+        with open(pkg_path, "rb") as f:
+            return refusal(self.running, oc.split_package(f.read())[2].version)
+
+    def downgrade(self) -> list[Phase]:
+        a = self.args
+        no = self.refused(a.old_pkg)
+        ph, _ = self.ota(
+            "downgrade",
+            a.old_pkg,
+            allow_downgrade=True,
+            want=no or "ok",
+            commit=a.new_commit if no else a.old_commit,
+        )
+        if no:
+            ph.note(f"refused ({no}), NEW still runs: nothing to upgrade again")
+            return [ph]
+        again, _ = self.ota(
+            "re-upgrade", a.new_pkg, allow_downgrade=False, want="ok", commit=a.new_commit
+        )
+        return [ph, again]
+
     def rollback(self) -> list[Phase]:
         a = self.args
+        if no := self.refused(a.bad_pkg):
+            ph, _ = self.ota(
+                "rollback", a.bad_pkg, allow_downgrade=True, want=no, commit=a.new_commit
+            )
+            ph.unverified.append(f"rollback: NEW refuses this BAD package ({no})")
+            return [ph]
         ph, r = self.ota(
             "rollback",
             a.bad_pkg,
@@ -1149,20 +1192,7 @@ class Gate:
             if "rollback" in want:
                 self.phases.extend(self.rollback())
             if "downgrade" in want:
-                self.phases.append(
-                    self.ota(
-                        "downgrade", a.old_pkg, allow_downgrade=True, want="ok", commit=a.old_commit
-                    )[0]
-                )
-                self.phases.append(
-                    self.ota(
-                        "re-upgrade",
-                        a.new_pkg,
-                        allow_downgrade=False,
-                        want="ok",
-                        commit=a.new_commit,
-                    )[0]
-                )
+                self.phases.extend(self.downgrade())
             if "restarts" in want:
                 self.phases.extend(self.restarts())
             if "ddp" in want:

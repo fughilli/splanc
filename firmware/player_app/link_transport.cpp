@@ -53,7 +53,7 @@ extern "C" bool lm_link_schedule_quiet(uint32_t ms);
 extern "C" void lm_link_frontend_update_due(bool due);
 
 extern "C" void lm_link_identity(const char *mac, const char *name);  // main.cpp
-extern "C" void lm_link_waiting(void);                                 // main.cpp
+extern "C" void lm_link_waiting(void);                                // main.cpp
 // main.cpp: the front end's LK_FE_* features (its HELLO), for the Welcome's features.
 extern "C" void lm_link_frontend_features(uint32_t bits);
 extern "C" void lm_mesh_way_out_used(uint8_t how) __attribute__((weak));  // main.cpp: stop showing it
@@ -1665,6 +1665,13 @@ bool link_c6_current() {
 p4h::LinkView link_c6_view() {
   return {g_up, host_alive(esp_timer_get_time()), g_up && g_c6_sha_valid && g_c6_link_ver == LK_VERSION,
           link_c6_current()};
+}
+
+// The C6 is known to be on 1.18/1.19's layout, without the flasher: the board has the IO9 wire
+// and the front end answering now has no flasher to restart into. Anything else, a silent C6
+// too, counts as the new layout (ota_p4.cpp: which firmware this lamp may go back to).
+bool link_c6_layout_old() {
+  return !c6_is_ours() && c6_is_bodged() && g_c6_sha_valid && !(g_c6_features & (LK_FE_DFU | LK_FE_FLASHER));
 }
 
 // The front end's image (the first 4 bytes of its ELF SHA-256) and this P4's, for the logs

@@ -2266,6 +2266,38 @@ mod tests {
         }
     }
 
+    /// A kiosk visitor's effect for the group (D-720) loads at once, marked for this lamp's
+    /// kiosk gate, whatever start time it names (main.cpp
+    /// lm_mesh_staged_take).
+    #[test]
+    fn a_visitors_scene_loads_at_once() {
+        use crate::test_kiosk::{DISPATCH_VISITOR, MEMBER_OK};
+        reset_fx();
+        let fx = fx_pb(b'v', 0x10);
+        let mut b = Member::boot();
+        assert!(MEMBER_OK.with(|c| c.get()), "a kiosk that takes the group's visitors");
+        let staged = || test_fx::STAGE_SINCE.with(|c| c.take()).is_some();
+        staged();
+        let mut scene = |op: u32, flags: u8, now_us: i64| {
+            let m = b.m();
+            let i = m.blobs.held(&sha256(&fx)).unwrap_or_else(|| m.blobs.put(&fx, false).expect("room"));
+            let mut blobs = [([0u8; 32], 0u16); splanc_mesh::blob::SCENE_BLOBS];
+            blobs[0] = (m.blobs.s[i].hash, fx.len() as u16);
+            m.bs.work.scene = Some((7, SceneMsg { op_id: op, flags, apply_at: 9_000, targets: Targets::All, n: 1, blobs }));
+            b.tick(now_us);
+            let (mut f, mut n) = (core::ptr::null(), 0u32);
+            let mut marked = Vec::new();
+            while unsafe { ns_mesh_take_dispatch(b.m, &mut f, &mut n) } != 0 {
+                marked.push(DISPATCH_VISITOR.with(|c| c.get()));
+                unsafe { ns_mesh_dispatch_done(b.m, 0, 0) };
+            }
+            (staged(), marked)
+        };
+        assert_eq!(scene(0x71, SceneMsg::APPLY | SceneMsg::VISITOR, 1_000_000), (false, std::vec![true]));
+        assert_eq!(scene(0x72, SceneMsg::APPLY | SceneMsg::VISITOR | SceneMsg::CATCH_UP, 2_000_000), (false, std::vec![true]));
+        assert_eq!(scene(0x73, SceneMsg::APPLY, 3_000_000).0, true, "the owner's keeps its start time");
+    }
+
     impl Drop for Member {
         fn drop(&mut self) {
             self.m().blobs.free_all();

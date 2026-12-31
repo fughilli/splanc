@@ -172,7 +172,8 @@ fn arm_table() {
     for arm in [3, 4, 5, 13, 14, 15, 16, 27, 30, 32, 33, 37, 40, 41, 46, 49, 51, 52, 54, 55, 70, 71, 72, 73, 75, 80, 81, 82, 90, 93, 113, 150, 151, 153, 178, 179, 200] {
         assert_eq!(classify(arm, &[]), Class::Refuse, "arm {arm}");
     }
-    // mesh_admin (101): a locked kiosk refuses it before the mesh sees it.
+    // mesh_admin (101): the kiosk's lock refuses it. Only while the way out of an old mesh is
+    // open does main.cpp kiosk_gate let some of them through (one_arm.rs way_out_ask).
     assert_eq!(classify(101, &[]), Class::Refuse);
     // upload_chunk: an effect window plays, a map window is refused.
     let chunk = |kind: u32| {
@@ -437,6 +438,30 @@ fn kiosk_flow() {
     assert_eq!(err_code(rename(l3, now)), "kiosk_locked");
     unsafe { lm_kiosk_drop(0) };
     unsafe { lm_kiosk_drop(200) };
+    // A firmware package, the updater's own included (ota_app.cpp writes that one itself): the
+    // unlocked connection's. No other one starts it, goes on with it, ends it or restarts into
+    // it, whatever the owner's has written so far.
+    let mut begin = len_field(1, &[0x5a; 108]); // the manifest
+    begin.extend([2 << 3, 1]); // allow_downgrade
+    let writes = [len_field(70, &begin), len_field(71, &len_field(2, &[7; 64])), len_field(72, &[]), len_field(73, &[]), len_field(75, &[])];
+    let asks = |src: u8, f: &[u8]| {
+        let mut out = vec![0u8; 256];
+        let n = unsafe { lm_kiosk_gate(src, f.as_ptr(), f.len(), now, out.as_mut_ptr(), out.len()) };
+        (n != 0).then(|| err_code(decode_reply(&out[..n.max(0) as usize])))
+    };
+    for f in &writes {
+        assert_eq!(asks(w, f), None, "the owner's");
+        for src in [b, l2, l3, k::SRC_MESH_VISITOR] {
+            assert_eq!(asks(src, f).as_deref(), Some("kiosk_locked"), "source {src}");
+        }
+    }
+    // The owner's connection ends half way: the next one there starts locked and can't go on.
+    unsafe { lm_kiosk_drop(w) };
+    for f in &writes {
+        assert_eq!(asks(w, f).as_deref(), Some("kiosk_locked"));
+    }
+    unsafe { lm_kiosk_tick_conns(now, all) }; // the loop sees the new connection
+    assert!(status(unlock(w, now, "boo")).r#owner_unlocked);
     // The plain tick (the C6 players) leaves the link sessions alone.
     unsafe { lm_kiosk_tick(now, true, true) };
     assert!(unsafe { lm_kiosk_unlocked(w) });
@@ -568,4 +593,14 @@ fn bare_start_gate() {
     // Not an envelope at all: refused too.
     let mut out = vec![0u8; 512];
     assert!(unsafe { lm_bare_start_gate([0xffu8; 3].as_ptr(), 3, out.as_mut_ptr(), out.len()) } > 0);
+    // Several arms in one message: refused.
+    for (first, second) in [(1, 8), (8, 1), (70, 74), (1, 1)] {
+        let f = [frame(first), frame(second)].concat();
+        let g = unsafe { lm_bare_start_gate(f.as_ptr(), f.len(), out.as_mut_ptr(), out.len()) };
+        assert!(g > 0, "{first} then {second}");
+        assert_eq!(err_code(decode_reply(&out[..g as usize])), "bare_start");
+    }
+    // No room for the reply: refused (kiosk_gate.h).
+    let f = frame(8);
+    assert!(unsafe { lm_bare_start_gate(f.as_ptr(), f.len(), out.as_mut_ptr(), 4) } < 0);
 }

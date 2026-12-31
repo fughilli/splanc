@@ -733,6 +733,11 @@ impl Air {
         self.0.borrow().sniffer.clone()
     }
 
+    /// The sniffed frames after the first `n`.
+    pub fn sniffed_from(&self, n: usize) -> Vec<Sniffed> {
+        self.0.borrow().sniffer[n..].to_vec()
+    }
+
     /// Put a captured frame back on the air from station `from` (a replay attacker there).
     pub fn inject(&self, from: usize, bytes: Vec<u8>) {
         let mut m = self.0.borrow_mut();
@@ -1615,6 +1620,7 @@ impl World {
                 let now = self.now;
                 let n = &mut self.nodes[k];
                 if n.old {
+                    n.stack.plain_beacon = true;
                     n.stack.camp.forget_contact();
                     if let Some(s) = n.stack.membership.state.as_mut() {
                         s.knows_router = false;

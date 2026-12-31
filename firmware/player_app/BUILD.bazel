@@ -134,6 +134,7 @@ rust_static_library(
         "live_move.rs",
         "loop_ffi.rs",
         "member_record.rs",
+        "one_arm.rs",
         "power_ffi.rs",
         "ram.rs",
         "rtc_ffi.rs",
@@ -223,6 +224,7 @@ rust_library(
         "live_move.rs",
         "loop_ffi.rs",
         "member_record.rs",
+        "one_arm.rs",
         "power_ffi.rs",
         "ram.rs",
         "rtc_ffi.rs",
@@ -284,6 +286,7 @@ rust_library(
         "live_move.rs",
         "loop_ffi.rs",
         "member_record.rs",
+        "one_arm.rs",
         "power_ffi.rs",
         "ram.rs",
         "rtc_ffi.rs",
@@ -348,6 +351,7 @@ rust_library(
         "live_move.rs",
         "loop_ffi.rs",
         "member_record.rs",
+        "one_arm.rs",
         "power_ffi.rs",
         "ram.rs",
         "rtc_ffi.rs",
@@ -598,6 +602,26 @@ rust_test(
         "//fx_compiler",
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
+    ],
+)
+
+# The lock and the handlers read a message the same way (kiosk_ffi.rs). Own binary.
+rust_test(
+    name = "kiosk_frames_test",
+    srcs = ["tests/kiosk_frames.rs"],
+    data = ["//web:tests/golden_proto_frames.json"],
+    edition = "2021",
+    env = {
+        "GOLDEN_PROTO_FRAMES": "$(rootpath //web:tests/golden_proto_frames.json)",
+        "RUST_MIN_STACK": "100663296",
+    },
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:base64",
+        "@crates//:micropb",
+        "@crates//:serde_json",
     ],
 )
 
@@ -1235,6 +1259,7 @@ cc_library(
     deps = [
         ":incident_ring",
         ":link_sim_fake_idf",
+        ":p4_lock",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
     ],
@@ -1265,6 +1290,19 @@ cc_library(
 )
 
 # The P4's OTA health inputs and rollback codes (p4_health.h, ota_p4.cpp's pure half).
+# A P4 lamp's lock state on its C6 front end.
+cc_library(
+    name = "p4_lock",
+    hdrs = ["p4_lock.h"],
+)
+
+cc_test(
+    name = "p4_lock_test",
+    srcs = ["p4_lock_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = [":p4_lock"],
+)
+
 cc_test(
     name = "p4_health_test",
     srcs = [
@@ -2394,6 +2432,7 @@ cc_library(
         ":color_correction",
         ":coredump_off",  # no IDF core-dump writer: nothing reads one
         ":identify_blink",
+        ":kiosk_gate",
         ":power_rhythm_core",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":mesh_grid",
@@ -2443,6 +2482,7 @@ rust_static_library(
     name = "relay_ffi",
     srcs = [
         "live_move.rs",
+        "one_arm.rs",
         "pb_out.rs",
         "relay_ffi.rs",
         "wifi_ffi.rs",
@@ -2467,6 +2507,7 @@ rust_library(
     name = "relay_ffi_host",
     srcs = [
         "live_move.rs",
+        "one_arm.rs",
         "pb_out.rs",
         "relay_ffi.rs",
         "wifi_ffi.rs",
@@ -2525,6 +2566,7 @@ cc_binary(
         "devlog_wire.h",
         "frontend_link.cpp",
         "frontend_link.h",
+        "p4_lock.h",
         "player_ffi.h",
         "relay_main.cpp",
         "serial_log.h",
@@ -3128,6 +3170,7 @@ P4_PLAYER_MODULES = select({
         ":identify_blink",
         ":improv_codec",
         ":incident",  # the incident ring (docs/design/device-log.md)
+        ":kiosk_gate",
         ":lfs_cache_guard",  # a full storage refuses a write cleanly
         ":mesh_grid",
         ":net_arena",
@@ -3322,7 +3365,7 @@ ota_package(
     board = 16,
     manifest_key = "//firmware/ota:keys/test.key",
     tags = ["manual"],
-    version = "900101",
+    version = "1019901",  # a P4 takes nothing before 1.19.4 (manifest.rs C6_FLASHER_FLOOR)
 )
 
 # The same package at a version above any build's own (999.0.0): a USB-flashed lamp in a bare
@@ -3407,6 +3450,7 @@ cc_binary(
         ":identify_blink",
         ":improv_codec",
         ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
+        ":kiosk_gate",
         ":lfs_cache_guard",  # a full storage refuses a write cleanly
         ":mesh_grid",
         ":osc_bench_fxb_res",
@@ -3518,6 +3562,7 @@ cc_binary(
         ":improv_codec",
         ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
         ":jit_bench_fxb_res",
+        ":kiosk_gate",
         ":lfs_cache_guard",  # a full storage refuses a write cleanly
         ":mesh_grid",
         ":ota_app",
@@ -3793,6 +3838,18 @@ cc_test(
     name = "safe_start_core_test",
     srcs = ["safe_start_core_test.cc"],
     deps = [":safe_start_core"],
+)
+
+# What a transport does with the kiosk lock's answer.
+cc_library(
+    name = "kiosk_gate",
+    hdrs = ["kiosk_gate.h"],
+)
+
+cc_test(
+    name = "kiosk_gate_test",
+    srcs = ["kiosk_gate_test.cc"],
+    deps = [":kiosk_gate"],
 )
 
 # The power rhythm (docs/design/kiosk-mode.md "Recovery"): a lamp switched off and on in a set
@@ -4671,6 +4728,19 @@ py_test(
 rust_test(
     name = "fx_hold_test",
     srcs = ["tests/fx_hold.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+rust_test(
+    name = "held_lock_test",
+    srcs = ["tests/held_lock.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [

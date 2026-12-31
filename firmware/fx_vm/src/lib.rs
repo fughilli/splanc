@@ -43,7 +43,10 @@ pub type JitFn = unsafe extern "C" fn(stack: *mut i32, locals: *mut i32, consts:
 pub struct JitBlock {
     pub func: JitFn,
     pub end: u16,
-    pub net_delta: i16,
+    pub net_delta: i8,
+    /// The segment's reach around the entry depth, in slots (high nibble below,
+    /// low nibble above): stricter checks in the native compiler.
+    pub reach: u8,
 }
 
 pub const MAX_STACK: usize = 128; // f32 slots
@@ -4268,6 +4271,9 @@ fn run(
                 // aligned (`[f32; N]`), so the i32 reinterpret is aligned.
                 if idx < jit_len {
                     let blk = unsafe { &*jit_blocks.add(idx) };
+                    if sp < (blk.reach >> 4) as usize || sp + (blk.reach & 15) as usize > MAX_STACK {
+                        fault!();
+                    }
                     unsafe {
                         (blk.func)(
                             stack.as_mut_ptr().add(sp) as *mut i32,

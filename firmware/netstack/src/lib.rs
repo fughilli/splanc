@@ -32,6 +32,7 @@
 
 pub mod regs;
 pub mod rx;
+pub mod rxpn;
 pub mod ieee80211;
 pub mod ble;
 pub mod gap;

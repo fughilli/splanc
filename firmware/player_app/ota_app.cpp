@@ -34,6 +34,7 @@ extern "C" bool lm_reply_over_ble(void) __attribute__((weak));
 // main.cpp (weak, as above): what the lamp is doing now, for the timing of a proving visit
 // to a written loader (dark, in use, a mesh member).
 extern "C" void lm_lamp_situation(bool *dark, bool *in_use, bool *mesh_member) __attribute__((weak));
+extern "C" bool lm_safe_start_failing(void) __attribute__((weak));
 
 static void planned_restart_prep() {
   if (lm_planned_restart_prepare) lm_planned_restart_prepare();
@@ -52,7 +53,7 @@ constexpr const char *kOtaNs = "splanc_ota";
 // after selecting the loader failed: stays in the app and doesn't try again this start.
 enum : uint8_t { kNotPending = 0, kOldRule = 1, kTrial = 2, kTrialStay = 3 };
 uint8_t g_pending = kNotPending;
-bool g_later = false;            // "unconfirmed" from an earlier start: may still pass in this one
+uint32_t g_later = 0;             // up this long, this start may still write "ok" (trial.h later_after); 0: no
 bool g_network_required = false; // the loader was online when it booted us
 const esp_partition_t *g_loader = nullptr;
 const esp_partition_t *g_slot = nullptr;
@@ -93,6 +94,8 @@ void disarm_health_deadline() {
 }
 
 bool ota_layout() { return g_loader != nullptr && g_slot != nullptr; }
+// This image's starts fail: then it doesn't refuse the version before it, proven or not.
+bool starts_fail() { return lm_safe_start_failing && lm_safe_start_failing(); }
 
 // What the loader on this lamp can do; false: one from before the marker.
 bool loader_marker(lm_loader::Marker *m) {
@@ -276,11 +279,7 @@ void trial_poll(uint32_t now, bool render_alive, bool reachable) {
   const char *last = ok ? "ok" : "unconfirmed";
   Preferences p;
   if (p.begin(kOtaNs, false)) {
-    p.putULong64("trial", self_note(true));
-    p.putUInt("pending", 0);
-    p.putUChar("retry", 0);
-    p.putUChar("net", 0);
-    p.putString("last", last);
+    lm_trial::write_result(p, last, self_note(true));  // cut or refused: healed at a later start
     p.end();
   }
   strcpy(g_last, last);
@@ -290,14 +289,15 @@ void trial_poll(uint32_t now, bool render_alive, bool reachable) {
 
 void later_poll(uint32_t now, bool render_alive, bool reachable) {
   const lm_trial::Later v = lm_trial::poll_later(
-      {now, render_alive, reachable, lm_safe_start_active && lm_safe_start_active(), true});
+      {now, render_alive, reachable, lm_safe_start_active && lm_safe_start_active(), true}, g_later,
+      starts_fail());
   if (v == lm_trial::Later::kWait) return;
-  g_later = false;
+  g_later = 0;
   if (v != lm_trial::Later::kPassed) return;
   Preferences p;
   bool wrote = false;
   if (p.begin(kOtaNs, false)) {
-    wrote = p.putString("last", "ok") > 0;
+    wrote = lm_trial::write_result(p, "ok", self_note(true));
     p.end();
   }
   if (!wrote) return;  // the settings store is full: the next start tries again
@@ -356,7 +356,10 @@ void ota_app_boot() {
     g_pending = still ? kOldRule : on_trial ? kTrial : kNotPending;
   }
   if (g_pending) arm_health_deadline(OTA_WATCHDOG_MS);
-  g_later = ota_layout() && !g_pending && strcmp(g_last, "unconfirmed") == 0;
+  if (ota_layout() && !g_pending && p.begin(kOtaNs, true)) {
+    g_later = lm_trial::later_after(g_last, p.getUInt("pending", 0) != 0);
+    p.end();
+  }
 
   if (ota_layout()) lm_ldrw::boot(g_loader, g_slot);
   Log().printf("[ota] layout=%s slot=%s pending=%d net_required=%d last=%s\n",
@@ -467,7 +470,7 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable
     planned_restart_prep();
     // As late as possible, and not if the image has just proved itself. If it isn't cleared, the
     // loader refuses the package.
-    if (!plain && g_older_offer && !lm_trial::version_is_floor(g_pending >= kTrial, g_last)) {
+    if (!plain && g_older_offer && !lm_trial::version_is_floor(g_pending >= kTrial, g_last, starts_fail())) {
       Preferences p;
       if (p.begin(kOtaNs, false)) {
         lm_trial::note_older_offer(p);
@@ -531,11 +534,17 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
                                         app_version(), m.allow_downgrade);
       g_older_offer = false;
       if (err != nullptr && strcmp(err, "downgrade") == 0 &&
-          !lm_trial::version_is_floor(g_pending >= kTrial, g_last)) {
+          !lm_trial::version_is_floor(g_pending >= kTrial, g_last, starts_fail())) {
         err = ota_check_offer(msg + m.manifest_off, m.manifest_len, true, g_slot->size, 0,
                               m.allow_downgrade);
         g_older_offer = err == nullptr;
         Log().printf("[ota] an older package over an image that isn't proven: %s\n", err ? err : "ok");
+      }
+      // Below the oldest version this image goes back to: binding once it has proved itself.
+      if (err == nullptr) {
+        const bool settled = lm_trial::settled(ota_app_pending(), g_last, starts_fail());
+        err = ota_check_floor(msg + m.manifest_off, m.manifest_len, OTA_OWN_FLOOR(settled));
+        if (err != nullptr) g_older_offer = false;
       }
       if (err != nullptr) return status_reply(OTA_STATE_FAILED, err, out, cap);
       // The whole check of the loader in place, right before any hand-over (a cable install

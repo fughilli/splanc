@@ -992,14 +992,22 @@ Owner rule: a mesh member never needs the router. The backhaul is raw 802.11 fra
 
 ### 18.2 The channel
 
+The mesh is where its members with an access point are. Their encrypted time beacons say where that is.
+
 - **Where a camped member sits:** `MeshState.channel`. It is persisted (`/lfs/mesh.bin`, flags bit 4 = camp), so a reboot comes back camped on it with no join attempt.
-- **Following the mesh.** When our mesh's adverts announce another channel (`ChannelRule`'s `Camp{to}`, which until now was only reported), the member retunes and persists the new channel.
-- **Lost.** If no frame of our mesh is heard for `CAMP_LOST_US` = 8 s of listening (an advert, or a sealed frame that opens), the member sweeps for it. Time the radio spends in the lamp's own Bluetooth connect does not count: in train 1227-485 two such connects kept a camped member deaf for about 7 s, it swept, and it lost every control for the rest of the phase. The sweep:
-  - first stays 2.2 s more on home (two advert periods), so one missed advert costs no channel change;
-  - then 1, 6, 11, then 2–5, 7–10, 12–13 with home skipped, dwelling 1.1 s on each (adverts are 1 s); a dwell the lamp's own connect interrupts starts again;
-  - it stops at the first advert of its mesh, adopts that channel and persists it;
-  - this is the straggler recovery of §17.3, so `ChannelMove` and the BLE-link shortcut, once built, only make it faster.
-- **AP-anchored meshes.** When the router changes channel, the gateway follows it (`Followed`) and its adverts announce the new channel. Members that heard the announcement retune at once; the others find it by sweeping (worst case about 8 + 2.2 + 12 × 1.1 ≈ 23.4 s, plus the deaf time of its own Bluetooth connects).
+- **What a beacon says** (`link.rs` `Here`): the channel on which a member with an access point was last known, how long ago that was, the sender's free relay slots, and which lamp is searching, if any. The age travels with the channel and only grows, so mesh-only members cannot keep each other believing an old one. A beacon from before 1.20.0 has none of these fields. Its sender counts as a member with an access point on the channel it was heard on.
+- **Following the mesh.** When a beacon names another channel, that becomes home and is persisted. The radio stays 2.5 s on the old channel and repeats the news in its own beacons, so members that hear only this one move too.
+- **Who counts as a member.** A lamp whose beacon opened with the mesh key: for the gateway's member list (a shared effect waits for everyone on it), for the relay credit that paces bulk, for the hop count and for an invite that has arrived.
+- **Lost altogether.** If no member's beacon is heard for `CAMP_LOST_US` = 8 s of listening, the member sweeps. Time the radio spends in the lamp's own Bluetooth connect does not count: in train 1227-485 two such connects kept a camped member deaf for about 7 s, it swept, and it lost every control for the rest of the phase. The sweep:
+  - first stays 2.2 s more on home, so a few missed beacons cost no channel change;
+  - then 1, 6, 11, then 2–5, 7–10, 12–13 with home skipped, 1.1 s on each (two beacon periods); a dwell the lamp's own connect interrupts starts again;
+  - stops at the first beacon of its mesh, adopts the channel and persists it.
+- **Only mesh-only members left.** They hear each other, so none of them is lost, but the mesh may have moved on without them. One of them searches while the others stay:
+  - it says so in its beacon for 1.5 s; if two start together, the lower id goes on;
+  - it visits each other channel for 0.6 s and is home for 1.9 s in between, so a command sent meanwhile reaches it with its next copy (the gateway sends that after 0.65 s instead of 0.4 s while a lamp searches);
+  - when it finds the mesh, all move together, as above; when it does not, the next search follows after 1, 2, 4 up to 30 minutes, usually by another lamp;
+  - it waits until the mesh has not been used for 60 s, but for 5 minutes at most, and the lamp an app is connected to never searches while in use;
+  - a mesh that never had a member with an access point (flags bit 5) does not search at all.
 
 ### 18.3 Firmware
 
@@ -1007,7 +1015,7 @@ Owner rule: a mesh member never needs the router. The backhaul is raw 802.11 fra
   - While camping, `autonomous()` is false: no background scans, no joins.
   - An association that exists when camp turns on is dropped. The credentials are kept.
   - The radio is tuned to the camp channel, and `g_chan` follows it so a cancelled sweep comes back there.
-- **The sweep** reuses the background-scan hop (`bgscan_tune`), but listens for our mesh's adverts instead of an SSID.
+- **The sweep** reuses the background-scan hop (`bgscan_tune`), but listens for our mesh's beacons instead of an SSID.
 - **Reporting and control:**
   - `get_mesh` reports `camp` and the channel.
   - The console has `MESH CAMP on|off|ch <n>` (`ch` moves the home: the HITL loses the mesh without touching the AP).

@@ -112,6 +112,8 @@ together.
   join one, even with "Join anyway". Set a lower LED count (for example 700), restart the lamp,
   let it join, then set the count back. Lamps already in a mesh aren't affected. (#2665)
 - Very heavy effects can run slower while a lamp has a lot of network traffic. (#2672)
+- A lamp that is alone in its mesh can show as waiting for a while; it stays a member, and
+  Admit appears as soon as another lamp asks to join.
 
 ## December 2026
 

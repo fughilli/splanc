@@ -24,6 +24,7 @@ p4h::LinkView link_c6_view();
 bool link_c6_current();
 bool netstack_leased();
 void link_c6_try_again();
+bool link_c6_layout_old();  // ota_p4.cpp: may this lamp go back to a firmware before 1.19.4?
 
 namespace {
 
@@ -87,6 +88,50 @@ RR_CASE(p4_telemetry_reaches_the_front_end) {
   RR_CHECK(Bytes(out, out + n) == linksim::p4_telemetry());
   RR_CHECK(layout == 1);
   RR_CHECK(linksim::now_us() - at_us <= 1500 * 1000);  // sent once a second
+}
+
+// The front end's own lock state follows the P4's status (p4_lock.h has the rules).
+RR_CASE(the_front_end_knows_the_p4_lock) {
+  lm_p4lock::P4Lock &l = frontend_p4_lock();
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(2500);
+  RR_CHECK(!l.locked());
+  linksim::p4_kiosk(true);
+  linksim::run_ms(1500);
+  RR_CHECK(l.locked() && l.network_locked());
+  // The P4 is gone: still locked, the network settings open after kSilentMs.
+  linksim::p4_stall_ms(lm_p4lock::kSilentMs + 10000);
+  for (uint32_t t = 0; t < lm_p4lock::kSilentMs + 5000; t += 1000) {
+    linksim::run_ms(1000);
+    l.poll((uint32_t)(linksim::now_us() / 1000));
+    if (t == lm_p4lock::kSilentMs - 5000) RR_CHECK(l.network_locked());
+  }
+  RR_CHECK(l.locked() && !l.network_locked());
+  // It is back: locked as before. Then unlocked there, by whatever way.
+  linksim::run_ms(10000);
+  RR_CHECK(l.network_locked());
+  // In a bare start it hasn't read its lock: locked, but new Wi-Fi details get in. Whether it had
+  // been in kiosk mode or not, and what this chip keeps stays.
+  for (const bool kiosk : {true, false}) {
+    linksim::p4_kiosk(kiosk);
+    linksim::run_ms(2500);
+    RR_CHECK(l.locked() == kiosk && l.network_locked() == kiosk);
+    linksim::p4_bare_start(true);
+    linksim::p4_kiosk(false);  // as the P4 sees itself then
+    linksim::run_ms(2500);
+    RR_CHECK(l.locked() && !l.network_locked() && l.to_save() == kiosk);
+    RR_CHECK(!frontend_p4_unlocked(1));
+    linksim::p4_bare_start(false);
+    linksim::p4_kiosk(kiosk);
+    linksim::run_ms(2500);
+    RR_CHECK(l.locked() == kiosk && l.network_locked() == kiosk);
+  }
+  linksim::p4_kiosk(true);
+  linksim::run_ms(2500);
+  RR_CHECK(l.network_locked());
+  linksim::p4_kiosk(false);
+  linksim::run_ms(1500);
+  RR_CHECK(!l.locked());
 }
 
 RR_CASE(small_message_round_trip) {
@@ -561,6 +606,7 @@ RR_CASE(older_front_end_on_a_bodged_huge_app_board_is_updated_through_the_rom) {
   RR_CHECK(linksim::nvs_has("bodged", &v) && v == 1);
   RR_CHECK(!linksim::nvs_has("ours"));  // no flasher on huge_app: the strap never applies
   RR_CHECK(link_c6_current());
+  RR_CHECK(link_c6_layout_old());
 }
 
 // A known bodged board (its NVS says so) goes straight to the ROM at every release, as
@@ -585,6 +631,7 @@ RR_CASE(a_rom_write_cut_by_a_power_loss_is_written_again) {
   linksim::cut_power_in_next_rom_write();
   RR_CHECK(linksim::boot());
   linksim::run_ms(kOlderMs);  // nothing answers after the cut
+  RR_CHECK(!link_c6_layout_old());  // a silent C6: not known, so it counts as the new layout
   uint32_t v = 0;
   RR_CHECK(linksim::nvs_has("bodged", &v) && v == 1);
   RR_CHECK(!linksim::c6_runs_carried_image());
@@ -610,6 +657,7 @@ RR_CASE(older_front_end_with_no_way_in_is_tried_and_used_as_is) {
   RR_CHECK(linksim::nvs_has("older") && linksim::nvs_has("older_n", &n) && n == 4);
   RR_CHECK(linksim::nvs_has("rom", &n) && n == 0x2222);  // four entries, no card each time
   RR_CHECK(!linksim::nvs_has("bodged"));
+  RR_CHECK(!link_c6_layout_old());  // no wire, no flasher heard of: not known
   RR_CHECK(linksim::p4_stats().find("c6=stale") != std::string::npos);
 }
 
@@ -1017,6 +1065,17 @@ RR_CASE(no_wire_without_a_previous_front_end_it_keeps_trying_slowly) {
   linksim::set_new_front_end_wont_run(false);
   linksim::run_ms(2 * 3600 * 1000);
   RR_CHECK(radio_works() && link_c6_current());
+}
+
+// The new layout, as a lamp learns it: the front end's HELLO says it can restart into its
+// flasher. The wire an older firmware found on this board doesn't change that.
+RR_CASE(a_c6_with_a_flasher_is_the_new_layout) {
+  linksim::nvs_put("bodged", 1);
+  frontend_link_set_features(LK_FE_DFU);
+  RR_CHECK(linksim::boot());
+  uint32_t v = 0;
+  RR_CHECK(linksim::nvs_has("ours", &v) && v == 1);
+  RR_CHECK(!link_c6_layout_old());
 }
 
 namespace {

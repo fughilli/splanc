@@ -65,7 +65,7 @@ PY
   OTA_SIGNING_KEY=$(grep -v '^#' firmware/ota/keys/test.key | tr -d '\n') \
     python3 tools/ota_release.py --bundle "$NEW" --version "$version" \
     --signer bazel-bin/firmware/ota/ota_sign --pubkey firmware/ota/keys/test.pub \
-    --loader-return-bundle "$(old)" --out-dir "$1"
+    --loader-return-bundle "$(old)" --out-dir "$1" --test-packages
 }
 
 case "${1:-}" in

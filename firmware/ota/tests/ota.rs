@@ -46,6 +46,63 @@ fn manifest_for(image: &[u8], version: u32) -> Manifest {
     m
 }
 
+/// A P4 lamp never goes over the air to a firmware that can't reach its C6's flasher.
+/// The way back to 1.19.4 and 1.19.5 stays open in the trial.
+#[test]
+fn a_p4_keeps_a_firmware_that_knows_its_c6_layout() {
+    let v = |s: &str| manifest::parse_version(s).unwrap();
+    let m = |s: &str| manifest_for(b"x", v(s));
+    // `old_layout` is what link_c6_layout_old() says: false for the new layout and for an unknown one.
+    let answer = |own: &str, proven: bool, old_layout: bool, offered: &str| {
+        session::check_c6_layout(&m(offered), old_layout)
+            .and_then(|_| session::check_floor(&m(offered), manifest::version_floor(own, proven)))
+    };
+    for own in ["1.20.0", "1.20.0-rc1", "1.20.0-5-g1a2b3c4d", "1.19.5", "0.0.0-dev"] {
+        for proven in [false, true] {
+            for offered in ["1.18.0", "1.19.3", "1.19.3-rc1", "0.900.101"] {
+                assert_eq!(answer(own, proven, false, offered), Err(Refusal::RadioLayout), "{own} {proven} {offered}");
+            }
+            assert_eq!(answer(own, proven, false, "1.20.0"), Ok(()));
+        }
+        assert_eq!(answer(own, false, false, "1.19.4"), Ok(()), "{own}: the way back in the trial");
+        assert_eq!(answer(own, false, false, "1.19.5"), Ok(()), "{own}");
+        // The old layout: only the general floor counts, as before.
+        assert_eq!(answer(own, false, true, "1.19.3"), Ok(()), "{own}");
+        assert_eq!(answer(own, false, true, "1.19.4"), Ok(()), "{own}");
+    }
+    for offered in ["1.19.3", "1.19.4"] {
+        assert_eq!(answer("1.20.0", true, true, offered), Err(Refusal::SecurityFloor), "{offered}");
+    }
+    assert_eq!(answer("1.20.0", true, false, "1.19.4"), Err(Refusal::SecurityFloor));
+}
+
+/// D-993: a proven 1.20.0 or later takes nothing older than 1.20.0 over the air.
+#[test]
+fn the_version_floor() {
+    let v = |s: &str| manifest::parse_version(s).unwrap_or(0);
+    let takes = |own: &str, proven: bool, offered: &str| {
+        session::check_floor(&manifest_for(b"x", v(offered)), manifest::version_floor(own, proven)) == Ok(())
+    };
+    for own in ["1.20.0", "1.20.0-rc1", "1.20.5", "2.0.0"] {
+        assert!(!takes(own, true, "1.19.5"), "{own}");
+        for offered in ["1.20.0", "1.20.0-rc1", "1.20.1", "3.0.0"] {
+            assert!(takes(own, true, offered), "{own} takes {offered}");
+        }
+        // Its trial isn't over: the way back is open.
+        assert!(takes(own, false, "1.19.5"), "{own}");
+    }
+    // Older images and development builds have no floor.
+    for own in ["0.0.0-dev", "", "1.20.0-5-g1a2b3c4d", "1.20.0-rc1-2-gabcdef12", "0.900.5", "1.19.5"] {
+        assert!(takes(own, true, "0.900.5") && takes(own, true, "1.19.5"), "{own}");
+    }
+    assert!(!takes("splanc-floor:1.20.0", true, "1.19.5"), "as OTA_OWN_FLOOR passes it");
+    // Whatever version an image has, it takes itself.
+    for n in (0..3_000_000u32).step_by(997) {
+        let own = format!("{}.{}.{}", n / 1_000_000, n / 1000 % 1000, n % 1000);
+        assert!(takes(&own, true, &own), "{own}");
+    }
+}
+
 #[test]
 fn manifest_layout_is_the_swarm_layout() {
     let m = Manifest { version: 0x01020304, size: 0x0a0b0c0d, sha256: [7; 32], flags: 1, signature: [9; 64] };
@@ -384,6 +441,8 @@ fn refusal_codes_are_the_documented_ones() {
         (Refusal::Image(ImageError::BadMagic), "bad_image"),
         (Refusal::VerifyFailed, "verify_failed"),
         (Refusal::Downgrade, "downgrade"),
+        (Refusal::SecurityFloor, "security_floor"),
+        (Refusal::RadioLayout, "radio_layout"),
     ] {
         assert_eq!(r.code(), code);
     }

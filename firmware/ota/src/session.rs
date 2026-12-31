@@ -92,6 +92,10 @@ pub enum Refusal {
     WrongBoard,
     TooLarge,
     Downgrade,
+    /// Older than this lamp takes, whatever the client allows (`manifest::version_floor`).
+    SecurityFloor,
+    /// A P4 firmware that can't talk to this lamp's C6 (`manifest::C6_FLASHER_FLOOR`).
+    RadioLayout,
     NoSession,
     OutOfOrder { want: u32 },
     BadChunk,
@@ -112,6 +116,8 @@ impl Refusal {
             Refusal::WrongBoard => "wrong_board",
             Refusal::TooLarge => "too_large",
             Refusal::Downgrade => "downgrade",
+            Refusal::SecurityFloor => "security_floor",
+            Refusal::RadioLayout => "radio_layout",
             Refusal::NoSession => "no_session",
             Refusal::OutOfOrder { .. } => "out_of_order",
             Refusal::BadChunk => "bad_chunk",
@@ -121,6 +127,28 @@ impl Refusal {
             Refusal::VerifyFailed => "verify_failed",
             Refusal::Flash => "flash_error",
         }
+    }
+}
+
+/// A P4 lamp's package against the layout of its C6. `old_layout`: the C6 is known to have the
+/// layout without the small flasher; not known counts as the new one. A firmware before 1.19.4
+/// can't talk to the flasher, so a C6 update cut off later would leave the lamp without radio.
+/// Holds whatever the client allows and whether or not the running image is proven.
+pub fn check_c6_layout(m: &Manifest, old_layout: bool) -> Result<(), Refusal> {
+    if !old_layout && m.version < manifest::C6_FLASHER_FLOOR {
+        Err(Refusal::RadioLayout)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether a package is too old for the floor in force (`manifest::version_floor`). For app and
+/// loader images alike. Binding only once the signature over `m` was checked.
+pub fn check_floor(m: &Manifest, floor: u32) -> Result<(), Refusal> {
+    if m.version < floor {
+        Err(Refusal::SecurityFloor)
+    } else {
+        Ok(())
     }
 }
 

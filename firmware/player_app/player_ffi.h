@@ -1043,12 +1043,16 @@ bool lm_loop_active(void);
 #define LM_KIOSK_REVERT_LOOP 1u
 #define LM_KIOSK_REVERT_ATTRACT 2u
 // The gate, before ANY handler: 0 = handle it, >0 = the kiosk_locked error reply's
-// length (written to out; send it instead), -1 = bad args.
+// length (written to out; send it instead), <0 = refused, no reply in out:
+// drop the message (kiosk_gate.h).
 int32_t lm_kiosk_gate(uint8_t src, const uint8_t *data, size_t len, uint32_t now_ms,
                       uint8_t *out, size_t cap);
 // The P4's bare start (#2435), ahead of the kiosk gate: 0 = handle it (hello, get_ota_status,
 // an update), >0 = the length of the "bare_start" error reply written to out, -1 = bad args.
 int32_t lm_bare_start_gate(const uint8_t *data, size_t len, uint8_t *out, size_t cap);
+// The message is one the way out of an old mesh needs (one_arm.rs): a locked kiosk lets it
+// through while that is open.
+bool lm_way_out_ask(const uint8_t *data, size_t len);
 // The message just gated came in on a locked connection: persist nothing for it.
 bool lm_kiosk_msg_locked(void);
 // The kiosk is enabled (Improv provisioning is refused).

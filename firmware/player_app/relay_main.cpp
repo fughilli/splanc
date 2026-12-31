@@ -68,6 +68,10 @@
 
 // relay_ffi.rs
 extern "C" {
+int32_t lm_one_arm(const uint8_t *frame, size_t len);
+// ...and whether the way out of an old mesh needs it (then a locked kiosk lets it through).
+bool lm_way_out_ask(const uint8_t *frame, size_t len);
+bool lm_mesh_way_out_open() __attribute__((weak));
 int32_t lm_relay_device_name(const uint8_t *frame, size_t len, uint8_t *out, size_t cap);
 int32_t lm_relay_local(const uint8_t *frame, size_t len, uint8_t *out, size_t cap);
 void lm_relay_set_identity(const char *mac, const char *name, const char *fw, const char *tls_state);
@@ -186,15 +190,11 @@ int reply_p4_down() {
 // get_device_log (devlog.h, docs/design/device-log.md): -2 = not that arm. source 0 is this
 // chip's log and session closes, answered here whether the P4 is up or not (like
 // get_tls_info); source 1 is the P4's own, forwarded (-3: forward it). Owner only on a
-// kiosk, as the P4 gates it. noinline: its buffers stay off handle()'s frame.
-__attribute__((noinline)) int devlog_reply(uint16_t session, const uint8_t *msg, size_t len) {
+// kiosk (handle() checks). noinline: its buffers stay off handle()'s frame.
+__attribute__((noinline)) int devlog_reply(const uint8_t *msg, size_t len) {
   lm_devlog::Request q;
   if (!lm_devlog::parse_request(msg, len, &q)) return -2;
   g_stats.local++;
-  if (frontend_p4_kiosk() && !frontend_p4_unlocked(session)) {
-    g_stats.kiosk_refused++;
-    return reply_error("kiosk_locked", "not available while the kiosk is locked (owner: kiosk_unlock)");
-  }
   int n = -1;
   switch (lm_devlog::route(q, lm_devlog::Chip::kFrontEnd)) {
     case lm_devlog::Route::kLocal:
@@ -247,6 +247,7 @@ void apply_rename(const uint8_t *msg, size_t len) {
 // session taking it over first ends whatever session (an admin unlock) the owner held, so
 // one client never rides another's unlock.
 uint16_t g_mesh_ws_owner = 0;
+uint16_t g_mesh_session = 0;  // see lm_kiosk_visitor_group
 bool g_mesh_ws_closed = false;  // the owner's session ended (netstack_session_closed)
 void (*g_session_closed_next)(uint16_t) = nullptr;
 
@@ -303,7 +304,10 @@ int32_t mesh_app_raw(uint16_t session, const uint8_t *msg, size_t len, const uin
   }
   *inner = nullptr;
   *inner_len = 0;
-  return lm_mesh_app(conn, msg, len, tx, sizeof tx, inner, inner_len);
+  g_mesh_session = session;
+  const int32_t r = lm_mesh_app(conn, msg, len, tx, sizeof tx, inner, inner_len);
+  g_mesh_session = 0;
+  return r;
 }
 
 // get_mesh / mesh_admin: the reply's length in tx, or -1 when the mesh layer passes on it.
@@ -344,6 +348,10 @@ int mesh_send(uint16_t session, const uint8_t *msg, size_t len) {
   return reply_error("player_unavailable", "the player (P4) did not answer");
 }
 
+int reply_kiosk_locked() {
+  return reply_error("kiosk_locked", "not available while the kiosk is locked (owner: kiosk_unlock)");
+}
+
 // The window's reply length in tx (a chunk_ack, or the whole mesh_send's reply on the last),
 // 0 none, -1 drop the session, or -4 when the window isn't one of ours (the P4 takes it).
 int mesh_upload(uint16_t session, const uint8_t *msg, size_t len) {
@@ -357,6 +365,11 @@ int mesh_upload(uint16_t session, const uint8_t *msg, size_t len) {
     if (ch.seq != 0 || ch.kind != kUploadKindEffect || lm_envelope_arm(payload, ch.payload_len) != kArmMeshSend) return -4;
     const uint32_t total = lm_relay_frame_len(payload, ch.payload_len);
     if (total == 0 || total > kMeshUploadMax || total < ch.payload_len) return -4;
+    // A visitor's on a locked lamp is refused here already.
+    if (lm_p4lock::visitor_group(frontend_p4_lock(), frontend_p4_unlocked(session)) == lm_p4lock::kVisitorRefused) {
+      g_stats.kiosk_refused++;
+      return reply_kiosk_locked();
+    }
     if (g_up.buf != nullptr) {
       // Another session's share is still coming in: one at a time.
       return reply_error("busy", "another whole-mesh effect is on its way; try again");
@@ -706,8 +719,11 @@ extern "C" uint32_t lm_gm_check(const uint8_t *, size_t) { return 0xb021; }
 // No loop engine on the front end: a catch-up applies whole.
 extern "C" bool lm_loop_owns(const uint8_t *, size_t) { return false; }
 // Kiosk visitors over the mesh (D-720, mesh_gw.rs): the P4's kiosk is not this front end's,
-// so it neither relays a visitor's play nor takes one relayed.
-extern "C" int32_t lm_kiosk_visitor_group() { return -1; }
+// so it neither relays a visitor's play (on a locked lamp it refuses it) nor takes one relayed.
+// The session whose message the mesh layer handles right now (mesh_app_raw), 0 = none.
+extern "C" int32_t lm_kiosk_visitor_group() {
+  return g_mesh_session == 0 ? -1 : lm_p4lock::visitor_group(frontend_p4_lock(), frontend_p4_unlocked(g_mesh_session));
+}
 extern "C" bool lm_kiosk_mesh_visitor_ok() { return false; }
 extern "C" void lm_kiosk_set_mesh_visitor(bool) {}
 
@@ -751,7 +767,19 @@ namespace {
 // One player message from wss session `session` (or the BLE central): the reply's length
 // in tx, 0 for none, or -1 to drop the session (the client resumes).
 int handle(uint16_t session, const uint8_t *msg, size_t len) {
-  const int32_t arm = lm_envelope_arm(msg, len);
+  const int32_t arm = lm_one_arm(msg, len);
+  if (arm < 0) {
+    g_stats.local++;
+    return reply_error("bad_message", "not one message");
+  }
+  // What this chip carries out itself is the owner's on a locked kiosk, as on a player without
+  // a P4 (p4_lock.h). The P4 gates the rest.
+  if (lm_p4lock::refuses(frontend_p4_lock(), arm, frontend_p4_unlocked(session)) &&
+      !(lm_mesh_way_out_open && lm_mesh_way_out_open() && lm_way_out_ask(msg, len))) {
+    g_stats.local++;
+    g_stats.kiosk_refused++;
+    return reply_kiosk_locked();
+  }
   // The TLS identity and the Wi-Fi policy are this chip's: answered here, P4 or not.
   if (arm == kArmGetTlsInfo) {
     g_stats.local++;
@@ -759,7 +787,7 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
     return n > 0 ? (int)n : -1;
   }
   {
-    const int n = devlog_reply(session, msg, len);
+    const int n = devlog_reply(msg, len);
     if (n != -2 && n != -3) return n;
   }
   {
@@ -773,13 +801,7 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
   // reset that one first. Once it works, both arms are the P4's.
   if (!g_fs_ok && (arm == kArmGetStorage || arm == kArmResetStorage)) {
     g_stats.local++;
-    if (arm == kArmResetStorage) {
-      if (frontend_p4_kiosk() && !frontend_p4_unlocked(session)) {
-        g_stats.kiosk_refused++;
-        return reply_error("kiosk_locked", "not available while the kiosk is locked (owner: kiosk_unlock)");
-      }
-      g_storage_reset_at = millis() | 1;
-    }
+    if (arm == kArmResetStorage) g_storage_reset_at = millis() | 1;
     const int32_t n = lm_relay_storage_lost_info(tx, sizeof tx);
     return n > 0 ? (int)n : -1;
   }
@@ -788,11 +810,6 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
   // player's kiosk gate does (D-505): the P4 gates every session on its own and says which
   // are unlocked (frontend_p4_unlocked). While the P4 is down a kiosk stays locked.
   if (arm == kArmGetMesh || arm == kArmMeshAdmin) {
-    if (frontend_p4_kiosk() && !frontend_p4_unlocked(session)) {
-      g_stats.local++;
-      g_stats.kiosk_refused++;
-      return reply_error("kiosk_locked", "not available while the kiosk is locked (owner: kiosk_unlock)");
-    }
     const int n = mesh_app(session, msg, len);
     if (n >= 0) {
       g_stats.mesh_app++;
@@ -803,11 +820,6 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
   // priority. The owner's, as get_mesh: refused on a locked kiosk session. Not a member's
   // (`node` 0 or this node): the mesh layer passes (-2) and the device-log server answers.
   if (arm == kArmGetDeviceLogMesh) {
-    if (frontend_p4_kiosk() && !frontend_p4_unlocked(session)) {
-      g_stats.local++;
-      g_stats.kiosk_refused++;
-      return reply_error("kiosk_locked", "not available while the kiosk is locked (owner: kiosk_unlock)");
-    }
     const int n = mesh_app(session, msg, len);
     if (n >= 0) {
       g_stats.mesh_app++;
@@ -821,8 +833,8 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
   // mesh wait 500 ms after it, as on a player (the phone's link owns the radio).
   lm_mesh_note_arm((uint32_t)arm);
   // The gateway: the app's mesh_send goes into this chip's mesh layer (mesh_send above). No
-  // kiosk check here: the mesh's own gate wants this connection's admin unlock (a visitor
-  // gets LOCKED and plays on this lamp alone), and a local part goes to the P4 as this
+  // kiosk check here: the mesh layer asks lm_kiosk_visitor_group (a visitor gets LOCKED and
+  // plays on this lamp alone), then its own gate wants the admin's unlock; and a local part goes to the P4 as this
   // session's message, through the P4's own kiosk gate.
   if (arm == kArmMeshSend) return mesh_send(session, msg, len);
   if (arm == kArmUploadChunk) {
@@ -849,12 +861,13 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
     return n == kFwdUnsent || n == kFwdRefused ? reply_unsent(n, msg, len) : 0;
   }
   const bool p4_up = frontend_p4_up();
-  // A rename is applied here too (BLE and mDNS advertise the name), then forwarded: the
-  // P4's reply is the Welcome that echoes it.
-  if (arm == kArmSetDeviceName && p4_up) apply_rename(msg, len);
   if (p4_up) {
     const int n = frontend_forward(session, msg, len, tx, sizeof tx, 1000);
     g_stats.forwarded++;
+    // A rename the P4 took (its reply is the Welcome that echoes it): here too, BLE and mDNS
+    // advertise the name.
+    if (arm == kArmSetDeviceName && lm_p4lock::p4_accepted(n, n > 0 && lm_envelope_arm(tx, (size_t)n) == kArmErrorReply))
+      apply_rename(msg, len);
     if (n >= 0) return n;
     // The P4's, not taken: error{busy} / error{refused} for this request; the session stays.
     if (n == kFwdUnsent || n == kFwdRefused) return reply_unsent(n, msg, len);
@@ -1208,9 +1221,19 @@ int lm_player_ble_reply(const uint8_t *in, size_t len, const uint8_t **reply) {
   return n;
 }
 
-// Kiosk mode (docs/design/kiosk-mode.md) is the P4's player state; this chip never takes
-// a kiosk config, so Improv keeps taking credentials, as the old front end did.
-extern "C" bool lm_kiosk_enabled(void) { return false; }
+// Kiosk mode (docs/design/kiosk-mode.md) is the P4's player state; while it is on, Improv takes
+// no Wi-Fi credentials, as on a player without a P4.
+extern "C" bool lm_kiosk_enabled(void) { return frontend_p4_lock().network_locked(); }
+
+// The P4's lock state in this chip's flash, for the next start (p4_lock.h).
+constexpr const char *kLockKey = "p4_lock";
+static void poll_p4_lock() {
+  lm_p4lock::P4Lock &l = frontend_p4_lock();
+  if (!l.poll(millis())) return;
+  const bool ok = l.to_save() ? g_prefs.putUChar(kLockKey, 1) == 1 : g_prefs.remove(kLockKey) || !g_prefs.isKey(kLockKey);
+  l.saved(ok, millis());
+  if (!ok) Log().printf("[relay] the lock state could not be saved\n");
+}
 
 // GET /.well-known/splanc.json: the agent discovery manifest. The device and firmware
 // fields are this board's (the P4 bundles this image, so its version and commit are the
@@ -1358,6 +1381,7 @@ void setup() {
     if (lm_incident_storage_lost) lm_incident_storage_lost("storage-c6", lm_incident::kNotLoaded, 0);
   }
   g_prefs.begin("ledmapper");
+  frontend_p4_lock().begin(g_prefs.getUChar(kLockKey, 0) != 0, millis());
   identity_begin();
   Log().printf("[relay] identity %s / \"%s\"\n", g_mac, g_name);
   lm_wifi::finish_pair(g_prefs);
@@ -1391,6 +1415,7 @@ void loop() {
   poll_staged_reports();
   poll_fx_copy();
   poll_wifi_policy();
+  poll_p4_lock();
   if (g_storage_reset_at != 0 && millis() - g_storage_reset_at > 1500) {  // the reply is out
     g_storage_reset_at = 0;
     const esp_err_t err = esp_littlefs_format(kFsPartition);

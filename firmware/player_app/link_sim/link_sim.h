@@ -164,6 +164,10 @@ void clear_ws_sends();
 // The telemetry record the stand-in player puts in the P4's HEARTBEAT (lm_link_telemetry).
 std::vector<uint8_t> p4_telemetry();
 
+// The stand-in player is in kiosk mode (LK_ST_KIOSK in its HEARTBEAT).
+void p4_kiosk(bool on);
+// It is in the bare start (safe_start.h): it hasn't read its settings, kiosk mode included.
+void p4_bare_start(bool on);
 // How often the P4 called lm_link_waiting() (main.cpp's work that can't wait for the C6).
 uint32_t p4_waiting_calls();
 

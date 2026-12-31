@@ -53,7 +53,9 @@ LAMP_RATE = 5.0  # lamp seconds per wall second
 FE_MAC = "02:00:00:00:B5:01"
 NAME = "Led Widget B5B501"
 ADDR = "10.0.0.50"
-BUILT = 1019004  # the dev build's LM_VERSION 1.19.4-397-g...: the bare start's floor
+BUILT = 1019006  # the dev build's LM_VERSION 1.19.6-397-g...
+OLDER = 1019005  # below BUILT, still a version a P4 takes
+C6_FLASHER_FLOOR = 1019004  # firmware/ota/src/manifest.rs: nothing before it, in any start
 C6_LINE = "[link] C6 front end up over SDIO, image 769e919c (matches)"
 BOOT_DELAY = 1.0  # lamp s from a reset to the app's first lines
 CRASH_AFTER = 4.0  # the test image crashes 4 s into a normal or safe start
@@ -127,7 +129,7 @@ RESTART_AFTER_INSTALL_S = 0.4  # ota_p4.cpp on_finish: g_restart_at = millis() +
 # health check marks it valid (last_result "installed" -> "ok"); on the board ~1-2.5 min.
 PENDING_S = 60.0  # lamp seconds; longer than the checks between the install and the Wi-Fi offer
 TEST_KEY = runfile("_main/firmware/ota/keys/test.key")
-LM_VERSION = "1.19.4-40-gabcdef0123"  # the fake images' LM_VERSION: bare floor BUILT
+LM_VERSION = "1.19.6-40-gabcdef0123"  # the fake images' LM_VERSION: BUILT
 # Big enough that half the update crosses PERSIST_EVERY (64 KB) twice: a resume is not at 0.
 C6_BUNDLE = b"C6B1" + bytes((i * 13) & 0xFF for i in range(300000))
 
@@ -484,17 +486,20 @@ class Lamp:
     def handle_ota(self, raw: bytes, ble: bool) -> list[bytes]:
         """ota_p4.cpp's arms. A begin is decided by the firmware's own OTA core: ota_sign offer
         (manifest parse, key select against the flashed image's ring, signature, session
-        begin) with the floor and downgrade rule of on_begin (bare: bare_floor(app_version,
-        LM_VERSION), allow_downgrade ignored; else app_version and allow_downgrade). Every
+        begin) with the floor and downgrade rule of on_begin (safe_start_core.h update_floor:
+        this lamp's bare start always comes from a crash loop, so it isn't settled). Every
         refusal is a STATE_FAILED status carrying the code, as refuse() sends it."""
         c = oc.pb.ClientMessage.FromString(raw)
         arm = c.WhichOneof("msg")
         if arm == "ota_begin":
             bare = self.state == "bare"
+            if oc.Manifest.parse(c.ota_begin.manifest).version < C6_FLASHER_FLOOR:
+                return self.refuse("radio_layout", ble)  # before anything else
             if not bare and self.now() < self.pending_until:
                 return self.refuse("busy", ble)  # this image hasn't proved itself yet
-            floor = b.bare_floor(self.app_version, LM_VERSION) if bare else self.app_version
-            downgrade = c.ota_begin.allow_downgrade and not bare
+            floor, downgrade = b.update_floor(
+                not bare, bare, self.app_version, LM_VERSION, c.ota_begin.allow_downgrade
+            )
             pkg = self.packages[
                 c.ota_begin.manifest
             ]  # KeyError: a package the test didn't register
@@ -761,7 +766,7 @@ class BareStartDryRun(unittest.TestCase):
             ),
         }
         nxt = write(d, "next.ota", package(999000000, d))
-        older = write(d, "older.ota", package(900101, d))
+        older = write(d, "older.ota", package(OLDER, d))
         lamp.add_package(nxt)
         lamp.add_package(older)
         args = b.parse_args(
@@ -843,7 +848,7 @@ class BareStartDryRun(unittest.TestCase):
     def test_hold6_part_a_bare_wifi_step_and_ble_install(self):
         """Hold 6, booking A: setup, the crash flash, the bare start, Wi-Fi details over
         Improv (the simple version), then the whole update over Bluetooth on three connections
-        (max_chunk from ble_frame.h, a too-long frame answered, the older package refused,
+        (max_chunk from ble_frame.h, a too-long frame answered, the older package's begin taken,
         chunks of the app's size, a drop and a resume), timed to the new version running;
         clean-up by USB. Every package went through the receiver's checks first."""
         rc, gate, lamp, res = self.run_script(crash_logged=True, extra=("--part", "A"))
@@ -860,7 +865,7 @@ class BareStartDryRun(unittest.TestCase):
              "hitl-monitor after hitl-flash"],
         )  # fmt: skip
         ble = {w: (ok, d) for w, ok, d in next(p for p in gate.phases if p.name == "ble").checks}
-        for k in ("ble_max_chunk", "too_large_answered", "older_refused", "frames_fit",
+        for k in ("ble_max_chunk", "too_large_answered", "older_accepted", "frames_fit",
                   "first_half_taken", "resume_offset", "resume_begin_same_offset", "installed",
                   "new_version_runs", "ble_install_time"):  # fmt: skip
             self.assertTrue(ble[k][0], (k, ble[k]))
@@ -869,7 +874,7 @@ class BareStartDryRun(unittest.TestCase):
         self.assertTrue(any("simple version" in n for n in wifi.notes))
         pre = gate.preflight()
         got = {w: d for w, ok, d in pre.checks if ok}
-        self.assertEqual(got["offer_older_wifi"], "want downgrade, got downgrade (begin)")
+        self.assertEqual(got["offer_older_wifi"], "want ok, got ok")
         self.assertEqual(got["offer_update_ble"], "want ok, got ok")
 
     def test_hold6_part_c_only_what_no_board_has_shown(self):
@@ -889,7 +894,7 @@ class BareStartDryRun(unittest.TestCase):
         for k in ("frames_fit", "hello", "begin_accepted", "first_half_taken", "resume_offset",
                   "resume_begin_same_offset", "installed", "new_version_runs", "ble_install_time"):  # fmt: skip
             self.assertTrue(ble[k][0], (k, ble[k]))
-        for k in ("refuse_brightness", "ble_max_chunk", "too_large_answered", "older_refused",
+        for k in ("refuse_brightness", "ble_max_chunk", "too_large_answered", "older_accepted",
                   "kiosk_still_on", "kiosk_still_locks"):  # fmt: skip
             self.assertNotIn(k, ble)
         # The first connection carried hello, begin and the chunks only.
@@ -997,8 +1002,8 @@ class BareStartDryRun(unittest.TestCase):
 
     def test_hold6_part_b_usb_in_full_and_wifi_checks(self):
         """Hold 6, booking B: the usb phase in full (the pulse and the second flash), the bare
-        start, then over Wi-Fi max_chunk (OTA_MAX_CHUNK) and the older package refused as a
-        STATE_FAILED status; clean-up by USB."""
+        start, then over Wi-Fi max_chunk (OTA_MAX_CHUNK) and the older package's begin
+        accepted; clean-up by USB."""
         rc, gate, lamp, res = self.run_script(crash_logged=True, extra=("--part", "B"))
         failed = [(p.name, w, d) for p in gate.phases for w, ok, d in p.checks if not ok]
         self.assertEqual(failed, [])
@@ -1006,7 +1011,8 @@ class BareStartDryRun(unittest.TestCase):
         self.assertEqual([p.name for p in gate.phases], ["setup", "usb", "bare", "wifi", "cleanup"])
         self.assertIn("hitl-monitor --reset", [o for o, _ in lamp.opens])
         wifi = {w: d for w, ok, d in next(p for p in gate.phases if p.name == "wifi").checks}
-        self.assertIn("STATE_FAILED", wifi["wifi_older_refused"])
+        self.assertIn("STATE_RECEIVING", wifi["wifi_older_accepted"])
+        self.assertNotIn("wifi_older_refused", wifi)
         self.assertIn(f"want {WIFI_MAX_CHUNK}", wifi["wifi_max_chunk"])
 
     def test_ble_install_stops_early_when_the_rest_would_not_fit(self):
@@ -1029,7 +1035,8 @@ class BareStartDryRun(unittest.TestCase):
         lamp = Lamp(d, True)
         tar = bundle(d, "esp32p4_player_c6_flashbundle.tar", "esp32p4_player_c6.bin", b.TEST_PUB)
         lamp.tar, lamp.trust, lamp.state, lamp.reach_at = tar, "test", "bare", 0
-        older = write(d, "older.ota", package(900101, d))
+        # Older than any version a P4 takes, crash loop or not.
+        older = write(d, "older.ota", package(C6_FLASHER_FLOOR - 1, d))
         lamp.add_package(older)
         man, _i, _m = oc.split_package(open(older, "rb").read())
         hello = pw.encode_client({"type": "hello", "client": "t"})
@@ -1039,13 +1046,13 @@ class BareStartDryRun(unittest.TestCase):
         dec = [oc.server(base64.b64decode(x)) for x in r["replies_b64"]]
         self.assertEqual(dec[1][1].max_chunk, BLE_MAX_CHUNK)
         self.assertEqual((dec[2][0], dec[2][1].code), ("error", "too_large"))
-        self.assertEqual((dec[3][1].state, dec[3][1].error), (oc.FAILED, "downgrade"))
-        self.assertEqual(b.ota_refusal(dec[3][1]), "downgrade")
+        self.assertEqual((dec[3][1].state, dec[3][1].error), (oc.FAILED, "radio_layout"))
+        self.assertEqual(b.ota_refusal(dec[3][1]), "radio_layout")
         sess: dict = {}
         lamp.handle(hello, sess)
         st = oc.server(lamp.handle(oc.client(get_ota_status=oc.pb.GetOtaStatus()), sess)[0])[1]
         self.assertEqual(st.max_chunk, WIFI_MAX_CHUNK)
-        self.assertEqual(st.error, "downgrade")  # a refusal's code stays until a success/abort
+        self.assertEqual(st.error, "radio_layout")  # a refusal's code stays until a success/abort
         # A package under a key the flashed image doesn't have: refused at the manifest's key
         # select, like the lamp (a3ff's review), not taken.
         rel = bundle(d, "esp32p4-player-1.19.5.tar", "esp32p4_player_c6.bin", b.RELEASE_PUB)

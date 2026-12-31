@@ -67,7 +67,7 @@ struct Kept {
   uint8_t cause;     // Cause of the last one
   uint8_t given_up;  // a safe start failed too: the settings aren't the cause
   uint8_t flags;     // Flag
-  uint8_t bare;      // 1: in the bare stage of this streak (P4); cleared by a stable start
+  uint8_t bare;      // not 0: in the bare stage of this streak (P4), kBareByCrashes; cleared by a stable start
   uint8_t tries;     // trial starts out of the bare stage that crashed (the pause grows)
   uint8_t pad[2];
   uint32_t check;
@@ -76,11 +76,16 @@ static_assert(sizeof(Kept) == 16, "RTC no-init is scarce");
 enum Flag : uint8_t {
   kOurs = 1 << 0,     // the restart was ours (Act::kRestart) and is counted already
   kWasSafe = 1 << 1,  // the last start was a safe one
+  kHandedOver = 1 << 6,  // this crash streak ended in the loader; the app's next start drops it
+  kGood = 1 << 7,        // this start has been up, reachable and rendering for kStableMs
   kBtUsable = 1 << 2,  // since the last loader decision, a start had Bluetooth up for kBtUsableMs
   kTrialNext = 1 << 3,  // the bare start's pause ran out: the next start is a normal trial
   kNoWayStreak = 1 << 4,  // a start of this streak had no way out, none since did: no bare start
   kWasTrial = 1 << 5,   // the last start was a trial out of the bare stage
 };
+
+static_assert((kOurs ^ kWasSafe ^ kBtUsable ^ kTrialNext ^ kNoWayStreak ^ kWasTrial ^ kHandedOver ^ kGood) == 0xFF,
+              "each flag has its own bit");
 
 inline uint32_t check_of(const Kept &k) {
   uint32_t h = 0x811C9DC5u;  // FNV-1a
@@ -90,9 +95,24 @@ inline uint32_t check_of(const Kept &k) {
   return h;
 }
 inline void seal(Kept &k) { k.check = check_of(k); }
+inline bool intact(const Kept &k) { return k.magic == kMagic && k.check == check_of(k); }
 inline void clear(Kept &k) {
   k = Kept{kMagic, 0, 0, 0, 0, 0, 0, {0, 0}, 0};
   seal(k);
+}
+// The bare stage (the P4), and it was a crash loop that led there. Its own count starts at 0
+// again, so without this the lamp would look healthy just when it can do nothing but update.
+// `cause` doesn't tell: a trial out of the bare stage that nobody could reach changes it.
+constexpr uint8_t kBareByCrashes = 1;  // Kept.bare; so far the only way into it
+inline bool crash_bare(const Kept &k) { return k.bare == kBareByCrashes; }
+
+// The app can't start: kFails failed starts in a row. (Reaching them sets `fails` back and leaves
+// the mark of a safe start, of giving up or of the hand-over.) A good start ends it, and so do a
+// power cut and a planned restart until the lamp has given up; a lamp that can't start is back
+// here three crashes later. Such an app must not refuse the version before it (trial.h settled).
+// One crash is not enough.
+inline bool failing(const Kept &k) {
+  return k.fails >= kFails || k.given_up || (k.flags & (kWasSafe | kHandedOver)) || crash_bare(k);
 }
 
 class SafeStart {
@@ -149,7 +169,7 @@ class SafeStart {
           start_ = Start::kLoader;
         } else if (!has_loader && bare_ok && !(k.flags & kNoWayStreak) &&
                    k.cause == (uint8_t)Cause::kCrash) {
-          k.bare = 1;
+          k.bare = kBareByCrashes;
           k.tries = 0;
           k.given_up = 0;
           failed_ = 2 * kFails;
@@ -170,7 +190,9 @@ class SafeStart {
     } else if (was_safe && k.fails > 0 && !k.given_up) {
       start_ = Start::kSafe;  // a crash in a safe start: it gets kFails of them too
     }
-    k.flags = (uint8_t)((k.flags & (kBtUsable | kNoWayStreak)) | (start_ == Start::kSafe ? kWasSafe : 0));
+    k.flags = (uint8_t)((k.flags & (kBtUsable | kNoWayStreak)) | (start_ == Start::kSafe     ? kWasSafe
+                                                                  : start_ == Start::kLoader ? kHandedOver
+                                                                                             : 0));
     seal(k);
     watch_ = watch && !k.given_up;
     return start_;
@@ -209,14 +231,12 @@ class SafeStart {
     good_ms_ = way_out && rendering ? good_ms_ + step : 0;
     if (good_ms_ >= kStableMs && !stable_) {
       stable_ = true;
-      if (k.fails || k.given_up || k.bare || (k.flags & kNoWayStreak)) {
-        k.fails = 0;
-        k.given_up = 0;
-        k.bare = 0;  // a trial out of the bare stage lasted: the streak is over
-        k.tries = 0;
-        k.flags &= (uint8_t)~kNoWayStreak;
-        seal(k);
-      }
+      k.fails = 0;
+      k.given_up = 0;
+      k.bare = 0;  // a trial out of the bare stage lasted: the streak is over
+      k.tries = 0;
+      k.flags = (uint8_t)((k.flags & ~kNoWayStreak) | kGood);
+      seal(k);
     }
     // A way out is all a safe start had to prove when that was missing; a crash needs time.
     if (start_ == Start::kSafe && !told_ && (stable_ || (way_out && cause_ == Cause::kNoWayOut))) {
@@ -363,6 +383,20 @@ inline bool holds_setting(const char *path) {
                         "pw_on.pb", "pw_off.pb"})
     if (strncmp(n, p, strlen(p)) == 0) return true;
   return false;
+}
+
+// What the version of an update to the P4 is held against (ota_p4.cpp on_begin): 0 takes every
+// correctly signed one, and the limit of the C6's flash layout (1.19.4) holds beside it anyway.
+// `settled`: the running image is confirmed and its starts don't fail (not failing(), above). A
+// bare start that a crash loop led to is never settled: the lamp must be able to go back. Any
+// other bare start takes the same version or newer, asked for an older one or not.
+struct UpdateFloor {
+  uint32_t version;
+  bool older_if_asked;  // OtaBegin.allow_downgrade counts
+};
+inline UpdateFloor update_floor(bool settled, bool bare, uint32_t nvs_version, const char *built, bool asked) {
+  if (!settled) return {0, asked};
+  return bare ? UpdateFloor{bare_floor(nvs_version, built), false} : UpdateFloor{nvs_version, asked};
 }
 
 }  // namespace lm_safestart

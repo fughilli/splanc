@@ -45,6 +45,7 @@
 #include "netstack_transport.h"
 
 #include "firmware/player_app/planned_restart.h"
+#include "firmware/player_app/safe_start.h"
 #include "p4_health.h"
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
@@ -53,6 +54,7 @@
 // link_transport.cpp: the link to the C6 front end (p4_health.h), and its image vs the one
 // this P4 carries (the first 4 bytes of each ELF SHA-256).
 p4h::LinkView link_c6_view();
+bool link_c6_layout_old();
 void link_c6_images(uint8_t running[4], uint8_t carried[4]);
 void link_c6_try_again();
 
@@ -461,6 +463,10 @@ esp_err_t erase_timed(uint32_t at, uint32_t len, F erase) {
 
 int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t cap) {
   if (!g_nvs || !g_next) return refuse("legacy_layout", out, cap);  // the one-time USB migration
+  // First of all, pending or not, and before anything is written: never a P4 firmware that
+  // can't reach this lamp's C6 (`allow_downgrade` doesn't help).
+  if (const char *err = ota_check_c6_layout(frame + m.manifest_off, m.manifest_len, link_c6_layout_old()))
+    return refuse(err, out, cap);
   if (g_pending) return refuse("busy", out, cap);  // this image hasn't proved itself yet
   if (!crypto_ok()) return refuse("bad_signature", out, cap);
   if (m.epoch_len > 0) {
@@ -469,20 +475,25 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
   const uint8_t *mf = frame + m.manifest_off;
   const char *key_err = check_manifest(mf, m.manifest_len);
   if (key_err != nullptr && strcmp(key_err, "bad_signature") != 0) return refuse(key_err, out, cap);
+  // The package carries the C6 front end's image too, so this covers both chips.
+  // Not g_last: it speaks of the other slot.
+  const bool settled = !g_pending && !lm_safe_start_failing();
+  if (key_err == nullptr) {
+    if (const char *old = ota_check_floor(mf, m.manifest_len, OTA_OWN_FLOOR(settled)))
+      return refuse(old, out, cap);
+  }
   uint8_t rec[OTA_RESUME_LEN];
   const bool resume = load_job(rec);
   // The chip id picks the board the core accepts: P4 player images only (board 16).
   // Room for the payload: the slot for the image, the slot's area for the front end after it.
   const uint32_t room =
       g_next->size + (frontend_areas_usable() && fe_area::area_for_slot(g_next->address) ? fe_area::kAreaSize : 0);
-  // A bare start (#2435) takes the same version or newer only: allow_downgrade is ignored, and
-  // the floor is this image's version as NVS records it, else (USB-flashed) the version it was
-  // built as (bare_floor). The key epoch above holds as ever.
-  const bool bare = safe_start_bare();
-  const bool downgrade_ok = m.allow_downgrade && !bare;
-  const uint32_t floor = bare ? lm_safestart::bare_floor(app_version(), LM_VERSION) : app_version();
+  // A bare start (#2435) that a crash loop led to is never settled: every signed version from
+  // 1.19.4 on, so that the lamp can go back. The key epoch above holds as ever.
+  const lm_safestart::UpdateFloor floor =
+      lm_safestart::update_floor(settled, safe_start_bare(), app_version(), LM_VERSION, m.allow_downgrade);
   const char *err = ota_session_begin(mf, m.manifest_len, key_err == nullptr, room, OTA_CHIP_ESP32P4,
-                                      floor, downgrade_ok, resume ? rec : nullptr,
+                                      floor.version, floor.older_if_asked, resume ? rec : nullptr,
                                       resume ? sizeof rec : 0);
   if (err != nullptr) return refuse(err, out, cap);
   // Persist the session before the first erase, so a dropped link or a power cut resumes.

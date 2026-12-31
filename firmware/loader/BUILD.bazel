@@ -45,6 +45,36 @@ rust_static_library(
     ],
 )
 
+cc_library(
+    name = "version_floor",
+    hdrs = ["version_floor.h"],
+    deps = [
+        "//firmware/player_app:safe_start_core",
+        "//firmware/player_app:trial",
+    ],
+)
+
+rust_static_library(
+    name = "ota_host",
+    testonly = True,
+    srcs = ["ota_host.rs"],
+    edition = "2021",
+    deps = ["//firmware/ota"],
+)
+
+cc_test(
+    name = "version_floor_test",
+    srcs = ["version_floor_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [
+        ":ota_host",
+        ":version_floor",
+        "//firmware/ota:ota_ffi_hdr",
+        "//firmware/player_app:safe_start_core",
+        "//firmware/player_app:trial",
+    ],
+)
+
 [cc_binary(
     name = "loader_netstack" + suffix,
     srcs = [
@@ -73,6 +103,7 @@ rust_static_library(
     deps = [
         ":loader_ffi",
         ":loader_marker",
+        ":version_floor",
         key,
         "//firmware/ota:ota_ffi_hdr",
         "//firmware/player_app:board_id",

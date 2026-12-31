@@ -254,7 +254,8 @@ fn foreign_unauthenticated_and_insider_nodes_are_refused() {
 
     assert!(!is_member(&w, 6));
     assert!(w.nodes[6].stack.node.guard.stats.bad_mic > 0);
-    assert!(w.nodes[GW].pending().iter().any(|p| p.node == id(6)), "listed for approval");
+    assert!(w.nodes[6].stack.membership.reads_nothing(), "it can tell its owner");
+    assert!(w.nodes[GW].pending().iter().all(|p| p.node != id(6)), "approving it would do nothing");
     assert!(is_member(&w, 7));
     assert!(sum_guard(&w, |s| s.foreign_mesh) > 0);
     // Node 8 cannot verify the grant (no admin key): never synced, never commanded.
@@ -297,6 +298,305 @@ fn foreign_unauthenticated_and_insider_nodes_are_refused() {
         sum_guard(&w, |s| s.bad_mic),
         sum_guard(&w, |s| s.foreign_mesh)
     );
+}
+
+/// Another mesh in range, with keys of its own and the same number, at a much later epoch.
+fn other_mesh(w: &mut World, i: usize) {
+    let c = Credentials { mesh_key: Some((200, [0x5A; 16])), site_secret: Some([0x02; 32]), ..creds(w) };
+    w.power_on(i, Some((&c, ProvisionSource::App)));
+}
+
+/// 60 controls, one a second, to members 1 to 3: (missed of 180, the slowest in ms, the key
+/// requests the other mesh got).
+fn a_minute_of_control(with_other: bool) -> (usize, f64, u32) {
+    let mut w = room(5, 11);
+    let members: Vec<usize> = (0..4).collect();
+    let c = creds(&w);
+    form(&mut w, &members, &c, 100, 10_000);
+    w.unlock_and_sync(GW, SESSION, &members, 10_000).unwrap();
+    if with_other {
+        other_mesh(&mut w, 4);
+    }
+    let (mut missed, mut slowest) = (0, 0f64);
+    for op in 0..60u32 {
+        let sent = control(&mut w, 100 + op, Targets::All);
+        w.run_ms(1_000);
+        let got = receivers(&w, 100 + op, sent);
+        missed += (1..4).filter(|i| !got.iter().any(|g| g.0 == *i)).count();
+        slowest = got.iter().fold(slowest, |m, g| m.max(g.2));
+        assert!(all_members(&w, &members), "{op} s in");
+        assert!(!got.iter().any(|g| g.0 == 4));
+    }
+    assert!(members.iter().all(|&i| w.nodes[i].stack.membership.state.unwrap().epoch == EPOCH_FIRST));
+    (missed, slowest, w.nodes[4].stack.membership.stats.join_requests_heard)
+}
+
+/// Another mesh's adverts are only heard: the owner's controls
+/// arrive as without it, and the lamps ask it for its key a few times only.
+#[test]
+fn control_beside_another_mesh() {
+    let (alone, beside) = (a_minute_of_control(false), a_minute_of_control(true));
+    eprintln!("60 controls to 3 members (missed, slowest ms, requests to the other): alone {alone:?}, beside it {beside:?}");
+    // Broadcast control is not retried; a lossless room misses next to none.
+    assert!(beside.0 <= alone.0 + 3, "{beside:?} against {alone:?}");
+    // 4 members: every 2 s for 10 s, then every 10 s.
+    assert!((1..=4 * 12).contains(&beside.2), "{} requests in a minute", beside.2);
+}
+
+/// A lamp that restarts beside another mesh is a member again on the key it has.
+#[test]
+fn a_lamp_restarts_beside_another_mesh() {
+    let mut w = room(5, 12);
+    let members: Vec<usize> = (0..4).collect();
+    let c = creds(&w);
+    form(&mut w, &members, &c, 100, 10_000);
+    w.unlock_and_sync(GW, SESSION, &members, 10_000).unwrap();
+    other_mesh(&mut w, 4);
+    w.run_ms(5_000);
+    w.reboot(3);
+    let ms = w.run_until(15_000, |w| is_member(w, 3)).expect("a member again");
+    let sync = w.run_until(15_000, |w| w.nodes[3].synced(SESSION)).expect("synced again");
+    let mut got = 0;
+    for op in 0..10 {
+        let sent = control(&mut w, 300 + op, Targets::All);
+        w.run_ms(1_000);
+        got += usize::from(receivers(&w, 300 + op, sent).iter().any(|g| g.0 == 3));
+        assert!(is_member(&w, 3));
+    }
+    eprintln!("restarted beside another mesh: a member after {ms} ms, synced {sync} ms later, {got} of 10 controls");
+    assert!(got >= 9, "{got} of 10");
+}
+
+/// Two islands of one mesh at different epochs (a rotation while they were apart) come into
+/// range of each other, another mesh beside them all along: the older one still moves to the
+/// newer key, and each keeps running until then.
+#[test]
+fn islands_at_different_epochs_merge_beside_another_mesh() {
+    let mut w = room(5, 13);
+    let c = creds(&w);
+    let rotated = Credentials { mesh_key: Some((2, [0x22; 16])), ..c };
+    for i in 0..2 {
+        w.nodes[i].radio_ch = 1;
+        w.power_on(i, Some((&c, ProvisionSource::Factory)));
+    }
+    for i in 2..4 {
+        w.nodes[i].radio_ch = 11;
+        w.power_on(i, Some((&rotated, ProvisionSource::App)));
+    }
+    w.run_until(12_000, |w| all_members(w, &[0, 1, 2, 3])).expect("two islands");
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("the first island syncs");
+    w.nodes[4].radio_ch = 1;
+    other_mesh(&mut w, 4);
+    let mut missed = 0;
+    for op in 0..20 {
+        let sent = control(&mut w, 400 + op, Targets::All);
+        w.run_ms(1_000);
+        missed += usize::from(!receivers(&w, 400 + op, sent).iter().any(|g| g.0 == 1));
+    }
+    assert!(missed <= 1, "{missed} of 20 missed before they met");
+    for i in 2..4 {
+        w.nodes[i].radio_ch = 1;
+    }
+    let one = |w: &World| (0..4).all(|i| is_member(w, i) && w.nodes[i].stack.membership.state.unwrap().epoch == 2);
+    let ms = w.run_until(400_000, one).unwrap_or_else(|| {
+        let e: Vec<_> = (0..4).map(|i| (w.nodes[i].stack.membership.state.unwrap().epoch, w.nodes[i].stack.membership.stats)).collect();
+        panic!("still apart: {e:?}")
+    });
+    eprintln!("islands beside another mesh: one mesh at the real key {ms} ms after they met");
+    w.unlock_and_sync(GW, SESSION + 1, &[1, 2, 3], 15_000).expect("one mesh");
+}
+
+/// The mesh changes channel. Mesh-only lamps (`n` of them) miss it and must find it by their own
+/// search; with another mesh, that one names another channel first, then stays on the old one and
+/// advertises there. The ms until all are on the new channel.
+fn a_channel_move(n: usize, with_other: bool, seed: u64) -> Result<i64, String> {
+    let mut w = room(3 + n, seed);
+    let other = 2 + n;
+    let c = creds(&w);
+    (w.nodes[0].stack.on_router, w.nodes[1].stack.on_router) = (true, true);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    for i in 0..3 + n {
+        w.nodes[i].radio_ch = home;
+    }
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    let lamps: Vec<usize> = (2..2 + n).collect();
+    for &i in &lamps {
+        invite_join(&mut w, i);
+        w.nodes[i].radio_ch = 0;
+    }
+    w.run_until(20_000, |w| lamps.iter().all(|&i| w.nodes[i].synced(SESSION))).expect("the lamps sync");
+    if with_other {
+        other_mesh(&mut w, other);
+        w.nodes[other].stack.set_channel(3);
+        w.nodes[other].stack.on_router = true; // (so its adverts say)
+        w.run_ms(20_000);
+        for &i in &lamps {
+            assert_eq!(w.air.chan(w.nodes[i].index), home, "the channel");
+            assert!(is_member(&w, i));
+        }
+    }
+    let to = if home == 11 { 1 } else { 11 };
+    for i in 0..2 {
+        w.nodes[i].radio_ch = to;
+        w.nodes[i].stack.set_channel(to);
+    }
+    let there = |w: &World, i: usize| w.air.chan(w.nodes[i].index) == to && w.nodes[i].stack.membership.state.is_some_and(|s| s.channel == to);
+    let Some(ms) = w.run_until(400_000, |w| lamps.iter().all(|&i| there(w, i))) else {
+        let l: Vec<_> = lamps.iter().map(|&i| (w.air.chan(w.nodes[i].index), w.nodes[i].stack.camp.stats)).collect();
+        return Err(format!("after 400 s not on {to} (home {home}): {l:?}"));
+    };
+    w.run_ms(3_000);
+    let sent = control(&mut w, 0x5d01, Targets::All);
+    w.run_ms(3_000);
+    let got = receivers(&w, 0x5d01, sent);
+    if !lamps.iter().all(|i| got.iter().any(|g| g.0 == *i)) {
+        return Err(format!("found it after {ms} ms, but no control: {got:?}"));
+    }
+    Ok(ms)
+}
+
+/// The design's worst case (§18.2) plus one advert period.
+fn sweep_promise_ms() -> i64 {
+    use splanc_mesh::camp::{CAMP_LOST_US, HOME_DWELL_US, SWEEP_DWELL_US};
+    (CAMP_LOST_US + HOME_DWELL_US + 12 * SWEEP_DWELL_US) / 1_000 + 1_000
+}
+
+#[test]
+fn a_mesh_only_lamp_finds_a_moved_mesh_beside_another_mesh() {
+    for s in [false, true] {
+        let ms = a_channel_move(1, s, 61).unwrap_or_else(|e| panic!("other mesh {s}: {e}"));
+        eprintln!("channel move, one mesh-only lamp, other mesh {s}: found after {ms} ms");
+        assert!(ms <= sweep_promise_ms(), "{ms} ms");
+    }
+}
+
+/// Mesh-only lamps that hear each other must not hold each other on a channel the mesh left.
+#[test]
+fn mesh_only_lamps_that_hear_each_other_find_a_moved_mesh() {
+    for s in [false, true] {
+        let r: Vec<_> = [(2, 62), (2, 63), (3, 64), (3, 66), (8, 67), (8, 68)].iter().map(|&(n, seed)| (n, a_channel_move(n, s, seed))).collect();
+        eprintln!("channel move, other mesh {s}, mesh-only lamps (how many, ms until all are back): {r:?}");
+        // The contact is stale after a minute; then all channels, one lamp at a time.
+        assert!(r.iter().all(|(_, x)| x.as_ref().is_ok_and(|ms| *ms <= 300_000)), "{r:?}");
+    }
+}
+
+/// `n` mesh-only lamps and a gateway that is mesh-only itself, with an app on it; the only lamp
+/// on a router is switched off. A command every `every` s, awaited as the app's are, for `secs`. Per lamp
+/// the commands missed; the most lamps away at once; looks in all.
+fn commands_while_looking(n: usize, seed: u64, router: bool, secs: u32, every: u32) -> (Vec<u32>, usize, u32) {
+    let mut w = room(2 + n, seed);
+    let c = creds(&w);
+    w.nodes[1].stack.on_router = router;
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    for i in 0..2 + n {
+        w.nodes[i].radio_ch = home;
+    }
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    let lamps: Vec<usize> = (2..2 + n).collect();
+    for &i in &lamps {
+        invite_join(&mut w, i);
+        w.nodes[i].radio_ch = 0;
+    }
+    w.run_until(30_000, |w| lamps.iter().all(|&i| w.nodes[i].synced(SESSION))).expect("the lamps sync");
+    w.nodes[GW].stack.membership.set_camp(true);
+    w.nodes[GW].stack.stay = true;
+    w.power_off(1);
+    let (mut missed, mut most) = (vec![0u32; n], 0);
+    for k in 0..secs {
+        let t = w.local(GW);
+        let op = 0x6000 + k;
+        if k % every == 0 {
+            w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, b"set_uniforms{speed=0.5}", 16, 3_000_000).expect("control");
+        }
+        for _ in 0..20 {
+            w.run_ms(50);
+            most = most.max(lamps.iter().filter(|&&i| w.air.chan(w.nodes[i].index) != home).count());
+            assert_eq!(w.air.chan(w.nodes[GW].index), home, "the lamp the app is on stays");
+        }
+    }
+    w.run_ms(3_000);
+    for (m, &i) in missed.iter_mut().zip(&lamps) {
+        let got: std::collections::BTreeSet<u32> = w.nodes[i].controls().iter().map(|c| c.2).collect();
+        *m = (0..secs).filter(|k| k % every == 0 && !got.contains(&(0x6000 + k))).count() as u32;
+        assert!(is_member(&w, i));
+    }
+    (missed, most, lamps.iter().map(|&i| u32::from(w.nodes[i].stack.camp.stats.scouts)).sum())
+}
+
+/// Every lamp on a router is gone, the app sends a command every 5 s: one lamp at a time is away,
+/// and every command reaches it with its next copy, also at one a second (#2571).
+#[test]
+fn commands_reach_the_lamps_while_one_looks() {
+    let quiet = commands_while_looking(3, 71, false, 420, 1);
+    eprintln!("the same without a look (3 lamps): missed per lamp {:?}", quiet.0);
+    assert_eq!((quiet.1, quiet.2), (0, 0), "a mesh that never had a router doesn't look");
+    assert!(quiet.0.iter().all(|&m| m == 0), "{quiet:?}");
+    for (n, seed) in [(2, 71), (3, 72), (8, 73)] {
+        for every in [1, 5] {
+            let r = commands_while_looking(n, seed, true, 420, every);
+            eprintln!("a command every {every} s for 420 s, {n} mesh-only lamps: missed per lamp {:?}, most away at once {}, looks {}", r.0, r.1, r.2);
+            assert!(r.1 <= 1 && r.2 >= 1, "{n}: {r:?}");
+            assert!(r.0.iter().all(|&m| m == 0), "{n}, every {every} s: {r:?}");
+        }
+    }
+}
+
+/// The lamps on a router are switched off and nobody sends anything: at most one mesh-only lamp is
+/// away at any time, and they stay members.
+#[test]
+fn mesh_only_lamps_alone_stay_together() {
+    let mut w = room(5, 65);
+    let c = creds(&w);
+    (w.nodes[0].stack.on_router, w.nodes[1].stack.on_router) = (true, true);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    for i in 0..5 {
+        w.nodes[i].radio_ch = home;
+    }
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    for i in [2, 3, 4] {
+        invite_join(&mut w, i);
+        w.nodes[i].radio_ch = 0;
+    }
+    w.run_ms(65_000);
+    w.power_off(0);
+    w.power_off(1);
+    let (mut away, mut both) = (0, 0);
+    for _ in 0..8_000 {
+        w.run_ms(50);
+        let n = (2..5).filter(|&i| w.air.chan(w.nodes[i].index) != home).count();
+        away += u32::from(n > 0) * 50;
+        both += u32::from(n > 1) * 50;
+        assert!((2..5).all(|i| is_member(&w, i)));
+    }
+    eprintln!("mesh-only lamps alone, 400 s: one away for {away} ms, more than one for {both} ms");
+    assert!(away >= 1_000 && both == 0, "{away} {both}");
+}
+
+/// Another mesh that advertises no room for relays doesn't slow an effect.
+#[test]
+fn an_effect_beside_another_mesh() {
+    let mut took = Vec::new();
+    for s in [false, true] {
+        let mut w = room(4, 21);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+        w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("b, c sync");
+        w.run_until(10_000, |w| (0..3).all(|i| w.nodes[i].stack.time.synced())).expect("mesh time");
+        if s {
+            other_mesh(&mut w, 3);
+            w.nodes[3].stack.node.net.mesh.set_caps(1, 4);
+            w.run_ms(3_000);
+        }
+        w.share_effect(GW, 100, &effect_bytes(3_500, 1), None).expect("share");
+        took.push(w.run_until(40_000, |w| (0..3).all(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 100))));
+    }
+    eprintln!("effect of 3500 B on 3 lamps, ms (alone, beside another mesh): {took:?}");
+    let (alone, beside) = (took[0].expect("alone"), took[1].expect("beside another mesh"));
+    assert!(beside <= alone + 2_000, "{beside} ms against {alone}");
 }
 
 #[test]
@@ -359,7 +659,9 @@ fn closed_join_with_and_without_the_secret() {
     }
     w.run_ms(3_000);
     w.power_on(4, Some((&c, ProvisionSource::Factory)));
-    let ms = w.run_until(12_000, |w| is_member(w, 4)).expect("joins with the secret");
+    // Its own key is one behind: it keeps it until it has the newer one.
+    let ms = w.run_until(20_000, |w| w.nodes[4].stack.membership.state.unwrap().epoch == 2).expect("gets the new key with the secret");
+    assert!(is_member(&w, 4));
     let s4 = w.nodes[4].stack.membership.state.unwrap();
     assert_eq!((s4.epoch, s4.mesh_key), (2, [0x22; 16]));
     let bare = Credentials { mesh_id: w.mesh_id, ..Credentials::default() };
@@ -465,18 +767,21 @@ fn locked_mode_rejects_an_unapproved_device() {
     w.run_ms(2_000);
     w.power_on(5, Some((&c, ProvisionSource::Factory)));
     w.run_ms(15_000);
-    assert!(!is_member(&w, 5));
+    assert_eq!(w.nodes[5].stack.membership.state.unwrap().epoch, 1, "keeps only the older key it came with");
+    assert_ne!(w.nodes[5].stack.membership.state.unwrap().mesh_key, [0x33; 16]);
     let not_allowed: u32 = w.nodes.iter().map(|n| n.stack.membership.stats.not_allowed).sum();
     assert!(not_allowed > 0);
     let p = *w.nodes[GW].pending().iter().find(|p| p.node == id(5)).expect("pending at the gateway");
     // A forged admit (an insider's group-key packet "from the gateway") does nothing.
     inject_as(&mut w, 1, id(GW), Port::Membership, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0x10, 0x10, 0x06, 0, 0, 0, 0, 0, 0, 0, 0]);
     w.run_ms(3_000);
-    assert!(!is_member(&w, 5));
+    assert_eq!(w.nodes[5].stack.membership.state.unwrap().epoch, 1, "keeps only the older key it came with");
+    assert_ne!(w.nodes[5].stack.membership.state.unwrap().mesh_key, [0x33; 16]);
     w.unlock_and_sync(GW, SESSION, &[1, 2, 3, 4], 10_000).unwrap();
     let t = w.local(GW);
     w.nodes[GW].stack.admit(t, CONN, &p).unwrap();
-    w.run_until(10_000, |w| is_member(w, 5)).expect("admitted");
+    w.run_until(10_000, |w| w.nodes[5].stack.membership.state.unwrap().epoch == 3).expect("admitted");
+    assert_eq!(w.nodes[5].stack.membership.state.unwrap().mesh_key, [0x33; 16]);
     assert!(w.nodes[..5].iter().all(|n| n.stack.membership.state.unwrap().allow.contains(&p.key_hash)));
     eprintln!("locked: refused {not_allowed} requests with a valid site secret until approved");
 }
@@ -1152,8 +1457,15 @@ fn join_admin_closed_mesh() {
     let sent = control(&mut w, 3, Targets::All);
     w.run_ms(1_500);
     assert_eq!(receivers(&w, 3, sent).iter().map(|g| g.0).collect::<Vec<_>>(), [1], "c gets nothing");
-    let refused_before: u32 = (0..2).map(|i| w.nodes[i].stack.membership.stats.revoked).sum();
+    // c holds no site secret and has a key: it doesn't ask.
+    let refused = |w: &World| -> u32 { (0..2).map(|i| w.nodes[i].stack.membership.stats.revoked).sum() };
+    assert_eq!(refused(&w), 0, "c stays on its old key");
+    // Set up again by hand it does ask, and is refused.
+    w.power_on(2, Some((&bare, ProvisionSource::App)));
+    w.run_ms(61_000);
+    let refused_before = refused(&w);
     assert!(refused_before > 0, "c's rejoin is refused");
+    assert_eq!((is_member(&w, 2), w.nodes[2].stack.node.guard.epoch()), (false, None));
 
     // Both members reboot: the revocation (and the new epoch) come back from the stored bytes.
     w.reboot(GW);
@@ -1166,7 +1478,7 @@ fn join_admin_closed_mesh() {
     w.run_ms(10_000);
     let refused_after: u32 = (0..2).map(|i| w.nodes[i].stack.membership.stats.revoked).sum();
     assert!(refused_after > 0, "still refused after the reboot");
-    assert!(!is_member(&w, 2) || w.nodes[2].stack.node.guard.epoch() == Some(1));
+    assert!(!is_member(&w, 2));
     // The admin unlocks again (RAM sessions are gone) and b is commandable; c still is not.
     w.unlock_and_sync(GW, SESSION + 1, &[1], 15_000).expect("b syncs again");
     let t = w.local(GW);
@@ -4600,7 +4912,7 @@ fn a_ble_only_lamp_is_listed_invited_and_joins_over_ble() {
             w.nodes[3].events.iter().filter(|e| matches!(e.1, Ev::Scene { .. })).count(),
             w.nodes[2].stack.min_neighbour_credit(w.local(2)),
             w.nodes[2].stack.bulk_clear_to_send(w.local(2)),
-            w.nodes[2].stack.neighbours.iter().flatten().map(|n| (n.id, n.capacity.credit, (w.local(2) - n.last_us) / 1000)).collect::<Vec<_>>(),
+            w.nodes[2].stack.neighbours.iter().flatten().map(|n| (n.id, n.capacity.credit, n.age_us(w.local(2)) / 1000)).collect::<Vec<_>>(),
             w.ble_linked(2, 3),
             w.ble_linked(1, 3),
             w.nodes[3].stack.blobs.stats,
@@ -5553,6 +5865,17 @@ fn set_camp_turns_mesh_only_mode_off_and_on() {
 /// `SEARCH_SEEDS` runs a case (default 3).
 #[test]
 fn lamps_that_hear_each_other_still_find_the_mesh() {
+    lamps_find_the_mesh(false);
+}
+
+/// The same, beside a node that announces the mesh on a router on
+/// channel 3.
+#[test]
+fn lamps_find_the_mesh_beside_another_announcement() {
+    lamps_find_the_mesh(true);
+}
+
+fn lamps_find_the_mesh(other: bool) {
     let seeds: u64 = std::env::var("SEARCH_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
     let mut bad = Vec::new();
     for lost in [2usize, 3, 5] {
@@ -5560,7 +5883,7 @@ fn lamps_that_hear_each_other_still_find_the_mesh() {
             for loss in [0u32, 10, 30] {
                 let (mut times, mut off) = (Vec::new(), 0);
                 for seed in 0..seeds {
-                    let mut w = room(lost + 1, 7_000 + seed);
+                    let mut w = room(lost + 1 + usize::from(other), 7_000 + seed);
                     let c = creds(&w);
                     let all: Vec<usize> = (0..=lost).collect();
                     w.nodes[0].stack.on_router = true;
@@ -5581,6 +5904,12 @@ fn lamps_that_hear_each_other_still_find_the_mesh() {
                         w.nodes[i].stack.set_channel(ch);
                         w.nodes[i].stack.search = i > 0;
                     }
+                    if other {
+                        other_mesh(&mut w, lost + 1);
+                        let n = &mut w.nodes[lost + 1];
+                        (n.radio_ch, n.stack.on_router) = (6, true);
+                        n.stack.set_channel(3);
+                    }
                     let there = |w: &World| (1..=lost).all(|i| w.nodes[i].stack.membership.state.unwrap().channel == gw && !w.nodes[i].stack.camp.sweeping());
                     match w.run_until(400_000, there) {
                         Some(ms) => times.push(ms / 1000),
@@ -5589,7 +5918,7 @@ fn lamps_that_hear_each_other_still_find_the_mesh() {
                 }
                 times.sort();
                 let q = |p: usize| times.get(times.len().saturating_sub(1) * p / 100).copied().unwrap_or(-1);
-                eprintln!("{lost} lost, beside {beside}, {loss} % lost: {off}/{seeds} never on the mesh's channel; p50/p95/max {}/{}/{} s", q(50), q(95), q(100));
+                eprintln!("{lost} lost, beside {beside}, {loss} % lost, other {other}: {off}/{seeds} never on the mesh's channel; p50/p95/max {}/{}/{} s", q(50), q(95), q(100));
                 if off > 0 || q(100) > 300 {
                     bad.push((lost, beside, loss, off));
                 }
@@ -6375,4 +6704,203 @@ fn a_lamp_that_joins_between_two_commands_ends_on_the_newer_one() {
     }
     eprintln!("joined between the two commands: {between} times");
     assert!(between > 0, "no lamp joined between the two commands");
+}
+
+/// Two members at `to` whose key was changed while lamp 2 was off, or before it was set up with
+/// the key from before: ms until it has the new one and is on their channel.
+fn a_later_key_on_another_channel(seed: u64, own: u8, to: u8, restored: bool, loss: f64, beside: bool) -> Option<i64> {
+    let mut w = room(4, seed);
+    let c = creds(&w);
+    let rotated = Credentials { mesh_key: Some((2, [0x22; 16])), ..c };
+    for i in 0..2 {
+        w.nodes[i].radio_ch = to;
+        w.power_on(i, Some((&rotated, ProvisionSource::App)));
+        w.nodes[i].stack.set_channel(to);
+    }
+    if beside {
+        other_on(&mut w, own, Mode::Open);
+    }
+    w.run_ms(10_000 + (seed * 377 % 5_000) as i64);
+    for i in [0, 1, 3] {
+        w.air.link_loss(i, 2, loss);
+    }
+    w.nodes[2].radio_ch = own;
+    w.power_on(2, Some((&c, ProvisionSource::App)));
+    w.nodes[2].stack.set_channel(own);
+    if restored {
+        w.run_ms(8_000);
+        w.reboot(2);
+        w.nodes[2].radio_ch = own;
+    }
+    w.nodes[2].stack.search = true;
+    let ms = w.run_until(600_000, |w| w.nodes[2].stack.membership.state.is_some_and(|s| s.epoch == 2 && s.channel == to))?;
+    w.run_ms(60_000);
+    let s = w.nodes[2].stack.membership.state.unwrap();
+    assert_eq!((s.epoch, s.channel, is_member(&w, 2)), (2, to, true), "seed {seed}: it stays");
+    Some(ms)
+}
+
+/// Lamp 3: another mesh of the same number on channel `ch`, at a much later epoch.
+fn other_on(w: &mut World, ch: u8, mode: Mode) {
+    w.nodes[3].radio_ch = ch;
+    let c = Credentials { mesh_key: Some((200, [0x5A; 16])), site_secret: Some([0x02; 32]), mode, ..creds(w) };
+    w.power_on(3, Some((&c, ProvisionSource::App)));
+    w.nodes[3].stack.set_channel(ch);
+}
+
+/// Lamp 2 has no key and, without the site secret, waits to be approved: `after_ms` after the
+/// gateway lists it. Ms until it is a member (with the secret: from its start).
+fn let_in(seed: u64, own: u8, to: u8, secret: bool, after_ms: i64, loss: f64, beside: bool) -> Option<i64> {
+    let mut w = room(4, seed);
+    let c = creds(&w);
+    for i in 0..2 {
+        w.nodes[i].radio_ch = to;
+        w.power_on(i, Some((&c, ProvisionSource::Factory)));
+        w.nodes[i].stack.set_channel(to);
+    }
+    w.run_ms(10_000 + (seed * 377 % 2_000) as i64);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).unwrap();
+    if beside {
+        // (One that lets everyone in, or only after approval.)
+        other_on(&mut w, own, if secret { Mode::Open } else { Mode::Closed });
+    }
+    for i in [0, 1, 3] {
+        w.air.link_loss(i, 2, loss);
+    }
+    let j = Credentials { site_secret: c.site_secret.filter(|_| secret), mesh_key: None, ..c };
+    w.nodes[2].radio_ch = own;
+    w.power_on(2, Some((&j, ProvisionSource::App)));
+    w.nodes[2].stack.set_channel(own);
+    w.nodes[2].stack.search = true;
+    if !secret {
+        w.run_until(600_000, |w| w.nodes[GW].pending().iter().any(|p| p.node == id(2)))?;
+        w.run_ms(after_ms);
+        let p = *w.nodes[GW].pending().iter().rev().find(|p| p.node == id(2)).unwrap();
+        let t = w.local(GW);
+        w.nodes[GW].stack.admit(t, CONN, &p).unwrap();
+    }
+    let ms = w.run_until(600_000, |w| is_member(w, 2))?;
+    w.run_ms(60_000);
+    let s = w.nodes[2].stack.membership.state.unwrap();
+    assert!(s.epoch == EPOCH_FIRST && s.channel == to, "seed {seed}: epoch {} on {}", s.epoch, s.channel);
+    Some(ms)
+}
+
+/// The median and the slowest of so many rooms; all of them must get there.
+fn rooms(n: u64, what: &str, f: impl Fn(u64) -> Option<i64>) -> (i64, i64) {
+    let mut t: Vec<i64> = (0..n).map(|s| f(5_100 + s).unwrap_or(i64::MAX)).collect();
+    t.sort();
+    eprintln!("{what}: {t:?}");
+    assert!(t[t.len() - 1] < i64::MAX, "{what}: not in after 10 minutes");
+    ((t[(t.len() - 1) / 2] + t[t.len() / 2]) / 2, t[t.len() - 1])
+}
+
+fn ten(what: &str, f: impl Fn(u64) -> Option<i64>) -> (i64, i64) {
+    rooms(10, what, f)
+}
+
+/// A lamp that can't read the mesh's beacons yet waits where the mesh is: approved by hand, it is
+/// in at once.
+#[test]
+fn a_lamp_waiting_for_approval_is_let_in_at_once() {
+    for (own, to) in [(6u8, 6u8), (6, 11)] {
+        for loss in [0.0, 0.2] {
+            for after in [1_000, 30_000, 60_000, 88_000, 140_000] {
+                let (mid, last) = rooms(if loss > 0.0 { 30 } else { 10 }, &format!("approved: {own}->{to} loss {loss} after {after}"), |s| let_in(s, own, to, false, after, loss, false));
+                assert!(mid <= if after == 1_000 { 1_100 } else if after > 60_000 { 16_000 } else if loss > 0.0 { 2_100 } else { 100 } && last <= 30_000, "{own}->{to} {loss} {after}: {mid} {last}");
+            }
+        }
+    }
+}
+
+/// One with an older key asks for the new one on the channel where it hears of it.
+#[test]
+fn a_lamp_with_an_older_key_finds_the_mesh_elsewhere() {
+    for restored in [false, true] {
+        for (own, to) in [(6u8, 11u8), (6, 6)] {
+            for (loss, most) in [(0.0, 30_000), (0.2, 60_000)] {
+                let (mid, last) = ten(&format!("older key: {own}->{to} restored {restored} loss {loss}"), |s| a_later_key_on_another_channel(s, own, to, restored, loss, false));
+                assert!(mid <= 16_000 && last <= most, "{own}->{to} {restored} {loss}: {mid} {last}");
+            }
+        }
+    }
+}
+
+/// Another mesh of the same number in range: the lamp
+/// gets into its own.
+#[test]
+fn a_lamp_beside_another_mesh_finds_its_own() {
+    for loss in [0.0, 0.1, 0.3] {
+        ten(&format!("other adverts, older key, loss {loss}"), |s| a_later_key_on_another_channel(s, 6, 11, false, loss, true));
+        ten(&format!("other adverts, older key, restarted, loss {loss}"), |s| a_later_key_on_another_channel(s, 6, 11, true, loss, true));
+        let (_, last) = ten(&format!("other adverts, no key, loss {loss}"), |s| let_in(s, 6, 11, true, 0, loss, true));
+        assert!(last <= 240_000);
+        let (_, last) = ten(&format!("other adverts, to be approved, loss {loss}"), |s| let_in(s, 6, 11, false, 30_000, loss, true));
+        assert!(last <= 240_000);
+    }
+}
+
+/// A lamp set up into another mesh of the same number, on a
+/// third channel. Six short starts (power_rhythm_core.h) change nothing by
+/// themselves; what the app may do then (mesh_ffi.rs
+/// `way_out_lets_one_connection_leave_once`: set it up anew) brings it back into its own: with
+/// the secret beside the other mesh, or without it once that is gone.
+#[test]
+fn a_lamp_moves_back_into_its_own_mesh() {
+    for secret in [true, false] {
+        ten(&format!("back into its own mesh, with the secret {secret}"), |seed| {
+            let mut w = room(4, seed);
+            let c = creds(&w);
+            for i in 0..2 {
+                w.nodes[i].radio_ch = 11;
+                w.power_on(i, Some((&c, ProvisionSource::Factory)));
+                w.nodes[i].stack.set_channel(11);
+            }
+            w.run_ms(10_000 + (seed * 377 % 2_000) as i64);
+            w.unlock_and_sync(GW, SESSION, &[1], 10_000).unwrap();
+            other_on(&mut w, 1, Mode::Open);
+            let set_up = |w: &mut World, c: &Credentials| {
+                w.nodes[2].radio_ch = 6;
+                w.power_on(2, Some((c, ProvisionSource::App)));
+                w.nodes[2].stack.set_channel(6);
+                w.nodes[2].stack.search = true;
+            };
+            let bare = Credentials { site_secret: None, mesh_key: None, ..c };
+            set_up(&mut w, &bare);
+            let other = |w: &World| w.nodes[2].stack.membership.state.is_some_and(|s| s.epoch == 200);
+            w.run_until(600_000, |w| other(w)).expect("the other mesh lets it in");
+            for _ in 0..6 {
+                w.reboot(2);
+                w.run_ms(3_000);
+                w.power_off(2);
+                w.run_ms(2_000);
+            }
+            w.reboot(2);
+            w.run_ms(5_000);
+            assert!(other(&w), "seed {seed}: the starts alone change nothing");
+            if !secret {
+                w.power_off(3);
+            }
+            w.nodes[2].stack.leave();
+            assert!(!is_member(&w, 2) && w.nodes[2].stack.membership.state.is_none());
+            set_up(&mut w, if secret { &c } else { &bare });
+            let t0 = w.now();
+            if !secret {
+                w.run_until(600_000, |w| w.nodes[GW].pending().iter().any(|p| p.node == id(2)))?;
+                let p = *w.nodes[GW].pending().iter().rev().find(|p| p.node == id(2)).unwrap();
+                let t = w.local(GW);
+                w.nodes[GW].stack.admit(t, CONN, &p).unwrap();
+            }
+            let own = |w: &World| w.nodes[2].stack.membership.state.is_some_and(|s| s.epoch == EPOCH_FIRST && s.channel == 11 && s.mesh_key == site_mesh_key(&SITE, w.mesh_id)) && is_member(w, 2);
+            w.run_until(600_000, |w| own(w))?;
+            let ms = (w.now() - t0) / 1000;
+            w.run_ms(60_000);
+            assert!(own(&w), "seed {seed}: it stays");
+            let t = w.local(GW);
+            w.nodes[GW].stack.send_control_collect(t, CONN, 9_100, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, 3_000_000).expect("sent");
+            w.run_ms(5_000);
+            assert_eq!(member_state(&w, 2).0.get(&3), Some(&0.5), "seed {seed}: it does what its own mesh says");
+            Some(ms)
+        });
+    }
 }
