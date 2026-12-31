@@ -1066,7 +1066,7 @@ function hasSecondPart(w: LedMapperClient["welcome"], entry: FirmwareEntry): boo
 }
 const SECOND_PART_TEXT =
   "This update has two parts. After the new firmware, the lamp also gets a new updater, the part that installs updates. " +
-  "The light goes off a few times. You can leave the second part for later.";
+  "The light goes off a few times. The second part takes about 3 minutes, and you can leave it for later.";
 
 const PARTS: readonly [UpdaterPart, string][] = [
   ["restart", "Restart the lamp"],
@@ -1125,7 +1125,7 @@ export async function openFinishUpdate(): Promise<void> {
     },
   });
   sheet.body.append(
-    note("The lamp gets a new updater, the part that installs updates. The light goes off a few times. Its settings are kept."),
+    note("The lamp gets a new updater, the part that installs updates. The light goes off a few times. It takes about 3 minutes, and the lamp's settings are kept."),
     go,
     Button({ label: "Later", variant: "quiet", block: true, onClick: () => sheet.close() }),
   );
