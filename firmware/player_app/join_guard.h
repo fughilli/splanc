@@ -221,6 +221,7 @@ constexpr uint32_t kKeyRepeatMs = 200;    // after the last repeated answer
 constexpr uint32_t kKeySilentMs = 1500;   // an AP repeats a lost first key message within 1 s
 constexpr uint32_t kKeyRestartMs = 4000;  // since the association, however often we asked
 constexpr uint32_t kKeyAsks = 2;
+constexpr uint32_t kKeyLost = 3;  // requests the AP didn't confirm: sent again, not counted in kKeyAsks
 
 class KeyWatch {
  public:
@@ -228,7 +229,7 @@ class KeyWatch {
   // The first association answer of this attempt.
   void start(uint32_t now) {
     since_ = last_ = now;
-    asks_ = 0;
+    asks_ = lost_ = 0;
     repeated_ = key_ = false;
   }
   // Another association answer while we wait for the key exchange: a repeat of one we have
@@ -237,11 +238,21 @@ class KeyWatch {
     last_ = now;
     repeated_ = retry;
   }
+  // The AP didn't confirm the request that kAssociate asked for: it likely never got it, so it
+  // goes out again after kKeyRepeatMs and doesn't use up one of the kKeyAsks.
+  void on_lost() {
+    if (lost_ >= kKeyLost || asks_ == 0) return;
+    lost_++;
+    asks_--;
+    repeated_ = true;
+  }
   // A key message: the AP counts us in; from here only the restart applies.
   void on_key() { key_ = true; }
   Action poll(uint32_t now) {
     if (at_or_after(now, since_ + kKeyRestartMs + 1)) return Action::kRestart;
     if (key_ || asks_ >= kKeyAsks) return Action::kWait;
+    // Too late to help, and sending could hold the restart back.
+    if (at_or_after(now, since_ + kKeyRestartMs - kKeyRepeatMs)) return Action::kWait;
     if (!at_or_after(now, last_ + (repeated_ ? kKeyRepeatMs : kKeySilentMs))) return Action::kWait;
     asks_++;
     last_ = now;
@@ -255,6 +266,7 @@ class KeyWatch {
   uint32_t since_ = 0;
   uint32_t last_ = 0;
   uint32_t asks_ = 0;
+  uint32_t lost_ = 0;
   bool repeated_ = false;
   bool was_repeat_ = false;
   bool key_ = false;

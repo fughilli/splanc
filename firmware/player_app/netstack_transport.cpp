@@ -4852,8 +4852,9 @@ void netstack_loop() {
     if (ka == lm_join::KeyWatch::Action::kAssociate) {
       int a = build_assoc(f);
       const bool acked = mgmt_send_acked(f, (uint32_t)a, 3);
+      if (!acked) g_keyw.on_lost();
       Console().printf("[t=%lu] [join] %s, no key message: associating again%s\n", (unsigned long)millis(),
-                       g_keyw.was_repeat() ? "the AP repeated its answer" : "silence", acked ? "" : " (not ACKed)");
+                       g_keyw.was_repeat() ? "no confirmation" : "silence", acked ? "" : " (not ACKed)");
     }
   }
   if (assoc_stalled || key_stalled) {
