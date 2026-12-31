@@ -258,6 +258,7 @@ py_library(
         "raw_wss.py",
         "rejoin_loop_core.py",
         "rejoin_probe.py",
+        "relock_force_core.py",
         "rig_isolation_core.py",
         "safe_start_gate_core.py",
         "save_freeze_core.py",
