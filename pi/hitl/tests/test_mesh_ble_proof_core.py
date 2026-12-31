@@ -5,14 +5,20 @@ import itertools
 
 from mesh_ble_proof_core import (
     PROVE_S,
+    ble_address,
     colliding_id,
     foreign_problems,
     genuine_peers_problem,
+    held_by_stranger,
+    link_spans,
     member_link_problem,
     mesh_tag,
+    own_durations,
+    own_foreign_closes,
     parse_ble,
     peers_of,
     prove_problem,
+    stranger_s,
 )
 
 LINKED = (
@@ -119,3 +125,57 @@ def test_members_on_wifi_ask_for_no_link_as_they_join():
     assert "{'a': 1, 'b': 0}" in member_link_problem(
         before, {"a": {"connects": 1}, "b": {"connects": 2}}
     )
+
+
+C, STRANGER = "de:ad:be:00:53:12", "de:ad:be:00:53:22"
+
+
+def up(t, peer, how="peripheral of"):
+    return (t, f"[mesh] ble link up: {how} {peer} why=Child rssi=-70")
+
+
+def down(t):
+    return (t, "[mesh] ble link down (was None)")
+
+
+def test_the_address_a_link_line_names():
+    old = "MAC: de:ad:be:00:53:10\n"
+    new = "MAC: de:ad:be:ff:fe:00:53:10\nBASE MAC: de:ad:be:00:53:10\nMAC_EXT: ff:fe\n"
+    assert ble_address(old) == ble_address(new) == C
+    assert ble_address("MAC: de:ad:be:00:53:20\n") == STRANGER
+    assert ble_address("MAC: 00:00:5e:00:53:20\n").startswith("c0:")
+
+
+def test_a_strangers_link_is_neither_timed_nor_counted():
+    # Train 2626, first attempt, lamp b: a board of another rig held it for 10.5 s, and that
+    # was timed as c's link, while c was linked to a.
+    b = link_spans([up(469.517, STRANGER), (470.0, "[ble] on=1 link=None"), down(480.064)])
+    a = link_spans([down(416.98), up(476.217, C)])
+    assert own_durations(b, {C}) == own_durations(a, {C}) == []
+    assert held_by_stranger(b, {C}) is False  # gone again
+    assert held_by_stranger(link_spans([up(469.517, STRANGER)]), {C}) is True
+    assert held_by_stranger(a, {C}) is False
+    assert 10.5 < stranger_s(b, {C}, 0.0, 500.0) < 10.6 and stranger_s(a, {C}, 0.0, 500.0) == 0
+    assert stranger_s(link_spans([up(469.0, STRANGER)]), {C}, 480.0, 485.0) == 5.0
+    # It may be the one that closed as foreign.
+    assert own_foreign_closes(1, b, {C}) == 0
+    # c's own link after it is the one measured.
+    later = b + link_spans([up(504.619, C), down(524.615)])
+    assert own_durations(later, {C}) == [20.0]
+    assert own_foreign_closes(1, later, {C}) == 0
+    assert own_foreign_closes(2, later, {C}) == 1
+    assert own_foreign_closes(1, link_spans([up(504.619, C), down(524.615)]), {C}) == 1
+
+
+def test_an_own_link_that_holds_too_short_or_too_long_still_fails():
+    for t, bad in ((11.5, True), (20.1, False), (30.2, True)):
+        got = [
+            {"dut": "b", "s": s} for s in own_durations(link_spans([up(5.0, C), down(5 + t)]), {C})
+        ]
+        why = foreign_problems({"a": 1, "b": 1}, {"a": 1, "b": 1}, got, 1, 0)
+        assert bool(why) is bad, why
+
+
+def test_a_new_link_ends_the_one_whose_down_line_was_lost():
+    s = link_spans([up(1.0, STRANGER), up(9.0, C, "central to"), (None, "[mesh] ble link down")])
+    assert [(x["peer"], x["up"], x["down"]) for x in s] == [(STRANGER, 1.0, 9.0), (C, 9.0, None)]
