@@ -782,7 +782,78 @@ static void test_heartbeat() {
   }
 }
 
+// A lamp's starts, one after the other, with what mini_board.cpp keeps in flash.
+struct Lamp {
+  bool want = true, ok = true;  // mini_rail (only the user writes it), mini_r12ok
+  uint8_t tries = 0;            // mini_r12try
+  uint32_t mv = 0;              // the rail when the power goes
+  bool held_off = false, ports = false;
+
+  void start(uint32_t ms, bool user_acts = false) {  // with power for `ms`
+    held_off = hold_ports(want, tries);
+    if (held_off) tries = 0;
+    const uint8_t before = tries;
+    Rail r;
+    r.start(want && !held_off, ok);
+    bool noted = false, en = false, sel = false;
+    mv = 5000;
+    for (uint32_t t = 0; t <= ms; t += 50) {
+      if (user_acts && t == 1000) held_off = false;
+      r.request(want && !held_off);
+      const Rail::Out o = r.step(t, !en, mv);
+      assert(o.sel_12v == sel || !en);  // the rail moves with the ports off only
+      sel = o.sel_12v;
+      if (sel && !noted && !r.held_12v()) {
+        tries = before + 1;
+        noted = true;
+      }
+      if (noted && r.held_12v()) {
+        assert(en);  // held with the ports on
+        tries = 0;
+      }
+      en = o.ports_allowed && !held_off;
+      mv = sel ? 11900 : 5000;
+    }
+    ports = en;
+  }
+};
+
+static void test_broken_starts() {
+  Lamp l;
+  l.start(20000);
+  assert(l.ports && l.mv == 11900 && l.tries == 0);
+  // The power goes 1 s after the start (a second lamp plugged into the same power bank): the
+  // next start is at 12 V again, and once that has held nothing is left of it.
+  l.start(1000);
+  assert(l.tries == 1);
+  l.start(20000);
+  assert(l.ports && l.mv == 11900 && l.want && l.tries == 0);
+  // Twice in a row: the same. A note from an older image (1) counts as one.
+  l.start(1000);
+  l.start(4000);
+  assert(l.tries == 2);
+  l.start(20000);
+  assert(l.ports && l.mv == 11900 && l.tries == 0);
+  // Three in a row: ports off and 5 V, for as long as it runs. The setting is still 12 V.
+  for (int i = 0; i < 3; i++) l.start(1000);
+  assert(l.tries == 3);
+  l.start(3600000);
+  assert(l.held_off && !l.ports && l.mv == 5000 && l.want);
+  // The start after that tries again, and so does a user's action without a restart.
+  l.start(20000);
+  assert(!l.held_off && l.ports && l.mv == 11900);
+  for (int i = 0; i < 3; i++) l.start(1000);
+  l.start(20000, true);
+  assert(!l.held_off && l.ports && l.mv == 11900 && l.tries == 0);
+  // At 5 V nothing is counted or held.
+  l.want = false;
+  for (int i = 0; i < 9; i++) l.start(1000);
+  l.start(20000);
+  assert(!l.held_off && l.ports && l.mv == 5000 && l.tries == 0);
+}
+
 int main() {
+  test_broken_starts();
   test_lost_reads();
   test_lost_reads_in_bursts();
   test_bus_fault();

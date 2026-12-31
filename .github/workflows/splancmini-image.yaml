@@ -3,7 +3,7 @@ name: splanc.mini test image
 on:
   push:
     branches:
-      - test/splancmini-demo
+      - test/splancmini-sticky12
 jobs:
   image:
     runs-on: ubuntu-latest

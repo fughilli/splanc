@@ -86,9 +86,9 @@ struct LmBoardPower {
   uint8_t qwiic_on;
   uint8_t port_state[2];   // lm_mini::Port::State
   uint8_t port_en[2];      // EN as driven
-  uint8_t failsafe;        // this boot started at 5 V because a 12 V switch reset the board
+  uint8_t failsafe;        // ports held off: several starts in a row broke off at 12 V
   uint8_t ina_ok;          // bit i = INA226 i answered (0 port0, 1 port1, 2 rail, 3 qwiic)
-  uint8_t refused_12v;     // the last wish for 12 V became 5 V: a port didn't read as off
+  uint8_t refused_12v;     // 12 V not switched on, ports held off: one didn't read as off
   uint16_t limit_q8;       // the current limiter's scale, 256 = none
   uint32_t contract_mv, contract_ma;
   uint32_t rail_mv;

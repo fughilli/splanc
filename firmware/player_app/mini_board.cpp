@@ -51,13 +51,15 @@ volatile bool g_bus_dead = false, g_wdog_held = false;  // either one holds the 
 // Since the last status line: the longest gap between rounds, and the longest round itself.
 volatile uint32_t g_gap_max_ms = 0, g_round_max_us = 0;
 volatile bool g_want_12v = false, g_sel_12v = false;
-bool g_boot_12v = false;     // the stored setting, after the fail-safe
+bool g_boot_12v = false;     // the stored setting, unless this start holds the ports off
 bool g_boot_12v_ok = false;  // 12 V has held since that setting was made
 volatile uint8_t g_port_want = 0x3;    // bit n = port n enabled by the user
 volatile bool g_clear = false;
 bool g_qwiic_on = true;
-bool g_failsafe = false;
-volatile bool g_refused_12v = false;  // the last wish for 12 V became 5 V: the ports didn't read as off
+volatile bool g_failsafe = false;  // this start holds the ports off: 12 V broke off several starts
+volatile bool g_hold = false;      // ports off and rail at 5 V until the user acts; the setting stays
+uint8_t g_broken_starts = 0;       // mini_r12try: starts in a row that ended before 12 V had held
+volatile bool g_refused_12v = false;  // 12 V not switched on, ports held off: they didn't read as off
 TaskHandle_t g_task = nullptr;
 uint32_t g_i2c_errors = 0;
 
@@ -575,7 +577,7 @@ void task(void *) {
     }
     // Any supply: the ramped switch (rail_soft_ramp) keeps the converter's inrush off the input,
     // so 12 V from a plain 5 V USB source works too (the budget then caps the strips at ~0.2 A).
-    const bool wish = g_want_12v;
+    const bool wish = g_want_12v && !g_hold;
     if (wish != rail.want_12v()) r12_ok = false;  // set_rail_12v cleared it
     rail.request(wish);
     // What the expander says, not what it was told: a write can get lost, and 12 V on a port
@@ -605,12 +607,11 @@ void task(void *) {
     const bool was_refused = rail.refused_12v();
     const Rail::Out ro = s.ina_ok[2] ? rail.step(now, ports_off, s.mv[2], fresh[2], wires_off) : rail.blind();
     if (rail.refused_12v() && !was_refused) {
-      g_want_12v = false;
       g_refused_12v = true;
-      nvs_put("mini_rail", 0);
+      g_hold = true;  // the setting stays; a strip fed from elsewhere may be a 5 V one
       if (r12_try) nvs_put("mini_r12try", 0);
       r12_try = false;
-      Log().printf("[mini] 12 V REFUSED: a port that is switched off doesn't read as off (faults %02x): back to 5 V. "
+      Log().printf("[mini] 12 V REFUSED: a port that is switched off doesn't read as off (faults %02x): ports stay off. "
                    "Is a strip powered from elsewhere? Ask again with MINI RAIL 12\n", s.exp_in0);
     }
     if (was != Rail::kFault && rail.state() == Rail::kFault) {
@@ -627,7 +628,7 @@ void task(void *) {
       // Cleared once 12 V has held; a reset first = fail-safe. Not for a return after a dip,
       // which must not wear the flash.
       if (ro.sel_12v && !rail.held_12v() && !r12_try) {
-        nvs_put("mini_r12try", 1);
+        nvs_put("mini_r12try", (uint8_t)(g_broken_starts + 1));
         r12_try = true;
       }
       // Only the way up is traced. A fault at 12 V comes through here too: nothing may take time
@@ -654,6 +655,7 @@ void task(void *) {
     if (!ro.sel_12v && rail.state() == Rail::kReady) g_sel_12v = false;
     if (r12_try && rail.held_12v()) {
       nvs_put("mini_r12try", 0);
+      g_broken_starts = 0;
       r12_try = false;
       if (!r12_ok) nvs_put("mini_r12ok", 1);
       r12_ok = true;
@@ -664,7 +666,7 @@ void task(void *) {
     const uint8_t fault_bits[2] = {kExpFault0, kExpFault1};
     for (int i = 0; i < 2; i++) {
       // Without its own current monitor a port has no limiter: off, the other one stays.
-      const bool want = ((g_port_want >> i) & 1) && ro.ports_allowed && s.exp_ok && s.ina_ok[i];
+      const bool want = ((g_port_want >> i) & 1) && !g_hold && ro.ports_allowed && s.exp_ok && s.ina_ok[i];
       const bool fault_low = !(s.exp_in0 & fault_bits[i]);
       // Only a fresh read may move a port that is wanted: after a ramp, an old one still says "off".
       const bool over = fresh[i] && s.ma[i] >= kPortTripMa;
@@ -749,7 +751,7 @@ void task(void *) {
     s.i2c_errors = g_i2c_errors;
     s.t_ms = now;
     // Indicators: green = powered; orange = 12 V rail (steady), blinking on any fault.
-    const bool faulted = rail.state() == Rail::kFault || ports[0].state() >= Port::kBackoff ||
+    const bool faulted = g_hold || rail.state() == Rail::kFault || ports[0].state() >= Port::kBackoff ||
                          ports[1].state() >= Port::kBackoff;
     blink++;
     gpio_set_level((gpio_num_t)kGpioPowerLed, 0);
@@ -958,19 +960,20 @@ void begin() {
     g_qwiic_on = p.getUChar("mini_qwiic", 1) != 0;
     // An older image has no mini_r12ok, but it cleared mini_r12try once 12 V had held 5 s.
     g_boot_12v_ok = p.getUChar("mini_r12ok", p.getUChar("mini_r12try", 1) == 0) != 0;
-    const bool r12_failed = p.getUChar("mini_r12try", 0) != 0;
+    g_broken_starts = p.getUChar("mini_r12try", 0);
     p.end();
-    if (r12_failed) {
-      // The last 12 V switch was followed by a reset before the rail held 5 s: stay at 5 V
-      // until asked again (MINI RAIL 12), instead of looping.
-      g_want_12v = false;
-      nvs_put("mini_rail", 0);
-      nvs_put("mini_r12try", 0);
-      g_failsafe = true;
-      Log().printf("[mini] FAIL-SAFE: the last switch to 12 V reset the board; rail held at 5 V\n");
+    if (lm_mini::hold_ports(g_want_12v, g_broken_starts)) {
+      g_hold = g_failsafe = true;
+      nvs_put("mini_r12try", 0);  // the next start tries again
+      Log().printf("[mini] FAIL-SAFE: %u starts at 12 V broke off: ports held off, 12 V stays set\n",
+                   (unsigned)g_broken_starts);
+      g_broken_starts = 0;
+    } else if (g_broken_starts) {
+      Log().printf("[mini] the last start at 12 V broke off (%u in a row): trying again\n",
+                   (unsigned)g_broken_starts);
     }
   }
-  g_boot_12v = g_want_12v;
+  g_boot_12v = g_want_12v && !g_hold;
   if (g_trace.magic == kTraceMagic && !g_trace.done) trace_print("previous boot");
   else if (g_trace.magic != kTraceMagic) g_trace.n = 0;
   Log().printf("[mini] board driver: rail %s requested, ports %s%s\n", g_want_12v ? "12 V" : "5 V",
@@ -1010,21 +1013,33 @@ void snapshot(Snapshot *out) {
   taskEXIT_CRITICAL(&g_mux);
 }
 
+// A user's action ends the hold: 12 V gets another try.
+static void release() {
+  g_refused_12v = false;
+  g_failsafe = false;
+  g_hold = false;
+}
+
 void set_rail_12v(bool v12) {
   Preferences p;
   if (p.begin("ledmapper", false)) {
-    if (v12 != g_want_12v) p.putUChar("mini_r12ok", 0);  // before the setting: it has yet to hold
+    if (v12 != g_want_12v) {  // before the setting: it has yet to hold
+      p.putUChar("mini_r12ok", 0);
+      p.putUChar("mini_r12try", 0);
+      g_broken_starts = 0;
+    }
     p.putUChar("mini_rail", v12 ? 1 : 0);
     p.end();
   }
-  g_refused_12v = false;
   g_want_12v = v12;
+  release();
 }
 
 void set_port(int port, bool on) {
   if (port < 0 || port > 1) return;
   uint8_t w = g_port_want;
   w = on ? (w | (1u << port)) : (w & ~(1u << port));
+  if (w & ~g_port_want) release();  // switched on
   g_port_want = w;
   Preferences p;
   if (p.begin("ledmapper", false)) {
@@ -1033,7 +1048,10 @@ void set_port(int port, bool on) {
   }
 }
 
-void clear_faults() { g_clear = true; }
+void clear_faults() {
+  release();
+  g_clear = true;
+}
 
 void imu_feed() {
   uint32_t t = g_imu_tail;
@@ -1077,7 +1095,7 @@ void log_status() {
       (long)(labs(s.temp_mdeg) % 1000 / 100), (unsigned long)s.budget.port_ma[0],
       (unsigned long)s.budget.total_ma, (unsigned)s.limit_q8, s.exp_in0, (unsigned long)s.i2c_errors,
       (unsigned long)g_round_max_us, (unsigned long)g_gap_max_ms,
-      s.rail_want_12v ? "" : g_refused_12v ? " | 12 V REFUSED" : g_failsafe ? " | FAIL-SAFE 5 V" : "",
+      !g_hold ? "" : g_refused_12v ? " | 12 V REFUSED, PORTS HELD OFF" : " | FAIL-SAFE, PORTS HELD OFF",
       s.port[0] == Port::kLockout || s.port[1] == Port::kLockout ? " | LOCKOUT" : "");
   g_round_max_us = g_gap_max_ms = 0;
 }

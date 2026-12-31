@@ -391,6 +391,14 @@ class Every {
   uint32_t at_ = 0;
 };
 
+// Starts at 12 V that ended before it had held (Rail::kHeldMs), in a row: a power cut in those
+// seconds, or a strip that takes the supply down. The setting stays the user's; after this many
+// the lamp starts with its ports off, so that it stays reachable instead of restarting forever.
+constexpr uint8_t kMax12vStarts = 3;
+inline bool hold_ports(bool want_12v, uint8_t broken_starts) {
+  return want_12v && broken_starts >= kMax12vStarts;
+}
+
 inline uint32_t rail_nominal_mv(bool v12) { return v12 ? kRail12Mv : kRail5Mv; }
 
 class Rail {

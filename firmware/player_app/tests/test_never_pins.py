@@ -54,6 +54,11 @@ class NeverPins(unittest.TestCase):
         # A driver's input would do too: the pull-up beats the board's pull-down.
         self.assertIn("!lm_pins::mini_power(pin)", read("sensor_bus.cpp"))
 
+    def test_only_the_user_sets_the_strips_voltage(self):
+        src = read("mini_board.cpp")
+        self.assertEqual(re.findall(r'(?:nvs_put\(|putUChar\()"mini_rail".*', src), ['putUChar("mini_rail", v12 ? 1 : 0);'])
+        self.assertEqual(re.findall(r"g_want_12v = .*", src), ["g_want_12v = false, g_sel_12v = false;", 'g_want_12v = p.getUChar("mini_rail", 0) != 0;', "g_want_12v = v12;"])
+
     def test_a_rail_fault_reaches_the_ports_first(self):
         # From the rail's decision to the write that switches the ports off nothing may wait,
         # apart from the way up to 12 V, which starts with the ports off.
