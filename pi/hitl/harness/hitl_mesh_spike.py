@@ -409,7 +409,9 @@ def _acquire_sound_pair(
         bad = bad_path(names, today)
         if bad is None or args.units:
             if bad is not None:
-                _log(f"[mesh_spike] NOTE {'/'.join(names)} is a known bad path: {bad.evidence}")
+                _log(
+                    f"[mesh_spike] NOTE {'/'.join(names)} is a known bad path (#{bad.issue}): {bad.evidence}"
+                )
             stack.enter_context(first.pop_all())
             return res
         base = res[0].server
@@ -419,6 +421,7 @@ def _acquire_sound_pair(
         "found": str(bad.found),
         "expires": str(bad.expires),
         "evidence": bad.evidence,
+        "issue": bad.issue,
     }
     results["skipped_paths"] = [skip]
     # Free now (the two just let go count as free), or usable once its holder or a failing
@@ -442,7 +445,7 @@ def _acquire_sound_pair(
 
 def _skip_line(skip: dict) -> str:
     return (
-        f"SKIPPED known bad radio path {'/'.join(skip['units'])} (found {skip['found']}, measured"
+        f"SKIPPED known bad radio path {'/'.join(skip['units'])} (#{skip['issue']}, found {skip['found']}, measured"
         f" again from {skip['expires']}): {skip['evidence']}; used instead:"
         f" {'/'.join(skip['instead'] or []) or 'none, the rig has no other pair'}"
     )

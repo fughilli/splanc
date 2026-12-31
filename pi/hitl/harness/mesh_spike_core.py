@@ -35,6 +35,7 @@ class BadPath:
     found: date
     expires: date  # the first day the pair is measured again
     evidence: str
+    issue: int  # the issue or PR that holds the measurements
 
 
 # mesh_spike judges the firmware over a sound path, so it does not measure over these.
@@ -47,6 +48,7 @@ KNOWN_BAD_PATHS = (
         evidence="c6-10ffcc -> c6-003f08 delivers 49-89 % of broadcasts on the rig AP's channel"
         " (train 1227-485 and 4 direct runs), 96-99 % the other way; the same day c6-10ffcc ->"
         " c6-fa0324 99 %, c6-fa0324 -> c6-003f08 99.5 %, c6-11f914 -> c6-003f08 100 %",
+        issue=1899,
     ),
     BadPath(
         frozenset({"c6-11f914", "c6-003f08"}),
@@ -57,6 +59,16 @@ KNOWN_BAD_PATHS = (
         " 1225-385, 1227-500 and main), 98-100 % the other way (one run lost that phase); the"
         " same week c6-10ffcc -> c6-11f914 99.5-100 %, c6-fa0324 -> c6-11f914 98-99.5 %,"
         " c6-003f08 -> c6-10ffcc 97.5-99.5 %, c6-003f08 -> c6-fa0324 100 %",
+        issue=1909,
+    ),
+    BadPath(
+        frozenset({"c6-10ffcc", "c6-fa0324"}),
+        found=date(2026, 12, 30),
+        expires=date(2027, 1, 10),
+        evidence="86.5-97.5 % of broadcasts on the idle channel, under the limit in both CI"
+        " runs of the pair (52514651521, 52719272227) at -57 dBm; 28-30 December"
+        " c6-10ffcc / c6-11f914 98.5-100 % in 6 runs, c6-fa0324 / c6-003f08 99.5-100 % in 3",
+        issue=2259,
     ),
 )
 

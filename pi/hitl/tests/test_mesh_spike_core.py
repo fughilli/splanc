@@ -183,7 +183,7 @@ def test_pick_idle_channel_falls_back():
 
 
 DAY = date(2026, 12, 27)
-BAD = (BadPath(frozenset({"a", "b"}), DAY, DAY + timedelta(days=14), "evidence"),)
+BAD = (BadPath(frozenset({"a", "b"}), DAY, DAY + timedelta(days=14), "evidence", 1),)
 
 
 def test_a_known_bad_path_is_the_pair_in_either_order_until_it_expires():
@@ -205,13 +205,16 @@ def test_the_replacement_pair_is_sound_and_free_if_possible():
 
 def test_every_listed_path_is_two_boards_with_evidence_and_ends_within_14_days():
     for p in KNOWN_BAD_PATHS:
-        assert len(p.units) == 2 and p.evidence
+        assert len(p.units) == 2 and p.evidence and p.issue
         assert timedelta(0) < p.expires - p.found <= timedelta(days=14)
 
 
-def test_rig_2_keeps_sound_pairs_while_both_its_bad_paths_are_listed():
-    rig2 = {u: True for u in ("c6-003f08", "c6-10ffcc", "c6-11f914", "c6-fa0324")}
-    pair = sound_pair(rig2, DAY)
-    assert pair is not None and bad_path(pair, DAY) is None
-    for bad in (["c6-10ffcc", "c6-003f08"], ["c6-003f08", "c6-11f914"]):
-        assert bad_path(bad, DAY) is not None
+def test_rig_2_keeps_a_sound_pair_while_its_bad_paths_are_listed():
+    rig2 = ["c6-003f08", "c6-10ffcc", "c6-11f914", "c6-fa0324"]
+    day = date(2026, 12, 31)
+    bad = (["c6-10ffcc", "c6-003f08"], ["c6-003f08", "c6-11f914"], ["c6-10ffcc", "c6-fa0324"])
+    assert all(bad_path(b, day) for b in bad)
+    # Whichever one board is missing, a sound pair is left to measure.
+    for gone in [None, *rig2]:
+        pair = sound_pair({u: True for u in rig2 if u != gone}, day)
+        assert pair is not None and bad_path(pair, day) is None, gone
