@@ -222,7 +222,9 @@ def _capture_with(monkeypatch, *answers):
         rc, out = rig.once()
         return types.SimpleNamespace(returncode=rc, stdout=out if rc == 0 else "", stderr=out)
 
-    return (lambda: hlc.capture(types.SimpleNamespace(ssh=ssh), "c6-a", 0)), rig
+    monkeypatch.setattr(hlc, "_channel_map", lambda server: {"": {"channels": ["D7"]}})
+    res = types.SimpleNamespace(ssh=ssh, server="http://rig")
+    return (lambda: hlc.capture(res, "c6-a", 0)), rig
 
 
 def test_capture_waits_out_a_double_abort_and_fails_as_before_when_it_stays(monkeypatch):
@@ -240,6 +242,7 @@ def test_capture_waits_out_a_double_abort_and_fails_as_before_when_it_stays(monk
     with pytest.raises(SystemExit) as e:
         run()
     assert "analyzer returned" not in str(e.value) and len(rig.asked_at) == 1
+    assert "D7, the channel the rig's map gives c6-a" in str(e.value)
 
     run, rig = _capture_with(monkeypatch, (1, ABORTED), OK)  # the older broker's one repeat
     assert run() == [(255, 0, 0)] and not rig.waits and len(rig.asked_at) == 2

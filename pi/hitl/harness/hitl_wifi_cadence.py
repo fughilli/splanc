@@ -236,6 +236,11 @@ def run(args) -> int:
                     _log(f"  [{name}/{ph}] analyzer capture stopped early ({short}); once more")
                     with phase(f"{name}/{ph}-again"):
                         log, la = _phase(res, unit, secs[ph], lines[ph])
+                if la is not None and not la.get("frames"):
+                    # A dark wire or the wrong channel (#2596): say which one was read.
+                    from hitl_led_capture import listened
+
+                    _log(f"  [{name}/{ph}] no frame on {listened(res.server, unit)}")
                 raw[ph] = (log, la)
                 with open(os.path.join(args.out, f"{name}_{ph}.log"), "w") as f:
                     f.write(log)
