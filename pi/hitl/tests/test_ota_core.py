@@ -45,12 +45,15 @@ class FakeDevice:
         self.legacy = legacy
         self.reason = ""
         self.boots = 0
+        self.prove_first = 0  # app offers answered "proving_loader" (#1989), then as usual
 
     # -- what a reconnect finds --------------------------------------------------
     def boot(self) -> None:
         self.boots += 1
         if self.mode == "handoff":
             self.mode, self.reason = "loader", "update"
+        elif self.mode == "probe":
+            self.mode = "app"  # the proving visit returns to the app by itself
         elif self.mode == "installed":
             version, image = self.pending
             if b"CRASH" in image:
@@ -93,6 +96,10 @@ class FakeDevice:
             return self.status()
         if arm == "ota_begin":
             man = m.ota_begin.manifest
+            if self.mode == "app" and self.prove_first:
+                self.prove_first -= 1
+                self.mode = "probe"
+                return self.status(oc.REBOOTING, "proving_loader")
             if self.mode == "app":
                 self.mode = "handoff"
                 return self.status(oc.REBOOTING)
@@ -193,6 +200,24 @@ def test_update_from_the_app_hands_over_streams_and_waits_for_health():
     assert dev.app_version == 1_009_000 and dev.last == "ok"
     assert r.handoff_s is not None and r.bytes_sent == len(img) and r.resumes == 0
     assert seen[0] == "handoff" and "installed" in seen and seen[-1] == "healthy"
+
+
+def test_a_written_loader_proven_first_then_the_update_goes_on():
+    dev = FakeDevice()
+    dev.prove_first = 1
+    img = bytes(i % 241 for i in range(200_000))
+    seen = []
+    r = run(oc.push(FakeLink(dev), package(img, 1_009_000), progress=lambda p, i: seen.append(p)))
+    assert r.outcome == "ok" and dev.app_version == 1_009_000
+    assert "proving_loader" in seen
+
+
+def test_an_app_that_keeps_proving_ends_the_push():
+    dev = FakeDevice()
+    dev.prove_first = 5
+    with pytest.raises(oc.OtaError) as e:
+        run(oc.push(FakeLink(dev), package(bytes(1000), 1_009_000)))
+    assert e.value.code == "back_in_app"
 
 
 def test_a_reset_mid_transfer_resumes_from_the_persisted_offset():
