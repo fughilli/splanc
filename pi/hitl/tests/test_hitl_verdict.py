@@ -250,6 +250,25 @@ def test_a_wrong_lamp_is_never_named_an_analyzer_stop():
     assert vc.classify_attempt(ON_RIG2 + never) == ("test", "failed")
 
 
+def test_an_analyzer_abort_that_was_waited_out_names_no_failure():
+    # led_capture_core.AbortWait's own lines, then a failure of another kind.
+    waited = (
+        "[capture] double abort 1 of the analyzer in this test: waiting 10 s, then try 1 of 3."
+        ' hitl-capture: 500: {"error":"acquisition aborted twice: the analyzer returned no'
+        ' samples, not a finding about the line. first: sigrok exit 0"}\n'
+        "[capture] the analyzer works again, 16 s after its first double abort (try 1 of 3)\n"
+    )
+    wrong = "[FAIL] 3 pixel(s) differ (best offset 0): []\nverdict=FAIL\n"
+    assert vc.classify_attempt(ON_RIG2 + waited + wrong) == ("test", "test failure marker")
+    assert vc.classify_attempt(ON_RIG2 + waited) == ("test", "failed")
+    # Every try empty: the failure keeps the analyzer's name.
+    stop = ANALYZER_STOPPED.replace("itself):", "itself), and in 3 later tries:")
+    assert vc.classify_attempt(ON_RIG2 + waited + stop) == (
+        "test",
+        "analyzer stopped without data on hitl-rig-2",
+    )
+
+
 def test_an_analyzer_stop_gates_like_any_failure_and_shows_in_the_flake():
     stop = ON_RIG2 + ANALYZER_STOPPED
     logs = {"a": stop, "b": stop}
