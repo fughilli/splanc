@@ -400,6 +400,8 @@ export async function pushWallClock(
   opts: {
     pushedBy?: WallClockPusher;
     zone?: PhoneTz | null;
+    /** Asked right before sending: true leaves the lamp's zone alone. */
+    keepZone?: () => boolean;
     rounds?: number;
     now?: () => number;
     utcNow?: () => number;
@@ -411,7 +413,7 @@ export async function pushWallClock(
   const sync = await client.syncClock(opts.rounds ?? 6);
   const now = opts.now ?? (() => performance.now());
   const utcNow = opts.utcNow ?? (() => Date.now());
-  const zone = opts.zone === undefined ? phonePosixTz() : opts.zone;
+  const zone = opts.keepZone?.() ? null : opts.zone === undefined ? phonePosixTz() : opts.zone;
   const req = wallClockRequest(sync, now(), utcNow(), opts.pushedBy ?? "app", zone);
   return client.setWallClock(opts.writeRtc ? { ...req, writeRtc: true } : req);
 }

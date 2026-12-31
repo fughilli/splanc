@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WelcomeMessage } from "@ledmapper/protocol";
-import { updateUnlock, type UnlockDevice } from "../src/net/updateUnlock";
+import { unlockedForUpdate, updateUnlock, type UnlockDevice } from "../src/net/updateUnlock";
 import { ServerErrorReply } from "../src/net/client";
+import { pushWallClock } from "../src/net/wallClock";
 
 /** The lock as the firmware keeps it: per connection, gone when that ends. */
 class ShowLamp implements UnlockDevice {
@@ -98,4 +99,26 @@ test("no password here, or a wrong one: not unlocked", async () => {
   assert.equal(await updateUnlock(lamp, () => undefined).unlock(), false);
   assert.equal(await updateUnlock(lamp, () => "other").unlock(), false);
   assert.equal(lamp.open, false);
+});
+
+test("while unlocked for the update, the app's clock push leaves the lamp's time zone alone", async () => {
+  const lamp = new ShowLamp();
+  const u = updateUnlock(lamp, () => "pw");
+  const sent: { tz?: string; unixMs?: number }[] = [];
+  const clock = {
+    welcome: { features: ["wall_clock"] },
+    syncClock: async () => ({ offsetMs: 0, rttMs: 4 }),
+    setWallClock: async (req: { tz?: string; unixMs?: number }) => (sent.push(req), {} as never),
+  };
+  const push = (): Promise<unknown> =>
+    pushWallClock(clock, { zone: { tz: "EST5EDT,M3.2.0,M11.1.0", zone: "America/New_York", exact: true }, keepZone: () => unlockedForUpdate(lamp) });
+  await push();
+  await u.unlock();
+  lamp.reconnect(); // the lamp restarts, and is unlocked again
+  await u.unlock();
+  await push();
+  await u.lock();
+  await push();
+  assert.deepEqual(sent.map((r) => r.tz !== undefined), [true, false, true]);
+  assert.ok(sent.every((r) => (r.unixMs ?? 0) > 0), "the time is still sent");
 });
