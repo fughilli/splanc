@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6746,
+    "test_cases": 6751,
     "test_cases_owned": 1123,
-    "test_cases_unowned": 5623,
+    "test_cases_unowned": 5628,
     "test_cases_quarantined": 0,
     "gaps": 181
   },
@@ -7518,6 +7518,15 @@
       },
       "//web:meshTopology_test": {
         "cases": 10,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:meshWayOut_test": {
+        "cases": 5,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -69273,6 +69282,56 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/meshTopology.test.js"
+    },
+    {
+      "case": "//web:meshWayOut_test#meshWayOut::a lamp that can't reach its mesh yet isn't shown as an error",
+      "target": "//web:meshWayOut_test",
+      "path": "meshWayOut::a lamp that can't reach its mesh yet isn't shown as an error",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshWayOut.test.js"
+    },
+    {
+      "case": "//web:meshWayOut_test#meshWayOut::a refused join says how to open the way out",
+      "target": "//web:meshWayOut_test",
+      "path": "meshWayOut::a refused join says how to open the way out",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshWayOut.test.js"
+    },
+    {
+      "case": "//web:meshWayOut_test#meshWayOut::only a lamp in a mesh without a key here has a way out to show",
+      "target": "//web:meshWayOut_test",
+      "path": "meshWayOut::only a lamp in a mesh without a key here has a way out to show",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshWayOut.test.js"
+    },
+    {
+      "case": "//web:meshWayOut_test#meshWayOut::the lamp's event list says what the way out was used for",
+      "target": "//web:meshWayOut_test",
+      "path": "meshWayOut::the lamp's event list says what the way out was used for",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshWayOut.test.js"
+    },
+    {
+      "case": "//web:meshWayOut_test#meshWayOut::the section shows the steps, then the button while it is open",
+      "target": "//web:meshWayOut_test",
+      "path": "meshWayOut::the section shows the steps, then the button while it is open",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshWayOut.test.js"
     },
     {
       "case": "//web:mesh_test#mesh::ASCII and binary STL load equivalent triangles even with a solid binary header",
