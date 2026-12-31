@@ -199,6 +199,119 @@ static void test_assoc_resends_then_restarts() {
   assert(a.poll(10000 + lm_join::kAssocResendMs) == AssocWatch::Action::kResend);
 }
 
+using lm_join::KeyWatch;
+
+static KeyWatch::Action key_run(KeyWatch &w, uint32_t &now, uint32_t ms) {
+  for (uint32_t end = now + ms; now != end;) {
+    now += 20;
+    const KeyWatch::Action a = w.poll(now);
+    if (a != KeyWatch::Action::kWait) return a;
+  }
+  return KeyWatch::Action::kWait;
+}
+
+static void test_a_repeated_association_answer_is_asked_about_at_once() {
+  KeyWatch w;
+  uint32_t now = 0xffffff00u;  // across the wrap
+  const uint32_t t0 = now;
+  w.start(now);
+  // the seven repeats of the train's stall, a few ms apart
+  for (int i = 0; i < 7; i++) {
+    now += 4;
+    w.on_answer(now, true);
+    assert(w.poll(now) == KeyWatch::Action::kWait);
+  }
+  const uint32_t last = now;
+  assert(key_run(w, now, 1000) == KeyWatch::Action::kAssociate && w.was_repeat());
+  assert(now - last == lm_join::kKeyRepeatMs);
+  // the AP answers and starts the key exchange: nothing more until the restart
+  w.on_answer(now + 5, false);
+  w.on_key();
+  assert(key_run(w, now, 3000) == KeyWatch::Action::kWait);
+  // the exchange itself stalls: the restart comes when it always did
+  assert(key_run(w, now, 5000) == KeyWatch::Action::kRestart);
+  assert(now - t0 > lm_join::kKeyRestartMs && now - t0 <= lm_join::kKeyRestartMs + 20);
+}
+
+static void test_a_lost_ack_that_the_ap_got_over_changes_nothing() {
+  // one repeat, our second ACK arrives, the key message follows
+  KeyWatch w;
+  uint32_t now = 1000;
+  w.start(now);
+  w.on_answer(now + 3, true);
+  assert(key_run(w, now, 100) == KeyWatch::Action::kWait);
+  w.on_key();
+  assert(key_run(w, now, 3800) == KeyWatch::Action::kWait);
+}
+
+static void test_silence_after_the_association_is_asked_about_twice() {
+  KeyWatch w;
+  uint32_t now = 1000;
+  w.start(now);
+  assert(key_run(w, now, 4000) == KeyWatch::Action::kAssociate && !w.was_repeat());
+  assert(now == 1000 + lm_join::kKeySilentMs);
+  assert(key_run(w, now, 4000) == KeyWatch::Action::kAssociate);
+  assert(now == 1000 + 2 * lm_join::kKeySilentMs);
+  assert(key_run(w, now, 4000) == KeyWatch::Action::kRestart);
+  assert(now <= 1000 + lm_join::kKeyRestartMs + 20);
+  // a slow AP, its first key message after 1.4 s: left alone
+  w.start(now);
+  assert(key_run(w, now, 1400) == KeyWatch::Action::kWait);
+  w.on_key();
+  assert(key_run(w, now, 2500) == KeyWatch::Action::kWait);
+}
+
+// The one stall of a provoked run (30 restarts with the fault, 31 December), with the times of
+// its log: both requests of the attempt were used up, the first while the lamp still couldn't
+// acknowledge, the second never confirmed by the AP; the lamp then waited for the restart.
+static void test_a_logged_stall_with_an_unconfirmed_request_recovers() {
+  KeyWatch w;
+  uint32_t now = 6392;
+  w.start(now);
+  for (; now < 6410; now += 3) w.on_answer(now, true);  // seven repeats
+  w.on_answer(now, true);
+  assert(key_run(w, now, 1000) == KeyWatch::Action::kAssociate && now <= 6630);  // 6610: confirmed
+  w.on_answer(now + 2, false);  // the answer to it, and its repeats: our ACK still doesn't go out
+  for (int i = 0; i < 4; i++) w.on_answer(now += 5, true);
+  assert(key_run(w, now, 1000) == KeyWatch::Action::kAssociate && now <= 6850);  // 6831
+  w.on_lost();                                                                  // "(not ACKed)"
+  // The AP is there again: the next request gets the key exchange going, long before 10397.
+  assert(key_run(w, now, 5000) == KeyWatch::Action::kAssociate);
+  assert(now <= 7070);
+  w.on_answer(now + 2, false);
+  w.on_key();
+  assert(key_run(w, now, 3000) == KeyWatch::Action::kWait);
+}
+
+// An AP that never confirms anything: few requests, and the restart comes when it always did.
+// One request is up to three sends of at most 113 B at 1 Mb/s (192 us + 8 us a byte), and holds
+// the loop for at most 3 * (airtime + 12 ms) (mgmt_send_acked).
+static void test_an_ap_that_never_confirms_is_left_to_the_restart() {
+  constexpr uint32_t kSends = 3, kAirUs = 192 + 8 * 113, kHoldMs = kSends * (kAirUs + 12000) / 1000 + 1;
+  for (const bool answers : {false, true}) {  // silent, or it hears us and repeats its answer
+    KeyWatch w;
+    const uint32_t t0 = 0xfffff000u;  // across the wrap
+    uint32_t now = t0, asks = 0;
+    w.start(now);
+    if (answers) w.on_answer(now, true);
+    while (key_run(w, now, 5000) == KeyWatch::Action::kAssociate) {
+      asks++;
+      now += kHoldMs;  // the sends, none confirmed
+      w.on_lost();
+      if (answers) w.on_answer(now, true);
+    }
+    assert(now - t0 > lm_join::kKeyRestartMs && now - t0 <= lm_join::kKeyRestartMs + 20);
+    assert(asks >= lm_join::kKeyAsks && asks <= lm_join::kKeyAsks + lm_join::kKeyLost);
+    assert(asks * kSends * kAirUs <= lm_join::kKeyRestartMs * 1000 / 200);  // 0.5 % of the time
+  }
+  // nor does a request that falls due in the last moment hold the restart back
+  KeyWatch w;
+  uint32_t now = 1000;
+  w.start(now);
+  w.on_answer(now + lm_join::kKeyRestartMs - lm_join::kKeySilentMs - 100, false);
+  assert(key_run(w, now, 5000) == KeyWatch::Action::kRestart);
+}
+
 using lm_join::ApWatch;
 
 // Polls every 20 ms from `from` until something other than kWait, at most `ms`.
@@ -507,6 +620,16 @@ int main(int argc, char **argv) {
                           {"alternate_mac_is_stable_laa_unicast_and_differs",
                            test_alternate_mac_is_stable_laa_unicast_and_differs},
                           {"mac_ladder", test_mac_ladder},
+                          {"a_repeated_association_answer_is_asked_about_at_once",
+                           test_a_repeated_association_answer_is_asked_about_at_once},
+                          {"a_lost_ack_that_the_ap_got_over_changes_nothing",
+                           test_a_lost_ack_that_the_ap_got_over_changes_nothing},
+                          {"silence_after_the_association_is_asked_about_twice",
+                           test_silence_after_the_association_is_asked_about_twice},
+                          {"a_logged_stall_with_an_unconfirmed_request_recovers",
+                           test_a_logged_stall_with_an_unconfirmed_request_recovers},
+                          {"an_ap_that_never_confirms_is_left_to_the_restart",
+                           test_an_ap_that_never_confirms_is_left_to_the_restart},
                           {"answered_auth_never_resends_or_falls_back",
                            test_answered_auth_never_resends_or_falls_back},
                           {"unanswered_auth_resends_every_period", test_unanswered_auth_resends_every_period},
