@@ -94,6 +94,7 @@
 #include "firmware/player_app/identify_blink.h"
 #include "firmware/player_app/mesh_grid.h"
 #include "firmware/player_app/improv_codec.h"
+#include "firmware/player_app/fs_gate.h"     // which messages wait for the fs writer (#2405)
 #include "firmware/player_app/upload_ram.h"  // the RAM upload reassembly (effect / groups / module)
 #include "firmware/player_app/board_caps_res.h"  // board_caps_binaryproto[] / _len
 #include "firmware/player_app/board_id.h"  // which board: the XIAO C6's RF switch (BOARD)
@@ -9981,18 +9982,47 @@ static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t
 static constexpr uint32_t kFsHoldOffUs = 500000;
 static uint32_t g_fs_later_n = 0, g_fs_later_since_us = 0, g_fs_later_max_us = 0;
 
-// A message whose handling touches littlefs (see above).
+static void gm_pre_state(uint32_t *have, uint32_t *absent);  // the module read-ahead (below)
+
+// An effect (a submit_effect frame): whether it reads nothing from the flash, and its module.
+static void fs_gate_effect(fs_gate::Msg *m, const uint8_t *frame, size_t len) {
+  m->effect = true;
+  m->whole = true;
+  m->plain = lm_submit_effect_plain(frame, len);
+  m->import_hash = m->plain ? lm_gm_effect_import_hash(frame, len) : 0;
+}
+
+// A message whose handling touches littlefs (see above; fs_gate.h). A plain submit_effect does
+// not: its save is queued, so the light changes while the previous effect is saved (#2405).
 static bool fs_msg_touches_flash(const uint8_t *msg, size_t len) {
+  fs_gate::Msg m;
   LmUploadChunk ch;
   if (lm_parse_upload_chunk(msg, len, &ch) == 1) {
-    if (ch.kind == 2 || ch.kind == 3 || ch.kind == 4) return ch.last != 0;  // RAM until the last
-    return true;  // a map / topology window streams to a flash file
+    m.upload = true;
+    m.kind = (int)ch.kind;
+    m.last = ch.last != 0;
+    if (m.kind == 2 && m.last) {  // the effect this window completes (the upload's own buffer)
+      m.effect = true;
+      const bool ours = !g_up.staged || lm_upload_touch((uint32_t)millis()) != 0;  // (it sends now)
+      size_t n = 0;
+      const uint8_t *f = ours && strcmp(pcTaskGetName(nullptr), "loopTask") == 0
+                             ? lm_upload_ram::peek_last(g_up, ch.seq, m.kind, msg + ch.payload_off, ch.payload_len, &n)
+                             : nullptr;
+      if (f != nullptr && lm_envelope_arm(f, n) == kArmSubmitEffect) fs_gate_effect(&m, f, n);
+    }
+  } else {
+    const int32_t arm = lm_envelope_arm(msg, len);
+    if (arm == kArmSubmitEffect) {
+      fs_gate_effect(&m, msg, len);
+    } else {
+      m.other_flash = arm == kArmGetStoredMap || (arm >= 40 && arm <= 44)  // a stored map, keypoints
+                      || arm == lm_looks::kArmGet || arm == lm_looks::kArmRemove
+                      || (arm >= 140 && arm <= 142) || (arm >= 92 && arm <= 94) || arm == 154;  // the store
+    }
   }
-  const int32_t arm = lm_envelope_arm(msg, len);
-  if (arm == kArmGetStoredMap) return true;
-  if (arm >= 40 && arm <= 44) return true;  // keypoints
-  if (arm == lm_looks::kArmGet || arm == lm_looks::kArmRemove) return true;
-  return arm == kArmSubmitEffect || (arm >= 140 && arm <= 142) || (arm >= 92 && arm <= 94) || arm == 154;
+  uint32_t have = 0, absent = 0;
+  gm_pre_state(&have, &absent);
+  return fs_gate::touches_flash(m, have, absent);
 }
 
 // The transports' gate (netstack wss, BLE): true = not now, offer it again next pass.
@@ -10594,6 +10624,10 @@ static uint32_t g_gm_pre_hash = 0;
 // The read-ahead found no module for this hash: the load links with none, no flash open
 // under the mutex either (cleared when a module for it is stored).
 static uint32_t g_gm_pre_absent = 0;
+static void gm_pre_state(uint32_t *have, uint32_t *absent) {
+  *have = g_gm_pre_hash;
+  *absent = g_gm_pre_absent;
+}
 
 static void gm_absent_clear(uint32_t hash) {
   if (hash == 0 || hash != g_gm_pre_absent || player_mutex == nullptr) return;
@@ -10683,8 +10717,10 @@ static void fs_prefetch(const uint8_t *msg, size_t len) {
   if (arm == kArmSubmitEffect) gm_prefetch(msg, len);  // the module its load links to
   const bool kp = arm >= 40 && arm <= 44;  // save / delete / list / get / blend keypoints
   // The effect store; the kiosk arms' kiosk_effect_mask (get_kiosk_status, set_kiosk_config,
-  // kiosk_unlock, kiosk_visitor_hello) reads its record headers too.
-  const bool fxs = arm == kArmSubmitEffect || (arm >= 140 && arm <= 142) || (arm >= 92 && arm <= 94) || arm == 154;
+  // kiosk_unlock, kiosk_visitor_hello) reads its record headers too. A plain submit_effect
+  // reads none (it may run while the writer writes: fs_gate.h, #2405).
+  const bool fxs = (arm == kArmSubmitEffect && !lm_submit_effect_plain(msg, len)) || (arm >= 140 && arm <= 142) ||
+                   (arm >= 92 && arm <= 94) || arm == 154;
   if (!kp && !fxs) return;
   uint32_t key = 0;
   if (kp) {
