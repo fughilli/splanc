@@ -425,6 +425,38 @@ def main_group_last(syms, block, rules_text):
     }
 
 
+# The per-LED shade loop (main.cpp shade_leds): its own function, pinned outside main.cpp's group.
+# Inlined into render_task, the lines that run once per LED moved with every change to the code
+# ahead of render_task: #2633's +94 B in cache_lock.h moved them 98 B and fx_bench_groups'
+# grp_helper rose ~16 % locked with nothing changed on the group path.
+SHADE_LOOP = "_ZL10shade_leds"
+SHADE_ENTRY = "lm_fx_shade"
+
+
+def shade_loop_pinned(syms, block, g, rules_text):
+    """{name: why} for a shade loop that is missing, unpinned, in main.cpp's group, or inlined
+    back into a function of that group (which then calls lm_fx_shade itself)."""
+    loop = [n for n in syms if n.startswith(SHADE_LOOP)]
+    bad = {
+        n: "not in the pinned block: pin it in ld/esp32c6_iram_to_flash.txt"
+        for n in loop
+        if n not in block
+    }
+    if not loop:
+        bad[SHADE_LOOP] = "missing: the per-LED loop was inlined or renamed (keep it noinline)"
+    globs = main_group_globs(rules_text) or []
+    group = {n for n in block if any(fnmatch.fnmatchcase(n, x) for x in globs)}
+    for n in loop:
+        if n in group:
+            bad[n] = "pinned in main.cpp's group: it moves whenever that code grows"
+    for n in sorted(group):
+        if SHADE_ENTRY in g.get(n, ()):
+            bad[n] = (
+                f"calls {SHADE_ENTRY} itself: the per-LED loop is back in main.cpp's frame code"
+            )
+    return bad
+
+
 def check(objdump, elf, rules_text):
     syms = symbols(objdump, elf)
     globs = pin_globs(rules_text)
@@ -437,6 +469,7 @@ def check(objdump, elf, rules_text):
     cold = re.compile("|".join(COLD))
     g = calls(objdump, elf)
     bad = main_group_last(syms, block, rules_text)
+    bad.update(shade_loop_pinned(syms, block, g, rules_text))
     for n in sorted(block):
         for c in g.get(n, ()):
             if c in syms and syms[c][0] >= end and not cold.search(c):
