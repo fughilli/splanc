@@ -1,7 +1,7 @@
 /**
- * Show mode and updates. A lamp in show mode refuses an update until the connection has given
+ * Kiosk mode and updates. A lamp in kiosk mode refuses an update until the connection has given
  * the owner password. That unlock belongs to the one connection: the lamp forgets it when the
- * connection ends, and its stored show mode settings and guest code are not touched. This keeps
+ * connection ends, and its stored kiosk settings and guest code are not touched. This keeps
  * it to the update: `lock` ends a connection that is still unlocked because of it.
  */
 

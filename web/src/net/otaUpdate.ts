@@ -129,7 +129,7 @@ export interface OtaProgress {
 }
 
 export interface OtaOptions {
-  /** Unlocks a lamp in show mode with its owner password, which this app may know. False: it
+  /** Unlocks a lamp in kiosk mode with its owner password, which this app may know. False: it
    * doesn't. Asked whenever the lamp says that it is locked: that is per connection. */
   unlock?: () => Promise<boolean>;
   /** The lamp is about to be sent to its separate updater (never called for a device that
@@ -427,7 +427,7 @@ async function unlockedBegin(dev: OtaDevice, manifest: Uint8Array, opts: OtaOpti
   } catch (e) {
     if ((e as { code?: string } | null)?.code !== "kiosk_locked") throw e;
     if (!(await opts.unlock?.())) {
-      throw new OtaError("kiosk_locked", "This lamp is in show mode and locked. Unlock it with its owner password in its details, then start the update again. Nothing was changed.");
+      throw new OtaError("kiosk_locked", "This lamp is in kiosk mode, and this app doesn't have its password. Start the update on the phone or computer that set up kiosk mode, or unlock the lamp first: its details show how. Nothing was changed.");
     }
     return begin();
   }

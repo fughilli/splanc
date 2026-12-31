@@ -261,7 +261,7 @@ test("a lamp that never confirmed its new firmware: switched off and on once, th
   }
 });
 
-test("a lamp in show mode: unlocked again after each restart, and left alone without its password", async () => {
+test("a lamp in kiosk mode: unlocked again after each restart, and left alone without its password", async () => {
   const locked = (lamp: Lamp): OtaDevice => {
     let open: WelcomeMessage | null = null; // the connection that is unlocked
     const gate = <A extends unknown[], T>(f: (...a: A) => Promise<T>) => (...a: A): Promise<T> =>

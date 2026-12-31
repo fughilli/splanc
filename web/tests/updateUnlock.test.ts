@@ -1,4 +1,4 @@
-/** An update never leaves a lamp in show mode unlocked (net/updateUnlock.ts). */
+/** An update never leaves a lamp in kiosk mode unlocked (net/updateUnlock.ts). */
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

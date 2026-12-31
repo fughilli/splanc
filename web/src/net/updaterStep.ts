@@ -176,7 +176,7 @@ export function checkedPackages(pkgs: LoaderPackages, app: Uint8Array): Required
 
 const isLocked = (e: unknown): boolean => (e as { code?: string } | null)?.code === "kiosk_locked";
 
-/** A lamp in show mode is unlocked per connection, and this flow has several: `unlock` is asked
+/** A lamp in kiosk mode is unlocked per connection, and this flow has several: `unlock` is asked
  * again whenever the lamp says that it is locked. False: this app doesn't know its password. */
 export function unlocking(dev: OtaDevice, unlock: () => Promise<boolean>): OtaDevice {
   const open = async <T>(question: () => Promise<T>): Promise<T> => {
@@ -209,7 +209,7 @@ export function unlocking(dev: OtaDevice, unlock: () => Promise<boolean>): OtaDe
     ...(dev.expectRestart ? { expectRestart: () => dev.expectRestart!() } : {}),
   };
 }
-const LOCKED_TEXT = "This lamp is in show mode and locked. Unlock it with its owner password in its details, then finish the update on its page.";
+const LOCKED_TEXT = "This lamp is in kiosk mode, and this app doesn't have its password. Finish the update on the phone or computer that set up kiosk mode, or unlock the lamp first: its details show how.";
 
 /** Puts the release's updater on the lamp. "new": it is in place and checked. "earlier": it
  * didn't start on this lamp, which now has the previous release's. */
