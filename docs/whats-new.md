@@ -5,6 +5,67 @@ it in depth. The full history is in the git log and [`WORKLOG.md`](../WORKLOG.md
 
 ## December 2026
 
+### App 1.25.0
+
+Gets your lamps ready for firmware 1.20.0, and says more clearly what is wrong when a lamp
+doesn't do what you expect. Update the app first, then the lamps.
+
+#### Ready for firmware 1.20.0
+
+- **The update brings the newer updater too.** The updater is the small part of the lamp that
+  installs updates. After the firmware, the app puts the newer one on the lamp and shows both
+  parts in one list of steps. The light goes off a few times. If you put it off, the lamp
+  works normally, and its page offers to finish later. This part needs Wi-Fi. For ESP32-C6
+  lamps. (#2619)
+- **An interrupted update can be finished over Bluetooth,** also when the lamp's Wi-Fi is
+  gone. For lamps that have the newer updater. (#2423)
+- **Updating a lamp locked in kiosk mode works.** The app unlocks it with the password it
+  keeps, and the lamp is locked again afterwards. Without the password, the app says at once
+  what to do. Before, the update only waited. (#2619)
+- **Clean up saved looks.** If a lamp has no room for another look, the app shows the looks
+  of effects it doesn't know, and you choose which ones to remove. (#2393)
+- **Forgot the kiosk password?** A locked lamp's page shows how its power switch opens it
+  again. You can turn this off in the kiosk setup. (#2415)
+- **A lamp left in an old mesh** can be taken out without a USB cable. Its page shows the
+  steps. (#2639)
+- **ESP32-P4 lamps:** a lamp that couldn't start and is waiting for an update says so and has
+  an Update button. (#2460)
+
+#### Maps and previews
+
+- **The map page says when the lamp doesn't have the map,** why, and has a button to send it
+  again. The line stays until the lamp has confirmed the map. (#2563)
+- **Previews know the lamp's LED groups.** Effects that use groups now look right in the
+  editor, the effects list, Show mode and Acid Mode, and the AI sees them the same way.
+  (#2579 #2611)
+
+#### Meshes
+
+- **A lamp that can't hear the others** says so in words, and what helps: move it closer, or
+  check that the others are on. (#2602)
+- **A lamp with an older mesh key** says so, and you can remove it and add it again. A lamp
+  that is still joining can be removed too. (#2439)
+- **A lamp that can't join its mesh** says after a minute that it isn't in yet, and what to do:
+  remove it and add it again. (#2452)
+
+#### Bringing a lamp back
+
+- **An Android phone's hotspot works too,** if you don't have a second router. The page
+  shows the steps and where to find the lamp's address. (#2411)
+
+#### Fixed
+
+- The setup for a new fixture no longer opens for a lamp that is already set up. (#2424)
+- With an effect that has very many controls (about 15 or more), the app no longer keeps
+  reconnecting. With firmware up to 1.19.5 the connection can still drop twice; then the app
+  says that it can't show this effect's controls. (#2432)
+- The app asks for access to MIDI devices only if you have set up a controller. (#2601)
+- The AI's cost hints for an effect no longer name work the effect doesn't do. (#2564)
+- If a lamp refuses a firmware version for a reason the app doesn't know, the app now says what
+  to do and shows the code. Before, you saw only the code. (#2619)
+- A lamp that can't go back to an older firmware version now says why. (#2367)
+- Settings, Splanc AI credits and About link to the privacy notice. (#2528)
+
 ### App 1.24.0
 
 Updates get through on shaky Wi-Fi, and the app helps you more when a lamp was off or got
