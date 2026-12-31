@@ -458,8 +458,9 @@ So the best of several is a good lock. A light effect (unlocked frame at most `k
 relocks at least `kConfirm` = 7 times and keeps a lock that is within 1/40 of the best once
 `kMatches` = 4 earlier relocks agree with it. A best seen only once may come from lighter frames; it
 is outvoted when `kOutvote` = 6 relocks agree with the slower one. A best that another relock agrees
-with is the cost of a real lock and cannot be outvoted. There are at most `kLightTries` = 16 relock
-frames, or `kBestTries` = 24 once two relocks agree on the best: about 20 or 32 ms of boosted time,
+with is the cost of a real lock and cannot be outvoted, also not after a lone lighter one became the best;
+the good lock itself may outvote that one. There are at most `kLightTries` = 16 relock
+frames, or `kBestTries` = 24 once two relocks agreed on the best: about 20 or 32 ms of boosted time,
 in single frames at least 8 frames apart; usually 7 to 9. If none agreed by then, the last lock is
 kept if it is faster than unlocked. If none of the first `kRejectTries` = 8 is faster than unlocked,
 it stops there. A heavy effect keeps the two-relock rule.

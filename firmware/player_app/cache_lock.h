@@ -146,10 +146,11 @@ int lock_range(Regs &r, uint32_t start, uint32_t end, bool unlock) {
 // agree with it. The numbers are for an image where 27 % of the relocks are bad (trains 1230-654
 // and 655: four relocks, two agreeing, kept a bad lock in 2 of 4 runs of 100 loads). A best from
 // lighter frames, which no real lock matches, is outvoted by kOutvote relocks that agree with the
-// one kept. A best that another relock agrees with is a real lock's cost and is never outvoted:
+// one kept. A best that another relock agrees with is a real lock's cost and is never outvoted,
+// also when a lone lighter one becomes the best after it:
 // bad relocks can also come in a row (train 1231-716: 7 and 8 at ~153k after two or more at 140k,
-// and six of them outvoted the good ones). At most kLightTries relock frames, kBestTries while the
-// best is a real one, each a cold frame of ~1.3 ms; if none of the first kRejectTries is faster
+// and six of them outvoted the good ones). At most kLightTries relock frames, kBestTries once there
+// was a real best, each a cold frame of ~1.3 ms; if none of the first kRejectTries is faster
 // than unlocked, no more.
 //
 // A light effect's kept lock is rechecked: kRecheckFrames after it was kept, in a quiet stretch
@@ -164,7 +165,7 @@ class Prober {
   static constexpr uint32_t kProbe = 8;
   static constexpr uint32_t kTries = 4;   // relock frames per probe of a heavy effect, at most
   static constexpr uint32_t kLightTries = 16;  // the same for a light one (u <= kBoostMaxCycles)
-  static constexpr uint32_t kBestTries = 24;   // the same once another relock agrees with the best
+  static constexpr uint32_t kBestTries = 24;   // the same once two relocks agreed on the best
   static constexpr uint32_t kRejectTries = 8;  // the same while no lock was faster than unlocked
   static constexpr uint32_t kConfirm = 7;      // relock frames a light effect's kept lock needs
   static constexpr uint32_t kMatches = 4;      // earlier relocks that must agree with it
@@ -267,12 +268,12 @@ class Prober {
           near += l_ + tol >= seen_[i] && l_ <= seen_[i] + tol;
           with_best += seen_[i] <= best_ + tol;
         }
-        const bool best_real = with_best >= 2;  // another relock agrees with the best
+        if (with_best >= 2) real_ = best_;  // two relocks agreed on it: a real lock's cost
         const bool light = u_ <= kBoostMaxCycles;
         const bool any_fast = fast || best_ <= u_;
-        const uint32_t most = !light ? kTries : !any_fast ? kRejectTries : best_real ? kBestTries : kLightTries;
+        const uint32_t most = !light ? kTries : !any_fast ? kRejectTries : real_ ? kBestTries : kLightTries;
         const bool at_best = best_ == UINT32_MAX || l_ <= best_ + tol;
-        const bool enough = at_best ? near >= kMatches : near >= kOutvote && !best_real;
+        const bool enough = at_best ? near >= kMatches : near >= kOutvote && (!real_ || l_ <= real_ + real_ / kAgree);
         v->agreed = fast && (light ? tries_ >= kConfirm && enough : near >= 1);
         if (l_ < best_) best_ = l_;
         seen_[tries_ - 1] = l_;
@@ -442,7 +443,7 @@ class Prober {
 
   void start_probe() {
     checking_ = false, check_wait_ = 0;
-    state_ = kProbeU, k_ = 0, u_ = UINT32_MAX, tries_ = 0, best_ = UINT32_MAX;
+    state_ = kProbeU, k_ = 0, u_ = UINT32_MAX, tries_ = 0, best_ = UINT32_MAX, real_ = 0;
   }
 
   State state_ = kOff;
@@ -450,6 +451,7 @@ class Prober {
   bool locked_ = false;
   uint32_t gen_ = 0, k_ = 0, u_ = UINT32_MAX, l_ = UINT32_MAX, bad_ = 0, tries_ = 0, r_ = 0;
   uint32_t best_ = UINT32_MAX;
+  uint32_t real_ = 0;  // the lowest best two relocks of this generation agreed on, 0: none yet
   uint32_t seen_[kBestTries] = {};  // each relock's l this generation, seen_[0..tries_-1]
   uint32_t kept_ = 0, rejected_ = 0, reprobed_ = 0, redone_ = 0, cut_ = 0, retries_ = 0;
   bool retried_ = false;     // this generation already had its retry after a cut

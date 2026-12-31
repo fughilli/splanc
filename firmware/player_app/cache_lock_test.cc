@@ -304,6 +304,44 @@ void a_best_seen_once_is_outvoted_and_one_seen_twice_is_not() {
   assert(!v.keep && v.retry && !q.locked());
 }
 
+void a_lone_light_best_does_not_end_the_protection() {
+  // Two relocks agree at 140k, bad ones follow, then one from lighter frames at 130k (try 17) is
+  // the best. The bad level still outvotes nothing, and the tries still go up to kBestTries.
+  for (uint32_t light : {3u, 10u, 17u}) {
+    Prober p;
+    std::vector<A> acts;
+    frames(p, 1, Prober::kProbe, 188000, &acts);
+    for (uint32_t t = 1; t < Prober::kBestTries; t++) {
+      auto v = relock(p, 1, 203684, t <= 2 ? 140000 : t == light ? 130000 : 153000, &acts);
+      assert(!v.keep && v.retry && !p.locked());
+    }
+  }
+  // A lock at the agreed level is a good one: it may outvote the lone best, which it doesn't
+  // match. It needs the same kOutvote partners as against any best seen once.
+  Prober q;
+  std::vector<A> acts;
+  frames(q, 1, Prober::kProbe, 188000, &acts);
+  Prober::Verdict v;
+  for (uint32_t l : {140000, 140100, 130000, 140200, 140000, 140300, 140100}) {
+    v = relock(q, 1, 203684, l, &acts);
+    assert(!v.keep && v.retry);
+  }
+  v = relock(q, 1, 203684, 140200, &acts);
+  assert(v.keep && v.agreed && q.l() == 140200 && q.tries() == Prober::kOutvote + 2);
+  // Agreed on in the end, the light level is the real one, and 140k no longer passes.
+  Prober w;
+  frames(w, 1, Prober::kProbe, 188000, &acts);
+  for (uint32_t l : {140000, 140100, 130000, 130100, 140200, 140000, 140300, 140100, 140200, 140000}) {
+    v = relock(w, 1, 203684, l, &acts);
+    assert(!v.keep && v.retry);
+  }
+  // The next generation starts without it.
+  w.begin(2), w.end(188000, &v);
+  frames(w, 2, Prober::kProbe - 1, 188000, &acts);
+  for (uint32_t i = 0; i < Prober::kConfirm; i++) v = relock(w, 2, 203684, 153000, &acts);
+  assert(v.keep && v.agreed);
+}
+
 void a_real_best_gets_kBestTries_then_the_last_fast_lock_is_kept() {
   Prober p;
   std::vector<A> acts;
@@ -836,6 +874,7 @@ int main() {
   four_bad_relocks_in_a_row_are_not_kept();
   bad_relocks_in_a_row_do_not_outvote_a_real_best();
   a_best_seen_once_is_outvoted_and_one_seen_twice_is_not();
+  a_lone_light_best_does_not_end_the_protection();
   a_real_best_gets_kBestTries_then_the_last_fast_lock_is_kept();
   a_bad_kept_lock_is_repaired_later();
   a_good_kept_lock_is_rechecked_kRechecks_times();
