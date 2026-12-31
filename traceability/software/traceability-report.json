@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6751,
+    "test_cases": 6758,
     "test_cases_owned": 1123,
-    "test_cases_unowned": 5628,
+    "test_cases_unowned": 5635,
     "test_cases_quarantined": 0,
     "gaps": 181
   },
@@ -4710,7 +4710,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1976,
+        "cases": 1983,
         "owned": 238,
         "quarantined": 0,
         "owners": [
@@ -39911,6 +39911,76 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_rejoin_loop_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_a_bad_lock_counts_when_it_is_kept_even_if_a_recheck_repairs_it",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_relock_force_core::test_a_bad_lock_counts_when_it_is_kept_even_if_a_recheck_repairs_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_relock_force_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_a_very_bad_or_slower_lock_and_a_late_frame_fail_under_either_bar",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_relock_force_core::test_a_very_bad_or_slower_lock_and_a_late_frame_fail_under_either_bar",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_relock_force_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_good_locks_pass_and_loads_without_one_are_counted",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_relock_force_core::test_good_locks_pass_and_loads_without_one_are_counted",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_relock_force_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_one_bad_lock_fails_and_the_other_bar_does_not_count",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_relock_force_core::test_one_bad_lock_fails_and_the_other_bar_does_not_count",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_relock_force_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_the_ceilings_hold",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_relock_force_core::test_the_ceilings_hold",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_relock_force_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_the_next_load_comes_before_the_first_recheck",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_relock_force_core::test_the_next_load_comes_before_the_first_recheck",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_relock_force_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_relock_force_core::test_too_few_kept_locks_fail_with_the_count",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_relock_force_core::test_too_few_kept_locks_fail_with_the_count",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_relock_force_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_repeat_run::test_a_result_of_this_attempt_beats_a_carried_one",
