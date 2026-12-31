@@ -40,6 +40,7 @@ from contextlib import ExitStack
 
 import hitl_led_timing as T
 import mesh_driver_ram_core as core
+from ble_lock_core import PROVISION_LOCK_WAIT_S, ssh_limit_s
 from hitl_client import Reservation
 from hitl_mesh_invite import Tool, admin_msg
 from hitl_mesh_smoke import MeshDut, _wait_lease
@@ -110,9 +111,10 @@ class Lamp:
         t0 = time.monotonic()
         p = self.res.ssh(
             f"PYTHONPATH={self.res.tmp} python3 {self.res.tmp}/hitl_ble_player.py exchange "
-            f"--frames-b64 {frames} --timeout 60 --address {self.ble}",
+            f"--frames-b64 {frames} --timeout 60 --address {self.ble} "
+            f"--lock-wait {PROVISION_LOCK_WAIT_S:g}",
             capture=True,
-            timeout=300,
+            timeout=ssh_limit_s(240, PROVISION_LOCK_WAIT_S),
         )
         try:
             r = json.loads((p.stdout or "").strip().splitlines()[-1])
