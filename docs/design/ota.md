@@ -652,6 +652,12 @@ The sensor core landed on client 48–56 and server 27–30, and #325's firmware
 ramps take client 60–62 and server 40. These numbers leave client 57–69 and
 server 31 free for other in-flight branches.
 
+`ota_reboot{TARGET_APP}` to a running C6 app restarts it plainly (`REBOOTING`, then a
+restart 0.4 s later, not through the loader), so a client can collect the clean starts a
+loader write needs. A pending restart into the loader is called off instead (`IDLE`).
+It is refused with `IDLE` and `not_proven`, `loader_writing`, `safe_start` or `not_settled`
+(this start not yet counted good, about 20 s after it).
+
 **Flow:**
 
 1. `ota_begin` to the app gets `REBOOTING`.

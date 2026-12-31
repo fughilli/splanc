@@ -1490,6 +1490,7 @@ py_binary(
         "improv.py",
         "mesh_serial_bridge.py",
         "plasmaHueFixed.fxb",
+        "//fx_compiler:fx_compile",  # the plain phase's effect
         "@hitl_reserve//cmd/hitl",
     ],
     imports = ["."],
@@ -5148,6 +5149,24 @@ py_binary(
     main = "hitl_p4_bare_start.py",
     tags = ["manual"],
     deps = [":p4_release_gate_lib"],
+)
+
+# A setting changed right before a planned restart comes back on a P4 (#2615): one
+# esp32p4-c6 unit, back on the published release at the end.
+py_binary(
+    name = "p4_restart_save",
+    srcs = ["hitl_p4_restart_save.py"],
+    data = [
+        "hitl_ble_player.py",
+        "hitl_improv.py",
+        "improv.py",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    imports = ["."],
+    main = "hitl_p4_restart_save.py",
+    tags = ["manual"],
+    deps = [":p4_bare_start_lib"],
 )
 
 # A P4 + C6 mesh member keeps an effect loaded on it directly through gateway catch-ups
