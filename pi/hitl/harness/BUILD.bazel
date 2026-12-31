@@ -1505,6 +1505,24 @@ py_binary(
     ],
 )
 
+# hitl_crash_guard.py for its host test (//pi/hitl/tests:crash_guard_test), without the image.
+py_library(
+    name = "crash_guard",
+    testonly = True,
+    srcs = [
+        "hitl_crash_guard.py",
+        "hitl_ota.py",
+        "hitl_safe_start.py",
+    ],
+    imports = ["."],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # A crash loop that safe settings don't cure leaves the lamp reachable (#1974): (a) no stored
 # Wi-Fi: one loader visit, ended over Bluetooth, then the app, rescued over Bluetooth; (b) stored Wi-Fi out of reach, Bluetooth
 # usable: one loader visit, then the app, rescued over Bluetooth; (c) a crash before Bluetooth:

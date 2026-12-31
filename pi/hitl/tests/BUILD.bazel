@@ -338,6 +338,13 @@ py_test(
 
 # hitl_loader_write.py on fakes (#2501 review): the factory-sector check and the restore's report.
 py_test(
+    name = "crash_guard_test",
+    srcs = ["test_crash_guard.py"],
+    main = "test_crash_guard.py",
+    deps = ["//pi/hitl/harness:crash_guard"],
+)
+
+py_test(
     name = "loader_write_test",
     srcs = ["test_loader_write.py"],
     main = "test_loader_write.py",
