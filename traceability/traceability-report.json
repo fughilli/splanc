@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6845,
+    "test_cases": 6846,
     "test_cases_owned": 1169,
-    "test_cases_unowned": 5676,
+    "test_cases_unowned": 5677,
     "test_cases_quarantined": 0,
     "gaps": 243
   },
@@ -4620,6 +4620,14 @@
         "ran": true
       },
       "//pi/hitl/tests:loader_write_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/tests:p4_bare_start_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -46709,6 +46717,16 @@
     {
       "case": "//pi/hitl/tests:loader_write_test#[target]",
       "target": "//pi/hitl/tests:loader_write_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/tests:p4_bare_start_test#[target]",
+      "target": "//pi/hitl/tests:p4_bare_start_test",
       "path": "[target]",
       "owner": null,
       "via": null,
