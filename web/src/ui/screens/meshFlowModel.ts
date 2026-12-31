@@ -3,6 +3,8 @@
  * screen is meshFlow.ts).
  */
 
+import { WAY_OUT_STEPS } from "../../net/mesh";
+
 export type MeshFlowMode = "new" | "add";
 export type MeshFlowStep = "intro" | "pick" | "name" | "setup" | "joined";
 
@@ -27,7 +29,7 @@ export function joinAnywayText(names: string[]): string {
 export function provisionFailureText(code: string, fallback: string): string {
   switch (code) {
     case "MESH_ADMIN_LOCKED":
-      return "It already belongs to a mesh made on another phone. Remove it there first, or reset its mesh from its USB console (MESH LEAVE).";
+      return `It already belongs to a mesh made on another phone. Remove it there first. If that phone is gone: ${WAY_OUT_STEPS} Then try again here. (This needs up-to-date firmware on it.)`;
     case "MESH_ADMIN_UNSUPPORTED":
       return "This fixture can't join a mesh (its firmware has no device key yet). Update it, then try again.";
     case "MESH_ADMIN_NO_MEMORY":

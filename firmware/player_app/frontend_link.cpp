@@ -557,6 +557,12 @@ void frontend_link_poll() {
   }
 }
 
+// The app used the way out of an old mesh (mesh_glue.h): the P4 shows it, so it hears it.
+extern "C" void lm_mesh_way_out_used(uint8_t how) {
+  const uint8_t b[2] = {LK_OP_WAY_OUT_USED, how};
+  send_frame(LK_LINK, 0, 0, b, sizeof b);
+}
+
 void frontend_link_set_identity(const char *mac, const char *name) {
   const size_t m = strnlen(mac, 17), n = strnlen(name, 32);
   g_ident[0] = LK_OP_NAME;

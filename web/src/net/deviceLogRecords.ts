@@ -125,6 +125,7 @@ export const INCIDENT_KINDS: readonly string[] = [
   "storage_lost",
   "effect_cut",
   "kiosk_off",
+  "mesh_way_out",
 ];
 
 export const MESH_ROLES = ["off", "listening", "member", "gateway"] as const;
@@ -314,6 +315,12 @@ export function incidentTitle(r: IncidentRecord): string {
       return `couldn't finish the effect for ${r.arg} LED${r.arg === 1 ? "" : "s"}. It may contain a loop that never ends: choose another effect or turn the lamp off`;
     case 13:
       return "kiosk mode was turned off by switching the lamp off and on";
+    case 14: {
+      const what = r.tag.startsWith("left") ? "taken out of its mesh" : "added to a mesh";
+      const via = r.tag.endsWith(":ble") ? "Bluetooth" : "Wi-Fi";
+      const at = r.arg ? ` on ${new Date((r.arg >>> 0) * 1000).toLocaleString()}` : "";
+      return `${what} over ${via}${at}, after it was switched off and on 6 times`;
+    }
     default:
       return r.kindName.replace(/_/g, " ");
   }
@@ -344,9 +351,9 @@ function storageLostText(r: Pick<IncidentRecord, "tag" | "arg" | "code">): strin
   }
 }
 
-/** Kinds that are normal (a requested restart): no Report button. */
+/** Kinds that are normal (a requested restart, a use of the way out of a mesh): no Report button. */
 export function incidentAbnormal(r: Pick<IncidentRecord, "kind">): boolean {
-  return r.kind !== 4 && r.kind !== 13 && r.kind !== 0;
+  return r.kind !== 4 && r.kind !== 13 && r.kind !== 14 && r.kind !== 0;
 }
 
 /** The detail parts: heap, signal, session, P4, mesh, loop, where. */

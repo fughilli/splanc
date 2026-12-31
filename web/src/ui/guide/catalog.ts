@@ -864,8 +864,10 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "password. On another phone, **Use a mesh from another phone** adds the mesh there, so " +
             "both can manage it.",
           "Without that backup only the phone or browser that created a mesh can manage it. If its " +
-            "data is cleared, reset each fixture's mesh from its USB console (`MESH LEAVE`) and " +
-            "create a new one.",
+            "data is cleared, take each fixture out of the mesh yourself and create a new one: switch " +
+            "it off and on 6 times, on for about 3 seconds each time. It blinks, and its first light " +
+            "pulses for 2 minutes. In that time open the fixture in the app and tap **Take it out of " +
+            "this mesh**. The switching alone changes nothing.",
         ],
       },
     ],

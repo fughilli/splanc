@@ -199,7 +199,8 @@ unlock does not re-enable it; disable the kiosk first.
 - **Recovery:** the USB serial console `kiosk off` disables the kiosk (persisted)
   and drops all unlocks. `kiosk status` (or bare `kiosk`) prints the state.
 - **Recovery without a cable** (`power_rhythm_core.h`, #2294): switching the lamp off and
-  on in a set rhythm turns kiosk mode off and nothing else. `set_kiosk_config.power_unlock`
+  on in a set rhythm turns kiosk mode off and nothing else (on a lamp in a mesh the same rhythm also
+  opens the way out of it, mesh.md "The way out"). `set_kiosk_config.power_unlock`
   (default on) switches this off; `kiosk_status` always reports it, so a missing field
   means firmware without it. Whoever can reach the switch can do it: that is the point,
   and the reason for the setting.
@@ -212,7 +213,7 @@ unlock does not re-enable it; disable the kiosk first.
     watchdog or a restart by the firmware. 10 s of steady power end the row.
   - The count is one small record in NVS, written once per counted start, 1 s into it
     (the start that completes the rhythm: once more at 12 s), and only while there is a
-    lock the rhythm may take off. It is removed again after 10 s, without a new record. A store that is full or fails
+    lock the rhythm may take off or the lamp is in a mesh. It is removed again after 10 s, without a new record. A store that is full or fails
     neither delays the start nor takes a lock off.
   - Lamps on one switch all do it together. The app's help gives times with room on both
     sides (5 s off, 5 s on, then half a minute), so it works without seeing the light.

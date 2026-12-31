@@ -73,6 +73,8 @@ enum Kind : uint8_t {
   kStorageLost = 11,
   kEffectCut = 12,    // LEDs the running effect gave no colour: over the step limit, or faulty (arg = LEDs)
   kKioskOff = 13,     // kiosk mode was turned off with the power rhythm (power_rhythm_core.h)
+  kMeshWayOut = 14,   // taken out of its mesh, or added to one, through the way out (power_rhythm_core.h:
+                      // tag "left" / "added" + ":wifi" / ":ble", arg = unix time, 0 unknown)
   kTest = 15,         // the console's INCIDENT TEST (bench / HITL)
   kKinds = 16,        // the rate limiter's table size (room to grow)
 };
@@ -474,6 +476,7 @@ inline const char *kind_name(uint8_t kind) {
     case kBootDied: return "Boot died";
     case kEffectCut: return "Effect cut";
     case kKioskOff: return "Kiosk mode off";
+    case kMeshWayOut: return "Mesh changed after the switch rhythm";
     case kTest: return "Test";
     default: return "Incident";
   }
