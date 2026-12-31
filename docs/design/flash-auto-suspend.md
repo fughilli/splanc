@@ -454,27 +454,37 @@ whole relock frame. The relock frame of a bad one takes no longer (`r`), and the
 few fixed levels, so two bad relocks can agree. How often it happens depends on the image: 1-3 % of
 the relocks on main, with 0-3 bad locks kept per run of 100; 8 % and 3-7 on train 1229-629.
 
-One relock says nothing about the next: after a bad first one, 5 of 104 second ones were bad,
-after a good one 63 of 1718. So the best of several is a good lock. A light effect (unlocked frame
-at most `kBoostMaxCycles`) relocks at least `kConfirm` = 5 times and keeps a lock that is within
-1/40 of the best once `kMatches` = 3 earlier relocks agree with it. A best from lighter frames is
-outvoted when `kOutvote` = 6 relocks agree with the slower one. There are at most `kLightTries` = 16
-relock frames, about 20 ms of boosted time in single frames at least 8 frames apart; usually 5 to 8.
-If none of the first `kRejectTries` = 8 is faster than unlocked, it stops there. A heavy effect keeps
-the two-relock rule.
+So the best of several is a good lock. A light effect (unlocked frame at most `kBoostMaxCycles`)
+relocks at least `kConfirm` = 7 times and keeps a lock that is within 1/40 of the best once
+`kMatches` = 4 earlier relocks agree with it. A best seen only once may come from lighter frames; it
+is outvoted when `kOutvote` = 6 relocks agree with the slower one. A best that another relock agrees
+with is the cost of a real lock and cannot be outvoted. There are at most `kLightTries` = 16 relock
+frames, or `kBestTries` = 24 once two relocks agree on the best: about 20 or 32 ms of boosted time,
+in single frames at least 8 frames apart; usually 7 to 9. If none agreed by then, the last lock is
+kept if it is faster than unlocked. If none of the first `kRejectTries` = 8 is faster than unlocked,
+it stops there. A heavy effect keeps the two-relock rule.
 
 The first version of this rule (four relocks, one other agreeing) was sized for 8 % bad relocks. On
 30 December 26-29 % were bad (trains 1230-654 and 655, four boards), and 2 of the 4 runs kept a bad
 lock, 5 % slow. Each relock was still independent of the one before. Drawn from those runs' costs,
-the old rule keeps a bad lock in 0.48 % of the generations, the new one in 0.05 %, for 5.9 relocks on
-average instead of 4.4.
+that rule keeps a bad lock in 0.48 % of the generations, the second version (at least 5 relocks, 3
+agreeing, 6 to outvote any best, at most 16) in 0.05 %, for 5.9 relocks on average instead of 4.4.
 
-On a board (c6-70c6bc, one hold, the image shifted by 1, 2, 4 and 6 KB): 20 to 35 % of the relocks
+The second version on a board (c6-70c6bc, one hold, the image shifted by 1, 2, 4 and 6 KB): 20 to 35 % of the relocks
 were bad, 26 % over all four, and none of 347 kept locks. The old rule, applied to the same relocks,
 keeps 2 bad ones. The relock frame is as long as before (median 203 k cycles, worst 237.5 k; before
 237.2 k). A lock is kept a median of 1.2 s after the first relock's result instead of 0.8 to 1.0 s,
 at worst after 2.6 s instead of 1.6 s; in between the effect runs locked, except for the relock
 frames.
+
+**Bad relocks can come in a row.** On 31 December (train 1231-716) `relock_force` kept one bad lock on
+each of three boards, 5 to 9 % slow. In two of them good relocks came first and agreed (four at 139 to
+142 k; two at 140.6 k), then 7 and 8 bad ones followed, and six of those outvoted the good ones. In the
+third the first five were all bad and three agreed. So relocks are not always independent, and a
+count alone does not help against a long row. That is why a best with a second relock behind it can no
+longer be outvoted, and why a lock now needs 7 relocks and 4 that agree. What makes bad relocks
+follow each other is not known. A row of 7 bad ones at the start of a generation can still pass; the
+recheck below is for that.
 
 **A kept lock is rechecked.** `kRecheckFrames` = 240 frames after a light effect's lock was kept,
 in a quiet stretch with no flash write in progress, one more relock frame runs. As fast as the old
