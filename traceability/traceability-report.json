@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6939,
+    "test_cases": 6941,
     "test_cases_owned": 1184,
-    "test_cases_unowned": 5755,
+    "test_cases_unowned": 5757,
     "test_cases_quarantined": 0,
     "gaps": 251
   },
@@ -4653,7 +4653,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1974,
+        "cases": 1976,
         "owned": 238,
         "quarantined": 0,
         "owners": [
@@ -41118,6 +41118,16 @@
       "file": "pi/hitl/tests/test_ota_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_copied_files_come_from_the_flash_not_from_the_console",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ota_core::test_copied_files_come_from_the_flash_not_from_the_console",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ota_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_gate_verdicts",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ota_core::test_gate_verdicts",
@@ -41141,6 +41151,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_the_loader_refuses_a_bad_signature",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ota_core::test_the_loader_refuses_a_bad_signature",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ota_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_the_search_on_the_rig_finds_the_record_in_raw_flash",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ota_core::test_the_search_on_the_rig_finds_the_record_in_raw_flash",
       "owner": null,
       "via": null,
       "status": "passed",
