@@ -36,7 +36,7 @@ import { isPartialMap, listedLeds } from "../geom/mapComplete";
 export interface StoredMapSource {
   readonly isConnected: boolean;
   readonly welcome: { mac?: string; deviceName?: string; features?: string[] } | null;
-  peekStoredMap(): Promise<{ totalLen: number; hasTopology: boolean; prefix: Uint8Array }>;
+  peekStoredMap(): Promise<{ totalLen: number; hasTopology: boolean; prefix: Uint8Array; groupsHash?: number }>;
   pullStoredMap(onProgress?: (done: number, total: number) => void): Promise<MappingBundle>;
 }
 
@@ -238,7 +238,7 @@ export class DeviceMapService {
       totalLen: p.totalLen,
       hasTopology: p.hasTopology,
     };
-    return { info, key: `${mac}|${h.mapId}|${p.totalLen}|${fnv(p.prefix)}` };
+    return { info, key: `${mac}|${h.mapId}|${p.totalLen}|${p.groupsHash ?? 0}|${fnv(p.prefix)}` };
   }
 
   private async pullKeyed(

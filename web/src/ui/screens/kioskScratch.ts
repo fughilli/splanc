@@ -19,6 +19,8 @@ import type { OutputMap, Topology } from "@ledmapper/protocol";
 import { Button, Sheet, toast } from "../kit";
 import { FxCompilerWorker } from "../../effects/editor/compiler";
 import { FxPreview, deriveLedTopology, type FxCompiled, type FxUniform } from "../../fx/preview";
+import { linkLayoutGroups } from "../../fx/groupLink";
+import type { LedGroupsDoc } from "../../geom/ledGroups";
 import { extractTopology } from "../../topology/extract";
 import { generateFixture } from "../../effects/fixtures";
 import { MapView } from "../mapview";
@@ -127,7 +129,9 @@ export function openKioskScratch(ctx: KioskScratchContext): void {
   let compileTimer = 0;
   let preview: FxPreview | null = null;
   let mapView: MapView | null = null;
+  let previewFxb: Uint8Array | null = null;
   let map: OutputMap | null = null;
+  let groups: LedGroupsDoc | undefined;
   let positions: Float32Array | null = null;
   let raf = 0;
   let startT = 0;
@@ -159,8 +163,17 @@ export function openKioskScratch(ctx: KioskScratchContext): void {
     scheduleCompile();
   });
 
-  function loadMap(m: OutputMap, topo?: Topology): void {
+  /** The effect's group queries answer as on the light. */
+  function linkGroups(): void {
+    const vm = preview;
+    const m = map;
+    if (vm && previewFxb && m) void linkLayoutGroups(vm, previewFxb, { map: m, groups }, () => preview === vm && map === m);
+  }
+
+  function loadMap(m: OutputMap, topo?: Topology, ledGroups?: LedGroupsDoc): void {
     map = m;
+    groups = ledGroups;
+    linkGroups();
     positions = new Float32Array(m.leds.length * 3);
     m.leds.forEach((l, i) => positions!.set(l.xyz, i * 3));
     try {
@@ -197,6 +210,8 @@ export function openKioskScratch(ctx: KioskScratchContext): void {
     }
     preview?.dispose();
     preview = next;
+    previewFxb = r.bytecode;
+    linkGroups();
     startT = performance.now();
     frame = 0;
   }
@@ -217,7 +232,7 @@ export function openKioskScratch(ctx: KioskScratchContext): void {
   if (c?.isConnected && (c.welcome?.features ?? []).includes("stored_map")) {
     void Promise.race([deviceMaps.pull(c), new Promise<null>((r) => setTimeout(() => r(null), 8000))])
       .then((p) => {
-        if (p && !disposed) loadMap(p.bundle.map, p.bundle.topology);
+        if (p && !disposed) loadMap(p.bundle.map, p.bundle.topology, p.bundle.groups);
       })
       .catch(() => undefined);
   }

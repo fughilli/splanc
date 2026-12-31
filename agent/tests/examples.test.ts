@@ -11,8 +11,10 @@ import { join } from "node:path";
 import { before, test } from "node:test";
 
 import { linkPreview } from "../../web/src/fx/groupLink";
+import { prepareEffectFrames } from "../../web/src/fx/previewVideo";
 import { FxPreview, fxbImports, generateGroupModule } from "../../web/src/fx/preview";
 import { compile, lintWarnings, loadFxHost, preview } from "../src/fxhost";
+import type { OutputMap } from "@ledmapper/protocol";
 import { yFixture } from "./fakePlayer";
 
 const WASM_ROOT = process.env["AGENT_WASM_ROOT"] ?? "wasm";
@@ -229,4 +231,31 @@ test("a preview answers group queries on a fixture with 44 overlapping groups an
   } finally {
     sim.dispose();
   }
+});
+
+test("the effect tiles answer group queries when their layout has groups (#2580)", async () => {
+  // Two LEDs far apart: the first is in the group. Lit pixels of one colour tell them apart.
+  const map = {
+    mapId: "m",
+    leds: [0, 1].map((id) => ({ id, xyz: [id, 0, 0] as [number, number, number], confidence: 1 })),
+  } as unknown as OutputMap;
+  const source = `vec3 shade(Led led) { return in_group("tip") ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0); }`;
+  const lit = async (groups?: { mapId: string; groups: { path: string; ranges: number[] }[] }) => {
+    const p = await prepareEffectFrames(source, { size: 32, layout: { map, groups } });
+    assert.ok(p);
+    try {
+      const px = p.frame(0);
+      let red = false;
+      let blue = false;
+      for (let i = 0; i < px.length; i += 4) {
+        red ||= px[i]! > 100;
+        blue ||= px[i + 2]! > 100;
+      }
+      return { red, blue };
+    } finally {
+      p.preview.dispose();
+    }
+  };
+  assert.deepEqual(await lit({ mapId: "m", groups: [{ path: "tip", ranges: [0, 1] }] }), { red: true, blue: true });
+  assert.deepEqual(await lit(), { red: false, blue: true }, "a map without groups: every query is empty");
 });
