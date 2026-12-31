@@ -166,6 +166,12 @@ export class Registry {
     if (!this.explicit.includes(host)) this.explicit.push(host);
   }
 
+  /** The player at a host the user passed (also when its record moved to another of its
+   * addresses since). */
+  forHost(host: string): PlayerRecord | undefined {
+    return this.byHost(host) ?? this.players.get(this.owners.get(host) ?? "");
+  }
+
   get hasExplicitHosts(): boolean {
     return this.explicit.length > 0;
   }
