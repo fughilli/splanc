@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6780,
-    "test_cases_owned": 1123,
-    "test_cases_unowned": 5657,
+    "test_cases": 6809,
+    "test_cases_owned": 1126,
+    "test_cases_unowned": 5683,
     "test_cases_quarantined": 0,
-    "gaps": 181
+    "gaps": 185
   },
   "attribution": {
     "mode": "model",
@@ -7248,7 +7248,7 @@
         "in_lane": true
       },
       "//web:loaderWrite_test": {
-        "cases": 9,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7768,8 +7768,8 @@
         "in_lane": true
       },
       "//web:otaUpdate_test": {
-        "cases": 46,
-        "owned": 46,
+        "cases": 49,
+        "owned": 49,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -8581,8 +8581,26 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:updateUnlock_test": {
+        "cases": 6,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:updaterStart_test": {
         "cases": 15,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:updaterStep_test": {
+        "cases": 19,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -9719,6 +9737,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a lamp in kiosk mode is unlocked with the password this app knows, and updated is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a lamp in kiosk mode is unlocked with the password this app knows, and updated",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
         "entities": [
@@ -9746,8 +9773,17 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
-        "message": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-        "case": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code",
+        "message": "//web:otaUpdate_test#otaUpdate::a locked lamp without its password here: said at once, not after a wait is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a locked lamp without its password here: said at once, not after a wait",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a refusal this app has no words for: what to do, and the code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a refusal this app has no words for: what to do, and the code",
         "entities": [
           "PR-39"
         ]
@@ -9775,6 +9811,15 @@
         "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::refused after everything was sent, or stopped on the way: the code too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::refused after everything was sent, or stopped on the way: the code too",
         "entities": [
           "PR-39"
         ]
@@ -9818,7 +9863,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 864,
+      "owned_by_pattern": 867,
       "owned_by_whole": 8,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -34296,9 +34341,10 @@
       "path": "pi.hitl.tests.test_local_tunnel_port::test_a_port_taken_on_ipv6_only_is_not_picked",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "declared": [],
-      "file": "pi/hitl/tests/test_local_tunnel_port.py"
+      "file": "pi/hitl/tests/test_local_tunnel_port.py",
+      "message": "OSError: [Errno 98] Address already in use"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_local_tunnel_port::test_each_loopback_address_is_its_own_forward",
@@ -67062,6 +67108,16 @@
       "file": "web/dist-test/tests/loaderWrite.test.js"
     },
     {
+      "case": "//web:loaderWrite_test#loaderWrite::a refused updater without words of its own: what to do, and the code",
+      "target": "//web:loaderWrite_test",
+      "path": "loaderWrite::a refused updater without words of its own: what to do, and the code",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loaderWrite.test.js"
+    },
+    {
       "case": "//web:loaderWrite_test#loaderWrite::a release's flash.json names its updater packages",
       "target": "//web:loaderWrite_test",
       "path": "loaderWrite::a release's flash.json names its updater packages",
@@ -71495,6 +71551,17 @@
       "file": "web/dist-test/tests/otaUpdate.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::a lamp in kiosk mode is unlocked with the password this app knows, and updated",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a lamp in kiosk mode is unlocked with the password this app knows, and updated",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
@@ -71528,6 +71595,17 @@
       "file": "web/dist-test/tests/otaUpdate.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::a locked lamp without its password here: said at once, not after a wait",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a locked lamp without its password here: said at once, not after a wait",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::a package signed for another board is refused before anything is sent",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a package signed for another board is refused before anything is sent",
@@ -71550,9 +71628,9 @@
       "file": "web/dist-test/tests/otaUpdate.test.js"
     },
     {
-      "case": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code",
+      "case": "//web:otaUpdate_test#otaUpdate::a refusal this app has no words for: what to do, and the code",
       "target": "//web:otaUpdate_test",
-      "path": "otaUpdate::a refusal without a text of its own still shows its code",
+      "path": "otaUpdate::a refusal this app has no words for: what to do, and the code",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -71729,6 +71807,17 @@
       "case": "//web:otaUpdate_test#otaUpdate::packages and versions parse",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::packages and versions parse",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::refused after everything was sent, or stopped on the way: the code too",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::refused after everything was sent, or stopped on the way: the code too",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -77916,6 +78005,66 @@
       "file": "web/dist-test/tests/uniformsGate.test.js"
     },
     {
+      "case": "//web:updateUnlock_test#updateUnlock::an update that ends without a restart leaves the lamp locked, its settings untouched",
+      "target": "//web:updateUnlock_test",
+      "path": "updateUnlock::an update that ends without a restart leaves the lamp locked, its settings untouched",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updateUnlock.test.js"
+    },
+    {
+      "case": "//web:updateUnlock_test#updateUnlock::no password here, or a wrong one: not unlocked",
+      "target": "//web:updateUnlock_test",
+      "path": "updateUnlock::no password here, or a wrong one: not unlocked",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updateUnlock.test.js"
+    },
+    {
+      "case": "//web:updateUnlock_test#updateUnlock::restarted since: locked already, its connection stays",
+      "target": "//web:updateUnlock_test",
+      "path": "updateUnlock::restarted since: locked already, its connection stays",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updateUnlock.test.js"
+    },
+    {
+      "case": "//web:updateUnlock_test#updateUnlock::the owner's own unlock is left alone, and so is a lamp in its updater or gone",
+      "target": "//web:updateUnlock_test",
+      "path": "updateUnlock::the owner's own unlock is left alone, and so is a lamp in its updater or gone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updateUnlock.test.js"
+    },
+    {
+      "case": "//web:updateUnlock_test#updateUnlock::the unlock's answer was lost, or the lamp doesn't say: locked all the same",
+      "target": "//web:updateUnlock_test",
+      "path": "updateUnlock::the unlock's answer was lost, or the lamp doesn't say: locked all the same",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updateUnlock.test.js"
+    },
+    {
+      "case": "//web:updateUnlock_test#updateUnlock::while unlocked for the update, the app's clock push leaves the lamp's time zone alone",
+      "target": "//web:updateUnlock_test",
+      "path": "updateUnlock::while unlocked for the update, the app's clock push leaves the lamp's time zone alone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updateUnlock.test.js"
+    },
+    {
       "case": "//web:updaterStart_test#updaterStart::a firmware that crashes again is reported, at once or within the check",
       "target": "//web:updaterStart_test",
       "path": "updaterStart::a firmware that crashes again is reported, at once or within the check",
@@ -78064,6 +78213,196 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::a lamp in kiosk mode: unlocked again after each restart, and left alone without its password",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::a lamp in kiosk mode: unlocked again after each restart, and left alone without its password",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::a lamp in safe start is left alone",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::a lamp in safe start is left alone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::a lamp that has started often enough isn't restarted, and one that is done isn't touched",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::a lamp that has started often enough isn't restarted, and one that is done isn't touched",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::a lamp that never confirmed its new firmware: switched off and on once, then as usual",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::a lamp that never confirmed its new firmware: switched off and on once, then as usual",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::a lost connection or a power cut in the write: it goes on, and the lamp stays reachable",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::a lost connection or a power cut in the write: it goes on, and the lamp stays reachable",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::a restart that doesn't come back in time ends it; the old updater is untouched",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::a restart that doesn't come back in time ends it; the old updater is untouched",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::a start that hasn't counted yet: the restart is asked for again, not left to the user",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::a start that hasn't counted yet: the restart is asked for again, not left to the user",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::a write that was left open is dropped, not waited for",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::a write that was left open is dropped, not waited for",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::firmware without a restart on request: the user switches it off and on, twice",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::firmware without a restart on request: the user switches it off and on, twice",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::not while a show, a timer or another lamp's restart is in the way",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::not while a show, a timer or another lamp's restart is in the way",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::off and on by hand: too short or only a lost connection doesn't count, and it isn't asked a third time",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::off and on by hand: too short or only a lost connection doesn't count, and it isn't asked a third time",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::right after the update: two restarts, the write, the check",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::right after the update: two restarts, the write, the check",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::stopping: only while the lamp runs and nothing is half written",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::stopping: only while the lamp runs and nothing is half written",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::the new updater doesn't start on this lamp: the earlier one goes back, and works",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::the new updater doesn't start on this lamp: the earlier one goes back, and works",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::the phone goes away in the write: offered again, and finished from what the lamp has",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::the phone goes away in the write: offered again, and finished from what the lamp has",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::the power is cut during the check: checked again",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::the power is cut during the check: checked again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::the starts are the lamp's to count: still too few after two restarts ends it before any write",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::the starts are the lamp's to count: still too few after two restarts ends it before any write",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::who is offered it",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::who is offered it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
+    },
+    {
+      "case": "//web:updaterStep_test#updaterStep::without the way back, over Bluetooth, or with an old file, nothing is sent",
+      "target": "//web:updaterStep_test",
+      "path": "updaterStep::without the way back, over Bluetooth, or with an old file, nothing is sent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStep.test.js"
     },
     {
       "case": "//web:vectorPicker_test#vectorPicker::2D direction dial keeps unit length; 3D sphere aims and orbits",
@@ -93894,8 +94233,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 93,
-        "passed": 86,
+        "members": 96,
+        "passed": 89,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -94417,6 +94756,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:otaUpdate_test#otaUpdate::a lamp in kiosk mode is unlocked with the password this app knows, and updated",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
           "target": "//web:otaUpdate_test",
           "selector": "*",
@@ -94444,6 +94792,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:otaUpdate_test#otaUpdate::a locked lamp without its password here: said at once, not after a wait",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:otaUpdate_test#otaUpdate::a package signed for another board is refused before anything is sent",
           "target": "//web:otaUpdate_test",
           "selector": "*",
@@ -94462,7 +94819,7 @@
           "level": "simulation"
         },
         {
-          "case": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code",
+          "case": "//web:otaUpdate_test#otaUpdate::a refusal this app has no words for: what to do, and the code",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -94607,6 +94964,15 @@
         },
         {
           "case": "//web:otaUpdate_test#otaUpdate::packages and versions parse",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::refused after everything was sent, or stopped on the way: the code too",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -97386,7 +97752,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "86/93 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "89/96 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -97629,6 +97995,12 @@
       "kind": "no-implementation",
       "entity": "PR-56",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/tests:hitl_test",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_local_tunnel_port::test_a_port_taken_on_ipv6_only_is_not_picked failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -98228,6 +98600,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp in kiosk mode is unlocked with the password this app knows, and updated is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -98246,7 +98624,13 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
-      "message": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "message": "//web:otaUpdate_test#otaUpdate::a locked lamp without its password here: said at once, not after a wait is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a refusal this app has no words for: what to do, and the code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -98265,6 +98649,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::refused after everything was sent, or stopped on the way: the code too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

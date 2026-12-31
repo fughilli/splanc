@@ -89,7 +89,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "86/93 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "89/96 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -264,6 +264,12 @@
       "kind": "no-implementation",
       "entity": "PR-56",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/tests:hitl_test",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_local_tunnel_port::test_a_port_taken_on_ipv6_only_is_not_picked failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
@@ -863,6 +869,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp in kiosk mode is unlocked with the password this app knows, and updated is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -881,7 +893,13 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
-      "message": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "message": "//web:otaUpdate_test#otaUpdate::a locked lamp without its password here: said at once, not after a wait is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a refusal this app has no words for: what to do, and the code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -900,6 +918,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::refused after everything was sent, or stopped on the way: the code too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
