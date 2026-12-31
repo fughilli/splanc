@@ -24,14 +24,6 @@
     },
     {
       "kind": "incomplete",
-      "entity": "PR-10",
-      "message": "15/19 passed; 4 not run (//pi/hitl/harness:osc_deck_follow, //pi/hitl/harness:video_stream_netstack)",
-      "route": "human-gate",
-      "demanded_level": "simulation",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
       "entity": "PR-12",
       "message": "16/18 passed; 2 not run (//pi/hitl/harness:map_upload_netstack)",
       "route": "human-gate",
@@ -39,28 +31,20 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "incomplete",
+      "kind": "stale",
       "entity": "PR-13",
-      "message": "55/62 passed; 7 not run (//pi/hitl/harness:e2e_netstack)",
-      "route": "autonomous",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
+      "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
-      "entity": "PR-14",
-      "message": "5/9 passed; 4 not run (//pi/hitl/harness:mdns_rename, //pi/hitl/harness:stable_identity)",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
       "entity": "PR-17",
-      "message": "22/30 passed; 8 not run (//pi/hitl/harness:fx_debug_netstack, //pi/hitl/harness:mesh_imu_share, //pi/hitl/harness:mesh_neighbour, //pi/hitl/harness:mesh_topic_pub)",
+      "message": "24/28 passed; 4 not run (//pi/hitl/harness:mesh_imu_share, //pi/hitl/harness:mesh_neighbour)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -71,81 +55,26 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "unverified",
+      "kind": "pyramid",
       "entity": "PR-19",
-      "message": "not run: //pi/hitl/harness:no_reboot_no_park",
-      "route": "human-gate",
-      "demanded_level": "hil"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-20",
-      "message": "29/33 passed; 4 not run (//pi/hitl/harness:led_capture_jit_netstack, //pi/hitl/harness:led_capture_netstack)",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-21",
-      "message": "8/14 passed; 6 not run (//pi/hitl/harness:preconnect_netstack, //pi/hitl/harness:tls_badmac_netstack, //pi/hitl/harness:tls_churn_netstack)",
-      "route": "human-gate",
+      "message": "demands hil but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
       "demanded_level": "hil",
       "provided_level": "hitl"
     },
     {
-      "kind": "incomplete",
+      "kind": "stale",
       "entity": "PR-23",
-      "message": "48/49 passed; 1 not run (//pi/hitl/harness:e2e_netstack)",
-      "route": "autonomous",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
+      "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
       "entity": "PR-24",
       "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-26",
-      "message": "8/14 passed; 6 not run (//pi/hitl/harness:effect_store_netstack, //pi/hitl/harness:loaded_tls_netstack, //pi/hitl/harness:mesh_reform_heap)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-27",
-      "message": "62/68 passed; 6 not run (//pi/hitl/harness:fx_bench_groups_netstack, //pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-28",
-      "message": "5/7 passed; 2 not run (//pi/hitl/harness:heavy_effect_reachability)",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-29",
-      "message": "28/38 passed; 10 not run (//pi/hitl/harness:fast_rejoin, //pi/hitl/harness:improv_fresh_join, //pi/hitl/harness:improv_wrong_password, //pi/hitl/harness:rejoin_loop, //pi/hitl/harness:upgrade_keeps_wifi)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-30",
-      "message": "25/27 passed; 2 not run (//pi/hitl/harness:rig_isolation)",
-      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
@@ -158,12 +87,12 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "incomplete",
+      "kind": "stale",
       "entity": "PR-35",
-      "message": "41/43 passed; 2 not run (//pi/hitl/harness:e2e_netstack)",
-      "route": "autonomous",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
+      "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -216,7 +145,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "80/87 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "86/93 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -268,24 +197,16 @@
     {
       "kind": "incomplete",
       "entity": "PR-41",
-      "message": "4/8 passed; 4 not run (//pi/hitl/harness:flash_render_netstack, //pi/hitl/harness:relock_force_netstack)",
+      "message": "14/16 passed; 2 not run (//pi/hitl/harness:relock_force_netstack)",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "no-implementation",
       "entity": "PR-41",
       "message": "no source annotation implements it",
       "route": "autonomous"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-42",
-      "message": "5/7 passed; 2 not run (//pi/hitl/harness:connect_render_netstack)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
     },
     {
       "kind": "no-implementation",
@@ -388,11 +309,20 @@
       "route": "autonomous"
     },
     {
-      "kind": "unverified",
+      "kind": "incomplete",
       "entity": "PR-52",
-      "message": "not run: //pi/hitl/harness:mesh_apply_at_skew, //pi/hitl/harness:mesh_clock_schedule, //pi/hitl/harness:mesh_effect",
+      "message": "1/5 passed; 4 not run (//pi/hitl/harness:mesh_clock_schedule, //pi/hitl/harness:mesh_effect)",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-52",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "no-implementation",
@@ -401,11 +331,20 @@
       "route": "autonomous"
     },
     {
-      "kind": "unverified",
+      "kind": "incomplete",
       "entity": "PR-53",
-      "message": "not run: //pi/hitl/harness:mesh_agent_tools, //pi/hitl/harness:mesh_app_e2e, //pi/hitl/harness:mesh_gateway, //pi/hitl/harness:mesh_gateway_absent, //pi/hitl/harness:mesh_lone_gateway, //pi/hitl/harness:mesh_txpower",
+      "message": "1/11 passed; 10 not run (//pi/hitl/harness:mesh_agent_tools, //pi/hitl/harness:mesh_app_e2e, //pi/hitl/harness:mesh_gateway, //pi/hitl/harness:mesh_gateway_absent, //pi/hitl/harness:mesh_lone_gateway)",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-53",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "no-implementation",
@@ -414,11 +353,20 @@
       "route": "autonomous"
     },
     {
-      "kind": "unverified",
+      "kind": "incomplete",
       "entity": "PR-54",
-      "message": "not run: //pi/hitl/harness:mesh_host_member, //pi/hitl/harness:mesh_invite, //pi/hitl/harness:mesh_smoke",
+      "message": "1/5 passed; 4 not run (//pi/hitl/harness:mesh_invite, //pi/hitl/harness:mesh_smoke)",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-54",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "no-implementation",
@@ -991,6 +939,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::Bluetooth is allowed only for a lamp that waits for an update is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -1009,7 +963,31 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a P4 that runs normally still asks for Wi-Fi when connected over Bluetooth is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a P4 that waits for an update takes it over Bluetooth, in chunks its frame buffer holds is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a chunk size the lamp states below that is kept is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a dropped Bluetooth connection mid-update: it goes on where the lamp stopped is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -1075,38 +1053,14 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
-      "message": "//web:partitionTable_test#partitionTable::an install clears a storage area without a file system and keeps one that has it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "message": "//web:otaUpdate_test#otaUpdate::the time left goes by the measured speed, and says nothing before there is one is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
-      "kind": "high-risk-open",
-      "entity": "RISK-1",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
-    },
-    {
-      "kind": "high-risk-open",
-      "entity": "RISK-2",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
-    },
-    {
-      "kind": "high-risk-open",
-      "entity": "RISK-3",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
-    },
-    {
-      "kind": "high-risk-open",
-      "entity": "RISK-4",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
-    },
-    {
-      "kind": "high-risk-open",
-      "entity": "RISK-5",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:partitionTable_test#partitionTable::an install clears a storage area without a file system and keeps one that has it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
     },
     {
       "kind": "high-risk-open",
