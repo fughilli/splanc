@@ -12,8 +12,16 @@ doesn't do what you expect. Update the app first, then the lamps.
 
 #### Ready for firmware 1.20.0
 
+- **The update brings the newer updater too.** The updater is the small part of the lamp that
+  installs updates. After the firmware, the app puts the newer one on the lamp and shows both
+  parts in one list of steps. The light goes off a few times. If you put it off, the lamp
+  works normally, and its page offers to finish later. This part needs Wi-Fi. For ESP32-C6
+  lamps. (#2619)
 - **An interrupted update can be finished over Bluetooth,** also when the lamp's Wi-Fi is
   gone. For lamps that have the newer updater. (#2423)
+- **Updating a lamp locked in kiosk mode works.** The app unlocks it with the password it
+  keeps, and the lamp is locked again afterwards. Without the password, the app says at once
+  to unlock the lamp first. Before, the update only waited. (#2619)
 - **Clean up saved looks.** If a lamp has no room for another look, the app shows the looks
   of effects it doesn't know, and you choose which ones to remove. (#2393)
 - **Forgot the kiosk password?** A locked lamp's page shows how its power switch opens it
@@ -37,6 +45,8 @@ doesn't do what you expect. Update the app first, then the lamps.
   check that the others are on. (#2602)
 - **A lamp with an older mesh key** says so, and you can remove it and add it again. A lamp
   that is still joining can be removed too. (#2439)
+- **A lamp that can't join its mesh** says after a minute that it isn't in yet, and what to do:
+  remove it and add it again. (#2452)
 
 #### Bringing a lamp back
 
@@ -51,6 +61,8 @@ doesn't do what you expect. Update the app first, then the lamps.
   says that it can't show this effect's controls. (#2432)
 - The app asks for access to MIDI devices only if you have set up a controller. (#2601)
 - The AI's cost hints for an effect no longer name work the effect doesn't do. (#2564)
+- If a lamp refuses a firmware version for a reason the app doesn't know, the app now says what
+  to do and shows the code. Before, you saw only the code. (#2619)
 - A lamp that can't go back to an older firmware version now says why. (#2367)
 - Settings, Splanc AI credits and About link to the privacy notice. (#2528)
 
