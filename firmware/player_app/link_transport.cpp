@@ -85,6 +85,9 @@ extern "C" void lm_link_timebase(bool set, int64_t epoch_ms, int32_t shift_ms, b
 extern "C" uint32_t lm_link_fx_gen();
 // main.cpp: the P4's telemetry record for a HEARTBEAT (#1424): its length (0: none).
 extern "C" uint32_t lm_link_telemetry(uint8_t *out, uint32_t cap) __attribute__((weak));
+// safe_start.cpp: true in the P4's bare start (#2435). Weak: the host link sim has no safe start.
+bool safe_start_bare(void) __attribute__((weak));
+static bool in_bare_start() { return safe_start_bare && safe_start_bare(); }
 
 namespace {
 
@@ -478,8 +481,15 @@ void send_heartbeat() {
   // which sessions are unlocked, the time base (and the TIMEBASE it came from), fx.pb's counter.
   lk_status s = {};
   lm_mesh_status_fill(&s.fps, &s.brightness, &s.firmware);
-  if (lm_kiosk_enabled()) s.flags |= LK_ST_KIOSK;
-  g_hb_unlock = unlock_bits();
+  if (in_bare_start()) {
+    // The bare start read no kiosk.cfg (#2435): the front end must treat the lamp as locked,
+    // whatever it remembered, and no session as unlocked.
+    s.flags |= LK_ST_KIOSK | LK_ST_LOCK_UNREAD;
+    g_hb_unlock = 0;
+  } else {
+    if (lm_kiosk_enabled()) s.flags |= LK_ST_KIOSK;
+    g_hb_unlock = unlock_bits();
+  }
   s.flags |= g_hb_unlock;
   int64_t e = 0;
   const int32_t r = lm_mesh_tb(0, &e, 0);  // try-lock: busy keeps the last one read
@@ -536,7 +546,8 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
     case LK_MQ_STAGE: {
       int8_t r = -1;
       uint32_t replaced_id = 0;
-      if (len > LK_STAGE_HDR && g_n_staged < kStagedMax) {
+      // (A bare start shows nothing and stages nothing, #2435: refused, -1.)
+      if (len > LK_STAGE_HDR && g_n_staged < kStagedMax && !in_bare_start()) {
         if (!g_load_stack) {
           const size_t free_now = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
           if (free_now >= kLoadStackFree) {
@@ -679,6 +690,7 @@ void on_frame(const lk_header &h, const uint8_t *p) {
       g_msg_overflow = false;
       return;
     case LK_OSC:
+      if (in_bare_start()) return;  // nothing renders in a bare start (#2435)
       lm_netstack_osc_rx(p, h.len);  // as if it had arrived on udp/9000 here
       return;
     case LK_LOG: {
