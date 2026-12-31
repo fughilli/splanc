@@ -43,6 +43,38 @@ Any other flash or chip keeps the stock behaviour (the boot line says why):
 Each littlefs write is timed in the log (`[fs] wrote <path> <bytes> B us=<µs>`), and the
 render task reports late frames (`[late]`, #594).
 
+## One pause per stretch of drawing (#867, the C6 player)
+
+With the controller resuming the erase after every read, each cache miss of the drawing task
+costs about 55 µs, and one frame has hundreds: a frame of 8 ms took 35 to 50 ms when it was
+drawn during an erase. Nearly every save that erased a used block showed one gap of 50 to 110 ms
+between two LED outputs. Fewer misses (the cache lock, link order) only move that number.
+
+`lm_one_pause.c` keeps the automatic pause and drops the automatic resume. The first miss pauses
+the erase; every later one finds the flash readable at once. The task that waits for the erase
+resumes it the next time it runs, so after everything more urgent. That was 28 pauses per erase
+instead of about 600, and the frame takes 9 ms again.
+
+- **When is an erase done?** A paused chip also reports BUSY = 0, so BUSY alone would call a
+  paused erase finished. The wait looks at the controller's pause flag, BUSY, the chip's own SUS
+  bit, BUSY and the pause flag again. `lm_pause_test` walks through every order of a pause and a
+  resume between those five looks.
+- **It always ends.** After 60 ms of paused time in one erase the 1 kHz tick interrupt goes back
+  to the automatic resume for the rest of it. Most saves of an effect reach that, and their
+  erases take up to about 100 ms; with an effect that never stops drawing the longest was 292 ms.
+- **Waits.** The flash's own table (SFDP) asks for 512 µs between a resume and the next pause, its
+  data sheet for 22 µs after a pause. The controller is set to 800 µs and 25 µs.
+- **A restart during a pause.** The flash isn't reset with the chip and stays paused. The
+  second-stage bootloader, the same file in every published C6 package, resumes it and waits until
+  it is idle before any program starts. Files stay whole: littlefs only erases blocks no file uses.
+- **Only the C6 player.** The updater, the C3 and the P4 are unchanged. The method needs the
+  waiting and the drawing task on one core.
+- **A new ESP-IDF** stops the build in `lm_one_pause.c`: the wait has to be compared with the
+  vendor's again.
+
+`save_freeze_netstack` is the board test: 42 effect changes on storage whose blank blocks were
+filled first.
+
 ## What runs while the flash can't be read (#2109)
 
 Whenever auto-suspend is off (a flash it doesn't support, a chip below v0.2, or the switch-on

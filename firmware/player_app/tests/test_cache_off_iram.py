@@ -21,6 +21,7 @@ The windows' callees that stock IDF provides (the HAL, the chip drivers) are che
 same way: they are IRAM in the stock build, and this keeps it so under our flags.
 """
 
+import hashlib
 import os
 import re
 import subprocess
@@ -64,6 +65,9 @@ ISR_ROOTS = (
     "parlio_tx_default_isr",  # the LED output (CONFIG_PARLIO_ISR_IRAM_SAFE)
     "rtc_brownout_isr_handler",
     "suspend_isr",  # the P4's suspend-done counter (#2082), where present
+    # Not an interrupt: the wait for an erase (#867) runs with the cache on, but fetched from
+    # flash it would pause the erase it waits for. Its tick part is in cw::tick_hook.
+    "lm_pause_wait_idle",
 )
 # Roots an image may lack. The P4 player registers no tick hook of its own (the clock check is
 # the C6's) and has no panic wrap (panic_nest.c is C6-only); its suspend-done counter is
@@ -92,6 +96,11 @@ INDIRECT = (
     "spi_flash_hal_device_config",
     re.compile(r"^spi_flash_chip_\w*suspend_cmd_conf$"),
 )
+
+# lm_one_pause.c replaces this vendor function (#867) and was written against this code of it.
+# On a mismatch: compare the two again, run the save_freeze board test, then update the hash.
+VENDOR_WAIT = "spi_flash_chip_generic_wait_idle"
+VENDOR_WAIT_SHA = "a19e0bac5037101a"
 
 FN = re.compile(r"^([0-9a-f]{8}) <(.+)>:$")
 TGT = re.compile(r"([0-9a-f]{8}) <(.+?)(\+0x[0-9a-f]+)?>\s*$")
@@ -424,7 +433,22 @@ def check(funcs, syms):
     return problems, seen
 
 
+def code_sha(addr, insns):
+    """A hash of a function's code that doesn't depend on where it was linked."""
+    text = "\n".join(
+        f"{mn} {re.sub(r'[0-9a-f]{8} <.*', lambda m: hex(int(m.group()[:8], 16) - addr), ops)}"
+        for _a, mn, ops in insns
+    )
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 class CacheOffIram(unittest.TestCase):
+    @unittest.skipIf(CHIP != "esp32c6", "lm_one_pause.c is the C6 player's")
+    def test_the_vendors_wait_is_the_one_we_replaced(self):
+        funcs, _ = disassemble(runfile(os.environ["OBJDUMP"]), runfile(os.environ["ELF"]))
+        self.assertIn(VENDOR_WAIT, set(funcs))
+        self.assertEqual(code_sha(*funcs[VENDOR_WAIT]), VENDOR_WAIT_SHA)
+
     def test_nothing_in_flash_while_the_cache_is_off(self):
         funcs, syms = disassemble(runfile(os.environ["OBJDUMP"]), runfile(os.environ["ELF"]))
         problems, seen = check(funcs, syms)
