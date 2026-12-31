@@ -1,7 +1,7 @@
 /**
  * "Bring the lamp back": what to do when a lamp's update was interrupted and the lamp can't be
- * reached. A C6 waiting in its update loader has no Bluetooth; it only joins its stored Wi-Fi,
- * so when that network is gone, a network with the same name and password brings it back
+ * reached. First over Bluetooth (bluetoothRescue.ts): newer updaters have it. An older one has
+ * none and only joins its stored Wi-Fi, so when that network is gone, a network with the same name and password brings it back
  * (shown on a board with 1.19.5). An Android phone's own hotspot does it too, with the app on that
  * same phone and no internet (one model, Android 14). The app can't find the lamp there by itself,
  * and an iPhone's hotspot is untested: the text promises neither.
@@ -13,9 +13,13 @@ import { Button, Sheet } from "../kit";
 import { deviceStore, type KnownDevice } from "../../store/deviceStore";
 import { installId, passwordToOffer } from "../../store/lampRecovery";
 import { savedNetworks } from "../../store/savedNetworks";
+import { canRescueOverBluetooth, finishOverBluetooth } from "./bluetoothRescue";
 
 export interface RecoverText {
   intro: string;
+  bluetooth: string;
+  noBluetooth: string;
+  wifi: string;
   /** The numbered steps; the network's name and password go below `network`. */
   power: string;
   usual: string;
@@ -31,8 +35,15 @@ export function recoverText(lamp: Pick<KnownDevice, "label" | "unfinishedUpdate"
   const version = lamp.unfinishedUpdate?.version;
   return {
     intro:
-      `The update${version ? ` to ${version}` : ""} was interrupted. ${lamp.label} is probably waiting in its updater. ` +
-      "It can finish the update there, but only over the Wi-Fi network it already knows.",
+      `The update${version ? ` to ${version}` : ""} was interrupted. ${lamp.label} is probably waiting in its updater ` +
+      "and can finish the update from there.",
+    bluetooth:
+      "The simplest way: stand next to the lamp and pick it from the Bluetooth list. This needs no Wi-Fi on the lamp. " +
+      "Only newer updaters have Bluetooth: if the lamp is on and close by but not in the list, use the steps below.",
+    noBluetooth:
+      "Newer updaters can also finish over Bluetooth, which this browser doesn't have. Chrome or Edge on a computer or " +
+      "an Android phone has it, and so does the Splanc app on an iPhone.",
+    wifi: "Over the Wi-Fi network it already knows",
     power: "Switch the lamp on and leave it on.",
     usual:
       "If that Wi-Fi network still works, try to connect. If that doesn't help, wait 5 minutes and try again: " +
@@ -76,6 +87,14 @@ export function openRecoverLamp(id: string): void {
   };
 
   step(t.power);
+  const bluetoothButton = (): HTMLElement =>
+    Button({
+      label: "Finish over Bluetooth",
+      icon: "bluetooth",
+      variant: "primary",
+      block: true,
+      onClick: () => finishOverBluetooth(id, () => sheet.close()),
+    });
   const url = lamp.wssUrl.startsWith("ble:") ? lamp.lanUrl : lamp.wssUrl;
   step(
     t.usual,
@@ -108,7 +127,12 @@ export function openRecoverLamp(id: string): void {
     }),
   );
   step(t.after);
-  sheet.body.append(intro, steps);
+  const viaBluetooth = document.createElement("p");
+  const wifi = document.createElement("h3");
+  wifi.textContent = t.wifi;
+  const able = canRescueOverBluetooth();
+  viaBluetooth.textContent = able ? t.bluetooth : t.noBluetooth;
+  sheet.body.append(intro, viaBluetooth, ...(able ? [bluetoothButton()] : []), wifi, steps);
 }
 
 /** The network's name, and its password behind a Show button where this phone may show it. */
