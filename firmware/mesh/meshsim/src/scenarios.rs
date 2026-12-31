@@ -6265,3 +6265,114 @@ fn room_of_32(gateway_ms: i64) {
     assert!(busy > 100.0, "{busy:.0} beacons, {quiet} when idle");
     assert_eq!(later, 0, "answers repeated without end");
 }
+
+/// Lamps out of touch with their router look around, one second each, while an app sends an awaited
+/// command every second through one of them. The next command took the place of the one a lamp had
+/// just missed, before its second copy was due: that lamp lost 36 of 420. Now each lamp takes each
+/// command once, and none is reported as missing.
+#[test]
+fn a_command_every_second_reaches_lamps_that_look_around() {
+    for lamps in [2usize, 3, 8] {
+        let mut w = room(lamps + 1, 9_300);
+        let c = creds(&w);
+        w.nodes[lamps].stack.on_router = true;
+        let all: Vec<usize> = (0..=lamps).collect();
+        form(&mut w, &all, &c, 300, 30_000);
+        w.unlock_and_sync(GW, SESSION, &all[1..], 60_000).expect("synced");
+        let ch = w.nodes[0].stack.membership.state.unwrap().channel;
+        for (i, n) in w.nodes.iter_mut().enumerate() {
+            n.radio_ch = ch;
+            n.stack.search = i != lamps;
+        }
+        w.nodes[GW].stack.stay = true; // (the app's own lamp)
+        w.run_ms(5_000);
+        w.set_online(lamps, false);
+        w.run_ms(1_000);
+        let to = Targets::nodes(&(1..lamps).map(id).collect::<Vec<_>>()).expect("targets");
+        let mut seen: std::collections::BTreeSet<(usize, u32)> = Default::default();
+        let (mut sent, mut missing, mut slowest) = (0u32, 0, 0);
+        for ms in (0..423_000i64).step_by(10) {
+            if ms < 420_000 && ms % 1_000 == 0 {
+                sent += 1;
+                let t = w.local(GW);
+                w.nodes[GW].stack.send_control_collect(t, CONN, sent, to, &set_uniforms_msg(&[(3, sent as f32)], true, 0), 23, 2_000_000).expect("sent");
+            }
+            w.run_ms(10);
+            answer_controls(&mut w, &mut seen);
+            while let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+                missing += r.status[..r.n].iter().filter(|&&s| s == splanc_mesh::gateway::Status::Missing).count();
+                slowest = slowest.max(r.latency_ms[..r.n].iter().copied().max().unwrap_or(0));
+            }
+        }
+        let looks: Vec<u16> = (1..lamps).map(|i| w.nodes[i].stack.camp.stats.scouts).collect();
+        let lost: Vec<usize> = (1..lamps)
+            .map(|i| {
+                let ops: Vec<u32> = w.nodes[i].controls().iter().map(|x| x.2).collect();
+                (1..=sent).filter(|&o| ops.iter().filter(|&&x| x == o).count() != 1).count()
+            })
+            .collect();
+        eprintln!("{lamps} lamps, {sent} commands: looks {looks:?}, not taken once {lost:?}, {missing} reported missing, slowest answer {slowest} ms");
+        assert!(looks.iter().all(|&n| n > 10), "{lamps} lamps: they look around: {looks:?}");
+        assert!(lost.iter().all(|&n| n == 0) && missing == 0, "{lamps} lamps: not taken exactly once {lost:?}, {missing} reported missing");
+    }
+}
+
+/// The extra copy of the command before never takes the room of the new one.
+#[test]
+fn a_full_outbox_sends_the_new_command_not_the_old_one_again() {
+    let mut w = pair_mesh(83);
+    let commit = |w: &mut World, op: u32| {
+        let t = w.local(GW);
+        w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, 3_000_000)
+    };
+    w.air.link_loss_oneway(GW, 1, 1.0);
+    commit(&mut w, 9_021).expect("sent");
+    w.run_ms(1_000); // (its first copy has gone out, unheard)
+    let resent = w.nodes[GW].stack.fanout.stats.resent;
+    assert_eq!(resent, 1);
+    let t = w.local(GW);
+    for op in 1..=3u32 {
+        w.nodes[GW].stack.send_control(t, CONN, op, Targets::All, &set_uniforms_msg(&[(op, 0.5)], true, 0)).expect("queued");
+    }
+    assert!(commit(&mut w, 9_022).is_ok(), "the last free place is the new command's");
+    assert_eq!(w.nodes[GW].stack.fanout.stats.resent, resent);
+}
+
+/// A lamp joins the session between a command and the next one. The extra copy of the first is
+/// sealed anew for it, and must be older than the next command: else the lamp keeps the old value.
+#[test]
+fn a_lamp_that_joins_between_two_commands_ends_on_the_newer_one() {
+    let mut between = 0;
+    for wait_ms in (0..5_000).step_by(250) {
+        let mut w = World::new(RadioModel::default(), 87);
+        for i in 0..3 {
+            w.add(id(i), Placement::at(i as f64 * 3.0, 0.0));
+        }
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+        // The last lamp is away while the gateway unlocks: listed, but not in the session yet.
+        w.set_online(2, false);
+        w.unlock_and_sync(GW, SESSION, &[0, 1], 10_000).expect("synced");
+        report_status(&mut w, 1);
+        w.run_ms(wait_ms);
+        w.set_online(2, true);
+        report_status(&mut w, 2);
+        w.run_until(3_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(2))).expect("listed");
+        // The other lamp hears nothing, so the first command stays unanswered.
+        w.air.link_loss_oneway(GW, 1, 1.0);
+        w.air.link_loss_oneway(2, 1, 1.0);
+        let commit = |w: &mut World, op: u32, v: f32| {
+            let t = w.local(GW);
+            w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, v)], true, 0), 23, 3_000_000).expect("sent");
+        };
+        commit(&mut w, 9_041, 0.25);
+        w.run_ms(1_000);
+        let before = w.nodes[GW].stack.fanout.stats.resealed;
+        commit(&mut w, 9_042, 0.75);
+        between += w.nodes[GW].stack.fanout.stats.resealed - before;
+        w.run_ms(3_000);
+        assert_eq!(member_state(&w, 2).0.get(&3), Some(&0.75), "waited {wait_ms} ms: the newer value stands");
+    }
+    eprintln!("joined between the two commands: {between} times");
+    assert!(between > 0, "no lamp joined between the two commands");
+}
