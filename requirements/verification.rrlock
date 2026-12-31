@@ -75,6 +75,8 @@ cases:
     "improv_codec::open_network": PR-13
     "improv_codec::result_roundtrip_matches_web_vector": PR-13
     "improv_codec::wifi_settings_vector": PR-13
+  //firmware/player_app:lm_pause_test:
+    "[target]": PR-41
   //firmware/player_app:memory_bounds_test:
     "memory_bounds_test::an_effect_past_the_effect_buffer_is_refused_and_the_running_one_keeps_rendering": PR-26
     "memory_bounds_test::an_upload_past_the_storage_arena_is_refused_rolled_back_and_recoverable": PR-26
@@ -221,6 +223,8 @@ cases:
   //pi/hitl/harness:rig_isolation:
     "hitl_rig_isolation::no_other_board_reachable_from_the_reservation": PR-30
     "hitl_rig_isolation::reserved_board_is_the_catalog_unit": PR-30
+  //pi/hitl/harness:save_freeze_netstack:
+    "[target]": PR-41
   //pi/hitl/harness:stable_identity:
     "[target]": PR-14
   //pi/hitl/harness:tls_badmac_netstack:
@@ -404,6 +408,13 @@ cases:
     "pi.hitl.tests.test_rig_isolation_core::test_the_catalog_name_linked_to_the_host_kernel_tty_is_one_device": PR-30
     "pi.hitl.tests.test_rig_isolation_core::test_the_port_reaching_another_reservations_board_fails": PR-30
     "pi.hitl.tests.test_rig_isolation_core::test_the_reserved_board_matching_status_env_and_catalog_passes": PR-30
+    "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_a_fixed_lamp_passes": PR-41
+    "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_a_lamp_that_freezes_fails": PR-41
+    "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_an_erase_without_the_pauses_counts": PR-41
+    "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_an_unfixed_build_cant_pass_by_luck": PR-41
+    "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_saves_without_a_real_erase_dont_count": PR-41
+    "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_the_limit": PR-41
+    "pi.hitl.tests.test_save_freeze_core.SaveFreezeTest::test_too_few_loads_or_a_restart_or_no_suspend_fail": PR-41
     "pi.hitl.tests.test_video_latency::test_a_device_clock_step_back_fails_naming_the_step_not_fake_latencies": PR-10
     "pi.hitl.tests.test_video_latency::test_a_step_outside_the_stream_or_a_small_one_is_still_named": PR-10
     "pi.hitl.tests.test_video_latency::test_an_impossible_fitted_drift_fails_as_an_inconsistent_clock": PR-10
