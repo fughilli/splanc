@@ -45,6 +45,10 @@ together.
 
 - **Safe start.** A lamp that can't start with its settings starts without them, so you can
   correct them in the app. Nothing is deleted. (#1880 #1894)
+- **A lamp left in an old mesh** no longer needs a USB cable, for example when the phone that
+  made the mesh is gone. Switch it off and on six times: for two minutes the app can take it
+  out of that mesh or add it to another. Until then the switching changes nothing. The app
+  shows the steps. In those two minutes, another app in range could do it too. (#2639)
 - **Ethernet and many LEDs on an ESP32-P4 lamp** no longer cost it its Wi-Fi and Bluetooth.
   This was a known issue in 1.19.5. (#1638 #2057)
 - **ESP32-P4 lamps:** if a new program for the Wi-Fi chip doesn't start, the lamp puts the
