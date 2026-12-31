@@ -41,6 +41,11 @@ void ota_app_to_loader();
 // it crashes.
 bool ota_app_loader_reachable();
 
+// A user's "forget Wi-Fi" must wait this long (ms, 0: not at all): only while the factory
+// partition really doesn't verify, a loader write under way (#1989), so the lamp keeps a
+// way in. The app says why and for how long; finishing the write over Bluetooth is allowed.
+uint32_t ota_app_forget_wifi_wait_ms();
+
 // An OTA arm? Then the reply (ServerMessage) is in `out` and its length returned
 // (>0); 0 = not an OTA arm (dispatch it normally); <0 = malformed.
 int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap);

@@ -154,6 +154,23 @@ py_test(
     imports = ["."],
 )
 
+# The release gate's build check for a loader the app writes (#1989): header, link
+# options, pinned SDK configuration against the app from the same build.
+py_binary(
+    name = "loader_build_check",
+    srcs = ["loader_build_check.py"],
+)
+
+py_test(
+    name = "loader_build_check_test",
+    size = "small",
+    srcs = [
+        "loader_build_check.py",
+        "loader_build_check_test.py",
+    ],
+    imports = ["."],
+)
+
 # The build server's workspace lock: a Mac bench's iPhone units share one server
 # and one checkout, so their build/install steps must not interleave.
 py_test(
