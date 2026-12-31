@@ -45,6 +45,14 @@ libhal.a:spi_flash_hal_gpspi
 iram: .text.lm_fx_shade .text._ZN15ledmapper_fx_vm7Program5parse* .text._ZN15ledmapper_fx_vm2Vm17run_shade_bounded*
 
 # --- the per-frame render path that stays in flash, pinned FIRST in .flash.text ---
+# The per-LED shade loop itself (main.cpp shade_leds: lm_map_led, lm_fx_shade, cc_apply for
+# every LED) goes first of all. Inlined into render_task it sat in main.cpp's frame code at the
+# END of this block, so any growth of the code ahead of render_task moved the ~10 lines that
+# run once per LED: #2633's +94 B in cache_lock.h moved them 98 B into other cache sets and
+# fx_bench_groups' G2 grp_helper went from ~556 k to ~644 k cycles locked (~590 k to ~700 k
+# unlocked) on three boards, with nothing changed on the group path. Here only the vendor
+# code moved ahead of the block comes before it.
+flash-first: .text._ZL10shade_leds*
 # Everything the active-effect frame runs from flash outside the IRAM shade entry:
 # render_once + cc_apply (main.cpp), the player FFI's per-frame calls and the fx_vm
 # interpreter. Left to link order these sat after all of main.cpp and
