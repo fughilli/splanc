@@ -1580,6 +1580,15 @@ cc_test(
 )
 
 cc_test(
+    name = "lm_pause_test",
+    srcs = [
+        "flash_suspend/lm_pause.h",
+        "flash_suspend/lm_pause_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+cc_test(
     name = "cache_lock_test",
     srcs = [
         "cache_lock.h",
@@ -2186,9 +2195,14 @@ rust_test(
 # flash whose SFDP table shows suspend support (flash_suspend/lm_sfdp.h).
 cc_library(
     name = "flash_suspend",
-    srcs = ["flash_suspend/spi_flash_os_func_app.c"],
+    srcs = [
+        "flash_suspend/lm_one_pause.c",
+        "flash_suspend/lm_pause.h",
+        "flash_suspend/spi_flash_os_func_app.c",
+    ],
     hdrs = [
         "flash_suspend/lm_flash_suspend.h",
+        "flash_suspend/lm_one_pause.h",
         "flash_suspend/lm_sfdp.h",
     ],
     defines = ["LM_FLASH_SUSPEND"],

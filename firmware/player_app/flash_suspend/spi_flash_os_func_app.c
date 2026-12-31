@@ -502,6 +502,7 @@ static inline IRAM_ATTR void on_spi_yielded(app_func_arg_t* ctx)
 #include "hal/spi_flash_hal.h"
 #include "hal/efuse_hal.h"
 #include "lm_flash_suspend.h"
+#include "lm_one_pause.h"
 #if CONFIG_IDF_TARGET_ESP32P4
 #include "esp_intr_alloc.h"
 #include "hal/spimem_flash_ll.h"
@@ -645,9 +646,13 @@ int lm_flash_auto_suspend_enable(uint32_t *chip_id)
     // Pointers read here, with the cache on.
     // trs_val as it was: the C6's controller has no separate resume-to-suspend register.
     spi_flash_hal_context_t *ctx = (spi_flash_hal_context_t *)chip->host;
-    return suspend_setup(chip, ctx, chip->chip_drv->sus_setup, CONFIG_SPI_FLASH_SUSPEND_TSUS_VAL_US, ctx->trs_val) == ESP_OK
-               ? LM_FLASH_SUSPEND_ON
-               : LM_FLASH_SUSPEND_SETUP_FAILED;
+    if (suspend_setup(chip, ctx, chip->chip_drv->sus_setup, CONFIG_SPI_FLASH_SUSPEND_TSUS_VAL_US, ctx->trs_val) != ESP_OK) {
+        return LM_FLASH_SUSPEND_SETUP_FAILED;
+    }
+#if CONFIG_IDF_TARGET_ESP32C6
+    lm_one_pause_install(chip);  // #867: one pause per stretch of drawing, not one per cache miss
+#endif
+    return LM_FLASH_SUSPEND_ON;
 #endif
 }
 

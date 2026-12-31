@@ -115,6 +115,7 @@
 #include "firmware/player_app/telemetry_record.h"  // the member telemetry record (#1424)
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
+#include "firmware/player_app/flash_suspend/lm_one_pause.h"
 #endif
 #if defined(LM_FLASH_SUSPEND) && CONFIG_IDF_TARGET_ESP32C6
 #include "firmware/player_app/panic_nest.h"  // the C6's panic note (#2109)
@@ -8078,6 +8079,9 @@ static void tx_atten_begin() {
 // faulted, and so did the flash-resident panic handler, until the interrupt watchdog reset
 // the chip with nothing logged. The bus-shut bits are the cache's actual state.
 void IRAM_ATTR cw::tick_hook() {
+#if defined(LM_FLASH_SUSPEND)
+  lm_one_pause_tick();  // before anything here can read flash (#867)
+#endif
   if (REG_READ(EXTMEM_L1_CACHE_CTRL_REG) & (EXTMEM_L1_CACHE_SHUT_IBUS | EXTMEM_L1_CACHE_SHUT_DBUS)) return;
   if (spi_flash_cache_enabled()) tick();
 }
