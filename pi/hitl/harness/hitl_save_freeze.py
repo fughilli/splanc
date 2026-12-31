@@ -62,13 +62,37 @@ def fill_storage(r) -> str:
     return next(x for x in out.splitlines() if x.startswith("used "))
 
 
+async def submit_map(c, leds: int) -> None:
+    """In windows, as the app does: the lamp takes no record over 6 KB."""
+    frame = c.pw.encode_client(line_map(leds))
+    offs = range(0, len(frame), 1024)
+    for seq, off in enumerate(offs):
+        last = seq == len(offs) - 1
+        chunk = {"type": "upload_chunk", "upload_id": 1, "seq": seq, "last": last, "kind": "MAP"}
+        chunk["payload"] = _b64(frame[off : off + 1024])
+        want = "result_ready" if last else "chunk_ack"
+        rep = await c.call(chunk, want)
+        if rep.get("type") != want:
+            raise RuntimeError(f"map: {str(rep)[:200]}")
+
+
 async def drive(url: str, fxb: bytes, args) -> tuple[list[float], float]:
     c = await connect(url, hitl_ws.CONNECT_SETTLE)
     try:
         await hello(c)
-        await c.call(line_map(args.leds), "result_ready")
+        await submit_map(c, args.leds)
         await c.call({"type": "set_led_count", "led_count": args.leds}, "led_count_state")
-        await asyncio.sleep(6)  # the map's own save
+    except Exception as e:  # noqa: BLE001 - over 512 LEDs the lamp restarts for bigger buffers
+        _log(f"[save] setup link ended: {type(e).__name__}: {e}")
+    finally:
+        await c.close()
+    await asyncio.sleep(12)  # that restart, and the map's own save
+    c = await connect(url, hitl_ws.CONNECT_SETTLE)
+    try:
+        await hello(c)
+        rep = await c.call({"type": "set_led_count", "led_count": args.leds}, "led_count_state")
+        if rep.get("type") != "led_count_state":
+            raise RuntimeError(f"LED count: {str(rep)[:200]}")
         sent = []
         for i in range(args.loads):
             t = time.time()
