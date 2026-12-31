@@ -4810,6 +4810,58 @@ static void fx_cache_lock_begin();
 static void fx_cache_lock_end(uint32_t frame_c);
 #endif
 
+#if !CONFIG_IDF_TARGET_ESP32P4
+// The single-core per-LED shade loop: every mapped LED through lm_fx_shade into leds[]
+// (LM_PDM: the 16-bit frame), an LED with no map entry black, the straight-line default
+// position when nothing is mapped. Returns the shades the bounded-exec guard cancelled (those
+// LEDs keep their previous colour). Its own function, not inlined into render_task, so that
+// esp32c6_iram_to_flash.txt can pin it at the front of the flash-first block: inlined, these
+// ~10 cache lines that run once per LED sat inside render_task at the end of the pinned block
+// and moved whenever main.cpp's frame code or cache_lock.h ahead of it grew (#2633's +94 B in
+// lm_cache_lock moved them 98 B and fx_bench_groups' grp_helper from ~556 k to ~644 k cycles
+// locked). frame_path_pinned_test checks that render_task does not call lm_fx_shade itself.
+static __attribute__((noinline)) uint32_t shade_leds(uint32_t n, bool unmapped, FrameHold *hold,
+                                                     uint32_t fx_gen) {
+  uint32_t bad = 0;
+  uint32_t id;
+  float xyz[3];
+  uint8_t rgb[3];
+  for (uint32_t i = 0; i < n; i++) {
+    if (hold->due(esp_cpu_get_cycle_count()) && !frame_pause(hold, fx_gen)) break;
+    // Shade over the stored fixture position (map order == LED order here), or the
+    // straight-line default when nothing is mapped.
+    bool placed = lm_map_led(i, &id, xyz);
+    if (!placed && unmapped) {
+      unmapped_line_pos(i, n, xyz);
+      placed = true;
+    }
+    if (placed) {
+      if (lm_fx_shade(i, xyz[0], xyz[1], xyz[2], rgb)) {
+#if defined(LM_PDM)
+        uint16_t *h = &g_hp[i * 3];
+        h[0] = g_lut16[0][rgb[0]];
+        h[1] = g_lut16[1][rgb[1]];
+        h[2] = g_lut16[2][rgb[2]];
+#else
+        leds[i] = cc_apply(rgb);
+#endif
+      } else {
+        // A cancelled/timed-out shade (the bounded-exec guard cut a runaway
+        // invocation short): keep the LED's previous colour rather than blanking it.
+        bad++;
+      }
+    } else {
+#if defined(LM_PDM)
+      g_hp[i * 3] = g_hp[i * 3 + 1] = g_hp[i * 3 + 2] = 0;  // no map entry
+#else
+      leds[i] = Rgb::Black;  // no map entry
+#endif
+    }
+  }
+  return bad;
+}
+#endif
+
 #if CONFIG_IDF_TARGET_ESP32P4
 // A shaded LED's colour to the output: LM_PDM: the 16-bit frame (g_hp) through the 16-bit
 // gamma LUT, dithered to leds[] once the frame is shaded; else leds[], colour-corrected.
@@ -5480,38 +5532,9 @@ static uint32_t render_once() {
       (void)rgb;
       (void)xyz;
 #else
-      for (uint32_t i = 0; i < n; i++) {
-        if (hold.due(esp_cpu_get_cycle_count()) && !frame_pause(&hold, fx_gen)) break;
-        // Shade over the stored fixture position (map order == LED order here), or the
-        // straight-line default when nothing is mapped.
-        bool placed = lm_map_led(i, &id, xyz);
-        if (!placed && unmapped) {
-          unmapped_line_pos(i, n, xyz);
-          placed = true;
-        }
-        if (placed) {
-          if (lm_fx_shade(i, xyz[0], xyz[1], xyz[2], rgb)) {
-#if defined(LM_PDM)
-            uint16_t *h = &g_hp[i * 3];
-            h[0] = g_lut16[0][rgb[0]];
-            h[1] = g_lut16[1][rgb[1]];
-            h[2] = g_lut16[2][rgb[2]];
-#else
-            leds[i] = cc_apply(rgb);
-#endif
-          } else {
-            // A cancelled/timed-out shade (the bounded-exec guard cut a runaway
-            // invocation short): keep the LED's previous colour rather than blanking it.
-            shade_bad++;
-          }
-        } else {
-#if defined(LM_PDM)
-          g_hp[i * 3] = g_hp[i * 3 + 1] = g_hp[i * 3 + 2] = 0;  // no map entry
-#else
-          leds[i] = Rgb::Black;  // no map entry
-#endif
-        }
-      }
+      (void)id;
+      (void)xyz;
+      shade_bad += shade_leds(n, unmapped, &hold, fx_gen);
 #endif  // CONFIG_IDF_TARGET_ESP32P4
 #if defined(LM_PDM)
       // The 16-bit frame to the 8-bit output, dithered (pdm.h); kept for the still,
