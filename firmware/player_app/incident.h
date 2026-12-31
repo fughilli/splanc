@@ -23,6 +23,9 @@ bool lm_incident_capture(uint8_t kind, const char *tag, int32_t arg, uint8_t cod
 // for the same file and `what`, so a file that stays broken takes one, not one per start.
 // Touches no storage. Any task.
 bool lm_incident_storage_lost(const char *file, int32_t what, uint8_t code) __attribute__((weak));
+// The LED supply can't be switched to 12 V (kLedPower's tags). Not rate-limited; no record while
+// the ring still holds the same one.
+bool lm_incident_led_power(const char *tag, int32_t arg) __attribute__((weak));
 // A wss / control session ended with close reason `reason` (the device-log close codes,
 // DEVLOG-DESIGN.md): one record when the client didn't ask for it.
 void lm_incident_session_close(uint8_t reason, int32_t err) __attribute__((weak));

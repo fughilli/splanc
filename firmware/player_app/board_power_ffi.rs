@@ -28,7 +28,7 @@ pub struct LmBoardPower {
     pub port_en: [u8; 2],
     pub failsafe: u8,
     pub ina_ok: u8,
-    pub refused_12v: u8,
+    pub hold_12v: u8,
     pub limit_q8: u16,
     pub contract_mv: u32,
     pub contract_ma: u32,
@@ -54,6 +54,17 @@ pub fn refusal_name(code: i32) -> &'static str {
         -1 => "unsupported",
         -2 => "bad_value",
         _ => "error",
+    }
+}
+
+/// mini_board.h `Hold12`: the stored 12 V isn't driven and the ports are off. The rail's state and
+/// fault as reported then.
+pub fn hold_12v_names(h: u8) -> Option<(&'static str, &'static str)> {
+    match h {
+        1 => Some(("waiting", "12v_resets")),
+        2 => Some(("fault", "12v_resets")),
+        3 => Some(("waiting", "12v_port_not_off")),
+        _ => None,
     }
 }
 
@@ -123,8 +134,9 @@ fn write_state(w: &mut PbOut, p: &LmBoardPower, refused: &str) {
     if p.supported != 0 {
         int(w, 2, if p.rail_want_12v != 0 { 12000 } else { 5000 });
         int(w, 3, if p.rail_sel_12v != 0 { 12000 } else { 5000 });
-        w.bytes(4, rail_state_name(p.rail_state).as_bytes());
-        let fault = rail_fault_name(p.rail_fault);
+        let (state, fault) = hold_12v_names(p.hold_12v)
+            .unwrap_or((rail_state_name(p.rail_state), rail_fault_name(p.rail_fault)));
+        w.bytes(4, state.as_bytes());
         if !fault.is_empty() {
             w.bytes(5, fault.as_bytes());
         }
@@ -165,11 +177,11 @@ fn write_state(w: &mut PbOut, p: &LmBoardPower, refused: &str) {
     }
 }
 
-/// `set`: the refusal of the change just asked for; a get says how the last wish for 12 V ended.
+/// `set`: the refusal of the change just asked for; a get says whether 12 V is refused now.
 unsafe fn reply(out: *mut u8, out_cap: usize, set: Option<&str>) -> i32 {
     let mut p = LmBoardPower::default();
     lm_board_power_get(&mut p);
-    let refused = set.unwrap_or(if p.refused_12v != 0 { "12v_port_not_off" } else { "" });
+    let refused = set.unwrap_or(if p.hold_12v == 3 { "12v_port_not_off" } else { "" });
     write_arm(out, out_cap, ARM_BOARD_POWER_STATE, |w| write_state(w, &p, refused))
 }
 

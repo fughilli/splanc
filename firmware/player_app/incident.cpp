@@ -72,11 +72,11 @@ void fill_core(Record &r, bool panic) {
   if (panic) r.flags |= kFlagPanicPath;
 }
 
-// kStorageLost has its own limit: one per file and cause (lm_incident_storage_lost).
+// kStorageLost and kLedPower have their own limit: one per tag and arg.
 bool capture(uint8_t kind, const char *tag, int32_t arg, uint8_t code, bool panic) {
   if (!g_ready) return false;
   const uint32_t now = now_ms();
-  const bool ok = lm_incident::capture(g_ring, g_rate, kind, tag, arg, code, now, panic || kind == kStorageLost, [&](Record &r) {
+  const bool ok = lm_incident::capture(g_ring, g_rate, kind, tag, arg, code, now, panic || kind == kStorageLost || kind == kLedPower, [&](Record &r) {
     fill_core(r, panic);
     if (lm_incident_fill_net) lm_incident_fill_net(&r, panic);
     if (lm_incident_fill_link) lm_incident_fill_link(&r, panic);
@@ -154,6 +154,11 @@ bool lm_incident_capture(uint8_t kind, const char *tag, int32_t arg, uint8_t cod
 bool lm_incident_storage_lost(const char *file, int32_t what, uint8_t code) {
   if (!g_ready || lm_incident::holds(g_ring, kStorageLost, file, what)) return false;
   return capture(kStorageLost, file, what, code, false);
+}
+
+bool lm_incident_led_power(const char *tag, int32_t arg) {
+  if (!g_ready || lm_incident::holds(g_ring, kLedPower, tag, arg)) return false;
+  return capture(kLedPower, tag, arg, 0, false);
 }
 
 // The close reasons (DEVLOG-DESIGN.md "Session close reasons") the client did not ask for.

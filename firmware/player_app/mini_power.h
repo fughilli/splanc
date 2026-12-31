@@ -391,15 +391,57 @@ class Every {
   uint32_t at_ = 0;
 };
 
-// Starts at 12 V that ended before it had held (Rail::kHeldMs), in a row: a power cut in those
-// seconds, or a strip that takes the supply down. The setting stays the user's; after this many
-// the lamp starts with its ports off, so that it stays reachable instead of restarting forever.
-constexpr uint8_t kMax12vStarts = 3;
-inline bool hold_ports(bool want_12v, uint8_t broken_starts) {
-  return want_12v && broken_starts >= kMax12vStarts;
-}
-
 inline uint32_t rail_nominal_mv(bool v12) { return v12 ? kRail12Mv : kRail5Mv; }
+
+// Starts that broke off: the board restarted between switching to 12 V and 12 V having held 5 s.
+// The voltage is the user's setting and stays as it is; until 12 V is tried again, the ports are
+// off. The count is kept in flash and written before each try. A power-on counts too: a short can
+// pull the supply down so far that it looks like one.
+class Tries12 {
+ public:
+  enum Hold : uint8_t { kNone, kWaiting, kOff };
+  static constexpr uint8_t kMax = 3;
+  // A charger that shares its power may drop its output for a few seconds and offer it anew when
+  // something else is plugged in or drawn from; the next try comes after that.
+  static constexpr uint32_t kSettleMs = 20000;
+  // After kMax in a row: one more try each time the lamp has run this long. A short that is still
+  // there then costs one restart in ten minutes, which leaves time to connect, change a setting or
+  // install an update in between.
+  static constexpr uint32_t kAgainMs = 600000;
+
+  // Once: the kept count. A stored 5 V has none.
+  void start(uint32_t now, bool v12, uint8_t count) {
+    count_ = !v12 ? 0 : count > kMax ? kMax : count;
+    t0_ = now;
+    held_back_ = count_ > 0;
+  }
+  Hold hold(uint32_t now) {
+    if (held_back_ && now - t0_ >= (count_ < kMax ? kSettleMs : kAgainMs)) held_back_ = false;
+    return !held_back_ ? kNone : count_ < kMax ? kWaiting : kOff;
+  }
+  // Before the switch to 12 V: true = write count() first. Once per start: another switch in the
+  // same run (after a dip) must not wear the flash.
+  bool raise() {
+    if (raised_) return false;
+    raised_ = true;
+    if (count_ >= kMax) return false;
+    count_++;
+    return true;
+  }
+  // 12 V has held, or the user chose a voltage or cleared the faults: true = write 0.
+  bool clear() {
+    const bool wrote = count_ > 0;
+    count_ = 0;
+    raised_ = held_back_ = false;
+    return wrote;
+  }
+  uint8_t count() const { return count_; }
+
+ private:
+  uint8_t count_ = 0;
+  bool raised_ = false, held_back_ = false;
+  uint32_t t0_ = 0;
+};
 
 class Rail {
  public:
@@ -425,8 +467,10 @@ class Rail {
   // converter skips pulses at light load): 80 uF into 131.6k reaches the 5 V band after 8 s,
   // 10 s with +20 % capacitance. Calculated, not measured.
   static constexpr uint32_t kFallMs = 20000;
-  // A new 12 V waits this long for the eFuses to report "off" too, then it is refused.
+  // A new 12 V waits this long for the eFuses to report "off" too, then it is refused: ports off,
+  // no 12 V, until they have reported "off" for kWiresBackMs in one piece.
   static constexpr uint32_t kWiresMs = 5000;
+  static constexpr uint32_t kWiresBackMs = 5000;
 
   // Once, before the first step: the stored setting, and whether 12 V has held since it was made.
   void start(bool v12, bool held_before) {
@@ -438,13 +482,15 @@ class Rail {
   void request(bool v12) {
     if (v12 == want_12v_) return;
     want_12v_ = v12;
-    ok_12v_ = held_12v_ = have_w_ = false;
-    if (v12) refused_ = false;
+    ok_12v_ = held_12v_ = have_w_ = refused_ = false;
     st_ = kDraining;
     have_t_ = false;
   }
+  // 12 V has to wait (Tries12): the ports stay off, the rail at 5 V.
+  void hold_12v(bool on) { hold_ = on; }
   // Clear a fault (user action): re-run the switch sequence to the wanted setpoint.
   void clear_fault() {
+    refused_ = have_w_ = false;
     if (st_ == kFault) {
       st_ = kDraining;
       have_t_ = false;
@@ -478,19 +524,26 @@ class Rail {
         have_t_ = false;
         [[fallthrough]];
       case kDraining:
-        if (!ports_off) {
-          have_t_ = have_w_ = false;
+        if (!ports_off || (want_12v_ && hold_)) {
+          have_t_ = have_w_ = have_off_ = false;
           break;
         }
         if (want_12v_ && !ok_12v_ && !wires_off) {
-          have_t_ = false;
+          have_t_ = have_off_ = false;
           if (!have_w_) {
             w_t_ = now;
             have_w_ = true;
           }
-          if (now - w_t_ < kWiresMs) break;
-          want_12v_ = false;  // and on to 5 V
-          refused_ = true;
+          if (now - w_t_ >= kWiresMs) refused_ = true;
+          break;
+        }
+        if (refused_) {
+          if (!have_off_) {
+            off_t_ = now;
+            have_off_ = true;
+          }
+          if (now - off_t_ < kWiresBackMs) break;
+          refused_ = false;
         }
         if (!have_t_) {
           t_ = now;
@@ -562,7 +615,7 @@ class Rail {
   bool stays_off() const { return st_ == kFault && (fault_ == kFaultOver || (want_12v_ && !ok_12v_)); }
   bool held_12v() const { return held_12v_; }  // since the wish or the start
   bool ok_12v() const { return ok_12v_; }
-  bool refused_12v() const { return refused_; }  // the last wish for 12 V became 5 V (kWiresMs)
+  bool refused_12v() const { return refused_; }  // no 12 V: a port that is off doesn't read as off
   Fault last_fault() const { return fault_; }
   uint32_t back_ms() const { return back_.ms(); }
   bool want_12v() const { return want_12v_; }
@@ -595,7 +648,8 @@ class Rail {
   Fault fault_ = kFaultNone;
   bool want_12v_ = false, sel_12v_ = false, ok_12v_ = false, held_12v_ = false;
   bool started_ = false, falling_ = false, have_w_ = false, refused_ = false;
-  uint32_t ready_t_ = 0, fall_t_ = 0, w_t_ = 0;
+  bool hold_ = false, have_off_ = false;
+  uint32_t ready_t_ = 0, fall_t_ = 0, w_t_ = 0, off_t_ = 0;
   bool have_t_ = false, have_bad_ = false, have_good_ = false;
   uint32_t t_ = 0, bad_t_ = 0, good_at_ = 0, good_ms_ = 0;
   ComeBack back_;

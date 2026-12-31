@@ -15,6 +15,14 @@
 
 namespace mini_board {
 
+// Why the stored 12 V isn't driven; the ports are off meanwhile.
+enum Hold12 : uint8_t {
+  kHold12None = 0,
+  kHold12Again = 1,  // a start broke off: tries again shortly
+  kHold12Off = 2,    // three in a row: ports off, one more try every 10 minutes
+  kHold12Wires = 3,  // a port that is off doesn't read as off
+};
+
 struct Snapshot {
   uint32_t t_ms = 0;
   // INA226: 0 port 0, 1 port 1, 2 rail, 3 Qwiic.
@@ -35,6 +43,7 @@ struct Snapshot {
   lm_mini::Rail::State rail = lm_mini::Rail::kBoot;
   lm_mini::Rail::Fault rail_fault = lm_mini::Rail::kFaultNone;
   bool rail_want_12v = false, rail_sel_12v = false;
+  Hold12 hold_12v = kHold12None;
   lm_mini::Budget budget{};
   uint16_t limit_q8 = 256;  // the current limiter's output scale (256 = none)
   uint32_t i2c_errors = 0;
@@ -86,9 +95,9 @@ struct LmBoardPower {
   uint8_t qwiic_on;
   uint8_t port_state[2];   // lm_mini::Port::State
   uint8_t port_en[2];      // EN as driven
-  uint8_t failsafe;        // ports held off: several starts in a row broke off at 12 V
+  uint8_t failsafe;        // 12 V is wanted but held back, ports off: switching to it reset the board
   uint8_t ina_ok;          // bit i = INA226 i answered (0 port0, 1 port1, 2 rail, 3 qwiic)
-  uint8_t refused_12v;     // 12 V not switched on, ports held off: one didn't read as off
+  uint8_t hold_12v;        // why the stored 12 V isn't driven: mini_board::Hold12
   uint16_t limit_q8;       // the current limiter's scale, 256 = none
   uint32_t contract_mv, contract_ma;
   uint32_t rail_mv;

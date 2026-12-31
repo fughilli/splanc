@@ -333,7 +333,6 @@ struct Rig12 {
       r.request(want);
       const bool off = !en, was = r.sel_12v();
       const Rail::Out o = r.step(now += 50, off, (uint32_t)v, true, wires);
-      want = want && !r.refused_12v();  // what the task does with its setting
       if (o.sel_12v && !was) {
         to_12++;
         assert(off);  // the ports read as off in the round that selects 12 V
@@ -422,8 +421,8 @@ static void test_rail_12v_comes_back(uint32_t t0) {
 }
 
 static void test_rail_fault_wires(uint32_t t0) {
-  // A new 12 V with a port that reads as on although it is off: never 12 V, back to 5 V with
-  // the ports on, and it stays there.
+  // A new 12 V with a port that reads as on although it is off: no 12 V and no port on, for as
+  // long as it reads like that.
   Rig12 a(t0);
   a.wires = false;
   a.run(1000, false);
@@ -431,15 +430,21 @@ static void test_rail_fault_wires(uint32_t t0) {
   a.run(Rail::kWiresMs - 100, true);
   assert(!a.en && !a.r.refused_12v() && a.r.state() == Rail::kDraining);
   a.run(1000, true);
-  assert(a.r.refused_12v() && a.en && a.ons == 2 && a.r.state() == Rail::kReady && !a.r.sel_12v());
-  a.run(300000, false);
-  assert(a.to_12 == 0 && a.writes == 0 && a.ons == 2 && a.r.refused_12v());
-  // Asked again: the same check again, and 12 V once the wires say "off".
-  a.run(3000, true);
-  assert(!a.r.refused_12v() && a.to_12 == 0);
+  assert(a.r.refused_12v() && a.r.want_12v() && !a.en && a.ons == 1 && !a.r.sel_12v());
+  a.run(300000, true);
+  assert(a.to_12 == 0 && a.writes == 0 && a.ons == 1 && a.r.refused_12v());
+  // It says "off" for a moment: not enough. For 5 s in one piece: 12 V by itself.
   a.wires = true;
-  a.run(8000, true);
-  assert(a.to_12 == 1 && a.r.held_12v() && a.en);
+  a.run(Rail::kWiresBackMs - 200, true);
+  a.wires = false;
+  a.run(100, true);
+  a.wires = true;
+  a.run(Rail::kWiresBackMs - 200, true);
+  assert(a.to_12 == 0 && a.r.refused_12v() && !a.en);
+  a.run(400, true);
+  assert(a.to_12 == 1 && !a.r.refused_12v());
+  a.run(6000, true);
+  assert(a.r.held_12v() && a.en);
   // Confirmed now: the wires no longer keep the lamp dark, not after a dip and not at a start.
   a.wires = false;
   a.run(500, true, true);
@@ -453,28 +458,216 @@ static void test_rail_fault_wires(uint32_t t0) {
   // To 5 V and to 12 V again is a new wish. So is a stored one that never held.
   a.run(30000, false);
   a.run(6000, true);
-  assert(a.r.refused_12v() && !a.r.sel_12v() && a.en);
+  assert(a.r.refused_12v() && !a.r.sel_12v() && !a.en);
+  // The user takes 5 V instead: the ports come on.
+  a.run(2000, false);
+  assert(!a.r.refused_12v() && a.r.state() == Rail::kReady && !a.r.sel_12v() && a.en);
   Rig12 c(t0);
   c.wires = false;
   c.r.start(true, false);
   c.run(7000, true);
-  assert(c.to_12 == 0 && c.r.refused_12v() && c.en);
+  assert(c.to_12 == 0 && c.r.refused_12v() && !c.en);
   // Wires that say "off" for a round now and then don't start the time limit again.
   Rail e;
   uint32_t u = t0;
   e.start(true, false);
-  bool lit = false;
   for (int i = 0; i < 140; i++) {
-    const Rail::Out o = e.step(u += 50, !lit, 5000, true, i % 20 == 7);
-    assert(!o.sel_12v);
-    lit = o.ports_allowed;
+    const Rail::Out o = e.step(u += 50, true, 5000, true, i % 20 == 7);
+    assert(!o.sel_12v && !o.ports_allowed);
   }
-  assert(e.refused_12v() && lit);
+  assert(e.refused_12v());
   // The time limit counts only while the expander confirms the ports are off, and in one piece.
   Rail d;
   uint32_t t = t0;
   d.start(true, false);
   for (int i = 0; i < 2000; i++) assert(!d.step(t += 50, i % 60 != 0, 5000, true, false).sel_12v && !d.refused_12v());
+}
+
+// A board whose settings survive a restart, wired up as the task does it. `weak`: how many of the
+// next switches to 12 V take the board down, `after` ms later.
+struct Board12 {
+  struct Nvs {
+    bool v12 = true, ok = true;
+    uint8_t tries = 0;
+  } nvs;
+  int weak = 0, resets = 0, writes = 0;
+  uint32_t after = 100, now = 0, up = 0;
+  bool en = false;
+  double v = 5000;
+  Rail r;
+  Tries12 t;
+  Tries12::Hold hold = Tries12::kNone;
+  explicit Board12(uint32_t t0) : now(t0) {}
+  void boot() {
+    r = Rail();
+    t = Tries12();
+    r.start(nvs.v12, nvs.ok);
+    t.start(now, nvs.v12, nvs.tries);
+    en = false, up = 0, v = 5000;
+  }
+  void put(uint8_t n) { nvs.tries = n, writes++; }
+  void choose(bool v12) {  // set_rail_12v
+    if (v12 != nvs.v12) nvs.ok = false;
+    nvs.v12 = v12;
+    if (t.clear()) put(0);
+  }
+  // Runs for `ms`, through every reset.
+  void run(uint32_t ms) {
+    uint32_t down = 0;
+    for (uint32_t e = 0; e < ms; e += 50) {
+      now += 50, up += 50;
+      r.request(nvs.v12);
+      hold = t.hold(now);
+      r.hold_12v(hold != Tries12::kNone);
+      const bool was = r.sel_12v();
+      const Rail::Out o = r.step(now, !en, (uint32_t)v);
+      if (o.sel_12v && !was) {
+        if (!r.held_12v() && t.raise()) put(t.count());
+        if (weak > 0) weak--, down = now + after;
+      }
+      if (r.held_12v() && t.clear()) put(0);
+      if (r.held_12v()) nvs.ok = true;
+      en = o.ports_allowed;
+      assert(!(en && nvs.v12 && !o.sel_12v));  // 12 V chosen: never a port on at 5 V
+      v = o.sel_12v ? 11900 : 5000;
+      if (down && (int32_t)(now - down) >= 0) {
+        down = 0, resets++;
+        boot();
+      }
+    }
+  }
+};
+
+static void test_12v_tries(uint32_t t0) {
+  // An undisturbed start: 12 V at once, two writes.
+  Board12 a(t0);
+  a.boot();
+  a.run(1000);
+  assert(a.en && a.r.sel_12v() && a.nvs.tries == 1);
+  a.run(6000);
+  assert(a.nvs.tries == 0 && a.writes == 2 && a.r.held_12v());
+  // One dip while switching: the ports stay off until the supply had 20 s, then 12 V.
+  for (uint32_t after : {100u, 1500u, 4500u}) {
+    Board12 b(t0);
+    b.weak = 1, b.after = after;
+    b.boot();
+    b.run(after + 1000);
+    assert(b.resets == 1 && b.nvs.tries == 1 && b.nvs.v12 && !b.en && b.hold == Tries12::kWaiting);
+    b.run(Tries12::kSettleMs - 1500);
+    assert(!b.en && !b.r.sel_12v());
+    b.run(9000);
+    assert(b.en && b.r.held_12v() && b.resets == 1 && b.nvs.tries == 0 && b.nvs.v12 && b.nvs.ok);
+  }
+  // Two dips, then it works: nothing is left of them.
+  Board12 c(t0);
+  c.weak = 2;
+  c.boot();
+  c.run(60000);
+  assert(c.resets == 2 && c.en && c.r.held_12v() && c.nvs.tries == 0 && c.nvs.v12);
+  c.weak = 1;
+  c.boot();
+  c.run(5000);
+  assert(c.nvs.tries == 1 && c.hold == Tries12::kWaiting);  // counts from one again
+  // Three: ports off, 12 V still stored, no further restart for ten minutes.
+  Board12 d(t0);
+  d.weak = 1000;
+  d.boot();
+  d.run(60000);
+  assert(d.resets == 3 && !d.en && d.hold == Tries12::kOff && d.nvs.v12 && d.nvs.tries == 3);
+  d.run(Tries12::kAgainMs - 60000);
+  assert(d.resets == 3 && d.up > 540000 && !d.en && !d.r.sel_12v());
+  // A short that stays: one restart in ten minutes, and no more writes.
+  const int w = d.writes;
+  d.run(10 * Tries12::kAgainMs);
+  assert(d.resets >= 12 && d.resets <= 14 && d.writes == w && d.nvs.v12 && !d.en);
+  // A restart by anything else changes none of that.
+  d.boot();
+  d.run(60000);
+  assert(d.hold == Tries12::kOff && !d.en && d.nvs.tries == 3);
+  // Three, then the cause is gone: 12 V by itself at the next try.
+  d.weak = 0;
+  d.run(Tries12::kAgainMs);
+  assert(d.en && d.r.held_12v() && d.nvs.tries == 0 && d.nvs.v12);
+  // Three, and the user chooses 12 V again: at once.
+  Board12 e(t0);
+  e.weak = 3;
+  e.boot();
+  e.run(60000);
+  assert(e.hold == Tries12::kOff);
+  e.choose(true);
+  e.run(1000);
+  assert(e.en && e.r.sel_12v() && e.nvs.tries == 1 && e.nvs.ok);
+  // Three, and the user goes back to 5 V: the ports come on at 5 V, never 12 V again.
+  Board12 f(t0);
+  f.weak = 3;
+  f.boot();
+  f.run(60000);
+  f.choose(false);
+  f.run(1000);
+  assert(f.en && !f.r.sel_12v() && !f.nvs.v12 && f.nvs.tries == 0);
+  f.boot();
+  f.run(2 * Tries12::kAgainMs);
+  assert(f.en && !f.r.sel_12v() && f.resets == 3);
+  // The same while it waits after one dip.
+  Board12 g(t0);
+  g.weak = 1;
+  g.boot();
+  g.run(5000);
+  g.choose(false);
+  g.run(60000);
+  assert(g.en && !g.r.sel_12v() && g.nvs.tries == 0 && g.resets == 1);
+  // A 12 V that is new and never held is the user's setting just the same.
+  Board12 h(t0);
+  h.nvs.v12 = false, h.nvs.ok = false;
+  h.boot();
+  h.run(2000);
+  h.weak = 1;
+  h.choose(true);
+  h.run(3000);
+  assert(h.resets == 1 && h.nvs.v12 && !h.nvs.ok && !h.en);
+  h.run(30000);
+  assert(h.en && h.r.held_12v() && h.nvs.ok);
+  // Kept by an image without the count (1), damaged, or left over at 5 V.
+  Tries12 k;
+  k.start(t0, true, 1);
+  assert(k.hold(t0) == Tries12::kWaiting);
+  k.start(t0, true, 200);
+  assert(k.hold(t0) == Tries12::kOff && k.count() == 3);
+  k.start(t0, false, 3);
+  assert(k.hold(t0) == Tries12::kNone);
+  // Long over: the wait doesn't come back when millis() wraps.
+  k.start(t0, true, 3);
+  assert(k.hold(t0 + Tries12::kAgainMs) == Tries12::kNone && k.hold(t0 + 5) == Tries12::kNone);
+}
+
+// Over-current on one port at 12 V: that port goes off and the rest stays as it is.
+static void test_over_current_keeps_12v(uint32_t t0) {
+  Rail r;
+  Port p[2];
+  const PortPolicy pol;
+  r.start(true, true);
+  uint32_t now = t0;
+  double v = 5000;
+  bool en[2] = {};
+  bool shorted = false, was_on = false;
+  int offs = 0;
+  for (int i = 0; i < 2400; i++) {
+    now += 50;
+    if (i == 400) shorted = true;
+    // The short pulls the rail down for two rounds, less than Rail::kBadMs.
+    if (i > 400 && en[0] && !was_on) v = 9000;
+    was_on = en[0] && shorted;
+    const Rail::Out o = r.step(now, !en[0] && !en[1], (uint32_t)v);
+    v = o.sel_12v ? 11900 : 5000;
+    const bool bad = shorted && en[0];
+    en[0] = p[0].step(now, o.ports_allowed, !en[0] || bad, bad, pol);
+    en[1] = p[1].step(now, o.ports_allowed, !en[1], false, pol);
+    if (i < 100) continue;
+    assert(r.state() == Rail::kReady && r.sel_12v() && r.want_12v());
+    assert(en[1] && p[1].trips() == 0 && p[1].state() == Port::kOn);
+    offs += bad && !en[0];
+  }
+  assert(offs >= 1 && p[0].trips() >= 1 && p[0].tripped_over() && p[0].state() == Port::kLockout && !en[0]);
 }
 
 static void test_rail_falls_slowly(uint32_t t0) {
@@ -547,6 +740,8 @@ static void test_uptime() {
     test_rail_12v_comes_back(t0);
     test_rail_falls_slowly(t0);
     test_rail_fault_wires(t0);
+    test_12v_tries(t0);
+    test_over_current_keeps_12v(t0);
   }
 }
 
@@ -782,78 +977,7 @@ static void test_heartbeat() {
   }
 }
 
-// A lamp's starts, one after the other, with what mini_board.cpp keeps in flash.
-struct Lamp {
-  bool want = true, ok = true;  // mini_rail (only the user writes it), mini_r12ok
-  uint8_t tries = 0;            // mini_r12try
-  uint32_t mv = 0;              // the rail when the power goes
-  bool held_off = false, ports = false;
-
-  void start(uint32_t ms, bool user_acts = false) {  // with power for `ms`
-    held_off = hold_ports(want, tries);
-    if (held_off) tries = 0;
-    const uint8_t before = tries;
-    Rail r;
-    r.start(want && !held_off, ok);
-    bool noted = false, en = false, sel = false;
-    mv = 5000;
-    for (uint32_t t = 0; t <= ms; t += 50) {
-      if (user_acts && t == 1000) held_off = false;
-      r.request(want && !held_off);
-      const Rail::Out o = r.step(t, !en, mv);
-      assert(o.sel_12v == sel || !en);  // the rail moves with the ports off only
-      sel = o.sel_12v;
-      if (sel && !noted && !r.held_12v()) {
-        tries = before + 1;
-        noted = true;
-      }
-      if (noted && r.held_12v()) {
-        assert(en);  // held with the ports on
-        tries = 0;
-      }
-      en = o.ports_allowed && !held_off;
-      mv = sel ? 11900 : 5000;
-    }
-    ports = en;
-  }
-};
-
-static void test_broken_starts() {
-  Lamp l;
-  l.start(20000);
-  assert(l.ports && l.mv == 11900 && l.tries == 0);
-  // The power goes 1 s after the start (a second lamp plugged into the same power bank): the
-  // next start is at 12 V again, and once that has held nothing is left of it.
-  l.start(1000);
-  assert(l.tries == 1);
-  l.start(20000);
-  assert(l.ports && l.mv == 11900 && l.want && l.tries == 0);
-  // Twice in a row: the same. A note from an older image (1) counts as one.
-  l.start(1000);
-  l.start(4000);
-  assert(l.tries == 2);
-  l.start(20000);
-  assert(l.ports && l.mv == 11900 && l.tries == 0);
-  // Three in a row: ports off and 5 V, for as long as it runs. The setting is still 12 V.
-  for (int i = 0; i < 3; i++) l.start(1000);
-  assert(l.tries == 3);
-  l.start(3600000);
-  assert(l.held_off && !l.ports && l.mv == 5000 && l.want);
-  // The start after that tries again, and so does a user's action without a restart.
-  l.start(20000);
-  assert(!l.held_off && l.ports && l.mv == 11900);
-  for (int i = 0; i < 3; i++) l.start(1000);
-  l.start(20000, true);
-  assert(!l.held_off && l.ports && l.mv == 11900 && l.tries == 0);
-  // At 5 V nothing is counted or held.
-  l.want = false;
-  for (int i = 0; i < 9; i++) l.start(1000);
-  l.start(20000);
-  assert(!l.held_off && l.ports && l.mv == 5000 && l.tries == 0);
-}
-
 int main() {
-  test_broken_starts();
   test_lost_reads();
   test_lost_reads_in_bursts();
   test_bus_fault();

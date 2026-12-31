@@ -72,7 +72,11 @@ enum Kind : uint8_t {
   // arg says what (Lost); code 1 = the storage was full.
   kStorageLost = 11,
   kTest = 15,         // the console's INCIDENT TEST (bench / HITL)
-  kKinds = 16,        // the rate limiter's table size (room to grow)
+  // splanc.mini: the LED ports are off and 12 V isn't driven. tag "led12_again" (the lamp restarted
+  // while switching to 12 V, arg = how often in a row), "led12_off" (too often), "led12_port" (a
+  // port that is off doesn't read as off). 12..14 are taken on main.
+  kLedPower = 16,
+  kKinds = 17,        // the rate limiter's table size (room to grow)
 };
 
 static_assert(kBootDied == lm_bootmark::kIncidentKind, "boot_mark.h's incident kind is the ring's kBootDied");

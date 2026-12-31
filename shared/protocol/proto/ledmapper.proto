@@ -857,11 +857,12 @@ message BoardPowerPort {
 message BoardPowerState {
   // The board has switchable power (false: every other field is unset).
   bool supported = 1;
-  // The requested setpoint (persisted) and the one being driven, mV.
+  // The user's setpoint (persisted; only set_board_power changes it) and the one being driven, mV.
   uint32 led_supply_mv = 2;
   uint32 led_supply_driven_mv = 3;
-  // Rail sequencer: "boot" / "draining" / "settling" / "ready" / "fault"; the last
-  // fault: "" / "over" / "under" / "no_settle".
+  // Rail sequencer: "boot" / "draining" / "settling" / "ready" / "fault" / "waiting" (12 V is
+  // held back, the ports are off); the last fault: "" / "over" / "under" / "no_settle" /
+  // "12v_resets" / "12v_port_not_off".
   string rail_state = 4;
   string rail_fault = 5;
   // Rail voltage and total LED current (the converter's output), mV / mA.
@@ -882,11 +883,12 @@ message BoardPowerState {
   int32 qwiic_ma = 17;
   // Board temperature, milli-degrees C.
   int32 temp_mdeg = 18;
-  // This boot started at 5 V because the last switch to 12 V reset the board.
+  // 12 V is held back and the ports are off because the last switches to it reset the board. It
+  // is tried again by itself; clear_faults or a new led_supply_mv tries at once.
   bool failsafe = 19;
   // Why the last set_board_power was not applied ("" = it was): "bad_value",
-  // "unsupported"; in a get_board_power reply "12v_port_not_off": a new 12 V went back
-  // to 5 V because a port that is switched off didn't read as off.
+  // "unsupported"; in a get_board_power reply "12v_port_not_off": 12 V is held
+  // back because a port that is switched off doesn't read as off.
   string refused = 20;
   uint32 i2c_errors = 21;
 }
