@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6644,
+    "test_cases": 6645,
     "test_cases_owned": 1109,
-    "test_cases_unowned": 5535,
+    "test_cases_unowned": 5536,
     "test_cases_quarantined": 0,
     "gaps": 175
   },
@@ -5377,6 +5377,15 @@
         "in_lane": true
       },
       "//tools:loader_build_check_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//tools:ota_release_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -47957,6 +47966,16 @@
     {
       "case": "//tools:loader_build_check_test#[target]",
       "target": "//tools:loader_build_check_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//tools:ota_release_test#[target]",
+      "target": "//tools:ota_release_test",
       "path": "[target]",
       "owner": null,
       "via": null,
