@@ -367,7 +367,11 @@ _LOCK_RULES = {
         "kMatches = 3|kMatches = 1",
         "kOutvote = 6|kOutvote = 1",
     ],
-    "one_outvotes": ["kOutvote = 6|kOutvote = 1"],
+    "ignores_best": [
+        # Every lock counts as the best: skips the outvoting and the protection of a proven cost.
+        "const bool at_best =|const bool at_best = true;  //",
+        "kMatches = 3|kMatches = 1",
+    ],
     "loose": ["kAgree = 40|kAgree = 8"],
     "keeps_slower": ["const bool fast = l_ <= u_;|const bool fast = true;"],
     "never": ["const bool fast = l_ <= u_;|const bool fast = false;"],

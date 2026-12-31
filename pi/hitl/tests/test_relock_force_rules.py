@@ -37,7 +37,7 @@ def test_the_real_rule_passes(bad_pct):
     assert red("real", bad_pct) <= 0.02
 
 
-@pytest.mark.parametrize("rule", ["keeps_first", "two_agree", "one_outvotes", "loose", "never"])
+@pytest.mark.parametrize("rule", ["keeps_first", "two_agree", "ignores_best", "loose", "never"])
 def test_a_broken_rule_fails(rule):
     assert red(rule, 22) >= 0.95
 
@@ -56,7 +56,7 @@ def test_a_rule_that_keeps_locks_slower_than_unlocked_fails():
 def test_known_gap_a_weaker_rule_on_a_good_image():
     # With few bad relocks one run often misses these two; the share of bad locks in the result
     # line and cache_lock_test have to show them. If this fails the gap is closed: move them up.
-    for rule in ("two_agree", "one_outvotes"):
+    for rule in ("two_agree", "ignores_best"):
         assert 0.05 < red(rule, 8) < 0.9
 
 
