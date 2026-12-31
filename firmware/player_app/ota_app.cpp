@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "firmware/player_app/build_info.h"
+#include "firmware/blehost/ble_frame.h"
 #include "firmware/loader/loader_marker.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/player_app/ota_ldr_write.h"
@@ -167,7 +168,7 @@ int status_reply(uint8_t state, const char *error, uint8_t *out, size_t cap) {
   s.loader_reason = "";
   s.last_result = g_last;
   s.loader_version = g_loader_version;
-  s.max_chunk = OTA_MAX_CHUNK;
+  s.max_chunk = lm_dispatch_over_ble() ? BLE_OTA_MAX_CHUNK : OTA_MAX_CHUNK;  // ble_frame.h
   s.slot_size = g_slot ? g_slot->size : 0;
   s.key_epoch = g_key_epoch;
   s.revoked_keys = g_revoked;
@@ -307,7 +308,7 @@ int ota_app_stand_in_status(uint8_t *out, size_t cap) {
   s.app_fw_version = LM_VERSION;
   s.loader_reason = "";
   s.last_result = "";
-  s.max_chunk = OTA_MAX_CHUNK;
+  s.max_chunk = lm_dispatch_over_ble() ? BLE_OTA_MAX_CHUNK : OTA_MAX_CHUNK;  // ble_frame.h
   return (int)ota_encode_status(&s, out, cap);
 }
 
@@ -429,6 +430,12 @@ void ota_app_restore_version() {
 }
 
 bool ota_app_pending() { return g_pending != kNotPending; }
+uint32_t ota_app_progress() { return 0; }  // the loader receives it, not the app
+
+uint32_t ota_app_forget_wifi_wait_ms() {
+  constexpr uint32_t kBleFinishMs = 12u * 60u * 1000u;  // a 4 MB loader over Bluetooth
+  return lm_ldrw::forget_waits() ? kBleFinishMs : 0;
+}
 
 uint32_t ota_app_forget_wifi_wait_ms() {
   constexpr uint32_t kBleFinishMs = 12u * 60u * 1000u;  // a 4 MB loader over Bluetooth
