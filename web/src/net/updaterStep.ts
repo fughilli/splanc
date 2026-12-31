@@ -12,7 +12,7 @@
  * ends early, the lamp runs its firmware, and the same flow goes on from what the lamp has.
  */
 
-import { prepareUpdater, splitLoaderPackage, type LoaderPackages } from "./loaderWrite";
+import { prepareText, prepareUpdater, splitLoaderPackage, type LoaderPackages } from "./loaderWrite";
 import {
   awaitConnected,
   deviceBoard,
@@ -311,7 +311,7 @@ export async function finishUpdater(
       await prepareUpdater(dev, { back: pkgs.back }, { onProgress: (sent, total) => say("write", "Putting the earlier one back…", sent / total) });
       return "earlier";
     }
-    if (st?.state === "STATE_FAILED") throw new OtaError(st.error, `The lamp couldn't check its new part: ${st.error}. It keeps running.`);
+    if (st?.state === "STATE_FAILED") throw new OtaError(st.error, prepareText(st.error));
     await dropped(dev, opts);
     if (st && st.error !== "proving_loader") {
       // Checked meanwhile (it was dark and unused), so it took the offer and waits in its updater.

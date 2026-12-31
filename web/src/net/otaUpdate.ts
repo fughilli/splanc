@@ -517,8 +517,8 @@ export const LOADER_UNPROVEN_TEXT =
 /** The lamp starts a newly written updater once before it relies on it: 8.0 s without light, measured on four C6 boards. */
 export const PROVING_TEXT = "Checking the lamp's new updater. The light goes off for about 8 seconds.";
 
-/** What the user reads for a lamp's refusal (OtaStatus.error); a code without a text is shown
- * as it is. */
+/** What the user reads for a lamp's refusal (OtaStatus.error); refusalText has a
+ * sentence for every other code. */
 export const OTA_REFUSALS: Readonly<Record<string, string>> = {
   loader_unproven: LOADER_UNPROVEN_TEXT,
   downgrade:
@@ -528,8 +528,19 @@ export const OTA_REFUSALS: Readonly<Record<string, string>> = {
   radio_layout: "This lamp can't go back to a version before 1.19.4.",
 };
 
-function refusalText(error: string, what: string): string {
-  return OTA_REFUSALS[error] ?? `${what}: ${error}`;
+/** The lamp didn't take the version. Newer firmware may refuse with a code this app doesn't
+ * know yet: the user still learns what to do, and the code is there to report. */
+export function refusalText(error: string): string {
+  return OTA_REFUSALS[error] ?? `The lamp refused this version${codeNote(error)}. Pick a newer one, or tell us the code.`;
+}
+
+/** It took the version, but the update ended on the way. */
+function brokenOffText(error: string): string {
+  return OTA_REFUSALS[error] ?? `The lamp stopped the update${codeNote(error)}. Try again. If it happens again, tell us the code.`;
+}
+
+function codeNote(error: string): string {
+  return ` (code ${error || "unknown"})`;
 }
 
 /** How many times the app is asked to restart into the updater before giving up
@@ -693,7 +704,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       }
       if (failed(r)) {
         back.catch(() => undefined);
-        throw new OtaError(r.error, refusalText(r.error, "The device refused the update"));
+        throw new OtaError(r.error, refusalText(r.error));
       }
       if (r.error === "proving_loader") {
         // It visits its new updater and comes back to the app by itself; then the same offer
@@ -727,7 +738,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
     try {
       if (offset < 0) {
         const st = await dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch);
-        if (failed(st)) throw new OtaError(st.error, refusalText(st.error, "The updater refused the image"));
+        if (failed(st)) throw new OtaError(st.error, refusalText(st.error));
         offset = st.offset;
         chunk = Math.min(opts.chunkBytes ?? st.maxChunk ?? 4096, st.maxChunk || 4096);
         // Older lamps report 4096 over Bluetooth too, and drop a frame that big unanswered.
@@ -759,7 +770,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
             next = end;
           }
           const st = await flight.shift()!;
-          if (failed(st) && st.error !== "out_of_order") throw new OtaError(st.error, refusalText(st.error, `Chunk at ${offset}`));
+          if (failed(st) && st.error !== "out_of_order") throw new OtaError(st.error, brokenOffText(st.error));
           if (failed(st)) {
             // The device wants st.offset: what's still in flight follows the gap and is
             // refused too. Let it drain, then go on from there.
@@ -817,7 +828,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
     const fin = await dev.otaFinish();
     if (fin.state !== "STATE_INSTALLED") {
       backAfterInstall.catch(() => undefined);
-      throw new OtaError(fin.error || "not_installed", `The image didn't install: ${fin.error}`);
+      throw new OtaError(fin.error || "not_installed", refusalText(fin.error));
     }
   } catch (e) {
     if (e instanceof OtaError) throw e;
@@ -947,7 +958,7 @@ export async function pullUpdate(dev: OtaDevice, manifest: Uint8Array, opts: Ota
 
   const t0 = Date.now();
   const begun = await dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch, opts.sourceUrl);
-  if (failed(begun)) throw new OtaError(begun.error, refusalText(begun.error, "The device refused the update"));
+  if (failed(begun)) throw new OtaError(begun.error, refusalText(begun.error));
   report("download", begun.offset, "The device is downloading the firmware…");
 
   const deadline = t0 + (opts.pullMs ?? 30 * 60_000);
@@ -962,7 +973,7 @@ export async function pullUpdate(dev: OtaDevice, manifest: Uint8Array, opts: Ota
       final = st;
       const mine = st.version === info.version;
       if (st.state === "STATE_FAILED" && !installed) {
-        throw new OtaError(st.error || "failed", refusalText(st.error, "The update failed on the device"));
+        throw new OtaError(st.error || "failed", brokenOffText(st.error));
       } else if (st.state === "STATE_DOWNLOADING") {
         report("download", st.offset);
       } else if (st.state === "STATE_VERIFYING") {

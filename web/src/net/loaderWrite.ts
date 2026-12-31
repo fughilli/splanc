@@ -132,7 +132,7 @@ export function prepareText(code: string): string {
     case "no_marker":
       return "The updater in this firmware file doesn't fit this lamp. The lamp keeps running. Try again with the newest firmware version.";
     default:
-      return `The lamp couldn't be prepared: ${code}. It keeps running as it is.`;
+      return `The lamp refused this part of the update (code ${code || "unknown"}). It keeps running as it is. Pick a newer version, or tell us the code.`;
   }
 }
 
