@@ -129,6 +129,9 @@ export interface OtaProgress {
 }
 
 export interface OtaOptions {
+  /** Unlocks a lamp in show mode with its owner password, which this app may know. False: it
+   * doesn't. Asked whenever the lamp says that it is locked: that is per connection. */
+  unlock?: () => Promise<boolean>;
   /** The lamp is about to be sent to its separate updater (never called for a device that
    * updates in its app): `ssid` is the network it needs until it is done, "" if unknown. */
   onLeavingApp?: (ssid: string) => void;
@@ -416,6 +419,20 @@ export function updateWifiProblem(link: UpdateLink, waiting = false): string | n
   return null;
 }
 
+/** The offer of a version, to a lamp that may be locked. */
+async function unlockedBegin(dev: OtaDevice, manifest: Uint8Array, opts: OtaOptions, sourceUrl?: string): Promise<OtaStatusFlat> {
+  const begin = (): Promise<OtaStatusFlat> => dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch, sourceUrl);
+  try {
+    return await begin();
+  } catch (e) {
+    if ((e as { code?: string } | null)?.code !== "kiosk_locked") throw e;
+    if (!(await opts.unlock?.())) {
+      throw new OtaError("kiosk_locked", "This lamp is in show mode and locked. Unlock it with its owner password in its details, then start the update again. Nothing was changed.");
+    }
+    return begin();
+  }
+}
+
 function failed(st: OtaStatusFlat): boolean {
   return st.state === "STATE_FAILED";
 }
@@ -691,8 +708,12 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       const back = dev.waitForWelcome(() => true, reconnectMs);
       let r: OtaStatusFlat;
       try {
-        r = await dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch);
+        r = await unlockedBegin(dev, manifest, opts);
       } catch (e) {
+        if (e instanceof OtaError) {
+          back.catch(() => undefined);
+          throw e;
+        }
         // The reply was lost (the app may already be restarting): find out from
         // whatever comes back.
         report("handoff", 0, `No answer to the update offer (${String(e)}); waiting for the device…`);
@@ -737,7 +758,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   for (;;) {
     try {
       if (offset < 0) {
-        const st = await dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch);
+        const st = await unlockedBegin(dev, manifest, opts);
         if (failed(st)) throw new OtaError(st.error, refusalText(st.error));
         offset = st.offset;
         chunk = Math.min(opts.chunkBytes ?? st.maxChunk ?? 4096, st.maxChunk || 4096);
@@ -957,7 +978,7 @@ export async function pullUpdate(dev: OtaDevice, manifest: Uint8Array, opts: Ota
     opts.onProgress?.({ phase, sent, total, version: info.version, ...(message ? { message } : {}) });
 
   const t0 = Date.now();
-  const begun = await dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch, opts.sourceUrl);
+  const begun = await unlockedBegin(dev, manifest, opts, opts.sourceUrl);
   if (failed(begun)) throw new OtaError(begun.error, refusalText(begun.error));
   report("download", begun.offset, "The device is downloading the firmware…");
 

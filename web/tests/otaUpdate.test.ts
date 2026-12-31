@@ -883,6 +883,44 @@ test("refused after everything was sent, or stopped on the way: the code too", a
   await assert.rejects(updateFirmware(mid, pkg(new Uint8Array(9000).fill(0xe9), 7, true, 16), fast), /The lamp stopped the update \(code made_up_code\)\. Try again\./);
 });
 
+/** Locked (show mode): every new connection starts locked, the updater has no lock. */
+function lockedDevice(dev: FakeDevice): { dev: FakeDevice; unlock: () => Promise<boolean>; asked: () => number } {
+  const begin = dev.otaBegin.bind(dev);
+  let open: WelcomeMessage | null = null;
+  let asked = 0;
+  dev.otaBegin = async (m) => {
+    if (dev.mode === "app" && open !== dev.welcome) throw new ServerErrorReply("kiosk_locked", "not available while the kiosk is locked");
+    return begin(m);
+  };
+  return { dev, unlock: async () => (asked++, (open = dev.welcome), true), asked: () => asked };
+}
+
+test("a lamp in show mode is unlocked with the password this app knows, and updated", async () => {
+  for (const make of [() => new FakeDevice(), () => FakeDevice.inAppDevice()]) {
+    const l = lockedDevice(make());
+    const r = await updateFirmware(l.dev, pkg(compressibleImage(20_000), 1_014_000, true, l.dev.inApp ? 16 : 0), { ...fast, unlock: l.unlock });
+    assert.equal(r.outcome, "ok");
+    assert.equal(l.asked(), 1);
+  }
+});
+
+test("a locked lamp without its password here: said at once, not after a wait", async () => {
+  for (const make of [() => new FakeDevice(), () => FakeDevice.inAppDevice()]) {
+    for (const unlock of [undefined, async () => false]) {
+      const l = lockedDevice(make());
+      const opts = { ...fast, reconnectMs: 60_000, ...(unlock ? { unlock } : {}) };
+      const t0 = Date.now();
+      await assert.rejects(updateFirmware(l.dev, pkg(compressibleImage(20_000), 1_014_000, true, l.dev.inApp ? 16 : 0), opts), (e: unknown) => {
+        assert.ok(e instanceof OtaError);
+        assert.equal(e.code, "kiosk_locked");
+        assert.match(e.message, /Unlock it with its owner password/);
+        return true;
+      });
+      assert.ok(Date.now() - t0 < 30_000, "it didn't wait for a restart that never comes");
+    }
+  }
+});
+
 /** A P4 over Bluetooth whose frame buffer drops a chunk over 1536 bytes unanswered, though it
  * reports max_chunk 4096 (#2435). */
 function p4OverBluetooth(waiting: boolean): { dev: FakeDevice & { overBluetooth?: boolean }; sizes: number[] } {

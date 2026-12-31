@@ -980,6 +980,7 @@ async function startOtaUpdate(
         : `Package: ${fmtKB(pkg.length)} (${entry.label}).`,
     );
     const result = await updateFirmware(client, pkg, {
+      unlock: () => ownerUnlock(client),
       ...(keyEpoch ? { keyEpoch } : {}),
       // Its updater keeps what arrived and rejoins its network by itself: go on whenever it
       // is back, for as long as this page is open and stays with this lamp.
@@ -1197,17 +1198,7 @@ async function runLastPart(sheet: SheetHandle, index: FirmwareIndex, entry: Firm
     // Also without a network the way back has to be at hand, for this page and the next visit.
     if (!(await cachedIds()).has(entry.id)) await downloadFirmwareToCache(entry, true).catch(() => null);
     const which = await finishUpdater(
-      unlocking(client, async () => {
-        const secret = kioskSecretFor(client.welcome?.mac ?? "");
-        if (!secret) return false;
-        return client.kioskUnlock(secret).then(
-          (k) => k.ownerUnlocked === true,
-          (e: { code?: string }) => {
-            if (e.code === "kiosk_bad_secret") return false;
-            throw e;
-          },
-        );
-      }),
+      unlocking(client, () => ownerUnlock(client)),
       { loaders: req.loaders ?? {}, manifest: req.otaPackage.slice(0, MANIFEST_LEN), ...(req.keyEpoch ? { keyEpoch: req.keyEpoch } : {}) },
       { onStatus: show, stopAsked: () => stop || openHandle !== sheet, stillWanted: () => appState.client === client },
     );
@@ -1309,6 +1300,19 @@ export async function c6Package(entry: FirmwareEntry): Promise<{ pkg: Uint8Array
     );
   }
   return { pkg: req.otaPackage, ...(req.keyEpoch ? { keyEpoch: req.keyEpoch } : {}) };
+}
+
+/** Unlocks a lamp in show mode for this connection. False: this app doesn't know its password. */
+async function ownerUnlock(client: LedMapperClient): Promise<boolean> {
+  const secret = kioskSecretFor(client.welcome?.mac ?? "");
+  if (!secret) return false;
+  return client.kioskUnlock(secret).then(
+    (k) => k.ownerUnlocked === true,
+    (e: { code?: string }) => {
+      if (e.code === "kiosk_bad_secret") return false;
+      throw e;
+    },
+  );
 }
 
 /** A Splanc MAX (pull device, docs/design/max-ota.md): just the release's signed
