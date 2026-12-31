@@ -564,6 +564,7 @@ bool poll(uint32_t now, bool stable, const Situation &sit) {
       p.putUChar("good", ++g_good);
       p.end();
     }
+    Log().printf("[ldrw] start counted good (%u in a row)\n", g_good);
   }
   // (not before a write that just ended is judged: it may be one that needs no visit)
   if (g_probed || g_session || g_judge_after_walk || g_loader != OTA_LDRW_UNPROVEN || !stable) return false;
@@ -594,6 +595,8 @@ bool poll(uint32_t now, bool stable, const Situation &sit) {
                (unsigned long)g_state.version, (unsigned long)now, why == 2 ? "dark" : "overdue");
   return true;
 }
+
+bool counted() { return g_counted; }
 
 uint8_t update_way() {
   const uint8_t w = ota_ldrw_update_way(g_loader);
