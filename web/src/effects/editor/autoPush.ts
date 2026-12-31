@@ -78,7 +78,8 @@ export function shouldPushOnConnect(s: {
 /** What happened to a set_script's program on the fixture — told to the AI
  * verbatim, so it can't claim an effect is live when nothing was sent. */
 export type PushOutcome =
-  | { kind: "sent"; device?: string }
+  /** `groupWarnings`: LED groups the effect uses that this fixture lacks. */
+  | { kind: "sent"; device?: string; groupWarnings?: readonly string[] }
   /** The fixture already runs this exact program. */
   | { kind: "already" }
   | { kind: "not_connected"; autoPush: boolean }
@@ -87,12 +88,17 @@ export type PushOutcome =
   | { kind: "held"; detail: string }
   | { kind: "failed"; error: string };
 
+/** What a sent effect won't show: the AI otherwise takes "SENT" for "looks as in the code". */
+export function sentGroupNote(warnings: readonly string[]): string {
+  return warnings.length ? ` Not all of it shows there: ${warnings.join("; ")}.` : "";
+}
+
 /** The set_script result's device line: starts "SENT" or "NOT SENT". */
 export function pushOutcomeNote(o: PushOutcome): string {
   const notLive = "Nothing new is playing on the lights: do NOT say it is live, pushed, sent or playing.";
   switch (o.kind) {
     case "sent":
-      return `SENT: uploaded and now playing on ${o.device ? o.device : "the fixture"}.`;
+      return `SENT: uploaded and now playing on ${o.device ? o.device : "the fixture"}.${sentGroupNote(o.groupWarnings ?? [])}`;
     case "already":
       return "SENT: the fixture already runs this exact program.";
     case "not_connected":

@@ -13,6 +13,8 @@
 
 import type { OutputMap, Topology } from "@ledmapper/protocol";
 import { sceneUniformValues, type SceneUniforms } from "../effects/scene";
+import type { LedGroupsDoc } from "../geom/ledGroups";
+import { linkLayoutGroups } from "./groupLink";
 import { compileScript, FxPreview, deriveLedTopology, type RoomPlace } from "./preview";
 import { sharedSlots } from "./sharedState";
 import { encodeWebmVideo } from "./videoEncode";
@@ -42,7 +44,7 @@ interface PreviewOptions {
   /** Lay strands out the same at every `size` and only draw them sharper, so the
    * resolution can change while an effect runs. */
   scalable?: boolean;
-  layout?: { map: OutputMap; topology?: Topology | undefined } | undefined;
+  layout?: { map: OutputMap; topology?: Topology | undefined; groups?: LedGroupsDoc | undefined } | undefined;
   uniforms?: SceneUniforms | undefined;
   /** Where the `layout` is in the room. */
   room?: RoomPlace | undefined;
@@ -65,6 +67,7 @@ export async function prepareEffectFrames(
     for (const u of sceneUniformValues(compiled.uniforms, options?.uniforms ?? {})) {
       preview.setUniform(u.slot, u.value);
     }
+    await linkLayoutGroups(preview, compiled.bytecode, options?.layout);
     return { preview, shared: sharedSlots(compiled.bytecode), ...makeFrameProducer(preview, source, options) };
   } catch (err) {
     preview.dispose();

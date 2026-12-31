@@ -92,6 +92,12 @@ test("a compile written while offline is pushed when the device connects (the 'n
 
 test("set_script's device line: SENT only when it was sent; NOT SENT says so and forbids 'live'", () => {
   assert.match(pushOutcomeNote({ kind: "sent", device: "Dodeca" }), /^SENT: uploaded and now playing on Dodeca/);
+  // Sent, but the lamp lacks a group the effect asks for (#2580): the AI hears that too.
+  assert.equal(
+    pushOutcomeNote({ kind: "sent", device: "Dodeca", groupWarnings: ["group 'tips' is missing on Dodeca"] }),
+    "SENT: uploaded and now playing on Dodeca. Not all of it shows there: group 'tips' is missing on Dodeca.",
+  );
+  assert.equal(pushOutcomeNote({ kind: "sent", groupWarnings: [] }), pushOutcomeNote({ kind: "sent" }));
   assert.match(pushOutcomeNote({ kind: "already" }), /^SENT/);
   for (const o of [
     { kind: "not_connected", autoPush: true },

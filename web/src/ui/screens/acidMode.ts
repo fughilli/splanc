@@ -79,7 +79,7 @@ import { deviceMapTitle, deviceMaps } from "./deviceMapCard";
 import { appState } from "../app/state";
 import { aiFixtureTurnOpts, deviceConnected, linkFixtureGroups, type AiFixtureView } from "./aiFixture";
 import { deviceStore } from "../../store/deviceStore";
-import { shouldPushOnConnect } from "../../effects/editor/autoPush";
+import { sentGroupNote, shouldPushOnConnect } from "../../effects/editor/autoPush";
 import { UploadUnansweredError } from "../../net/client";
 import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { StatusPill, confirmDialog, icon, toast, type PillState } from "../kit";
@@ -772,9 +772,11 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     // it goes out as soon as a device connects (the appState listener below).
     let deviceNote =
       "NOT SENT: no device is connected yet — it's in the preview only, NOT on the lights (don't say it's playing); it will be sent automatically as soon as a device connects";
+    let groupNote = "";
     const c = appState.client;
     if (c?.isConnected) {
       const up = await uploadToDevice(c, r.bytecode, r.uniforms);
+      if (up === null) groupNote = sentGroupNote(uploadGroupWarnings);
       deviceNote =
         up === null
           ? "SENT: uploaded and now playing on your device"
@@ -784,7 +786,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     } else {
       appendMsg("think", "💡 Wrote it — it'll go to your lights when one connects");
     }
-    return `Compiled OK — ${r.uniforms.length} uniforms, ${r.bytecode.length} bytes; ${deviceNote}.${warningsFeedback(r.warnings)}`;
+    return `Compiled OK — ${r.uniforms.length} uniforms, ${r.bytecode.length} bytes; ${deviceNote}.${groupNote}${warningsFeedback(r.warnings)}`;
   }
 
   /** set_live_uniforms (#452), as in the effect editor: change only the named live
@@ -815,6 +817,8 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   }
 
   let uploadSeq = 0;
+  /** LED groups the last sent effect uses that the lamp lacks. */
+  let uploadGroupWarnings: readonly string[] = [];
   /** The last upload didn't make it (or wasn't confirmed): the turn doesn't end in "Done". */
   let notSent: string | null = null;
   /** Upload a compiled program + its default uniforms; null on success, else the
@@ -840,6 +844,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
         return warns;
       });
       toastGroupWarnings(groupWarns);
+      uploadGroupWarnings = groupWarns;
       sent();
       return null;
     } catch (e) {
