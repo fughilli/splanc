@@ -347,12 +347,6 @@
       "route": "autonomous"
     },
     {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/tests:hitl_test",
-      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_local_tunnel_port::test_a_port_taken_on_ipv6_only_is_not_picked failed and is owned by no requirement",
-      "route": "autonomous"
-    },
-    {
       "kind": "unclaimed-tag",
       "entity": "PR-28",
       "message": "//firmware/player_app:starvation_guard_test#starvation_guard_test::a_runaway_shade_in_either_effect_of_a_crossfade_stays_bounded_per_led declares PR-28, but no claim selects it (attribution: model); add a selector for it to PR-28, or drop the tag",

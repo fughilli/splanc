@@ -24,7 +24,7 @@
     "test_cases_owned": 1126,
     "test_cases_unowned": 5683,
     "test_cases_quarantined": 0,
-    "gaps": 185
+    "gaps": 184
   },
   "attribution": {
     "mode": "model",
@@ -34341,10 +34341,9 @@
       "path": "pi.hitl.tests.test_local_tunnel_port::test_a_port_taken_on_ipv6_only_is_not_picked",
       "owner": null,
       "via": null,
-      "status": "failed",
+      "status": "passed",
       "declared": [],
-      "file": "pi/hitl/tests/test_local_tunnel_port.py",
-      "message": "OSError: [Errno 98] Address already in use"
+      "file": "pi/hitl/tests/test_local_tunnel_port.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_local_tunnel_port::test_each_loopback_address_is_its_own_forward",
@@ -97995,12 +97994,6 @@
       "kind": "no-implementation",
       "entity": "PR-56",
       "message": "no source annotation implements it",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/tests:hitl_test",
-      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_local_tunnel_port::test_a_port_taken_on_ipv6_only_is_not_picked failed and is owned by no requirement",
       "route": "autonomous"
     },
     {
