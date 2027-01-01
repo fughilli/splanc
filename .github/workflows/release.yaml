@@ -577,8 +577,11 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
 
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only: a cache saved by a tag run can be restored by that tag alone, so each
+      # release left ~1.9 GB no other run could use in the 10 GB repo budget and pushed
+      # main's caches out.
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
           key: bazel-disk-deploy-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
@@ -749,8 +752,11 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
 
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only: a cache saved by a tag run can be restored by that tag alone, so each
+      # release left ~1.9 GB no other run could use in the 10 GB repo budget and pushed
+      # main's caches out.
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
           key: bazel-disk-deploy-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
