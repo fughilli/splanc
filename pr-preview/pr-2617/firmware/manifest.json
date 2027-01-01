@@ -1,5 +1,5 @@
 {
-  "revision": "0508ab6cc",
+  "revision": "30aa7daed",
   "builtAt": null,
   "entries": [
     {
@@ -10,6 +10,6 @@
       "manifest": "flash.json"
     }
   ],
-  "version": "1.19.4-484-g0508ab6cc",
-  "commit": "0508ab6cc4ac0141dca3dbe5b0cded33bc6e7781"
+  "version": "1.19.4-494-g30aa7daed",
+  "commit": "30aa7daedcff5c85823c1804c6ed548d05ed1272"
 }
