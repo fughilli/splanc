@@ -141,8 +141,9 @@ def rounds_ok(sends: list[dict], want_ok: set[int], want_absent: set[int]) -> in
 
 GATE_FPS_DROP = 2
 EXEMPT = ("reboot",)
-# No late frame (PR-40) anywhere but while the effect starts (baseline) and the reboot.
-LATE_EXEMPT = ("baseline", "reboot")
+# No late frame (PR-40) anywhere but while the effect starts (baseline), the reboot, and where a
+# lamp leaves and is set up again (asks_again; the closing leave isn't judged either).
+LATE_EXEMPT = ("baseline", "reboot", "asks_again")
 
 
 def verdict(phases: dict[str, dict], allow_save_late: bool = False) -> tuple[bool, list[str]]:
@@ -159,14 +160,16 @@ def verdict(phases: dict[str, dict], allow_save_late: bool = False) -> tuple[boo
     - control: every member OK in >= 90 % of rounds;
     - epoch: b's own set_time_base is refused, b's forged beacon epoch is taken by nobody,
       a's epoch (its session's signed TIME_BASE) reaches b and c;
-    - revoke: a rotation leaves c out: b OK and c not, in >= 90 % of rounds; c's rejoin is
-      refused (revoked);
+    - revoke: a rotation leaves c out: b OK and c not, in >= 90 % of rounds; c takes no
+      control and stays on its old epoch and key (it holds no site secret, so it doesn't ask);
     - reboot: a and b come back from flash on the new epoch with c revoked; after a fresh
-      unlock b gets control, c does not, and c's rejoins are still refused;
+      unlock b gets control, c does not, and c is still on its old epoch and key;
+    - asks_again: c, set up again with the site secret, asks; its requests are refused
+      (revoked) and it has neither the new epoch nor the new key;
     - render: fps not below the baseline - 2 in any phase but the reboot; no resets outside
       the reboot phase;
     - no blip (PR-40): no late frame (a render interval over 1.5 periods) on any DUT in any
-      phase but the baseline and the reboot. `allow_save_late` tolerates the ones next to a
+      phase but the baseline, the reboot and asks_again. `allow_save_late` tolerates the ones next to a
       membership flash write (a chip-wide flash stall, not crypto), reported either way.
     """
     why: list[str] = []
@@ -251,20 +254,23 @@ def verdict(phases: dict[str, dict], allow_save_late: bool = False) -> tuple[boo
     rv = phases.get("revoke", {})
     need("revoke", rv.get("error") == "MESH_ADMIN_OK", f"revoke: {rv.get('error')}")
     need("revoke", set(rv.get("rekeyed", [])) >= {"a", "b"}, f"rekeyed: {rv.get('rekeyed')}")
-    need(
-        "revoked",
-        phases.get("revoked", {}).get("rejoin_refused", 0) > 0,
-        "c's rejoin was never refused",
-    )
+    need("revoke", rv.get("c_rekeyed") is False, "c took the new key in the rotation")
+    for name in ("revoked", "after_reboot"):
+        p = phases.get(name, {})
+        m, key = p.get("c") or {}, p.get("c_key_before")
+        need(name, p.get("c_took") == 0, f"c took in control: {p.get('c_took')}")
+        need(name, m.get("epoch") == 1, f"c's epoch is {m.get('epoch')}, not its old one")
+        need(name, bool(key) and m.get("key") == key, "c's mesh key is not its old one")
     rb = phases.get("reboot", {})
     for lab in ("a", "b"):
         s = rb.get("restored", {}).get(lab) or {}
         need("reboot", s.get("epoch") == 2 and s.get("revoked", 0) >= 1, f"{lab} restored {s}")
-    need(
-        "after_reboot",
-        phases.get("after_reboot", {}).get("rejoin_refused", 0) > 0,
-        "c's rejoin not refused after the reboot",
-    )
+    aa = phases.get("asks_again", {})
+    m, new = aa.get("c") or {}, (aa.get("a") or {}).get("key")
+    need("asks_again", aa.get("error") == "MESH_ADMIN_OK", f"c's setup: {aa.get('error')}")
+    need("asks_again", aa.get("rejoin_refused", 0) > 0, "c's request was never refused")
+    need("asks_again", m.get("epoch") in (0, 1), f"c is back in, on epoch {m.get('epoch')}")
+    need("asks_again", bool(new) and m.get("key") != new, "c has the mesh's new key")
     for name, p in phases.items():
         fm = p.get("fps_min")
         if (
