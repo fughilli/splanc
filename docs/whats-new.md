@@ -108,7 +108,10 @@ together.
 - If a lamp's storage is completely full, it can pause for about 2 to 3 seconds at start or
   when joining a mesh. Removing saved looks then can make it answer slowly, usually for about
   half a second per look, up to about 1.7 seconds. The LEDs keep running. (#2474)
-- Very heavy effects can run slower while a lamp has a lot of network traffic.
+- An ESP32-C6 lamp with about 1,400 LEDs or more that isn't in a mesh yet may not be able to
+  join one, even with "Join anyway". Set a lower LED count (for example 700), restart the lamp,
+  let it join, then set the count back. Lamps already in a mesh aren't affected. (#2665)
+- Very heavy effects can run slower while a lamp has a lot of network traffic. (#2672)
 
 ### App 1.25.0
 
