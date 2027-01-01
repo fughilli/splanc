@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="The Splanc manifesto" href="manifesto.html"><link rel="prev" title="Architecture" href="../architecture.html">
-        <link rel="prefetch" href="../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>What’s new - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -385,8 +385,11 @@ it in depth. The full history is in the git log and <a class="reference internal
 <ul class="simple">
 <li><p><strong>Saving a loop to a whole mesh works again without reconnecting.</strong> It could fail with “this
 connection cannot control the mesh” until the app had connected to the lamp again. The app
-now asks the lamp for permission again by itself and sends the loop once more. The same goes
-for schedules, scenes and kiosk settings that you save to the whole mesh. (#2674)</p></li>
+now asks the lamp for permission again by itself, waits until the other lamps are ready, and
+then saves. This can take a few seconds. The same goes for schedules, scenes and kiosk
+settings that you save to the whole mesh. (#2674)</p></li>
+<li><p><strong>If no other lamp of the mesh answers,</strong> the app says so and saves nothing, so you can try
+again. (#2674)</p></li>
 <li><p><strong>If saving still fails, you see the reason once,</strong> on the page where you save. Before, the
 same message also covered the buttons. (#2674)</p></li>
 </ul>
