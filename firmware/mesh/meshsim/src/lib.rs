@@ -1181,6 +1181,8 @@ pub struct BleSim {
     /// Time beacons on their way: (when the sender hears it arrived, who).
     confirms: Vec<(i64, usize)>,
     pub stats: BleSimStats,
+    /// Lasting links on in every lamp ([`World::lasting_links`]); off, as the firmware ships.
+    pub lasting: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1442,10 +1444,20 @@ impl World {
         }
     }
 
+    /// Every lamp makes and takes lasting Bluetooth links (splanc_mesh::ble_leg::LASTING_LINKS
+    /// on), through reboots too.
+    pub fn lasting_links(&mut self) {
+        self.ble.lasting = true;
+        for n in self.nodes.iter_mut() {
+            n.stack.node.backhaul.ble.lasting = true;
+        }
+    }
+
     fn make_stack(&self, index: usize, id: NodeId, class: Class, counter_mark: u64) -> Stack {
         let mut port = WithBle::new(SimPort { air: self.air.clone(), index, wifi: self.real_radio.then(|| real_radio::wifi(id)), taken: 0 });
         // The firmware lends the link's memory per link; the sim keeps one lent.
         port.ble.lend(Box::leak(Box::new(LinkMem::new())));
+        port.ble.lasting = self.ble.lasting;
         let fw_key = swarm_net::crypto::signing::p256_public_key(&FW_SECRET);
         let cfg = StackConfig { firmware: 1, class, capacity_aware: self.capacity_aware, counter_mark, fw_key, hop_limit: self.hop_limit, adaptive_hops: self.adaptive_hops, ..StackConfig::default() };
         let mut mac = [0x02, 0x5c, 0, 0, 0, 0];

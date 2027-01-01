@@ -42,7 +42,7 @@ use crate::meshtime::{MeshTime, ShowEpoch, TimeBeacon, BEACON_MAX};
 use crate::msg::GuestHello;
 use crate::discovery::{mesh_tag, Beacon, Disco, Hello, Kind, Role as LampRole, T_HELLO};
 use crate::invite::{Decide, Delivery, Invite, InviteCmd, InviteRx, InviteState, Inviting, INVITE_FOR_US, INVITING, T_INVITE};
-use crate::ble_leg::{Why, BLE_BACKHAUL, LINK_LONG_US, ORPHAN_US, PARENT_DELAY_MAX_US, PARENT_HEARD_US, PARENT_RETRY_US, DELIVER_RETRY_US};
+use crate::ble_leg::{Why, BLE_BACKHAUL, LINK_LONG_US, ORPHAN_US, PARENT_DELAY_MAX_US, PARENT_HEARD_US, PARENT_RETRY_US};
 use crate::nearby::{GatewayNearby, NearbyAsk, NearbyDevices, NearbyEntry, NearbyMeshes, NearbyReport, Reporter, Via, NONCE_OLD_US, NONCE_RENEW_US, T_NEARBY, T_NEARBY_ASK};
 
 /// Nearby table sizes (design §5.4): a lamp's own view, other meshes, a gateway's merge.
@@ -1152,7 +1152,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             for d in self.deliveries.iter().flatten().filter(|d| d.wants_link()) {
                 let live = d.live(now_us, mesh_s);
                 let joined = self.neighbours.iter().flatten().any(|n| n.id == d.cmd.target && n.proven_at(now_us).is_some_and(|t| d.heard_since(now_us, t)));
-                let tried = self.node.backhaul.ble_leg().is_some_and(|b| b.tried_within(d.cmd.target, Why::Deliver, now_us, DELIVER_RETRY_US));
+                let tried = self.node.backhaul.ble_leg().is_some_and(|b| b.delivery_waits(d.cmd.target, now_us));
                 if let Some(x) = self.nearby.get(d.cmd.target).filter(|x| live && !joined && !tried && x.linkable && x.ble_addr != [0; 6] && now_us - x.last_us < crate::invite::HEARD_US && !x.wifi_heard(now_us, crate::invite::WIFI_REACH_US)) {
                     want = Some((x.ble_addr, x.node, x.rssi, Why::Deliver));
                     break;
@@ -1312,6 +1312,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             .or_else(|| self.deliveries.iter().position(|d| d.is_some_and(|d| d.done())))
             .unwrap_or(0);
         self.deliveries[slot] = Some(Delivery::new(cmd, now_us, jitter));
+        if let Some(b) = self.node.backhaul.ble_leg() {
+            b.invited_anew(cmd.target);
+        }
     }
 
     /// Deliver carried invites to targets this lamp hears (plain frames, a few tries).

@@ -28,7 +28,8 @@
 //   MESH POLICY bcast|ucast       data to everyone: one broadcast, or ACKed unicasts (desk #70)
 //   MESH IP on|off                the IP leg: host members (UDP 47811) through this fixture (on)
 //   MESH RATE b|u <code>  MESH TRIES <n>  MESH PWR <byte>   TX rate codes (p2p::RATE_*), retries, power
-//   MESH BLE on|off               the BLE leg: mesh links to other lamps (mesh-discovery-invite.md §7)
+//   MESH BLE on|off|lasting       the BLE leg: mesh links to other lamps (mesh-discovery-invite.md §7);
+//                                 lasting: also links that stay (tests; off again at a restart)
 //   MESH AIR on|off               the mesh on the air (off: a BLE-only lamp on a shared bench; tests)
 //   MESH CONFIRM                  the physical confirmation of an invite (design §6.4): opens the
 //                                 pairing window for 10 min and accepts an invite held for it
@@ -1421,9 +1422,10 @@ bool console(const char *line) {
     // MESH BLE on|off: the BLE leg (links to other lamps). MESH AIR on|off: the mesh on the
     // air (off: a BLE-only lamp on a shared bench, the T4/T5 HITL).
     const bool ble = a[0] == 'B';
-    const bool on = !strcmp(a + 4, "on");
-    bool ok = ns_mesh_set(g_mesh, ble ? 22 : 23, ble ? on : !on);
-    Console().printf("[mesh] %s %s %s\n", ok ? "ok" : "fail", ble ? "ble" : "air", on ? "on" : "off");
+    const bool lasting = ble && !strcmp(a + 4, "lasting");
+    const bool on = lasting || !strcmp(a + 4, "on");
+    bool ok = ns_mesh_set(g_mesh, ble ? 22 : 23, ble ? on + lasting : !on);
+    Console().printf("[mesh] %s %s %s\n", ok ? "ok" : "fail", ble ? "ble" : "air", lasting ? "lasting" : on ? "on" : "off");
   } else if (!strcmp(a, "CONFIRM")) {
     const uint32_t r = ns_mesh_confirm ? ns_mesh_confirm(g_mesh, esp_timer_get_time()) : 0;
     Console().printf("[mesh] ok confirm held=%lu\n", (unsigned long)r);

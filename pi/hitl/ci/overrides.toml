@@ -185,6 +185,38 @@ why = "gates only changes to what it tests; periodic main runs keep it"
   "pi/hitl/harness/mesh_reform_core.py",
   "pi/hitl/harness/mesh_ble_hold.py",
 ]
+# A phone gets into each lamp of a mesh without a router (~10 min, two C6s), and a lamp is
+# invited over a short Bluetooth link (~6 min, three C6s): who may hold a lamp's one
+# Bluetooth connection, and for how long.
+"//pi/hitl/harness:mesh_phone_in" = [
+  "firmware/mesh/src/ble_leg.rs",
+  "firmware/mesh/src/discovery.rs",
+  "firmware/mesh/src/stack.rs",
+  "firmware/blehost/**",
+  "firmware/netstack/src/ble.rs",
+  "firmware/netstack/src/blemesh.rs",
+  "firmware/netstack/src/gap.rs",
+  "firmware/player_app/improv_ble_netstack.cpp",
+  "firmware/player_app/mesh_disc.rs",
+  "firmware/player_app/mesh_ffi.rs",
+  "firmware/player_app/mesh_glue.h",
+  "pi/hitl/harness/hitl_mesh_phone_in.py",
+  "pi/hitl/harness/mesh_phone_client.py",
+  "pi/hitl/harness/mesh_phone_in_core.py",
+]
+"//pi/hitl/harness:mesh_invite_short" = [
+  "firmware/mesh/src/**",
+  "firmware/blehost/**",
+  "firmware/netstack/src/ble.rs",
+  "firmware/netstack/src/blemesh.rs",
+  "firmware/netstack/src/gap.rs",
+  "firmware/player_app/improv_ble_netstack.cpp",
+  "firmware/player_app/mesh_disc.rs",
+  "firmware/player_app/mesh_ffi.rs",
+  "firmware/player_app/mesh_glue.h",
+  "pi/hitl/harness/hitl_mesh_invite.py",
+  "pi/hitl/harness/mesh_invite_core.py",
+]
 # A Bluetooth-only lamp gets every change, whichever member repeats it first (~3 min, but
 # four C6s of one rig at once): the mesh crate (relay, envelope, the BLE leg), its
 # glue in the player, the Bluetooth host and link, and the radio shared with Wi-Fi.

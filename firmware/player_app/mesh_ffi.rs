@@ -2009,10 +2009,12 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
             m.radio.air_cut = v != 0;
             m.radio.cut_done = None;
         }
-        // 22: the BLE leg on or off (`MESH BLE on|off`; off closes the link).
+        // 22: the BLE leg on or off (`MESH BLE on|off`; off closes the link); 2: with lasting links
+        // (`MESH BLE lasting`, tests over the cable, until MESH OFF or a restart).
         22 => {
             let b = &mut m.stack.node.backhaul.ble;
             b.enabled = v != 0;
+            b.lasting = v == 2;
             if !b.enabled {
                 b.close();
             }

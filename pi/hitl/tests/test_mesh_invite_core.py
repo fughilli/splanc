@@ -25,6 +25,7 @@ from mesh_invite_core import (
     verdict,
     verdict_ble,
     verdict_camp,
+    verdict_short,
 )
 
 INV = (
@@ -257,6 +258,41 @@ def test_verdict_ble():
     assert not ok and "b dropped" in why[0]
     ok, why = verdict_ble(_ble_phases(effect={"drops": {"b": (0, 0, 0), "c": None}}), {}, {})
     assert not ok and "from c" in why[0]
+
+
+def test_verdict_short():
+    """The links as shipped: short, and none after the invite."""
+    key = {"via": VIA_BLE, "key_hash": b"k" * 16, "nonce": 7, "node": 3}
+    assert invitable(key)
+    span = {"peer": "c0:00", "up": 10.0, "down": 14.0}
+
+    def phases(spans=(span,), later=0, **invite):
+        return {
+            "form": {"formed": True},
+            "nearby": {"entry": key},
+            "invite": {
+                "error": "MESH_ADMIN_OK",
+                "joined": True,
+                "c_mesh_id": 5,
+                "mesh_id": 5,
+                **invite,
+            },
+            "short": {"links": {"b": list(spans), "c": []}, "later": {"b": later, "c": 0}},
+            "control": {"sent": 8, "ok": 8},
+            "touch": {"held": 1, "joined_untouched": False, "joined": True},
+        }
+
+    assert verdict_short(phases(), {}, {}) == (True, [])
+    for bad in (
+        phases(spans=()),
+        phases(spans=({**span, "down": None},)),
+        phases(spans=({**span, "down": 40.0},)),
+        phases(later=1),
+        phases(joined=False),
+        {**phases(), "touch": {"held": 1, "joined_untouched": True, "joined": True}},
+        {**phases(), "touch": {"held": 0, "joined": True}},
+    ):
+        assert not verdict_short(bad, {}, {})[0]
 
 
 def test_ble_drops():

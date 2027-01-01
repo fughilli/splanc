@@ -35,6 +35,12 @@
 //! to be the parent of a member that hears no mesh on Wi-Fi. A lamp holds one BLE
 //! connection, so a linked lamp is neither linkable nor connectable for phones.
 //!
+//! **Only short links for now** ([`LASTING_LINKS`]). Without a router a phone has no other way
+//! in, so the links that stayed (a member's parent) are off: a member neither asks for one nor
+//! takes one. The links that read a new lamp's hello or hand it an invite remain, and every
+//! link ends after [`SHORT_LINK_US`] by this lamp's own clock. Then both lamps stay free for
+//! [`PHONE_GAP_US`].
+//!
 //! **Proof** (1225-415 mesh_neighbour: a lamp of another mesh counted in `mesh/peers`).
 //! Anyone in range can connect, so a link proves nothing. Like the air's receive queue, the
 //! leg takes only plain frames (hellos, invites, joins) and sealed frames of the mesh the
@@ -81,6 +87,19 @@ pub const BURST_B: u32 = 2_400;
 /// Frames per second the peer may hand the mesh (sustained), and its burst.
 pub const RX_PER_S: u32 = 40;
 pub const RX_BURST: u32 = 16;
+/// Links that last, as a member's way into the mesh, are made and taken. Off: while one was up
+/// no phone could connect to either lamp. The host tests run the code with it on
+/// ([`BleLeg::lasting`]); the firmware never sets it.
+pub const LASTING_LINKS: bool = false;
+/// With [`LASTING_LINKS`] off: the longest any link lasts, whatever comes over it or doesn't.
+pub const SHORT_LINK_US: i64 = 20_000_000;
+/// With [`LASTING_LINKS`] off: after a link this lamp makes and takes no other for this long, a
+/// phone's turn (a lamp advertises five times a second).
+pub const PHONE_GAP_US: i64 = 6_000_000;
+/// An invite's target was linked this often ([`DELIVER_RETRY_US`] apart): then only every
+/// [`DELIVER_REST_US`], until a new invite for it comes.
+pub const DELIVER_LINKS: u8 = 3;
+pub const DELIVER_REST_US: i64 = 60_000_000;
 /// Receive-queue slots BLE frames leave free for the air.
 pub const AIR_RESERVE: usize = 2;
 /// A Create Connection that has not completed by then is cancelled.
@@ -383,7 +402,12 @@ pub struct BleLeg {
     pub now_us: i64,
     /// The last time this lamp opened a mesh frame that came from the air (the stack).
     pub last_air_us: i64,
-    tried: [(NodeId, Why, i64); 4],
+    /// Who was linked for what, when last, how often.
+    tried: [(NodeId, Why, i64, u8); 4],
+    /// Links may last ([`LASTING_LINKS`]).
+    pub lasting: bool,
+    /// Until when no link is made or taken ([`PHONE_GAP_US`]).
+    gap_until_us: i64,
     /// Until when (s) no discovery link is asked for ([`DISCOVER_PAUSE_US`]).
     pause_until_s: u32,
     seq: u16,
@@ -420,7 +444,9 @@ impl BleLeg {
             order: None,
             now_us: 0,
             last_air_us: 0,
-            tried: [(0, Why::Discover, i64::MIN / 2); 4],
+            tried: [(0, Why::Discover, i64::MIN / 2, 0); 4],
+            lasting: LASTING_LINKS,
+            gap_until_us: 0,
             pause_until_s: 0,
             seq: 0,
             next_order: 0,
@@ -507,7 +533,11 @@ impl BleLeg {
 
     /// This lamp accepts a link as peripheral now (the beacon's *linkable* bit).
     pub fn linkable(&self) -> bool {
-        self.enabled && !self.busy()
+        self.enabled && !self.busy() && (self.lasting || !self.member() && self.now_us >= self.gap_until_us)
+    }
+
+    fn member(&self) -> bool {
+        matches!(self.readable, crate::backhaul::Readable::Mesh(_))
     }
 
     /// Keep the orphan timer at least [`JOIN_LISTEN_US`] away while this lamp cannot be an orphan
@@ -521,12 +551,12 @@ impl BleLeg {
 
     /// The member hears no mesh on the air and has no link: it wants a BLE parent.
     pub fn orphan(&self, now_us: i64, member: bool) -> bool {
-        self.enabled && member && self.link.is_none() && now_us - self.last_air_us > ORPHAN_US
+        self.lasting && self.enabled && member && self.link.is_none() && now_us - self.last_air_us > ORPHAN_US
     }
 
     /// Ask for a link as central (ignored if one is up or being made, or the leg is off).
     pub fn request(&mut self, now_us: i64, addr: [u8; 6], node: NodeId, why: Why) -> bool {
-        if !self.enabled || self.busy() || (why == Why::Discover && now_us < self.pause_until_s as i64 * 1_000_000) {
+        if !self.enabled || self.busy() || now_us < self.gap_until_us || (why == Why::Parent && !self.lasting) || (why == Why::Discover && now_us < self.pause_until_s as i64 * 1_000_000) {
             return false;
         }
         let o = Order::Connect { addr, node, gentle: why == Why::Discover };
@@ -554,12 +584,26 @@ impl BleLeg {
 
     fn note_tried(&mut self, node: NodeId, why: Why, now_us: i64) {
         let i = self.tried.iter().position(|t| t.0 == node && t.1 == why).unwrap_or_else(|| (0..self.tried.len()).min_by_key(|&i| self.tried[i].2).unwrap_or(0));
-        self.tried[i] = (node, why, now_us);
+        let n = if (self.tried[i].0, self.tried[i].1) == (node, why) { self.tried[i].3 } else { 0 };
+        self.tried[i] = (node, why, now_us, n.saturating_add(1));
     }
 
     /// Whether `node` was linked for `why` within [`RETRY_US`].
     pub fn tried_recently(&self, node: NodeId, why: Why, now_us: i64) -> bool {
         self.tried_within(node, why, now_us, RETRY_US)
+    }
+
+    /// A new invite for `node`: its links are counted from here ([`DELIVER_LINKS`]).
+    pub fn invited_anew(&mut self, node: NodeId) {
+        for t in self.tried.iter_mut().filter(|t| t.0 == node && t.1 == Why::Deliver) {
+            t.3 = 0;
+        }
+    }
+
+    /// Whether an invite's target waits before it is linked again.
+    pub fn delivery_waits(&self, node: NodeId, now_us: i64) -> bool {
+        let n = self.tried.iter().find(|t| t.0 == node && t.1 == Why::Deliver).map_or(0, |t| t.3);
+        self.tried_within(node, Why::Deliver, now_us, if n >= DELIVER_LINKS { DELIVER_REST_US } else { DELIVER_RETRY_US })
     }
 
     /// Whether `node` was linked for `why` within `within_us`.
@@ -584,13 +628,22 @@ impl BleLeg {
         self.rx_tokens_m = RX_BURST * 1000;
         self.rx_refill_us = now_us;
         self.stats.links_up += 1;
+        // A member asks for its links itself: one from a lamp that still makes lasting ones.
+        if !self.lasting && role == LinkRole::Peripheral && self.member() {
+            self.now_us = self.now_us.max(now_us);
+            self.order_close();
+        }
     }
 
     /// The firmware: the link went down (or the connection attempt failed).
-    pub fn link_down(&mut self, _now_us: i64) {
+    pub fn link_down(&mut self, now_us: i64) {
+        self.now_us = self.now_us.max(now_us);
         (self.stamp, self.stamp_waits) = (None, false);
         if self.link.take().is_some() {
             self.stats.links_down += 1;
+            if !self.lasting {
+                self.gap_until_us = now_us + PHONE_GAP_US;
+            }
         }
         self.connecting = None;
         self.order = None;
@@ -657,6 +710,12 @@ impl BleLeg {
             if now_us - t > CLOSE_RETRY_US {
                 self.order_close();
             }
+            return;
+        }
+        // On this lamp's clock alone: what the other lamp sends, or that it is gone, changes nothing.
+        if !self.lasting && now_us - l.up_us > SHORT_LINK_US {
+            self.order_close();
+            self.stats.closed_idle += 1;
             return;
         }
         // A mesh link of a member that carried nothing of its mesh: a lamp of another mesh
@@ -1158,7 +1217,98 @@ mod tests {
         let mut l = WithBle::new(WifiP2p::new(cfg, 6));
         // The firmware lends this when a link comes up; the tests keep it lent.
         l.ble.lend(Box::leak(Box::new(LinkMem::new())));
+        l.ble.lasting = true;
         l
+    }
+
+    /// As the firmware runs it: [`lamp`] without lasting links.
+    fn shipped(mac: [u8; 6], mesh: bool) -> WithBle<WifiP2p> {
+        let mut l = lamp(mac);
+        l.ble.lasting = LASTING_LINKS;
+        l.set_readable(if mesh { crate::backhaul::Readable::Mesh(MESH) } else { crate::backhaul::Readable::Plain });
+        l
+    }
+
+    /// Lasting links are off: a member asks for no parent, says it takes no link, and closes at
+    /// once one that an older build makes to it.
+    #[test]
+    fn a_member_neither_makes_nor_takes_a_lasting_link() {
+        let t = 100_000_000;
+        let mut b = shipped(B, true);
+        b.ble.poll(t, false, false, false);
+        assert!(!b.ble.linkable());
+        assert!(!b.ble.orphan(t + 10 * ORPHAN_US, true));
+        assert!(!b.ble.request(t, [9; 6], 0x2002, Why::Parent));
+        assert_eq!(b.ble.take_order(), None);
+        b.ble.link_up(t, LinkRole::Peripheral, [7; 6], -45);
+        assert_eq!(b.ble.take_order(), Some(Order::Disconnect));
+        b.ble.link_down(t + 50_000);
+        assert!(!b.ble.request(t + 60_000, [9; 6], 0x2002, Why::Deliver), "the phone's turn");
+        assert!(b.ble.request(t + 50_000 + PHONE_GAP_US, [9; 6], 0x2002, Why::Deliver), "an invite still goes");
+    }
+
+    /// Every link ends after SHORT_LINK_US on either end, whatever the other lamp does: it talks
+    /// on, it is silent, an invite is still on its way. Then a phone has PHONE_GAP_US.
+    #[test]
+    fn a_short_link_ends_on_this_lamps_own_clock() {
+        let t = 1_000_000;
+        for (mesh, role, talks, inviting) in
+            [(true, LinkRole::Central, false, false), (true, LinkRole::Central, true, true), (false, LinkRole::Peripheral, false, false), (false, LinkRole::Peripheral, true, false)]
+        {
+            let mut b = shipped(B, mesh);
+            if role == LinkRole::Central {
+                assert!(b.ble.request(t, [7; 6], 0x1001, Why::Deliver));
+                b.ble.take_order();
+            }
+            b.ble.link_up(t, role, [7; 6], -45);
+            for k in 1..=20 {
+                if talks {
+                    assert!(b.on_ble(t + k * 1_000_000, &link_frame(&A, MESH, true)));
+                    assert!(b.recv(&mut [0u8; MTU]).is_some());
+                }
+                b.ble.poll(t + k * 1_000_000, false, false, inviting);
+                assert_eq!(b.ble.take_order(), None, "{role:?} up at {k} s");
+            }
+            b.ble.poll(t + SHORT_LINK_US + 1, false, false, inviting);
+            assert_eq!(b.ble.take_order(), Some(Order::Disconnect), "{role:?} talks {talks}");
+            // Still up: ordered again only after CLOSE_RETRY_US, and counted once.
+            let closed = t + SHORT_LINK_US + 1;
+            for k in 1..=20 {
+                b.ble.poll(closed + k * CLOSE_RETRY_US / 20, false, false, inviting);
+                assert_eq!(b.ble.take_order(), None);
+            }
+            b.ble.poll(closed + CLOSE_RETRY_US + 1, false, false, inviting);
+            assert_eq!(b.ble.take_order(), Some(Order::Disconnect), "again after CLOSE_RETRY_US");
+            assert_eq!(b.ble.stats.closed_idle, 1);
+            let down = closed + CLOSE_RETRY_US + 50_000;
+            b.ble.link_down(down);
+            b.ble.poll(down + PHONE_GAP_US - 1, false, false, inviting);
+            assert!(!b.ble.linkable());
+            assert!(!b.ble.request(down + PHONE_GAP_US - 1, [7; 6], 0x1001, Why::Deliver));
+            b.ble.poll(down + PHONE_GAP_US, false, false, inviting);
+            assert_eq!(b.ble.linkable(), !mesh, "only a lamp in no mesh is linked again");
+        }
+    }
+
+    /// An invite's target is linked three times, 20 s apart, then once a minute; a new invite
+    /// starts again.
+    #[test]
+    fn an_invites_links_get_rarer() {
+        let mut b = shipped(B, true);
+        let mut t = 1_000_000;
+        let mut at = Vec::new();
+        for _ in 0..400 {
+            b.ble.poll(t, false, false, false);
+            if !b.ble.busy() && !b.ble.delivery_waits(0x1001, t) && b.ble.request(t, [7; 6], 0x1001, Why::Deliver) {
+                at.push(t / 1_000_000);
+            }
+            t += 1_000_000;
+        }
+        let gaps: Vec<i64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps[..2].iter().all(|g| (20..30).contains(g)) && gaps[2..].iter().all(|g| *g >= 60), "{gaps:?}");
+        assert!(b.ble.delivery_waits(0x1001, at[at.len() - 1] * 1_000_000 + 30_000_000));
+        b.ble.invited_anew(0x1001);
+        assert!(!b.ble.delivery_waits(0x1001, at[at.len() - 1] * 1_000_000 + 30_000_000));
     }
 
     /// The firmware holds the leg by reference: the backhaul in the mesh's heap block grows
