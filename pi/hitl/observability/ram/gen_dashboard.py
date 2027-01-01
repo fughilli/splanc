@@ -323,6 +323,71 @@ def build() -> dict:
 
     L.add({"type": "text", "title": "", "options": {"mode": "markdown", "content": INTRO}}, 24, 6)
 
+    # ---------------------------------------------------------------- memory vs merge rate
+    L.row("Memory pressure and PR merge rate — C6 player")
+    L.add(
+        timeseries(
+            "Lowest free memory on the C6 player vs PRs merged per day",
+            [
+                target(
+                    "ram-daily.json",
+                    "$",
+                    [
+                        col("t", "time", "timestamp"),
+                        col("merged", "PRs merged", "number"),
+                        col("min_free", "lowest free heap", "number"),
+                        col("min_dma_max", "largest DMA block at the tightest moment", "number"),
+                        col("runs", "HITL runs", "number"),
+                    ],
+                )
+            ],
+            description="Always the C6 player, one point per UTC day. **A lower line means more memory "
+            "pressure.** Lines (left axis): the lowest free heap and the smallest largest-free DMA block any "
+            "test of a main HITL run reached, as the median over that day's runs (only runs with at least 35 "
+            "tests). Bars (right axis): all PRs merged to main that day, whether or not they touch the "
+            "firmware. Two scales: compare the timing, not the heights. New, heavier tests can lower the "
+            "lines too. The newest day is still filling up.",
+            overrides=[
+                ov(
+                    "PRs merged",
+                    ("unit", "none"),
+                    ("decimals", 0),
+                    ("min", 0),
+                    ("color", {"mode": "fixed", "fixedColor": "#8e8e8e"}),
+                    ("custom.drawStyle", "bars"),
+                    ("custom.lineWidth", 0),
+                    ("custom.fillOpacity", 35),
+                    ("custom.showPoints", "never"),
+                    ("custom.axisPlacement", "right"),
+                    ("custom.axisLabel", "PRs merged per day"),
+                    ("custom.axisGridShow", False),
+                ),
+                *(
+                    ov(
+                        name,
+                        ("min", 0),
+                        ("decimals", 1),
+                        ("color", {"mode": "fixed", "fixedColor": color}),
+                        ("custom.axisLabel", "free memory (lower = more pressure)"),
+                    )
+                    for name, color in (
+                        ("lowest free heap", "blue"),
+                        ("largest DMA block at the tightest moment", "orange"),
+                    )
+                ),
+                ov(
+                    "HITL runs",
+                    ("unit", "none"),
+                    ("decimals", 0),
+                    ("custom.axisPlacement", "hidden"),
+                    ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": True}),
+                ),
+            ],
+        ),
+        24,
+        10,
+    )
+
     # ---------------------------------------------------------------- static over time
     L.row("Static RAM over commits — $target")
     last = lambda field, text: target(  # noqa: E731

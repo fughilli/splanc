@@ -76,6 +76,35 @@ class PublishTest(unittest.TestCase):
         p.prune(st)
         return st
 
+    def test_daily_rows_pair_memory_with_merges(self):
+        st = self.state()
+        commit = lambda t, msg: {"commit": {"message": msg, "committer": {"date": t}}}  # noqa: E731
+        p.add_merges(
+            st,
+            [
+                commit("2026-12-01T10:00:00Z", "One (#1)\n\nbody (#9)"),
+                commit("2026-12-01T11:00:00Z", "Two (fixes #1) (#2)"),
+                commit("2026-12-03T01:00:00Z", "One (#1)"),  # seen again later: counted once
+                commit("2026-12-01T12:00:00Z", "refresh dataset [skip ci]"),
+                commit("2026-11-30T12:00:00Z", "Before the first run (#3)"),
+            ],
+        )
+        for rid, (day, tests, free) in enumerate(
+            [("01", 40, 9000), ("01", 50, 11000), ("01", 2, 50), ("02", 3, 60), ("03", 40, 7000)]
+        ):
+            agg = {"tests": tests, "min_free": free, "min_dma_max": None}
+            run = {"id": rid, "head_sha": "a" * 40, "created_at": f"2026-12-{day}T05:00:00Z"}
+            p.add_runtime(st, run, {p.DAILY_LANE: {"agg": agg, "tests": {}}})
+        rows = p.daily_rows(st)
+        self.assertEqual([r["t"][:10] for r in rows], [f"2026-12-0{d}" for d in (1, 2, 3)])
+        self.assertEqual([r["merged"] for r in rows], [2, 0, 0])
+        self.assertEqual([r["runs"] for r in rows], [2, 0, 1])
+        self.assertEqual([r["min_free"] for r in rows], [10000, None, 7000])
+        self.assertIsNone(rows[0]["min_dma_max"])
+
+    def test_daily_rows_empty_without_data(self):
+        self.assertEqual(p.daily_rows(p.empty_state()), [])
+
     def test_target_asset_dense_and_aligned(self):
         a = p.target_asset(self.state(), "esp32c6_netstack")
         self.assertEqual([c["s"] for c in a["commits"]], ["b" * 9, "a" * 9])  # newest first

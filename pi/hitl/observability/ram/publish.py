@@ -16,6 +16,8 @@ rewritten from it each time:
   ram-runtime.json        one row per (HITL run, lane): boot heap, min free heap, largest
                           block, stack high-water marks, ...
   ram-runtime-tests.json  per test of the newest runs: which test drives the heap lowest
+  ram-daily.json          one row per UTC day: PRs merged to main next to the C6 player's lowest
+                          free memory on HITL
   ram-<target>.json       per-object and per-symbol bytes over the newest commits (dense
                           arrays aligned with `commits`, newest first, so the dashboard's
                           JSONata can diff any two commits)
@@ -33,6 +35,8 @@ import gzip
 import io
 import json
 import os
+import re
+import statistics
 import sys
 import time
 import urllib.error
@@ -59,6 +63,8 @@ OBJECT_WINDOW = 150  # commits per target with per-object bytes
 SYMBOL_WINDOW = 40  # ... with per-symbol bytes
 FLAME_WINDOW = 10  # ... with flame-graph rows
 RUNTIME_DAYS = 180
+DAILY_LANE = "esp32c6_netstack"
+DAILY_MIN_TESTS = 35  # a run with fewer tests skips the ones that drive the heap lowest
 RUNTIME_TEST_RUNS = 6  # newest runs per lane kept per test
 MIN_OBJECT = 64  # objects / symbols below this (in every commit of the window) are folded
 MIN_SYMBOL = 32
@@ -221,6 +227,7 @@ def empty_state():
         "ingested": {"test": [], "hitl": []},
         "tags": {},
         "titles": {},
+        "merged": {},
     }
 
 
@@ -341,6 +348,36 @@ def ingest_runtime(state, repo, token, max_pages):
             continue
         state["ingested"]["hitl"].append(rid)
     log(f"runtime: {n} HITL runs ingested")
+
+
+def add_merges(state, commits):
+    """{PR number: when it first landed} from main's commits. A squash merge's subject ends in
+    (#N); the dataset refreshes a bot pushes don't, and aren't merges."""
+    for c in commits:
+        m = re.search(r"\(#(\d+)\)$", c["commit"]["message"].split("\n", 1)[0].strip())
+        if m:
+            t = c["commit"]["committer"]["date"]
+            state["merged"][m[1]] = min(t, state["merged"].get(m[1], t))
+
+
+def ingest_merges(state, repo, token):
+    """Main's commits since the newest known merge, or since the first HITL run on record."""
+    known = state["merged"].values() or [r["time"] for r in state["runtime"].values()]
+    if not known:
+        return
+    since = (max if state["merged"] else min)(known)[:10] + "T00:00:00Z"
+    before = len(state["merged"])
+    try:
+        for page in range(1, 51):
+            res = gh(
+                f"/repos/{repo}/commits?sha=main&since={since}&per_page=100&page={page}", token
+            )
+            add_merges(state, res)
+            if len(res) < 100:
+                break
+    except urllib.error.HTTPError as e:
+        log(f"merges: {e}")
+    log(f"merges: {len(state['merged']) - before} PRs added")
 
 
 # --------------------------------------------------------------------- assets
@@ -468,6 +505,37 @@ def runtime_rows(state):
                 tests.append(row)
     rows.sort(key=lambda r: (r["lane"], r["t"]))
     return rows, tests
+
+
+def daily_rows(state):
+    """One row per UTC day from the first HITL run on, stamped noon so it reads as that day in
+    most time zones: the PRs merged that day and the C6 player's lowest free memory, as the
+    median over the day's runs (None without a full one)."""
+    low, first = {}, None
+    for r in state["runtime"].values():
+        lane = r["lanes"].get(DAILY_LANE)
+        if not lane:
+            continue
+        day = r["time"][:10]
+        first = min(first or day, day)
+        if (lane["agg"].get("tests") or 0) >= DAILY_MIN_TESTS:
+            low.setdefault(day, []).append(lane["agg"])
+    if first is None or not state["merged"]:
+        return []
+    merged = {}
+    for t in state["merged"].values():
+        merged[t[:10]] = merged.get(t[:10], 0) + 1
+    rows, day = [], dt.date.fromisoformat(first)
+    last = dt.date.fromisoformat(max([*low, *merged, first]))
+    while day <= last:
+        d = day.isoformat()
+        row = {"t": d + "T12:00:00Z", "merged": merged.get(d, 0), "runs": len(low.get(d, []))}
+        for k in ("min_free", "min_dma_max"):
+            v = [a[k] for a in low.get(d, []) if a.get(k) is not None]
+            row[k] = round(statistics.median(v)) if v else None
+        rows.append(row)
+        day += dt.timedelta(days=1)
+    return rows
 
 
 def _series(snaps, order, key_fn, rows_key, min_bytes, fold_label):
@@ -611,6 +679,7 @@ def assets(state):
         "ram-history.json": dumps(history_rows(state)),
         "ram-runtime.json": dumps(rows),
         "ram-runtime-tests.json": dumps(tests),
+        "ram-daily.json": dumps(daily_rows(state)),
         "ram-targets.json": dumps(
             [{"target": t, "title": state["titles"].get(t, t)} for t in sorted(state["static"])]
         ),
@@ -790,6 +859,7 @@ def main(argv=None):
     if not a.no_github and a.repo and token:
         ingest_static(state, a.repo, token, a.max_pages)
         ingest_runtime(state, a.repo, token, a.max_pages)
+        ingest_merges(state, a.repo, token)
         state["tags"] = tags(a.repo, token)
     prune(state)
 
