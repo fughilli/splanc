@@ -11,6 +11,9 @@ Scenes for a whole mesh, meshes that hold together better, and lamps that stay r
 when something goes wrong. Update the app first, then the lamps, and all lamps of a mesh
 together.
 
+**There is no way back over the air.** Once a lamp works on 1.20.0, it takes no older version
+over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
+
 #### New
 
 - **Scenes.** One cue switches every lamp of a mesh at the same moment, each to its own
@@ -20,7 +23,7 @@ together.
   lamp in the mesh. Tilt a rock, and the lamps around it react. (#1543)
 - **Connect to any lamp of your mesh,** also one this phone has never saved. (#1552)
 - **Lamps without your Wi-Fi.** A lamp you invited can stay in the mesh without knowing your
-  Wi-Fi password, and lamps also link to each other over Bluetooth. (#1217 #1200)
+  Wi-Fi password. (#1217)
 - **Touch to join.** A lamp with a touch sensor takes an invitation when you touch it, so you
   don't have to switch it off and on. (#1160)
 - **Forgot the kiosk password?** The lamp's power switch is a way back in; the app shows the
@@ -80,11 +83,15 @@ together.
 
 - **Update all lamps of a mesh together.** Until then, a lamp on 1.19.5 can ignore a newly set
   time for up to about 10 minutes, and in rooms with more than nine lamps effects can jump.
+- Blocking a lamp for good, or taking back someone's access, changes the mesh's key. Switch on
+  all your lamps first: a lamp that is off or out of reach at that moment has to be removed and
+  added again. The app says so.
 - After a restart, rejoining Wi-Fi can occasionally take about 4 seconds longer. (#2185)
 - If the router was away for more than about ten minutes and comes back on another Wi-Fi
-  channel, lamps without their own connection to it need about 5 minutes on average to follow,
-  and with three or more lamps mostly under 10. With only two such lamps it can take up to 20
-  minutes, with poor reception up to about 40. Their effects keep running.
+  channel, lamps without their own connection to it need a while to follow. By our calculation
+  it typically takes about 5 minutes, and with three or more lamps mostly under 10. With only
+  two such lamps it can take up to 20 minutes, with poor reception in rare cases up to about 40.
+  Their effects keep running.
 - While a lamp looks for its lost mesh, it can miss some commands if more than one is sent per
   second. The app says when a lamp didn't answer. (#2570)
 - If you share an effect right after starting a scene, the scene can replace it; just choose
