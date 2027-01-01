@@ -48,10 +48,17 @@ Run it by hand after a build, with the build's flags:
 
 ## Memory pressure vs merge rate (`ram-daily.json`)
 
-The dashboard's first plot puts the C6 player's lowest free memory on HITL next to the PRs merged to
-main, per UTC day. Memory is the median over the day's main runs with at least 35 tests (shorter
-runs skip the tests that drive the heap lowest); a merge is a main commit whose subject ends in
-`(#N)`. `publish.py` keeps the merge dates in its state and only reads the newest commits each time.
+The dashboard's first plot puts the C6 player's lowest free memory on HITL next to the PRs merged
+to main, per UTC day. Memory is the median over the day's main runs with at least 35 tests
+(shorter runs skip the tests that drive the heap lowest); a merge is a main commit whose subject
+ends in `(#N)`. `publish.py` keeps the merge dates in its state and only reads the newest commits
+each time. The red part of the bars is the PRs whose title is about memory or image space
+(`MEMORY_TITLE`).
+
+Below it, how hard it is to add something right now: the room left before a gate stops a PR, how
+many days it lasts at the last week's rate of additions if nobody frees any, what was added and
+freed per day, and which components grew (`ram-growth.json`). Each main build is compared with the
+one before.
 
 ## Runtime (`runtime.py`)
 

@@ -98,9 +98,59 @@ class PublishTest(unittest.TestCase):
         rows = p.daily_rows(st)
         self.assertEqual([r["t"][:10] for r in rows], [f"2026-12-0{d}" for d in (1, 2, 3)])
         self.assertEqual([r["merged"] for r in rows], [2, 0, 0])
+        self.assertEqual([r["merged_memory"] for r in rows], [0, 0, 0])
         self.assertEqual([r["runs"] for r in rows], [2, 0, 1])
         self.assertEqual([r["min_free"] for r in rows], [10000, None, 7000])
         self.assertIsNone(rows[0]["min_dma_max"])
+
+    def test_memory_titles(self):
+        for t in ("player: 12 KB less heap", "OTA: smaller (-176 KB P4 image)", "Image size gate"):
+            self.assertTrue(p.MEMORY_TITLE.search(t), t)
+        for t in ("mesh: 3-board gangs", "app: program a lamp", "Loop editor (#12)"):
+            self.assertFalse(p.MEMORY_TITLE.search(t), t)
+
+    def growth_state(self):
+        st = p.empty_state()
+        for i, (bss, extra) in enumerate([(5000, 0), (5200, 300), (5100, 300), (5100, 0)]):
+            sn = snap("abcd"[i], f"2026-12-0{min(i, 2) + 1}T0{i}:00:00Z", bss, extra_obj=extra)
+            sn["image"] = {"bytes": 100000 + bss + extra, "line": 110000}
+            p.add_snapshot(st, sn)
+        return st
+
+    def test_daily_growth_counts_each_build(self):
+        g = p.daily_growth(self.growth_state())
+        self.assertEqual(
+            g["2026-12-02"],
+            {
+                "flash_added": 500,
+                "flash_freed": 0,
+                "ram_added": 500,
+                "ram_freed": 0,
+                "flash_room": 4500,
+                "ram_room": -2164,
+            },
+        )
+        self.assertEqual((g["2026-12-03"]["ram_added"], g["2026-12-03"]["ram_freed"]), (0, -400))
+        self.assertEqual(g["2026-12-03"]["flash_room"], 4900)
+
+    def test_growth_rows_per_component(self):
+        st = self.growth_state()
+        for s in st["static"][p.DAILY_LANE].values():
+            s["ram_components"] = None  # as stored before the field existed
+        p.prune(st)
+        rows = {r["component"]: r for r in p.growth_rows(st) if r["kind"] == "ram"}
+        self.assertEqual(
+            rows["rust:player"],
+            {
+                "kind": "ram",
+                "component": "rust:player",
+                "added": 200,
+                "freed": -100,
+                "net": 100,
+                "now": 5100,
+            },
+        )
+        self.assertEqual((rows["//fw:new"]["net"], rows["//fw:new"]["now"]), (0, 0))
 
     def test_daily_rows_empty_without_data(self):
         self.assertEqual(p.daily_rows(p.empty_state()), [])

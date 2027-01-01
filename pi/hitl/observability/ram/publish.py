@@ -16,8 +16,9 @@ rewritten from it each time:
   ram-runtime.json        one row per (HITL run, lane): boot heap, min free heap, largest
                           block, stack high-water marks, ...
   ram-runtime-tests.json  per test of the newest runs: which test drives the heap lowest
-  ram-daily.json          one row per UTC day: PRs merged to main next to the C6 player's lowest
-                          free memory on HITL
+  ram-daily.json          one row per UTC day (C6 player): PRs merged, lowest free memory on HITL,
+                          flash and static RAM added, freed and left
+  ram-growth.json         per component: flash and static RAM added and freed in the last week
   ram-<target>.json       per-object and per-symbol bytes over the newest commits (dense
                           arrays aligned with `commits`, newest first, so the dashboard's
                           JSONata can diff any two commits)
@@ -65,6 +66,7 @@ FLAME_WINDOW = 10  # ... with flame-graph rows
 RUNTIME_DAYS = 180
 DAILY_LANE = "esp32c6_netstack"
 DAILY_MIN_TESTS = 35  # a run with fewer tests skips the ones that drive the heap lowest
+GROWTH_DAYS = 7  # the window of the growth rate and the per-component growth
 RUNTIME_TEST_RUNS = 6  # newest runs per lane kept per test
 MIN_OBJECT = 64  # objects / symbols below this (in every commit of the window) are folded
 MIN_SYMBOL = 32
@@ -228,6 +230,7 @@ def empty_state():
         "tags": {},
         "titles": {},
         "merged": {},
+        "memory_prs": [],
     }
 
 
@@ -243,7 +246,8 @@ def add_snapshot(state, snap):
         "budget": snap.get("budget"),
         "coverage": snap.get("coverage"),
         "image": snap.get("image"),
-        "image_components": image_components(snap["objects"]),
+        "image_components": components(snap["objects"], IMAGE_REGIONS),
+        "ram_components": components(snap["objects"], RAM_REGIONS),
         "objects": ram(snap["objects"]),
         "symbols": [
             r
@@ -253,11 +257,11 @@ def add_snapshot(state, snap):
     }
 
 
-def image_components(objects):
-    """component -> the bytes it puts in the app image (IMAGE_REGIONS)."""
+def components(objects, regions):
+    """component -> the bytes it puts in `regions`."""
     out = {}
     for r in objects:
-        if r["region"] in IMAGE_REGIONS:
+        if r["region"] in regions:
             out[r["component"]] = out.get(r["component"], 0) + r["bytes"]
     return out
 
@@ -281,6 +285,9 @@ def ordered(state, target):
 def prune(state):
     for target, snaps in state["static"].items():
         for i, sha in enumerate(ordered(state, target)):
+            # Kept for every commit: the per-component growth outlives the per-object bytes.
+            if snaps[sha]["objects"] and not snaps[sha].get("ram_components"):
+                snaps[sha]["ram_components"] = components(snaps[sha]["objects"], RAM_REGIONS)
             if i >= SYMBOL_WINDOW:
                 snaps[sha]["symbols"] = []
             if i >= OBJECT_WINDOW:
@@ -350,12 +357,23 @@ def ingest_runtime(state, repo, token, max_pages):
     log(f"runtime: {n} HITL runs ingested")
 
 
+# A PR whose title is about memory or image space: it names one, or a saving in bytes.
+MEMORY_TITLE = re.compile(
+    r"\b(RAM|heap|memory|DRAM|IRAM|image size|app image|flash (space|room|size|gate|margin|headroom)"
+    r"|stacks? (size|headroom|high)|for size)\b|[-\u2212] ?\d[\d,.]* ?(B|KB|KiB)\b",
+    re.I,
+)
+
+
 def add_merges(state, commits):
     """{PR number: when it first landed} from main's commits. A squash merge's subject ends in
     (#N); the dataset refreshes a bot pushes don't, and aren't merges."""
     for c in commits:
-        m = re.search(r"\(#(\d+)\)$", c["commit"]["message"].split("\n", 1)[0].strip())
+        title = c["commit"]["message"].split("\n", 1)[0].strip()
+        m = re.search(r"\(#(\d+)\)$", title)
         if m:
+            if MEMORY_TITLE.search(title) and m[1] not in state["memory_prs"]:
+                state["memory_prs"].append(m[1])
             t = c["commit"]["committer"]["date"]
             state["merged"][m[1]] = min(t, state["merged"].get(m[1], t))
 
@@ -507,6 +525,67 @@ def runtime_rows(state):
     return rows, tests
 
 
+def _steps(state):
+    """(day, the snapshot before, the snapshot) for each of the C6 player's commits, oldest first."""
+    snaps = state["static"].get(DAILY_LANE, {})
+    order = ordered(state, DAILY_LANE)[::-1]
+    for a, b in zip(order, order[1:]):
+        yield state["commits"][b]["time"][:10], snaps[a], snaps[b]
+
+
+def _flash_bytes(s):
+    return (s.get("image") or {}).get("bytes")
+
+
+def daily_growth(state):
+    """{day: bytes the day's commits added and freed, and the room left after the last one}.
+
+    Each commit counts as a whole: one that grows the image adds to `added`, one that shrinks it
+    to `freed` (negative). Room is what is left before a gate fails the next PR."""
+    out = {}
+    for day, a, b in _steps(state):
+        r = out.setdefault(day, {})
+        for kind, old, new in (
+            ("flash", _flash_bytes(a), _flash_bytes(b)),
+            ("ram", a["static_ram"], b["static_ram"]),
+        ):
+            if old is not None and new is not None:
+                r.setdefault(kind + "_added", 0)
+                r.setdefault(kind + "_freed", 0)
+                r[kind + ("_added" if new > old else "_freed")] += new - old
+        r["flash_room"] = _less((b.get("image") or {}).get("line"), _flash_bytes(b))
+        r["ram_room"] = (b.get("budget") or {}).get("headroom")
+    return out
+
+
+def growth_rows(state):
+    """Per component: what the commits of the last GROWTH_DAYS added and freed, and its size now."""
+    steps = list(_steps(state))
+    if not steps:
+        return []
+    since = (dt.date.fromisoformat(steps[-1][0]) - dt.timedelta(days=GROWTH_DAYS - 1)).isoformat()
+    rows = {}
+    for day, a, b in steps:
+        if day < since:
+            continue
+        for kind, key in (("flash", "image_components"), ("ram", "ram_components")):
+            old, new = a.get(key), b.get(key)
+            if not old or not new:
+                continue
+            for c in set(old) | set(new):
+                d = new.get(c, 0) - old.get(c, 0)
+                if d:
+                    r = rows.setdefault((kind, c), {"added": 0, "freed": 0})
+                    r["added" if d > 0 else "freed"] += d
+    last = steps[-1][2]
+    now = {"flash": last.get("image_components") or {}, "ram": last.get("ram_components") or {}}
+    out = [
+        {"kind": k, "component": c, **r, "net": r["added"] + r["freed"], "now": now[k].get(c, 0)}
+        for (k, c), r in rows.items()
+    ]
+    return sorted(out, key=lambda r: (r["kind"], -r["added"], r["component"]))
+
+
 def daily_rows(state):
     """One row per UTC day from the first HITL run on, stamped noon so it reads as that day in
     most time zones: the PRs merged that day and the C6 player's lowest free memory, as the
@@ -522,17 +601,32 @@ def daily_rows(state):
             low.setdefault(day, []).append(lane["agg"])
     if first is None or not state["merged"]:
         return []
-    merged = {}
-    for t in state["merged"].values():
+    growth = daily_growth(state)
+    merged, memory = {}, {}
+    for n, t in state["merged"].items():
         merged[t[:10]] = merged.get(t[:10], 0) + 1
+        memory[t[:10]] = memory.get(t[:10], 0) + (n in state["memory_prs"])
     rows, day = [], dt.date.fromisoformat(first)
     last = dt.date.fromisoformat(max([*low, *merged, first]))
     while day <= last:
         d = day.isoformat()
         row = {"t": d + "T12:00:00Z", "merged": merged.get(d, 0), "runs": len(low.get(d, []))}
+        row["merged_memory"] = memory.get(d, 0)
+        row["merged_other"] = row["merged"] - row["merged_memory"]
         for k in ("min_free", "min_dma_max"):
             v = [a[k] for a in low.get(d, []) if a.get(k) is not None]
             row[k] = round(statistics.median(v)) if v else None
+        row.update(growth.get(d, {}))
+        for kind in ("flash", "ram"):
+            # How long the room lasts if the last week's additions go on and nobody frees any.
+            week = [(day - dt.timedelta(days=i)).isoformat() for i in range(GROWTH_DAYS)]
+            added = [growth.get(x, {}).get(kind + "_added") for x in week]
+            added = [x for x in added if x is not None]
+            room = row.get(kind + "_room")
+            full = len(added) >= GROWTH_DAYS - 1 and sum(added) > 0 and room is not None
+            row[kind + "_days"] = (
+                round(max(room, 0) / (sum(added) / len(added)), 1) if full else None
+            )
         rows.append(row)
         day += dt.timedelta(days=1)
     return rows
@@ -680,6 +774,7 @@ def assets(state):
         "ram-runtime.json": dumps(rows),
         "ram-runtime-tests.json": dumps(tests),
         "ram-daily.json": dumps(daily_rows(state)),
+        "ram-growth.json": dumps(growth_rows(state)),
         "ram-targets.json": dumps(
             [{"target": t, "title": state["titles"].get(t, t)} for t in sorted(state["static"])]
         ),

@@ -141,7 +141,7 @@
     {
       "type": "timeseries",
       "title": "Lowest free memory on the C6 player vs PRs merged per day",
-      "description": "Always the C6 player, one point per UTC day. **A lower line means more memory pressure.** Lines (left axis): the lowest free heap and the smallest largest-free DMA block any test of a main HITL run reached, as the median over that day's runs (only runs with at least 35 tests). Bars (right axis): all PRs merged to main that day, whether or not they touch the firmware. Two scales: compare the timing, not the heights. New, heavier tests can lower the lines too. The newest day is still filling up.",
+      "description": "Always the C6 player, one point per UTC day. **A lower line means more memory pressure.** Lines (left axis): the lowest free heap and the smallest largest-free DMA block any test of a main HITL run reached, as the median over that day's runs (only runs with at least 35 tests). Bars (right axis): all PRs merged to main that day; the red part is the PRs whose title is about memory or image space. Two scales: compare the timing, not the heights. New, heavier tests can lower the lines too. The newest day is still filling up.",
       "targets": [
         {
           "refId": "A",
@@ -166,8 +166,13 @@
               "type": "timestamp"
             },
             {
-              "selector": "merged",
-              "text": "PRs merged",
+              "selector": "merged_memory",
+              "text": "PRs about memory or space",
+              "type": "number"
+            },
+            {
+              "selector": "merged_other",
+              "text": "other PRs",
               "type": "number"
             },
             {
@@ -232,7 +237,69 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "PRs merged"
+              "options": "PRs about memory or space"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 70
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "normal",
+                  "group": "prs"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "PRs merged per day"
+              },
+              {
+                "id": "custom.axisGridShow",
+                "value": false
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "other PRs"
             },
             "properties": [
               {
@@ -269,6 +336,13 @@
               {
                 "id": "custom.showPoints",
                 "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "normal",
+                  "group": "prs"
+                }
               },
               {
                 "id": "custom.axisPlacement",
@@ -381,7 +455,866 @@
       }
     },
     {
-      "id": 1004,
+      "type": "timeseries",
+      "title": "Room left before a gate stops a PR",
+      "description": "C6 player, after the day's last main build. Flash: the app image's room to the image size gate, which itself keeps 64 KiB of the update slot free. RAM: predicted boot heap minus what 1024+1024 LEDs need.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/ram-data/ram-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "$",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "flash_room",
+              "text": "flash, to the image size gate",
+              "type": "number"
+            },
+            {
+              "selector": "ram_room",
+              "text": "RAM at boot, above the 1024+1024 need",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": true,
+            "fillOpacity": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "id": 4,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Days until that room is used up, if nobody frees any",
+      "description": "How hard it is to add a feature right now: the room left ÷ what commits added per day over the last 7 days, savings not counted. Low = the next features need space freed first. Empty until a week of builds is on record.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/ram-data/ram-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "$",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "flash_days",
+              "text": "flash",
+              "type": "number"
+            },
+            {
+              "selector": "ram_days",
+              "text": "RAM at boot",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "d",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": true,
+            "fillOpacity": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "id": 5,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Flash added and freed per day",
+      "description": "C6 player. Each main build against the one before: builds that grew count as added, builds that shrank as freed. Large bars on both sides with a flat total mean features are paid for by saving work. Days with few main builds (before 21 December) net several PRs into one step.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/ram-data/ram-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "$",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "flash_added",
+              "text": "added",
+              "type": "number"
+            },
+            {
+              "selector": "flash_freed",
+              "text": "freed",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "pointSize": 4,
+            "spanNulls": true,
+            "fillOpacity": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "added"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 70
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "freed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 70
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "id": 6,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 25
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Static RAM added and freed per day",
+      "description": "C6 player. Each main build against the one before: builds that grew count as added, builds that shrank as freed. Large bars on both sides with a flat total mean features are paid for by saving work. Days with few main builds (before 21 December) net several PRs into one step.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/ram-data/ram-daily.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "$",
+          "columns": [
+            {
+              "selector": "t",
+              "text": "time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "ram_added",
+              "text": "added",
+              "type": "number"
+            },
+            {
+              "selector": "ram_freed",
+              "text": "freed",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "pointSize": 4,
+            "spanNulls": true,
+            "fillOpacity": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "added"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 70
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "freed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 70
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "id": 7,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 25
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Flash: which components grew in the last 7 days",
+      "description": "C6 player, summed over every main build of the week. Objects and symbols: the 'Top objects' and 'What changed vs baseline' tables below.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/ram-data/ram-growth.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='flash']; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "component",
+              "text": "component",
+              "type": "string"
+            },
+            {
+              "selector": "added",
+              "text": "added",
+              "type": "number"
+            },
+            {
+              "selector": "freed",
+              "text": "freed",
+              "type": "number"
+            },
+            {
+              "selector": "net",
+              "text": "net",
+              "type": "number"
+            },
+            {
+              "selector": "now",
+              "text": "size now",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "component": 0,
+              "added": 1,
+              "freed": 2,
+              "net": 3,
+              "size now": 4
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "added",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "added"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlYlRd"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "net"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "transparent",
+                      "value": 0
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          }
+        ]
+      },
+      "id": 8,
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 33
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Static RAM: which components grew in the last 7 days",
+      "description": "C6 player, summed over every main build of the week. Objects and symbols: the 'Top objects' and 'What changed vs baseline' tables below.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/ram-data/ram-growth.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "( $r := $[kind='ram']; $exists($r) ? $r : [] )",
+          "columns": [
+            {
+              "selector": "component",
+              "text": "component",
+              "type": "string"
+            },
+            {
+              "selector": "added",
+              "text": "added",
+              "type": "number"
+            },
+            {
+              "selector": "freed",
+              "text": "freed",
+              "type": "number"
+            },
+            {
+              "selector": "net",
+              "text": "net",
+              "type": "number"
+            },
+            {
+              "selector": "now",
+              "text": "size now",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "component": 0,
+              "added": 1,
+              "freed": 2,
+              "net": 3,
+              "size now": 4
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "added",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "added"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlYlRd"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "net"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "transparent",
+                      "value": 0
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          }
+        ]
+      },
+      "id": 9,
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 33
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "id": 1010,
       "type": "row",
       "title": "Static RAM over commits — $target",
       "collapsed": false,
@@ -389,7 +1322,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 17
+        "y": 42
       }
     },
     {
@@ -457,12 +1390,12 @@
         },
         "overrides": []
       },
-      "id": 5,
+      "id": 11,
       "gridPos": {
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 18
+        "y": 43
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -534,12 +1467,12 @@
         },
         "overrides": []
       },
-      "id": 6,
+      "id": 12,
       "gridPos": {
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 18
+        "y": 43
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -611,12 +1544,12 @@
         },
         "overrides": []
       },
-      "id": 7,
+      "id": 13,
       "gridPos": {
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 18
+        "y": 43
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -688,12 +1621,12 @@
         },
         "overrides": []
       },
-      "id": 8,
+      "id": 14,
       "gridPos": {
         "h": 4,
         "w": 4,
         "x": 12,
-        "y": 18
+        "y": 43
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -765,12 +1698,12 @@
         },
         "overrides": []
       },
-      "id": 9,
+      "id": 15,
       "gridPos": {
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 18
+        "y": 43
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -850,12 +1783,12 @@
         },
         "overrides": []
       },
-      "id": 10,
+      "id": 16,
       "gridPos": {
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 18
+        "y": 43
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -935,12 +1868,12 @@
         },
         "overrides": []
       },
-      "id": 11,
+      "id": 17,
       "gridPos": {
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 22
+        "y": 47
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1046,12 +1979,12 @@
         },
         "overrides": []
       },
-      "id": 12,
+      "id": 18,
       "gridPos": {
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 22
+        "y": 47
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1182,12 +2115,12 @@
           }
         ]
       },
-      "id": 13,
+      "id": 19,
       "gridPos": {
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 22
+        "y": 47
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1330,12 +2263,12 @@
           }
         ]
       },
-      "id": 14,
+      "id": 20,
       "gridPos": {
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 31
+        "y": 56
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1424,12 +2357,12 @@
         },
         "overrides": []
       },
-      "id": 15,
+      "id": 21,
       "gridPos": {
         "h": 7,
         "w": 8,
         "x": 12,
-        "y": 31
+        "y": 56
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1677,12 +2610,12 @@
           }
         ]
       },
-      "id": 16,
+      "id": 22,
       "gridPos": {
         "h": 7,
         "w": 16,
         "x": 0,
-        "y": 38
+        "y": 63
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1690,7 +2623,7 @@
       }
     },
     {
-      "id": 1017,
+      "id": 1023,
       "type": "row",
       "title": "Attribution at $commit vs $baseline — $target",
       "collapsed": false,
@@ -1698,7 +2631,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 63
       }
     },
     {
@@ -1943,12 +2876,12 @@
           }
         ]
       },
-      "id": 18,
+      "id": 24,
       "gridPos": {
         "h": 12,
         "w": 14,
         "x": 0,
-        "y": 39
+        "y": 64
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2027,12 +2960,12 @@
         },
         "overrides": []
       },
-      "id": 19,
+      "id": 25,
       "gridPos": {
         "h": 12,
         "w": 10,
         "x": 14,
-        "y": 39
+        "y": 64
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2260,12 +3193,12 @@
           }
         ]
       },
-      "id": 20,
+      "id": 26,
       "gridPos": {
         "h": 12,
         "w": 14,
         "x": 0,
-        "y": 51
+        "y": 76
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2417,12 +3350,12 @@
           }
         ]
       },
-      "id": 21,
+      "id": 27,
       "gridPos": {
         "h": 12,
         "w": 10,
         "x": 14,
-        "y": 51
+        "y": 76
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2482,12 +3415,12 @@
         },
         "overrides": []
       },
-      "id": 22,
+      "id": 28,
       "gridPos": {
         "h": 14,
         "w": 24,
         "x": 0,
-        "y": 63
+        "y": 88
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2495,7 +3428,7 @@
       }
     },
     {
-      "id": 1023,
+      "id": 1029,
       "type": "row",
       "title": "Trends — $target",
       "collapsed": false,
@@ -2503,7 +3436,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 77
+        "y": 102
       }
     },
     {
@@ -2600,12 +3533,12 @@
         },
         "overrides": []
       },
-      "id": 24,
+      "id": 30,
       "gridPos": {
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 78
+        "y": 103
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2706,12 +3639,12 @@
         },
         "overrides": []
       },
-      "id": 25,
+      "id": 31,
       "gridPos": {
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 78
+        "y": 103
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2719,7 +3652,7 @@
       }
     },
     {
-      "id": 1026,
+      "id": 1032,
       "type": "row",
       "title": "Runtime on HITL — $target",
       "collapsed": false,
@@ -2727,7 +3660,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 88
+        "y": 113
       }
     },
     {
@@ -2827,12 +3760,12 @@
         },
         "overrides": []
       },
-      "id": 27,
+      "id": 33,
       "gridPos": {
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 89
+        "y": 114
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2941,12 +3874,12 @@
         },
         "overrides": []
       },
-      "id": 28,
+      "id": 34,
       "gridPos": {
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 89
+        "y": 114
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3082,12 +4015,12 @@
         },
         "overrides": []
       },
-      "id": 29,
+      "id": 35,
       "gridPos": {
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 98
+        "y": 123
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3297,12 +4230,12 @@
           }
         ]
       },
-      "id": 30,
+      "id": 36,
       "gridPos": {
         "h": 10,
         "w": 16,
         "x": 0,
-        "y": 107
+        "y": 132
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3378,12 +4311,12 @@
         },
         "overrides": []
       },
-      "id": 31,
+      "id": 37,
       "gridPos": {
         "h": 5,
         "w": 4,
         "x": 16,
-        "y": 107
+        "y": 132
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3455,12 +4388,12 @@
         },
         "overrides": []
       },
-      "id": 32,
+      "id": 38,
       "gridPos": {
         "h": 5,
         "w": 4,
         "x": 20,
-        "y": 107
+        "y": 132
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3532,12 +4465,12 @@
         },
         "overrides": []
       },
-      "id": 33,
+      "id": 39,
       "gridPos": {
         "h": 5,
         "w": 4,
         "x": 0,
-        "y": 112
+        "y": 137
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3609,12 +4542,12 @@
         },
         "overrides": []
       },
-      "id": 34,
+      "id": 40,
       "gridPos": {
         "h": 5,
         "w": 4,
         "x": 4,
-        "y": 112
+        "y": 137
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
