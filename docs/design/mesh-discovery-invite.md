@@ -522,6 +522,12 @@ length.
 
 ## 7. BLE links
 
+**Lasting links are off** (`ble_leg::LASTING_LINKS`, 1.20.0). A lamp has one Bluetooth
+connection, and without a router that connection is the phone's only way in, so a lasting link
+between two lamps kept phones out of both. What is left is in §7.2b. The rest of this section
+describes the lasting links as built: the code stays, tested with the switch on, until lamps
+can share the connection with a phone.
+
 ### 7.1 Transport choice
 
 | Option | Verdict |
@@ -592,7 +598,30 @@ it left the new member unreachable for 45 s on rig-2.) An invited lamp that has 
 of this mesh 20 s after the invite ended loses the link again. A lamp that joined (its beacon
 names this mesh) leaves the nearby table and any pending delivery.
 
-**What an attempt costs Wi-Fi.** The lamp hears no Wi-Fi while it listens for the peer's
+### 7.2b Short links only (`LASTING_LINKS` off)
+
+- **No Parent link**, and no scan for a parent. A member neither asks for one nor accepts one:
+  it closes a link another lamp makes to it at once, whatever version that lamp runs. A lamp
+  that no other hears on Wi-Fi is reached by a phone directly, not through the mesh.
+- **Deliver and Discover stay**: a lamp on another channel can still be listed and invited. It
+  takes the mesh's channel from the invite and joins over Wi-Fi. Discover runs only while an
+  app shows the Nearby list, Deliver only for an invite a person sent.
+- **A link ends after 20 s** (`SHORT_LINK_US`) by each lamp's own clock, whatever the other
+  lamp sends or doesn't. Then both are free for a phone for at least 6 s (`PHONE_GAP_US`).
+  The close is ordered again every 2 s while the link is still up. If the other lamp is gone or
+  doesn't answer, the Bluetooth controller ends the link by its supervision timeout, 4 s.
+- After three links for one invite (`DELIVER_LINKS`) the lamp waits a minute
+  (`DELIVER_REST_US`) before the next, unless the person invites again.
+- On the cable console `MESH BLE lasting` switches lasting links on until the mesh stops or the
+  lamp restarts, for the board tests of that code.
+
+Tests: meshsim `a_phone_gets_into_every_lamp_of_a_mesh`,
+`a_new_lamp_on_another_channel_joins_over_a_short_link`, `an_invite_broken_off_keeps_no_phone_out`;
+on boards `mesh_phone_in` and `mesh_invite_short`.
+
+### 7.2c What an attempt costs Wi-Fi
+
+The lamp hears no Wi-Fi while it listens for the peer's
 advert. A change the app sends has 150 ms to arrive, and mesh repeats come after 400 ms, so what
 counts is that a frame's quick radio retries reach past one window. Measured on six C6s (two
 rigs, 2026-12-26), the first copy of a change was lost 26 times in 35 with 30 ms windows back
@@ -924,7 +953,7 @@ Members report both in their existing `STATUS`/topology records; no new traffic.
 **Stragglers.** A member that missed the move hears no neighbour for 10 s.
 
 1. It first opens a BLE link to a member it hears by beacon (its own mesh tag). The link
-   hello carries the channel.
+   hello carries the channel. (Not while lasting links are off, §7.2b: then only the sweep.)
 2. Failing that, it sweeps 1/6/11 for its mesh's adverts, at 200 ms a channel. This reuses
    `ChannelRule`'s existing `Camp` action, which already reports "our mesh's adverts
    announce another channel".

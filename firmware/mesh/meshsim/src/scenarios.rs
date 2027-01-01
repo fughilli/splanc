@@ -3741,6 +3741,7 @@ fn ble_world(seed: u64) -> World {
 /// [`ble_world`] in a room of `n` (the devices after the fourth stay off).
 fn ble_world_of(n: usize, seed: u64) -> World {
     let mut w = room(n, seed);
+    w.lasting_links();
     let c = creds(&w);
     form(&mut w, &[0, 1, 2], &c, 300, 15_000);
     w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("members sync");
@@ -6902,5 +6903,250 @@ fn a_lamp_moves_back_into_its_own_mesh() {
             assert_eq!(member_state(&w, 2).0.get(&3), Some(&0.5), "seed {seed}: it does what its own mesh says");
             Some(ms)
         });
+    }
+}
+
+// ---- A phone always gets in over Bluetooth (ble_leg.rs LASTING_LINKS off, as shipped) ----
+
+/// How often each lamp's one Bluetooth connection is free for a phone.
+struct PhoneWatch {
+    who: Vec<usize>,
+    /// Per lamp, in 100 ms: taken since, free since, the longest wait for a free 3 s.
+    run: Vec<(i64, i64, i64)>,
+}
+
+impl PhoneWatch {
+    /// A phone is in within 3 s of the lamp advertising (five times a second).
+    const IN: i64 = 30;
+
+    fn new(who: &[usize]) -> Self {
+        PhoneWatch { who: who.to_vec(), run: vec![(0, 0, 0); who.len()] }
+    }
+
+    fn run(&mut self, w: &mut World, ms: i64) {
+        for _ in 0..ms / 100 {
+            w.run_ms(100);
+            for (k, &i) in self.who.iter().enumerate() {
+                let taken = w.ble.links.iter().any(|l| l.0 == i || l.1 == i) || w.nodes[i].stack.node.backhaul.ble.connecting.is_some();
+                let (wait, free, most) = &mut self.run[k];
+                *free = if taken { 0 } else { *free + 1 };
+                *wait = if *free >= Self::IN { 0 } else { *wait + 1 };
+                *most = (*most).max(*wait);
+            }
+        }
+    }
+
+    /// Run until `f`, watching.
+    fn until(&mut self, w: &mut World, ms: i64, mut f: impl FnMut(&World) -> bool) -> bool {
+        for _ in 0..ms / 100 {
+            self.run(w, 100);
+            if f(w) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whenever a phone tries, it is in within 30 s, at every lamp.
+    fn check(&self, name: &str) {
+        for (k, &i) in self.who.iter().enumerate() {
+            let most = self.run[k].2 as f64 / 10.0;
+            eprintln!("phone: {name}: lamp {i} in after {most} s at most");
+            assert!(most <= 30.0, "{name}: no phone gets into lamp {i} for {most} s");
+        }
+    }
+}
+
+/// `n` lamps in one mesh, all in Bluetooth range, an app on the first one that then leaves.
+/// Those in `off` are away while the key changes. `air`: they hear each other on Wi-Fi.
+fn phone_world(n: usize, seed: u64, off: &[usize], air: bool) -> World {
+    let mut w = room(n, seed);
+    let all: Vec<usize> = (0..n).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 20_000);
+    w.unlock_and_sync(GW, SESSION, &all[1..], 10_000).expect("synced");
+    for i in 0..n {
+        for j in i + 1..n {
+            w.ble_range(i, j, -55 - (i + j) as i8);
+        }
+    }
+    w.ble.session = vec![false; n];
+    w.ble.session[GW] = true;
+    for &i in off {
+        w.power_off(i);
+    }
+    if !off.is_empty() {
+        let (mk, ss) = ([0x3cu8; 16], [0xc3u8; 32]);
+        let order = RekeyOrder::sign(&w.admin, w.mesh_id, 2, &mk, &ss, 1, &[[9; 8]]);
+        let t = w.local(GW);
+        w.nodes[GW].stack.rotate(t, CONN, order, &mk, &ss, &[], &mut |_| {}).expect("rotate");
+        let on: Vec<usize> = (0..n).filter(|i| !off.contains(i)).collect();
+        w.run_until(30_000, |w| on.iter().all(|&i| w.nodes[i].stack.node.guard.epoch() == Some(2))).expect("new key");
+        w.run_ms(70_000);
+    }
+    if !air {
+        for i in 0..n {
+            for j in i + 1..n {
+                w.air.link(i, j, None);
+            }
+        }
+    }
+    for &i in off {
+        w.reboot(i);
+    }
+    w.ble.session[GW] = false;
+    w
+}
+
+/// Half an hour in each case: a phone gets into every lamp within 30 s, at any time. With
+/// lasting links on it never got in where the lamps don't hear each other on Wi-Fi.
+#[test]
+fn a_phone_gets_into_every_lamp_of_a_mesh() {
+    let min30 = 30 * 60_000;
+    for seed in [3, 4] {
+        for air in [true, false] {
+            for (n, off) in [(2, vec![1]), (4, vec![3]), (4, vec![2, 3])] {
+                let mut w = phone_world(n, seed, &off, air);
+                let mut p = PhoneWatch::new(&(0..n).collect::<Vec<_>>());
+                p.run(&mut w, min30);
+                p.check(&format!("seed {seed}, {n} lamps, old key {off:?}, Wi-Fi between them {air}"));
+                assert_eq!(w.ble.stats.links_made, 0);
+            }
+            for n in [2, 4] {
+                let mut w = phone_world(n, seed, &[], air);
+                let mut p = PhoneWatch::new(&(0..n).collect::<Vec<_>>());
+                p.run(&mut w, min30);
+                p.check(&format!("seed {seed}, {n} lamps, one key, Wi-Fi between them {air}"));
+                assert_eq!(w.ble.stats.links_made, 0);
+            }
+        }
+        // Their router is gone and each is on a channel of its own.
+        let mut w = phone_world(3, seed, &[], true);
+        for (i, ch) in [(0, 1), (1, 6), (2, 11)] {
+            w.nodes[i].radio_ch = ch;
+            w.nodes[i].stack.set_channel(ch);
+        }
+        let mut p = PhoneWatch::new(&[0, 1, 2]);
+        p.run(&mut w, min30);
+        p.check(&format!("seed {seed}, lost router, three channels"));
+        // The same mesh number from elsewhere, one lamp alone.
+        let mut w = room(3, seed);
+        let c = creds(&w);
+        let other = Credentials { site_secret: Some([0x77; 32]), ..creds(&w) };
+        w.air.link(0, 2, None);
+        w.air.link(1, 2, None);
+        form(&mut w, &[0, 1], &c, 300, 20_000);
+        form(&mut w, &[2], &other, 300, 20_000);
+        w.ble_range(0, 2, -55);
+        let mut p = PhoneWatch::new(&[0, 2]);
+        p.run(&mut w, min30);
+        p.check(&format!("seed {seed}, the same mesh number from elsewhere"));
+    }
+}
+
+/// An app on the gateway, one member, and a new lamp on another Wi-Fi channel, in Bluetooth
+/// range of the member only.
+fn new_lamp_elsewhere(seed: u64) -> World {
+    let mut w = room(3, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let home = w.nodes[GW].stack.membership.state.unwrap().channel;
+    w.nodes[0].radio_ch = home;
+    w.nodes[1].radio_ch = home;
+    w.nodes[2].radio_ch = if home == 11 { 1 } else { 11 };
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.ble.session = vec![true, false, false];
+    w.ble_range(1, 2, -58);
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    w
+}
+
+/// List the new lamp of [`new_lamp_elsewhere`] and send it an invite.
+fn list_and_invite(w: &mut World, p: &mut PhoneWatch) {
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    for _ in 0..30 {
+        assert!(p.until(w, 60_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)), "listed over Bluetooth");
+        let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+        let cmd = sign_invite(w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+        let t = w.local(GW);
+        // Its number of now: with an old one the app reads the list again and asks once more.
+        if w.nodes[GW].stack.invite(t, CONN, cmd).is_ok() {
+            return;
+        }
+        p.run(w, 5_000);
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+    }
+    panic!("no invite went out");
+}
+
+/// An invite over a short link is enough: the new lamp takes the mesh's channel from it and is
+/// in the mesh over Wi-Fi once the link has ended. At no time is a phone kept out for long.
+#[test]
+fn a_new_lamp_on_another_channel_joins_over_a_short_link() {
+    for seed in 71..79 {
+        for old_build in [false, true] {
+            let mut w = new_lamp_elsewhere(seed);
+            w.nodes[2].stack.node.backhaul.ble.lasting = old_build;
+            let mut p = PhoneWatch::new(&[1, 2]);
+            p.run(&mut w, 30_000);
+            assert_eq!(w.ble.stats.links_made, 0, "nobody lists it: no link");
+            list_and_invite(&mut w, &mut p);
+            assert!(p.until(&mut w, 60_000, |w| is_member(w, 2)), "seed {seed}: joined");
+            let t = w.local(GW);
+            w.nodes[GW].stack.watch_nearby(t, false);
+            assert!(p.until(&mut w, 60_000, |w| w.nodes[2].synced(SESSION) && w.ble.links.is_empty()), "seed {seed}: in the mesh without a link");
+            w.run_ms(2_000);
+            control(&mut w, 0x7e01, Targets::All);
+            assert!(p.until(&mut w, 3_000, |w| w.nodes[2].controls().iter().any(|c| c.2 == 0x7e01)), "control over Wi-Fi");
+            let made = w.ble.stats.links_made;
+            p.run(&mut w, 30 * 60_000);
+            p.check(&format!("seed {seed}, invited, old build {old_build}"));
+            assert_eq!(w.ble.stats.links_made, made, "no link afterwards");
+        }
+    }
+}
+
+/// The same, broken off: the new lamp loses its power, or the inviting one does, or nothing
+/// crosses the link. Both stay reachable, and the lamp can be invited again.
+#[test]
+fn an_invite_broken_off_keeps_no_phone_out() {
+    for seed in 81..87 {
+        for case in ["new lamp off", "inviting lamp off", "silent link", "silent from the start"] {
+            let mut w = new_lamp_elsewhere(seed);
+            let mut p = PhoneWatch::new(&[1, 2]);
+            list_and_invite(&mut w, &mut p);
+            let start = case == "silent from the start";
+            assert!(p.until(&mut w, 60_000, |w| w.ble_linked(1, 2) && (start || w.nodes[1].stack.invite_rx.stats.delivered > 0) || is_member(w, 2)), "under way");
+            let gone = match case {
+                "new lamp off" => Some(2),
+                "inviting lamp off" => Some(1),
+                _ => None,
+            };
+            if let Some(g) = gone {
+                w.power_off(g);
+                // The other end notices by the connection's supervision timeout.
+                p.run(&mut w, 4_000);
+                w.ble_drop(g);
+            } else {
+                w.ble.mute_until = w.now() + 120_000_000;
+            }
+            p.run(&mut w, 120_000);
+            if let Some(g) = gone {
+                w.reboot(g);
+            }
+            p.run(&mut w, 28 * 60_000);
+            p.check(&format!("seed {seed}, {case}"));
+            if !is_member(&w, 2) {
+                if gone == Some(1) {
+                    w.unlock_and_sync(GW, SESSION, &[1], 15_000).expect("b is back");
+                }
+                w.nodes[2].stack.disco.hello = true;
+                list_and_invite(&mut w, &mut p);
+                assert!(p.until(&mut w, 90_000, |w| is_member(w, 2)), "seed {seed}, {case}: joined at the second invite");
+            }
+        }
     }
 }
