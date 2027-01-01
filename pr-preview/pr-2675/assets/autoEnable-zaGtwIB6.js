@@ -1,0 +1,1 @@
+import{d as e,t}from"./midiStore-D_o3OP5N.js";function n(){return Object.keys(t.showBindings()).length>0}function r(){return t.semantics().length>0}function i(t){t&&e.enable()}function a(t){return i(n()),e.onControl(t)}export{i as n,r,a as t};
