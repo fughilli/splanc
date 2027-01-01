@@ -7,8 +7,10 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 import urllib.error
 
@@ -239,10 +241,65 @@ class Workflows(unittest.TestCase):
             self.assertEqual(js[n].count("firmware_release.py stage"), 1, n)
             # The step's pipe must not hide a refusal.
             self.assertRegex(
-                js[n], r"set -euo pipefail\n\s+shopt -s failglob\n\s+python3 tools/firm"
+                js[n],
+                r"set -euo pipefail\n\s+shopt -s failglob\n(?:\s+(?:FILES|if ).*\n|\s*\n)*\s+python3 tools/firm",
             )
             for other in ("action-gh-release", "gh release", "gh api", "release_clips"):
                 self.assertNotIn(other, js[n], n)
+
+    def upload(self, job, built, in_repo=()):
+        """Run the job's upload step as it stands in the workflow, in a directory with the
+        files `built` in _assets/. Returns its exit code and the files it passed on."""
+        with open(os.path.join(self.dir, "release.yaml")) as f:
+            step = jobs(f.read())[job].split("draft release\n", 1)[1]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - ", 1)[0])
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "bin"))
+            for name in [f"_assets/{n}" for n in built] + list(in_repo):
+                os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(b"x")
+            stub = os.path.join(d, "bin", "python3")  # fails on a missing file, as `stage` does
+            with open(stub, "w") as f:
+                f.write(
+                    "#!/bin/bash\n"
+                    'for a in "$@"; do case "$a" in _assets/*)\n'
+                    '  [ -f "$a" ] || exit 1; echo "$a" >> passed;; esac; done\n'
+                )
+            os.chmod(stub, 0o755)
+            env = {
+                "PATH": os.path.join(d, "bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
+                "GITHUB_REF_NAME": TAG,
+                "GITHUB_SHA": SHA,
+                "GITHUB_STEP_SUMMARY": os.path.join(d, "summary"),
+            }
+            p = subprocess.run(["bash", "-e", "-c", script], cwd=d, env=env, capture_output=True)
+            passed = os.path.join(d, "passed")
+            if not os.path.exists(passed):
+                return p.returncode, set()
+            with open(passed) as f:
+                return p.returncode, {os.path.basename(x) for x in f.read().split()}
+
+    def test_the_upload_step_takes_what_the_job_built(self):
+        built = {"c6.tar", "c6.ota", "p4.tar", "p4.ota", "agent.tgz", "agent.tgz.sha256"}
+        self.assertEqual(self.upload("firmware", built), (0, built))
+        # After a key rotation the record has to go along; without it the step fails.
+        rotated, record = ["firmware/ota/keys/epoch.bin"], {"key-epoch.bin"}
+        self.assertEqual(self.upload("firmware", built | record, rotated), (0, built | record))
+        self.assertNotEqual(self.upload("firmware", built, rotated)[0], 0)
+        image = {"max-pi3.nixclosure", "max-pi3.manifest"}
+        self.assertEqual(self.upload("max", image), (0, image))
+
+    def test_the_upload_step_stops_when_a_kind_of_file_is_missing(self):
+        for job, built in (
+            ("firmware", {"c6.tar", "c6.ota", "agent.tgz", "agent.tgz.sha256"}),
+            ("max", {"max-pi3.nixclosure", "max-pi3.manifest"}),
+        ):
+            self.assertEqual(self.upload(job, built), (0, built))
+            for gone in built:
+                code, passed = self.upload(job, built - {gone})
+                self.assertNotEqual(code, 0, gone)
+                self.assertEqual(passed, set(), "nothing may be uploaded")
 
     def test_no_workflow_publishes_a_draft(self):
         for n in sorted(os.listdir(self.dir)):
