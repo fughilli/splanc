@@ -1881,6 +1881,21 @@ body.is-locked {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* How the last cue is getting on. Its line is always there, so the list never moves under a
+ * finger. */
+.show-deck-state {
+  min-height: 1.35em;
+  font-size: var(--f-caption);
+  line-height: 1.35;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.show-deck-state.is-busy {
+  color: var(--text);
+}
+.show-deck-state.is-error {
+  color: var(--err);
+}
 .show-deck-name--empty {
   color: var(--text-dim);
   font-weight: 400;
@@ -2226,6 +2241,17 @@ body.is-locked {
 .show-cue svg {
   width: 16px;
   height: 16px;
+}
+.show-cue.is-busy {
+  outline: 2px solid currentcolor;
+  outline-offset: -2px;
+}
+.show-cue.is-busy svg {
+  animation: show-cue-busy 1s ease-in-out infinite;
+}
+@keyframes show-cue-busy { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) {
+  .show-cue.is-busy svg { animation: none; }
 }
 .show-cue-a {
   color: var(--accent);

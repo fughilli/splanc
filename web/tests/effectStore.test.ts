@@ -28,6 +28,7 @@ import {
   uniformsFromManifest,
 } from "../src/net/effectStore";
 import { StoredEffectsSection, type StoredEffectsClient } from "../src/ui/screens/storedEffectsSection";
+import type { EffectProgress } from "../src/net/effectLane";
 import type { StoredEffectListMessage } from "../src/net/proto";
 
 type CMsg = Parameters<typeof encodeClient>[0];
@@ -192,4 +193,28 @@ test("Stored effects section: list, open an effect's sheet, play with live unifo
     el.querySelectorAll(".stored-effects-row").map((r) => r.dataset["effectId"]),
     ["hot-spots"],
   );
+});
+
+test("Stored effects: the button says how the other lamps are getting on", async () => {
+  const f = fakeClient();
+  let tell: (p: EffectProgress) => void = () => undefined;
+  let gone = false;
+  f.client.onEffectProgress = (fn) => ((tell = fn), () => void (gone = true));
+  const el = asFake(StoredEffectsSection(f.client));
+  await flushAsync();
+  fire(el.querySelectorAll(".stored-effects-row").find((r) => r.dataset["effectId"] === "plasma")!.querySelector(".stored-effects-open")!, "click");
+  await flushAsync();
+  const sheet = () => asFake(document.body).querySelectorAll(".stored-effect-sheet").at(-1)!;
+  const say = (p: Partial<EffectProgress>) => tell({ deck: 0, effectId: "plasma", phase: "starting", lamps: 3, ...p } as EffectProgress);
+  say({});
+  assert.match(textOf(sheet()), /Starting on 3 lamps…/);
+  say({ phase: "sent", took: 2, missed: [{ node: 2, answered: true }] });
+  assert.match(textOf(sheet().querySelector("button")), /^Playing on 2 of 3 lamps$/, "the button stays short");
+  assert.match(textOf(sheet()), /couldn't play it/);
+  // Another effect took the lights.
+  say({ effectId: "hot-spots", phase: "sent", took: 3 });
+  assert.doesNotMatch(textOf(sheet()), /3 lamps/);
+  fire(sheet().closest(".k-sheet")!.querySelector('button[title="Close"]')!, "click");
+  await flushAsync();
+  assert.ok(gone, "a closed sheet doesn't listen");
 });

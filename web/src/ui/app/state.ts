@@ -1504,7 +1504,7 @@ export const appState = new AppState();
 onMeshResults((c, r) => {
   if (c !== appState.client) return;
   const sum = meshResultSummary(r, (n) => meshMemberName(appState.client!, n) ?? nodeLabel(n));
-  if (sum.allOk || sum.partial) return;
+  if (sum.allOk || sum.partial || appState.client.showsEffectResult?.(r)) return;
   const missed = sum.rows.filter((x) => !x.ok).map((x) => `${x.name} (${x.text.toLowerCase()})`);
   toast(`${sum.line}. Missed: ${missed.join(", ")}`, { error: true });
 });

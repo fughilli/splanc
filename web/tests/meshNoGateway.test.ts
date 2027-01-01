@@ -14,6 +14,7 @@ import { test } from "node:test";
 import type { ServerMessage } from "@ledmapper/protocol";
 import { LedMapperClient, MeshSendRefused, type SocketLike } from "../src/net/client";
 import { decodeClient, encodeServer } from "../src/net/proto";
+import { isReplaced } from "../src/net/effectLane";
 import { deviceCanGateway, meshFallbackNotice, MESH_NO_GATEWAY } from "../src/net/mesh";
 import { writeTarget } from "../src/net/groupWrite";
 
@@ -55,9 +56,10 @@ const CODE_PARAMS = { ledCount: 64, bits: 6, encoding: "hue", symbols: 2, bitPer
 /** The P4 player's Welcome features on 1.19.1 (ota_inapp + its front end's "mesh"). */
 const P4_1191 = ["effects", "ota_inapp", "fx_wide", "ota_deflate", "mesh"];
 
-async function meshClient(features: string[]): Promise<{ client: LedMapperClient; s: FakeSocket; fellBack: string[]; setNow: (t: number) => void }> {
+async function meshClient(features: string[]): Promise<{ client: LedMapperClient; s: FakeSocket; fellBack: string[]; setNow: (t: number) => void; run: () => void }> {
   const sockets: FakeSocket[] = [];
   let now = 1000;
+  const later: (() => void)[] = [];
   const client = new LedMapperClient("wss://lamp.test/ws", {
     socketFactory: () => {
       const s = new FakeSocket();
@@ -65,7 +67,7 @@ async function meshClient(features: string[]): Promise<{ client: LedMapperClient
       return s;
     },
     now: () => now,
-    schedule: () => {},
+    schedule: (fn) => void later.push(fn),
   });
   const p = client.connect();
   const s = sockets[0]!;
@@ -75,7 +77,7 @@ async function meshClient(features: string[]): Promise<{ client: LedMapperClient
   client.setMeshAll(true);
   const fellBack: string[] = [];
   client.onMeshFallback((c) => fellBack.push(c));
-  return { client, s, fellBack, setNow: (t) => void (now = t) };
+  return { client, s, fellBack, setNow: (t) => void (now = t), run: () => later.splice(0).forEach((fn) => fn()) };
 }
 
 const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
@@ -135,14 +137,19 @@ test("a 1.19.1 P4: effects, sliders, brightness and crossfades go to it alone, a
 });
 
 test("a P4 that says mesh_gw is the gateway: whole-mesh control goes through it", async () => {
-  const { client, s, fellBack } = await meshClient([...P4_1191, "mesh_gw"]);
+  const { client, s, fellBack, run } = await meshClient([...P4_1191, "mesh_gw"]);
   assert.equal(client.meshRelays, true);
   client.setUniforms([{ slot: 1, value: [0.5] }]);
   assert.equal(s.last().type, "mesh_send");
   const fx = client.submitEffect("rain", new Uint8Array(64), true);
   await tick();
-  assert.equal(s.last().type, "mesh_send");
+  const share = s.last();
+  assert.equal(share.type, "mesh_send");
   s.receive({ type: "result_ready", mapId: "rain" });
+  // It plays once the lamps have answered.
+  s.receive({ type: "mesh", result: { opId: share["opId"], complete: true, members: [{ node: 2, status: "MESH_MEMBER_OK" }] } });
+  await tick();
+  run();
   await fx;
   assert.deepEqual(fellBack, []);
 });
@@ -235,4 +242,39 @@ test("a send to one other lamp waits for that lamp's answer, not for the gateway
   assert.equal(settled, false, "only received so far");
   s.receive({ type: "mesh", result: { opId, members: [{ node: 2, latencyMs: 56 }], complete: true } });
   assert.deepEqual((await sent).members?.map((m) => m.node), [2]);
+});
+
+test("taps while an effect is on its way: the last one plays next, the ones between never go out", async () => {
+  const { client, s, run } = await meshClient([...P4_1191, "mesh_gw"]);
+  const shares = (): Sent[] => s.all().filter((m) => m.type === "mesh_send");
+  const said: string[] = [];
+  client.onEffectProgress((p) => said.push(`${p.effectId} ${p.phase}${p.took !== undefined ? ` ${p.took} of ${p.lamps}` : ""}`));
+  const fxb = new Uint8Array(64);
+  const first = client.submitEffect("rain", fxb, true);
+  await tick();
+  const between = client.submitEffect("fog", fxb, true);
+  const dropped = assert.rejects(between, (e: unknown) => isReplaced(e));
+  const last = client.submitEffect("sun", fxb, true);
+  await dropped;
+  const op = shares()[0]!["opId"] as number;
+  s.receive({ type: "result_ready", mapId: "rain" });
+  // Somebody else's report doesn't count, and neither does the gateway's own answer.
+  s.receive({ type: "mesh", result: { opId: op + 1000, complete: true, members: [{ node: 2, status: "MESH_MEMBER_OK" }] } });
+  await tick();
+  assert.equal(shares().length, 1, "the next waits for the lamps");
+  s.receive({ type: "mesh", result: { opId: op, complete: true, members: [{ node: 2, status: "MESH_MEMBER_OK" }, { node: 3, status: "MESH_MEMBER_MISSING" }] } });
+  await tick();
+  run(); // the lamps have switched
+  await first;
+  await tick();
+  assert.equal(shares().length, 2);
+  s.receive({ type: "result_ready", mapId: "sun" });
+  s.receive({ type: "mesh", result: { opId: shares()[1]!["opId"], complete: true, members: [{ node: 2, status: "MESH_MEMBER_OK" }, { node: 3, status: "MESH_MEMBER_OK" }] } });
+  await tick();
+  run();
+  await last;
+  assert.ok(!said.some((x) => x.startsWith("fog starting") || x.startsWith("fog sent")), said.join(", "));
+  assert.ok(said.includes("rain sent 2 of 3"), said.join(", "));
+  assert.equal(said.at(-1), "sun sent 3 of 3");
+  client.close();
 });

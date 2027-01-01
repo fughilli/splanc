@@ -4,12 +4,37 @@ import { asFake, installFakeDom, textOf } from "./fakeDom";
 import { flushAsync } from "./onDeviceFakes";
 import { UploadUnansweredError, type LedMapperClient } from "../src/net/client";
 import type { ResultReadyMessage } from "@ledmapper/protocol";
+import { EffectNotPlayed, type EffectProgress } from "../src/net/effectLane";
 import type { StoredEffect } from "../src/store/effectStore";
 import type { Router } from "../src/ui/app/router";
 import { appState } from "../src/ui/app/state";
 import { openEffectTune, setTuneCompiler } from "../src/ui/screens/effectTune";
 
 installFakeDom();
+
+/** A lamp's turns as the sheet sees them (net/effectLane.ts has its own test). */
+function turns(send: () => Promise<unknown>, lamps: Partial<EffectProgress> = { lamps: 1, took: 1 }) {
+  const subs = new Set<(p: EffectProgress) => void>();
+  let chosen = { current: true, at: 0 };
+  return {
+    chooseEffect: () => {
+      chosen.current = false;
+      return (chosen = { current: true, at: 0 });
+    },
+    onEffectProgress: (fn: (p: EffectProgress) => void) => {
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+    submitEffect: async (effectId: string, _b: unknown, _a: unknown, _d: unknown, _h: unknown, play: { choice: EffectProgress["choice"] }) => {
+      const tell = (p: Partial<EffectProgress>): void => {
+        for (const fn of [...subs]) fn({ deck: 0, effectId, choice: play.choice, phase: "starting", lamps: 1, ...p });
+      };
+      tell({ lamps: lamps.lamps ?? 1 });
+      await send();
+      tell({ phase: "sent", ...lamps });
+    },
+  };
+}
 
 test("a new fixture gets the open effect even while the old fixture is finishing a send", async () => {
   const calls: string[] = [];
@@ -19,7 +44,7 @@ test("a new fixture gets the open effect even while the old fixture is finishing
     const client = {
       isConnected: true,
       welcome: { deviceName: name },
-      submitEffect: () => { calls.push(name); return sent; },
+      ...turns(() => { calls.push(name); return sent; }),
       close: () => undefined,
     } as unknown as LedMapperClient;
     appState.setDemoConnection(client, { state: "connected", text: "connected", certUrl: null, error: null });
@@ -53,7 +78,7 @@ test("a lamp that never answers: the sheet says what to do and offers another tr
   const client = {
     isConnected: true,
     welcome: { deviceName: "Kitchen" },
-    submitEffect: () => (++sends === 1 ? Promise.reject(new UploadUnansweredError("result_ready", false)) : Promise.resolve()),
+    ...turns(() => (++sends === 1 ? Promise.reject(new UploadUnansweredError("result_ready", false)) : Promise.resolve())),
     close: () => undefined,
   } as unknown as LedMapperClient;
   const example: StoredEffect = {
@@ -86,7 +111,7 @@ test("a lamp that answers late: the sheet takes the failure back by itself", asy
   const client = {
     isConnected: true,
     welcome: { deviceName: "Kitchen" },
-    submitEffect: () => Promise.reject(new UploadUnansweredError("result_ready", false, late)),
+    ...turns(() => Promise.reject(new UploadUnansweredError("result_ready", false, late))),
     close: () => undefined,
   } as unknown as LedMapperClient;
   const example: StoredEffect = {
@@ -104,6 +129,36 @@ test("a lamp that answers late: the sheet takes the failure back by itself", asy
     await flushAsync();
     assert.match(sheet(), /Playing on Kitchen/);
     assert.doesNotMatch(sheet(), /No answer|Try again/);
+  } finally {
+    document.querySelector<HTMLButtonElement>('.k-sheet button[title="Close"]')?.click();
+    appState.disconnect();
+  }
+});
+
+test("a mesh: the sheet says how many lamps play it, and that one didn't answer", async () => {
+  let refuse = false;
+  const client = {
+    isConnected: true,
+    welcome: { deviceName: "Shelf" },
+    meshState: null,
+    ...turns(() => (refuse ? Promise.reject(new EffectNotPlayed()) : Promise.resolve()), { lamps: 3, took: 2, missed: [{ node: 0xabc, answered: false }] }),
+    close: () => undefined,
+  } as unknown as LedMapperClient;
+  const example: StoredEffect = { id: "effect-d", name: "Pulse", source: "", tags: [], createdAt: "", updatedAt: "" };
+  setTuneCompiler(async () => ({ ok: true, bytecode: new Uint8Array([1]), uniforms: [], diagnostics: [] }));
+  const el = () => [...document.querySelectorAll<HTMLElement>(".k-sheet")].at(-1)!;
+  const sheet = () => textOf(asFake(el()));
+  try {
+    appState.setDemoConnection(client, { state: "connected", text: "connected", certUrl: null, error: null });
+    openEffectTune({} as Router, example, async () => undefined);
+    await flushAsync();
+    assert.match(sheet(), /Playing on 2 of 3 lamps · .+ didn't answer/);
+    document.querySelector<HTMLButtonElement>('.k-sheet button[title="Close"]')?.click();
+    refuse = true;
+    openEffectTune({} as Router, example, async () => undefined);
+    await flushAsync();
+    assert.match(sheet(), /It didn't play/);
+    assert.match(sheet(), /Try again/);
   } finally {
     document.querySelector<HTMLButtonElement>('.k-sheet button[title="Close"]')?.click();
     appState.disconnect();

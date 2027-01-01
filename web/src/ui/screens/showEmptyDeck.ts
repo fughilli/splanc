@@ -40,7 +40,7 @@ export class EmptyDecks {
   /** Cues on their way to each deck: black must not land after one. */
   private readonly cues: [number, number] = [0, 0];
   private readonly changedAt: [number, number] = [-Infinity, -Infinity];
-  /** Uploads one at a time: the lamp answers them one by one. */
+  /** The blacks one at a time. */
   private uploads: Promise<unknown> = Promise.resolve();
   private connection = 0;
 
@@ -86,7 +86,7 @@ export class EmptyDecks {
     this.cues[deck]++;
     try {
       await this.loading[deck];
-      await this.upload(run);
+      await run(); // (the client takes its turn: net/effectLane.ts)
       if (mine === this.connection) this.set(deck, false);
     } finally {
       if (mine === this.connection) this.cues[deck]--;

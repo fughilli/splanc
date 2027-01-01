@@ -79,6 +79,7 @@ import {
   type FxDebugMessage,
   type GetFxSnapshotMessage,
 } from "./proto";
+import { EffectLane, type EffectChoice, type EffectProgress, type Gate } from "./effectLane";
 import { MESH_REPLY_MS, MeshResend } from "./meshResend";
 import type { SavedLooksMessage } from "./savedLooks";
 import type { ColorBlock } from "@ledmapper/protocol";
@@ -139,6 +140,7 @@ import {
   MESH_VISITOR_EXTRA_TYPES,
   MESH_VISITOR_FALLBACK,
   meshOpId,
+  meshPeers,
   type MeshAdminOp,
   type MeshAdminResultInfo,
   type MeshInfoMessage,
@@ -800,6 +802,8 @@ export class LedMapperClient {
   private meshOp = 0;
   /** Sends a change again to the lamps that missed it. */
   private readonly resend: MeshResend;
+  /** Effects, and what would cut across one: one at a time, the newest choice first. */
+  private readonly lane: EffectLane;
   /** After such a refusal, live control goes to this fixture alone until then (this.now()),
    * then tries the mesh again (a member may be back). */
   private meshDirectUntil = 0;
@@ -896,8 +900,16 @@ export class LedMapperClient {
       ask: (m) => this.askWhatItHas(m),
       repeat: (m, nodes) => this.repeatOnMesh(m, nodes),
       report: (r) => {
+        this.lane.onResult(r);
         for (const fn of this.meshSubs) fn(r);
       },
+    });
+    this.lane = new EffectLane({
+      // (Not performance.now(): it may stand still while a phone sleeps.)
+      now: opts.now ?? Date.now,
+      schedule: this.schedule,
+      isBusy: (e) => e instanceof MeshSendRefused && e.reason === "MESH_SEND_BUSY",
+      alone: async () => this.meshNodes(await this.getMesh()).length === 0,
     });
   }
 
@@ -1178,6 +1190,7 @@ export class LedMapperClient {
           this.welcome_ = null;
           this.live.onDisconnect();
           this.resend.reset();
+          this.lane.reset(new SocketClosedError());
           this.failWaiters(new Error(`the player was ${reason}`));
           if (hadWelcome) this.events.onDisconnected?.();
           this.events.onTakenOver?.(reason);
@@ -1191,6 +1204,7 @@ export class LedMapperClient {
         this.welcome_ = null;
         this.live.onDisconnect();
         this.resend.reset();
+        this.lane.reset(new SocketClosedError());
         this.failWaiters(new SocketClosedError());
         if (hadWelcome) this.events.onDisconnected?.();
         const kind: ConnectFailureKind = timedOut ? "timeout" : "failed";
@@ -1547,21 +1561,34 @@ export class LedMapperClient {
    * A or B (0, 1) for crossfading. Left out, the effect is to be seen: it goes on deck A
    * and the crossfader, which Show Mode may have left on deck B, to it. `hold` (firmware feature "fx_hold"):
    * checked and kept, not loaded; a later {@link setEffect} with the same id and deck
-   * loads it, on its `applyAtMs` frame (D-680). Reply: result_ready (id=effectId). */
+   * loads it, on its `applyAtMs` frame (D-680). Reply: result_ready (id=effectId).
+   *
+   * One that is to play waits while another is on its way, and the newest choice wins
+   * (net/effectLane.ts): `play.choice`, taken with {@link chooseEffect} at the tap, says when it
+   * was made. Resolves once every lamp plays it, or the ones that didn't are known (`play.early`: once
+   * the connected one has it). */
   async submitEffect(
     effectId: string,
     fxb: Uint8Array,
     activate = true,
     deck?: number,
     hold = false,
+    play: { choice?: EffectChoice; gate?: Gate; early?: boolean } = {},
   ): Promise<ResultReadyMessage> {
-    if (deck !== undefined || !activate || hold) return this.loadEffect(effectId, fxb, activate, deck ?? 0, hold);
+    if (!activate || hold) return this.loadEffect(effectId, fxb, activate, deck ?? 0, hold);
+    const load = (): Promise<ResultReadyMessage> => this.lane.run({
+      decks: [deck === 1 ? 1 : 0],
+      ...play,
+      show: { effectId, nodes: () => this.playNodes() },
+      send: (shared) => this.loadEffect(effectId, fxb, true, deck ?? 0, false, shared),
+    });
+    if (deck !== undefined) return load();
     const show = (): void => {
       if (this.welcome_?.features?.includes("crossfade")) this.sendCrossfade(0, (this.welcome_ as { crossfadeMode?: number }).crossfadeMode ?? 0);
       for (const fn of this.playSubs) fn();
     };
     try {
-      const r = await this.loadEffect(effectId, fxb, true, 0, false);
+      const r = await load();
       show();
       return r;
     } catch (e) {
@@ -1577,8 +1604,40 @@ export class LedMapperClient {
     return () => this.playSubs.delete(fn);
   }
 
+  /** The user chose what plays on `deck`: what still waits for it won't be sent. */
+  chooseEffect(deck: 0 | 1 = 0): EffectChoice {
+    return this.lane.choose(deck);
+  }
+
+  /** For something the app puts on `deck` by itself: any choice replaces it. */
+  effectBackground(deck: 0 | 1): EffectChoice {
+    return this.lane.background(deck);
+  }
+
+  /** How effects put on the lights are getting on. While somebody listens, a lamp that missed
+   * one is theirs to show ({@link showsEffectResult}). */
+  onEffectProgress(fn: (p: EffectProgress) => void): () => void {
+    return this.lane.onProgress(fn);
+  }
+
+  /** Whether a screen shows how the effect `r` reports on is getting on. */
+  showsEffectResult(r: MeshResultInfo): boolean {
+    return this.lane.shows(r);
+  }
+
+  /** The other lamps an effect goes to now. */
+  private playNodes(): number[] {
+    return this.meshRouting() ? this.meshNodes(this.meshState_) : [];
+  }
+
+  /** The other lamps of the mesh that live control reaches. */
+  private meshNodes(s: MeshStateInfo | null): number[] {
+    const all = meshPeers(s).map((m) => m.node);
+    return this.meshTargetNodes.length > 0 ? [...this.meshTargetNodes] : all;
+  }
+
   private async loadEffect(
-    effectId: string, fxb: Uint8Array, activate: boolean, deck: number, hold: boolean,
+    effectId: string, fxb: Uint8Array, activate: boolean, deck: number, hold: boolean, shared?: (op: number | null) => void,
   ): Promise<ResultReadyMessage> {
     this.checkFxbSize(fxb);
     // Sharded like submit_map: a compiled effect can exceed one window, and on
@@ -1587,8 +1646,11 @@ export class LedMapperClient {
     // Whole-mesh control (mesh M6): every member loads it, all on one frame.
     if (this.meshRouting() && !hold) {
       try {
-        return await this.meshShareEffect(effectId, fxb, { activate, deck, nodes: [...this.meshTargetNodes] });
+        const opId = shared ? this.nextMeshOp() : 0;
+        shared?.(opId);
+        return await this.shareEffect(effectId, fxb, { activate, deck, nodes: [...this.meshTargetNodes], opId });
       } catch (e) {
+        shared?.(0);
         // A fixture that can't be the gateway (an ESP32-P4 lamp on firmware before
         // "mesh_gw": its player core answers mesh_send "unsupported") loaded nothing:
         // load it here alone, and say so.
@@ -1627,6 +1689,18 @@ export class LedMapperClient {
    * With `wantReply` (the default) the per-member outcome is pushed to
    * {@link onMeshResult} subscribers. Only for players in a mesh (see {@link getMesh}). */
   async meshShareEffect(effectId: string, fxb: Uint8Array, opts: MeshShareOptions = {}): Promise<ResultReadyMessage> {
+    if (opts.hold || opts.applyAtMs !== undefined || opts.opId) return this.shareEffect(effectId, fxb, opts);
+    return this.lane.run({
+      decks: [],
+      send: (shared) => {
+        const opId = this.nextMeshOp();
+        shared(opts.wantReply === false ? 0 : opId);
+        return this.shareEffect(effectId, fxb, { ...opts, opId });
+      },
+    });
+  }
+
+  private async shareEffect(effectId: string, fxb: Uint8Array, opts: MeshShareOptions): Promise<ResultReadyMessage> {
     this.checkFxbSize(fxb);
     // ... and so must every member it goes to: the smallest one that says ("fx_max" in the
     // mesh's member list, as last read) refuses it here, before any of it is sent.
@@ -1717,11 +1791,15 @@ export class LedMapperClient {
    * "apply_at") schedules it on the shared time base instead of on arrival.
    * Reply: playback_state. */
   async setEffect(effectId: string, deck = 0, applyAtMs?: number): Promise<PlaybackStateMessage> {
-    this.live.resetDeck(deck);
-    return (await this.request(
-      { type: "set_effect", effectId, deck, ...applyAt(applyAtMs) } as unknown as ClientMessage,
-      "playback_state",
-    )) as PlaybackStateMessage;
+    const send = async (): Promise<PlaybackStateMessage> => {
+      this.live.resetDeck(deck);
+      return (await this.request(
+        { type: "set_effect", effectId, deck, ...applyAt(applyAtMs) } as unknown as ClientMessage,
+        "playback_state",
+      )) as PlaybackStateMessage;
+    };
+    // (A scheduled one is part of a show that keeps its own order.)
+    return applyAtMs === undefined ? this.lane.run({ decks: [deck === 1 ? 1 : 0], send }) : send();
   }
 
   /**
@@ -1981,6 +2059,21 @@ export class LedMapperClient {
    * `activate` makes it the running effect. Landing on deck A, activated, it is
    * also what the device resumes on boot. Reply: result_ready. */
   async loadStoredEffect(effectId: string, deck = 0, activate = true): Promise<ResultReadyMessage> {
+    return this.lane.run({
+      decks: [deck === 1 ? 1 : 0],
+      show: { effectId, nodes: () => this.playNodes() },
+      small: true,
+      send: (shared) => {
+        const mesh = this.meshRouting();
+        const op = this.meshOp;
+        const reply = this.loadStored(effectId, deck, activate);
+        if (mesh) shared(this.meshOp === op ? null : this.meshOp);
+        return reply;
+      },
+    });
+  }
+
+  private async loadStored(effectId: string, deck: number, activate: boolean): Promise<ResultReadyMessage> {
     this.live.resetDeck(deck);
     const msg: LoadStoredEffectMessage = { type: "load_stored_effect", effectId, deck, activate };
     const wire = msg as unknown as ClientMessage;
@@ -2371,6 +2464,15 @@ export class LedMapperClient {
     inner: ClientMessage,
     opts: { nodes?: number[]; group?: number; skipGateway?: boolean; leadMs?: number; timeoutMs?: number } = {},
   ): Promise<MeshResultInfo> {
+    // A loop started or stopped while an effect is on its way would be overtaken by it.
+    if ((inner.type as string) === "loop_control") return this.lane.run({ decks: [0, 1], send: () => this.meshSendNow(inner, opts) });
+    return this.meshSendNow(inner, opts);
+  }
+
+  private async meshSendNow(
+    inner: ClientMessage,
+    opts: { nodes?: number[]; group?: number; skipGateway?: boolean; leadMs?: number; timeoutMs?: number },
+  ): Promise<MeshResultInfo> {
     if (this.gatewayless()) throw this.noGatewayRefusal();
     const bytes = encodeClient(inner);
     const opId = this.nextMeshOp();
@@ -2568,6 +2670,8 @@ export class LedMapperClient {
     req: { on?: boolean; toggle?: boolean; instant?: boolean; durationMs?: number },
     timeoutMs = 5000,
   ): Promise<PowerState> {
+    // Switched off: an effect that still waits won't start in the dark, or later.
+    if (!req.on) this.lane.choose(0, 1);
     const msg = { type: "set_power", ...req } as unknown as ClientMessage;
     return flatPowerState((await this.request(msg, "power_state", timeoutMs)) as unknown as PowerStateMessage);
   }
@@ -2637,7 +2741,10 @@ export class LedMapperClient {
   /** Play / stop / skip / pause / resume the loop run (net/loop.ts loopControlMessage). */
   async loopControl(req: Omit<LoopControlMessage, "type">, timeoutMs = 5000): Promise<LoopState> {
     const msg = { type: "loop_control", ...req } as unknown as ClientMessage;
-    return flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage);
+    return this.lane.run({
+      decks: [0, 1],
+      send: async () => flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage),
+    });
   }
 
   /** Scenes (feature "mesh_scenes", net/scenes.ts): the ids this lamp keeps, the scene it
@@ -3440,6 +3547,7 @@ export class LedMapperClient {
       const info = msg as unknown as MeshInfoMessage;
       if (info.result) {
         if (this.resend.onResult(info.result)) return;
+        this.lane.onResult(info.result);
         const err = meshResultError(info.result);
         const code = meshResultCode(info.result);
         const op = (info.result.opId ?? 0) >>> 0;
