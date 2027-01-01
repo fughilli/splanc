@@ -128,6 +128,14 @@ export const KNOWN_SENSORS: KnownSensor[] = [
     addresses: [0x6a, 0x6b],
     measures: ["accel", "gyro"],
   },
+  // Not a sensor, but it answers in every scan of a board that carries it, at the
+  // LIS3DH's addresses: without it an ESP32-P4 dev kit seems to have an accelerometer.
+  {
+    part: "ES8311",
+    label: "Audio codec (on the board of an ESP32-P4 dev kit)",
+    addresses: [0x18, 0x19],
+    measures: ["audio"],
+  },
   {
     part: "LIS3DH",
     label: "3-axis accelerometer",
