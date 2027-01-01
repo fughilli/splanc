@@ -1,0 +1,15 @@
+{
+  "revision": "062dcf894",
+  "builtAt": null,
+  "entries": [
+    {
+      "id": "esp32c6",
+      "label": "LED Mapper player \u2014 ESP32-C6",
+      "chip": "esp32c6",
+      "family": "esp",
+      "manifest": "flash.json"
+    }
+  ],
+  "version": "1.19.4-495-g062dcf894",
+  "commit": "062dcf894efba1916620a679d72d6f09752bb43a"
+}
