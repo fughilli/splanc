@@ -128,6 +128,8 @@ export async function runCalibration(
   opts: {
     deviceLabel: string;
     firmwareBuild?: string;
+    /** The board measured ("esp32c6", "esp32p4"); default the C6. */
+    soc?: string;
     onProgress?: (p: CalibProgress) => void;
     settleMs?: number;
     /** Which benchmark tier to run. `full` (default) sweeps every opcode →
@@ -136,6 +138,7 @@ export async function runCalibration(
   },
 ): Promise<CalibrationResult> {
   const settleMs = opts.settleMs ?? 800;
+  const soc = opts.soc ?? DEFAULT_SOC;
   const benchmarks = benchmarksForTier(opts.tier ?? "full");
   const total = benchmarks.length;
   const samples: BenchSample[] = [];
@@ -222,8 +225,8 @@ export async function runCalibration(
   };
 
   const table: StoredCostTable = {
-    id: `${DEFAULT_SOC}@${cpuHz}#${CURRENT_TABLE_VERSION}`,
-    soc: DEFAULT_SOC,
+    id: `${soc}@${cpuHz}#${CURRENT_TABLE_VERSION}`,
+    soc,
     cpuHz,
     tableVersion: CURRENT_TABLE_VERSION,
     firmwareBuild: opts.firmwareBuild ?? "unknown",

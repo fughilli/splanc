@@ -359,7 +359,10 @@ test("a quick or partial calibration never prices an unmeasured opcode as free [
   // window for both sqrt benchmarks (e.g. a dropped stream).
   const board = new SyntheticBoard(new Set(["sqrtfM", "sqrtf2M"]));
   const core = benchmarksForTier("core");
-  const { table } = await runCalibration(board, { deviceLabel: "c6", settleMs: 0, tier: "core" });
+  const { table } = await runCalibration(board, { deviceLabel: "p4", soc: "esp32p4", settleMs: 0, tier: "core" });
+  // Stored for the board measured, never as another board's numbers (#515).
+  assert.equal(table.soc, "esp32p4");
+  assert.match(table.id, /^esp32p4@/);
 
   assert.equal(board.submitted.length, core.length, "only the core tier is uploaded");
   const measured = new Set(core.map((b) => b.targetOp).filter((op): op is string => op !== null));

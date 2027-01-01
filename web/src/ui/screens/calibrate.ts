@@ -11,6 +11,7 @@ import { Button, Card, EmptyState, toast } from "../kit";
 import { appState } from "../app/state";
 import type { Router, Screen } from "../app/router";
 import { clientDevice, runCalibration } from "../../effects/calibration";
+import { connectedLamp } from "../../effects/fleet";
 import { deviceStore } from "../../store/deviceStore";
 import { loadBrightness } from "../../store/brightnessSetpoint";
 import { compileScript } from "../../fx/preview";
@@ -118,7 +119,8 @@ export function CalibrateScreen(router: Router): Screen {
     }
 
     const label = appState.welcome()?.sessionId ?? "device";
-    const build = "unknown";
+    const build = client.welcome?.fwVersion || "unknown";
+    const lamp = connectedLamp(client);
     // Blank the strip for the whole measurement procedure (before-probe →
     // calibration sweep → after-probe): rendering + the perf counters still run,
     // but the output is driven to 0 so the rapidly changing benchmark patterns
@@ -138,6 +140,7 @@ export function CalibrateScreen(router: Router): Screen {
         result = await runCalibration(clientDevice(client), {
           deviceLabel: String(label),
           firmwareBuild: build,
+          ...(lamp ? { soc: lamp.soc } : {}),
           tier: tierToggle.checked ? "core" : "full",
           onProgress: (p) => {
             fill.style.width = `${Math.round((p.step / p.total) * 100)}%`;

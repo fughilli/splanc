@@ -45,7 +45,7 @@ import {
   scriptAccepted,
   trimToRecentWishes,
 } from "../../effects/ai/acidPersona";
-import { fallbackTarget, resolveFleetTargets } from "../../effects/fleet";
+import { connectedEstimate, connectedLamp, resolveFleetTargets } from "../../effects/fleet";
 import { estimateAcrossDevices, describeFleet } from "../../effects/multiDevice";
 import { costTableStore } from "../../store/costTableStore";
 import { builtinCostsToPrompt } from "../../effects/perfContext";
@@ -80,7 +80,7 @@ import { deviceMapTitle, deviceMaps } from "./deviceMapCard";
 import { appState } from "../app/state";
 import { aiFixtureTurnOpts, deviceConnected, linkFixtureGroups, type AiFixtureView } from "./aiFixture";
 import { deviceStore } from "../../store/deviceStore";
-import { sentGroupNote, shouldPushOnConnect } from "../../effects/editor/autoPush";
+import { noModelEstimateToolResult, sentGroupNote, shouldPushOnConnect } from "../../effects/editor/autoPush";
 import { UploadUnansweredError } from "../../net/client";
 import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { StatusPill, confirmDialog, icon, toast, type PillState } from "../kit";
@@ -912,15 +912,15 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     }
     let fraction = Number.NaN;
     try {
-      const { table, stored } = await costTableStore.resolveTable();
+      const leds = Math.max(currentMap?.leds.length ?? 0, ACID_PLAY_BUDGET_LEDS);
+      const target = connectedEstimate(connectedLamp(appState.client), await costTableStore.list(), leds).targets[0];
       // Only a cost model calibrated on the user's board may refuse an effect as
       // too slow: the uncalibrated simulator is noise (lag beats a cut-out, and
       // the fixture's measurement is the gold standard).
-      if (stored?.origin !== "calibrated") {
+      if (!target?.calibrated) {
         fraction = 0;
       } else {
-        const leds = Math.max(currentMap?.leds.length ?? 0, ACID_PLAY_BUDGET_LEDS);
-        const est = estimateAcrossDevices(bytecode, [fallbackTarget(table, leds, true)]);
+        const est = estimateAcrossDevices(bytecode, [target]);
         fraction = est.binding?.budget.fraction ?? Number.NaN;
       }
     } catch {
@@ -997,12 +997,13 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   async function estimateFleetReport(): Promise<string> {
     if (lastBytecode === null) return "Nothing compiles yet — author an effect first.";
     const fallbackLeds = currentMap ? currentMap.leds.length : 256;
-    const targets = await resolveFleetTargets(fallbackLeds);
-    return describeFleet(estimateAcrossDevices(lastBytecode, targets), {
-      bytecode: lastBytecode,
-      source: currentSource,
-      warnings: lastWarnings,
-    });
+    const { targets, noModelFor, noDevice } = await resolveFleetTargets(fallbackLeds, connectedLamp(appState.client));
+    if (noModelFor) return noModelEstimateToolResult(noModelFor, canMeasure(perfDeviceFromClient(appState.client)));
+    return describeFleet(
+      estimateAcrossDevices(lastBytecode, targets),
+      { bytecode: lastBytecode, source: currentSource, warnings: lastWarnings },
+      noDevice,
+    );
   }
 
   /** measure_on_device: set_script already uploads, so this usually just

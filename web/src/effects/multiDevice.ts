@@ -33,6 +33,8 @@ export interface DeviceTarget {
   ledCount: number;
   /** True if `table` came from a hardware calibration (vs a default/host seed). */
   calibrated?: boolean;
+  /** When (ISO time) and with which firmware the calibration was measured. */
+  measured?: { at: string; firmware: string };
 }
 
 /** Per-device estimate result. */
@@ -83,9 +85,12 @@ export function describeFleet(
     source?: string | undefined;
     warnings?: { line: number; col: number; msg: string }[] | undefined;
   },
+  /** No lamp is connected and no fleet is set: the target is only the default board. */
+  noDevice = false,
 ): string {
   if (fleet.devices.length === 0) return "No device targets to estimate against.";
   const lines: string[] = [];
+  if (noDevice) lines.push(`No device connected: estimating for ${fleet.devices[0]!.target.table.soc}.`);
   lines.push(
     `Estimating across ${fleet.devices.length} device target${fleet.devices.length > 1 ? "s" : ""} — ${
       fleet.allFit ? "all fit" : "SOME OVERRUN"
@@ -97,7 +102,7 @@ export function describeFleet(
       : ">budget";
     const soc = d.target.table.soc;
     const mhz = (d.target.table.cpuHz / 1e6).toFixed(0);
-    const cal = d.target.calibrated ? "calibrated" : "default model (fitted on a bench C6, ±15%)";
+    const cal = d.target.calibrated ? calibratedText(d.target) : "default model (fitted on a bench C6, ±15%)";
     const bind = fleet.binding === d ? " ← binding" : "";
     lines.push(
       `- ${d.target.label} (${soc} @ ${mhz} MHz, ${d.target.ledCount} LEDs, ${cal}): ` +
@@ -140,4 +145,11 @@ export function describeFleet(
     );
   }
   return lines.join("\n");
+}
+
+/** "calibrated 2026-08-06, firmware 1.13.0": an old calibration may no longer fit. */
+function calibratedText(t: DeviceTarget): string {
+  if (!t.measured) return "calibrated";
+  const fw = t.measured.firmware;
+  return `calibrated ${t.measured.at.slice(0, 10)}, firmware ${fw && fw !== "unknown" ? fw : "not recorded"}`;
 }

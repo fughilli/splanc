@@ -115,6 +115,17 @@ export function pushOutcomeNote(o: PushOutcome): string {
   }
 }
 
+/** estimate_performance's answer when the connected lamp's board has no cost model. */
+export function noModelEstimateToolResult(board: string, fixtureMeasurable: boolean): string {
+  return (
+    `No estimate: the connected fixture is an ${board}, and there is no cost model for that board. Numbers for another board would be wrong, so none are reported. ` +
+    "Never hold back or refuse to send an effect, and never call it too slow, because an estimate is missing. " +
+    (fixtureMeasurable
+      ? "For any performance question use measure_on_device: the connected fixture's measurement is the gold standard."
+      : "This fixture can't be measured either, so say that its performance can't be judged.")
+  );
+}
+
 /** estimate_performance's answer when no cost model is calibrated for the board:
  * the offline estimate is noise until then, so no numbers reach the AI. The
  * fixture's measurement is the gold standard. */
