@@ -486,6 +486,29 @@ class AcquireTest(unittest.TestCase):
             status_of=status_of,
         )
 
+    def test_keeps_the_lamp_out_of_open_meshes_but_leaves_second_boards_alone(self) -> None:
+        sent: list[str] = []
+
+        class Res:
+            _serial_on = True
+
+            def __init__(self, unit):
+                self._unit = unit
+
+            def _serial_dir(self):
+                return "/tmp/hitl-serial-1"
+
+            def ssh(self, cmd, **kw):
+                sent.append(cmd)
+                raise OSError("gone")  # never fails a test
+
+        logged: list[str] = []
+        phone_pool.keep_out_of_open_meshes(Res("ios-16e+second"), logged.append)
+        self.assertEqual((sent, logged), ([], []))
+        phone_pool.keep_out_of_open_meshes(Res("ios-16e"), logged.append)
+        self.assertEqual((len(sent), len(logged)), (1, 1))
+        self.assertIn("/tmp/hitl-serial-1/keep-out-of-open-meshes", sent[0])
+
     def test_routes_away_from_an_unfit_rig_to_a_fit_one(self) -> None:
         plan = {self.MAC2: ("ios-16e", MAC2_IOS), self.MINI: ("ios-phone", MINI_IOS)}
         res, facts = self.run_acquire([self.MAC2, self.MINI], plan)
