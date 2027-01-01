@@ -315,7 +315,8 @@ test("a whole-mesh save refused because the session is gone unlocks the mesh and
     await assert.rejects(sendToGroup(gateway([{ error: "MESH_SEND_BUSY" }]).c, SET_LOOP, new GroupOutcome()), /busy/);
     assert.deepEqual(asked, []);
 
-    // Before a run of writes: only a check, and a failing one doesn't stop the save.
+    // Before a run of writes: only a check, and a phone that can't open the mesh hears why from the write.
+    answer = "locked";
     await readyForGroup(foreign.c);
     assert.deepEqual(asked, [false]);
     setGroupUnlock(async () => Promise.reject(new Error("timed out")));
