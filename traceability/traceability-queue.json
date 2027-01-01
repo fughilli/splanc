@@ -139,14 +139,6 @@
       "route": "autonomous"
     },
     {
-      "kind": "flaky",
-      "entity": "PR-41",
-      "message": "passed only on a retry: [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "no-implementation",
       "entity": "PR-41",
       "message": "no source annotation implements it",

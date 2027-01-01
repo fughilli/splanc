@@ -4318,8 +4318,7 @@
       "via": null,
       "status": "passed",
       "declared": [],
-      "synthetic": true,
-      "flaky": true
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/harness:c3_boot#[target]",
@@ -4850,8 +4849,7 @@
       "via": null,
       "status": "passed",
       "declared": [],
-      "synthetic": true,
-      "flaky": true
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/harness:mesh_effect#[target]",
@@ -4927,7 +4925,8 @@
       "via": null,
       "status": "passed",
       "declared": [],
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/harness:mesh_join_admin#[target]",
@@ -5270,8 +5269,7 @@
       "status": "passed",
       "level": "hitl",
       "declared": [],
-      "synthetic": true,
-      "flaky": true
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/harness:schedule_fire_netstack#[target]",
@@ -19662,8 +19660,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "flaky": true
+          "level": "hitl"
         },
         {
           "case": null,
