@@ -122,6 +122,24 @@ over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
 - A lamp that is alone in its mesh can show as waiting for a while; it stays a member, and
   Admit appears as soon as another lamp asks to join.
 
+### App 1.25.1
+
+Fixes saving to a whole mesh. Lamps need no update for this.
+
+- **Saving to the whole mesh works on the first tap** after a reconnect, after a lamp restart,
+  or after another device looked at the mesh. Before, it could fail with "this connection
+  cannot control the mesh" until the app had connected to the lamp again. This applies to
+  loops, schedules, scenes and kiosk settings. (#2674)
+- **"Saving the loop…" appears at once** when you tap Save. (#2674)
+- **If no other lamp of the mesh answers,** the app says so and saves nothing, so you can try
+  again. (#2674)
+- **If saving fails, you see the reason once,** on the page where you save. Before, the same
+  message also covered the buttons. (#2674)
+- **Known issue:** if a second app or an AI assistant uses the same lamp while you save to the
+  whole mesh, saving can still fail, or the app can report an error although it was saved.
+  Close the other one, check whether it was saved, and save again if not. The fix for this is
+  part of the lamp's firmware and comes in a version after 1.20.0. (#2674)
+
 ## December 2026
 
 ### App 1.25.0
