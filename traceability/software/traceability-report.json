@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6823,
+    "test_cases": 6830,
     "test_cases_owned": 1129,
-    "test_cases_unowned": 5694,
+    "test_cases_unowned": 5701,
     "test_cases_quarantined": 0,
     "gaps": 187
   },
@@ -4014,6 +4014,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:mesh_invite_short_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//pi/hitl/harness:mesh_join_admin": {
         "cases": 0,
         "owned": 0,
@@ -4060,6 +4069,15 @@
         "in_lane": false
       },
       "//pi/hitl/harness:mesh_neighbour_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//pi/hitl/harness:mesh_phone_in_imports": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4764,7 +4782,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1983,
+        "cases": 1988,
         "owned": 238,
         "quarantined": 0,
         "owners": [
@@ -23085,6 +23103,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:mesh_invite_short_imports#[target]",
+      "target": "//pi/hitl/harness:mesh_invite_short_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:mesh_join_admin_imports#[target]",
       "target": "//pi/hitl/harness:mesh_join_admin_imports",
       "path": "[target]",
@@ -23107,6 +23135,16 @@
     {
       "case": "//pi/hitl/harness:mesh_neighbour_imports#[target]",
       "target": "//pi/hitl/harness:mesh_neighbour_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:mesh_phone_in_imports#[target]",
+      "target": "//pi/hitl/harness:mesh_phone_in_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -36678,6 +36716,16 @@
       "file": "pi/hitl/tests/test_mesh_invite_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_verdict_short",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_verdict_short",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_join_admin_core.LateFramesTest::test_attribution",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_join_admin_core.LateFramesTest::test_attribution",
@@ -37022,6 +37070,46 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_mesh_meet_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_phone_in_core::test_a_case_needs_every_try_in_and_no_link",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_phone_in_core::test_a_case_needs_every_try_in_and_no_link",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_phone_in_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_phone_in_core::test_links_counts_links_between_lamps",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_phone_in_core::test_links_counts_links_between_lamps",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_phone_in_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_phone_in_core::test_the_control_must_keep_the_phone_out",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_phone_in_core::test_the_control_must_keep_the_phone_out",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_phone_in_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_phone_in_core::test_tries_reads_only_the_clients_lines",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_phone_in_core::test_tries_reads_only_the_clients_lines",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_phone_in_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_range_core::test_coax_equivalent",
