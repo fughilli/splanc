@@ -31,7 +31,8 @@ export interface RoomFixture {
 export type RoomRoute = "bridge" | "direct";
 
 export function pickableFixtures(): RoomFixture[] {
-  const saved = deviceStore.list();
+  // By name: the store's order follows when each was last seen, which changes while the user picks.
+  const saved = deviceStore.list().sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
   const ids = new Set(saved.map((d) => d.id));
   const onBridge = (d: KnownDevice): string | null => {
     const p = bridgePlayer(d);

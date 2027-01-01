@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { saveCreds } from "../src/net/bridgeHub";
+import { deviceProber } from "../src/net/deviceProber";
 import { decodeClient, encodeMappingBundle, encodeServer, type MappingBundle } from "../src/net/proto";
 import type { LivePlayer } from "../src/net/liveProtocol";
 import { deviceStore } from "../src/store/deviceStore";
@@ -124,8 +125,9 @@ function lamp(n: number, name: string): FakePlayer {
 function saved(n: number, name: string): void {
   const d = deviceStore.upsert(URL_(n), name);
   deviceStore.applyWelcome(d.id, { mac: MAC(n), deviceName: name } as never);
-  const list = JSON.parse(localStorage.getItem("ledmapper.devices")!) as { id: string; wssOkAt?: string }[];
-  for (const x of list) if (x.id === d.id) x.wssOkAt = new Date().toISOString();
+  const list = JSON.parse(localStorage.getItem("ledmapper.devices")!) as { id: string; wssOkAt?: string; lastSeen: string }[];
+  // Fixed times: nothing hangs on the clock.
+  for (const x of list) if (x.id === d.id) x.wssOkAt = x.lastSeen = `2027-01-01T00:00:0${9 - n}.000Z`;
   localStorage.setItem("ledmapper.devices", JSON.stringify(list));
 }
 
@@ -284,6 +286,14 @@ test("the list is there while the bridge is still being reached, and what the us
   await settle(8);
   assert.equal(rows().length, 3);
   assert.equal((box("Tree") as unknown as { checked: boolean }).checked, false);
+  // The background check sees Tree, which makes it the one seen last: no row moves.
+  const before = rows();
+  const list = JSON.parse(localStorage.getItem("ledmapper.devices")!) as { label: string; lastSeen: string }[];
+  for (const x of list) if (x.label === "Tree") x.lastSeen = "2027-02-01T00:00:00.000Z";
+  localStorage.setItem("ledmapper.devices", JSON.stringify(list));
+  deviceProber.noteUnreachable("another");
+  pick("Hall", false);
+  assert.deepEqual(rows(), before);
 });
 
 test("a fixture that can't be reached is named before the capture starts", async () => {
