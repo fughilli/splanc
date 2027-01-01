@@ -112,6 +112,7 @@ function stateOf(f: SimFixture): MeshStateInfo {
     keyEpoch: f.oldKey ?? keyEpoch,
     mode: meshMode,
     session: f.session,
+    roster: member && f.session ? peers.length : 0,
     meshS: Math.floor(Date.now() / 1000),
     sync: member ? syncOf(f) : 0,
     timeErrUs: 38,

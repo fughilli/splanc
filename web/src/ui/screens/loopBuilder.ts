@@ -861,6 +861,8 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     busy = true;
     statusErr = false;
     step = "saving";
+    status = "";
+    render(); // waiting for the mesh can take seconds
     const o = isGroup() ? new GroupOutcome() : null;
     try {
       if (o) await readyForGroup(c);

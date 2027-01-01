@@ -320,6 +320,9 @@ test("a whole-mesh save refused because the session is gone unlocks the mesh and
     assert.deepEqual(asked, [false]);
     setGroupUnlock(async () => Promise.reject(new Error("timed out")));
     await readyForGroup(foreign.c);
+    // Nobody else confirmed the session: stop before anything is written.
+    setGroupUnlock(async () => "alone");
+    await assert.rejects(readyForGroup(foreign.c), /didn't answer/);
   } finally {
     setGroupUnlock(null);
   }

@@ -138,10 +138,14 @@ export function setGroupUnlock(fn: GroupUnlock | null): void {
   groupUnlock = fn;
 }
 
+const ALONE = "the other fixtures in this mesh didn't answer. Try again in a few seconds";
+
 /** Before a run of group writes: make sure the connection still holds its admin session (a
- * reconnect or a restarted lamp ends it). Quiet: a write that is refused says why. */
+ * reconnect or a restarted lamp ends it). Throws when no other fixture has confirmed it: a
+ * write would reach nobody and never be answered. Quiet about "locked": the write says why. */
 export async function readyForGroup(c: object): Promise<void> {
-  await groupUnlock?.(c, { fresh: false }).catch(() => undefined);
+  const now = await groupUnlock?.(c, { fresh: false }).catch(() => undefined);
+  if (now === "alone") throw new Error(ALONE);
 }
 
 /** Send one message to the whole mesh and fold the answers into `out`. Refused because the
@@ -152,7 +156,7 @@ export async function sendToGroup(c: GroupClient, inner: ClientMessage, out: Gro
   let r = await c.meshSend(inner, { timeoutMs });
   if (meshResultCode(r) === "MESH_SEND_LOCKED" && groupUnlock) {
     const now = await groupUnlock(c, { fresh: true }).catch((): GroupReady => "locked");
-    if (now === "alone") throw new Error("the other fixtures in this mesh didn't answer. Try again in a few seconds");
+    if (now === "alone") throw new Error(ALONE);
     if (now === "ready") r = await c.meshSend(inner, { timeoutMs });
   }
   if (meshResultCode(r) !== null) throw new Error(meshResultError(r) ?? "the mesh refused it");
