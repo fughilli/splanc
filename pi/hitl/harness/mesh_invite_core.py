@@ -450,6 +450,52 @@ def ble_links(state: dict, node: int) -> list[int]:
     return sorted(set(out))
 
 
+# splanc_mesh::ble_leg::SHORT_LINK_US, and what the console and the disconnect may add.
+SHORT_LINK_S = 20.0
+SHORT_SLACK_S = 2.5
+
+
+def verdict_short(
+    phases: dict, resets: dict[str, list[str]], errors: dict[str, str]
+) -> tuple[bool, list[str]]:
+    """The links as shipped: c listed and invited over Bluetooth, joined, every link between
+    lamps down within SHORT_LINK_S, none later, then control 8/8 (over Wi-Fi: there is no link)."""
+    g = Gate()
+    for k, v in errors.items():
+        g.reasons.append(f"phase {k} raised {v}")
+    for d, r in resets.items():
+        g.need(not r, f"{d} reset: {r[:2]}")
+    g.need(bool(phases.get("form", {}).get("formed")), "a and b did not form the mesh")
+    e = phases.get("nearby", {}).get("entry") or {}
+    g.need(e.get("via") == VIA_BLE, f"c listed via {e.get('via')}, not Bluetooth")
+    g.need(invitable(e), "c's entry has no key hash / nonce (the link that reads them)")
+    i = phases.get("invite", {})
+    g.need(i.get("error") == "MESH_ADMIN_OK", f"invite refused by the gateway: {i.get('error')}")
+    g.need(bool(i.get("joined")), "c did not join after the invite")
+    g.need(i.get("c_mesh_id") == i.get("mesh_id"), "c joined another mesh")
+    s = phases.get("short", {})
+    links = s.get("links") or {}
+    g.need(any(links.values()), "no link between lamps seen: the invite went another way")
+    for d, spans in links.items():
+        for x in spans:
+            if x["down"] is None:
+                g.reasons.append(f"{d}: a link to {x['peer']} is still up")
+            elif x["down"] - x["up"] > SHORT_LINK_S + SHORT_SLACK_S:
+                g.reasons.append(f"{d}: a link lasted {x['down'] - x['up']:.1f} s")
+    later = {d: n for d, n in (s.get("later") or {}).items() if n}
+    g.need(not later, f"links made after the invite: {later}")
+    c = phases.get("control", {})
+    g.need(
+        c.get("ok", 0) == c.get("sent", -1) and c.get("sent", 0) > 0,
+        f"control to c: {c.get('ok')}/{c.get('sent')}",
+    )
+    t = phases.get("touch", {})
+    g.need(bool(t.get("held")), "touch: c did not hold the invite")
+    g.need(not t.get("joined_untouched"), "touch: c joined before it was touched")
+    g.need(bool(t.get("joined")), "touch: c did not join once touched")
+    return not g.reasons, g.reasons
+
+
 def verdict_ble(
     phases: dict, resets: dict[str, list[str]], errors: dict[str, str]
 ) -> tuple[bool, list[str]]:

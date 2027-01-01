@@ -229,6 +229,7 @@ py_library(
         "mesh_lone_gateway_core.py",
         "mesh_loop_sync_core.py",
         "mesh_meet_core.py",
+        "mesh_phone_in_core.py",
         "mesh_range_core.py",
         "mesh_reform_core.py",
         "mesh_scene_core.py",
@@ -3976,6 +3977,49 @@ py_test(
     ],
 )
 
+# Two C6 in a mesh without a router, out of each other's Wi-Fi: a phone (the rig's Bluetooth
+# adapter) gets into both within 30 s, whenever it tries, and no link between lamps appears.
+# With lasting links switched on by console it must stay out. 2 DUTs on one rig, dev mesh
+# image, about 9 min. Pure logic: mesh_phone_in_core.
+#   bazel run -c opt //pi/hitl/harness:mesh_phone_in -- --server http://hitl-rig-2:8087
+py_test(
+    name = "mesh_phone_in",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_phone_in.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "mesh_phone_client.py",
+        "mesh_serial_bridge.py",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+    },
+    imports = ["."],
+    main = "hitl_mesh_phone_in.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # A Bluetooth-only lamp gets every change, although its parent hears each one repeated by
 # another member first (it used to drop the link's copy then). 3 DUTs on one rig, dev mesh
 # image, about 2 min. Pure logic: mesh_ble_relay_core.
@@ -4257,6 +4301,56 @@ py_test(
         "hitl_mesh_spike.py",
         "rig_relay.py",
     ],
+    data = [
+        "mesh_serial_bridge.py",
+        "rig_record_relay.py",
+        ":mesh_gateway_fxbs",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+        "//firmware/sensor:drivers/ttp223_touch.fx",
+        "//fx_compiler:fx_compile",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
+        "MESH_STORM_RUNFILE": "_main/pi/hitl/harness/meshStorm.fxb",
+        "FX_COMPILE_RUNFILE": "_main/fx_compiler/fx_compile",
+        "TOUCH_DRIVER_RUNFILE": "_main/firmware/sensor/drivers/ttp223_touch.fx",
+    },
+    imports = ["."],
+    main = "hitl_mesh_invite.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The invite over a short Bluetooth link, as shipped (ble_leg.rs LASTING_LINKS off): c, which
+# the others don't hear on Wi-Fi until it is invited, is listed, invited and joins; each link
+# between lamps ends within 20 s and none follows. 3 DUTs, about 6 min.
+py_test(
+    name = "mesh_invite_short",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_invite.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+        "rig_relay.py",
+    ],
+    args = ["--short"],
     data = [
         "mesh_serial_bridge.py",
         "rig_record_relay.py",
