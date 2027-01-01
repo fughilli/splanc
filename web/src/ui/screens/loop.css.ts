@@ -115,6 +115,7 @@ const CSS = `
 
 .lp-loop-row { display: flex; align-items: center; gap: var(--sp-4); }
 .lp-loop-row .pw-tile { flex: 1 1 auto; }
+.lp-loop-row .k-btn { flex: 0 0 auto; white-space: nowrap; }
 .lp-group {
   padding: var(--sp-3) var(--sp-4);
   border: 1px solid var(--accent);

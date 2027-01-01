@@ -1397,6 +1397,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       live.append(PowerSection(client, {
         onTransitions: () => navigate("#/device/transitions"),
         onSensors: () => navigate("#/sensors"),
+        inMesh: { now: () => meshPeers(client.meshState).length > 0, onChange: (fn) => client.onMeshState(fn) },
       }));
     }
     if (deviceHasWallClock(w)) live.append(ClockSection(client));

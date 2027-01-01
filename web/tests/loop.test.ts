@@ -252,6 +252,13 @@ test("group writes: the mesh only with whole-mesh control on; the worst answer p
   o.add({ members: [{ node: 2, status: "MESH_MEMBER_FAILED", code: MEMBER_STORE_FULL }, { node: 3, status: 0 }] }, 1);
   o.add({ members: [{ node: 2, status: "MESH_MEMBER_OK" }, { node: 3, status: "MESH_MEMBER_OK" }] }, 1);
   assert.equal(o.line(), "Saved on 2 of 3 fixtures");
+  const name = (n: number): string => `Lamp ${n}`;
+  assert.equal(o.actionLine("Playing", name), "Playing on 2 of 3 lamps · Lamp 2 couldn't do it");
+  const p = new GroupOutcome();
+  p.add({ members: [{ node: 2, status: "MESH_MEMBER_OK" }] }, 1);
+  assert.equal(p.actionLine("Playing", name), "Playing on 2 lamps");
+  p.missRest(mesh); // one the gateway left out: not heard lately
+  assert.equal(p.actionLine("Playing", name), "Playing on 2 of 3 lamps · Lamp 3 didn't answer");
   assert.equal(o.rows()[0]!.node, 2);
   assert.match(o.rows()[0]!.text, /store full/);
   assert.equal(memberText("MESH_MEMBER_MISSING").text, "Didn't answer in time");

@@ -57,6 +57,8 @@ export interface StoredEffectsClient {
   readonly live: { setUniform(slot: number, value: number[], deck?: number): void };
   /** How what was put on the lights is getting on (net/effectLane.ts). */
   onEffectProgress?(fn: (p: EffectProgress) => void): () => void;
+  /** How many lamps it plays on, the connected one included. */
+  readonly playLamps?: number;
   /** With the last mesh state read, for the other lamps' names. */
   readonly meshState?: MeshStateInfo | null;
 }
@@ -148,6 +150,7 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
     let commitTimer: ReturnType<typeof setTimeout> | null = null;
     let busy = false;
     let controls = false;
+    const lamps = (): number => client.playLamps ?? 1;
     /** How Play is getting on. */
     let progress: string | null = null;
     const unfollow = client.onEffectProgress?.((p) => {
@@ -213,7 +216,7 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
       sheet.subtitle.textContent = storedEffectDetail(e);
       const isPlaying = playing(e) && controls;
       // Who didn't take it has a line of its own, under the button.
-      const [label, ...missed] = (progress ?? (isPlaying ? "Playing on this device" : "Play on this device")).split(" · ");
+      const [label, ...missed] = (progress ?? (isPlaying ? "Playing on this device" : lamps() > 1 ? `Play on all ${lamps()} lamps` : "Play on this device")).split(" · ");
       sheet.body.append(
         Button({
           label: label!,

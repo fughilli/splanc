@@ -19,7 +19,12 @@ export interface PowerSectionClient {
 
 export function PowerSection(
   client: PowerSectionClient,
-  opts: { onTransitions: () => void; onSensors: () => void },
+  opts: {
+    onTransitions: () => void;
+    onSensors: () => void;
+    /** The lamp is in a mesh, whose other lamps this switch doesn't reach. */
+    inMesh?: { now: () => boolean; onChange: (fn: () => void) => () => void };
+  },
 ): HTMLElement {
   installPowerStyles();
   const el = document.createElement("div");
@@ -33,7 +38,6 @@ export function PowerSection(
   text.className = "pw-head-text";
   const cap = document.createElement("span");
   cap.className = "pw-cap";
-  cap.textContent = "Lamp";
   const state = document.createElement("span");
   state.className = "pw-state";
   const detail = document.createElement("span");
@@ -55,6 +59,7 @@ export function PowerSection(
   el.append(head, actions);
 
   const paint = (): void => {
+    cap.textContent = opts.inMesh?.now() ? "This lamp only" : "Lamp";
     state.textContent = powerHeadline(cur);
     detail.textContent = powerDetail(cur);
     sw.set(switchOn(cur));
@@ -94,6 +99,11 @@ export function PowerSection(
       return;
     }
     adopt(s);
+  });
+
+  const unmesh = opts.inMesh?.onChange(() => {
+    if (!el.isConnected && cur !== null) unmesh?.();
+    else paint();
   });
 
   paint();

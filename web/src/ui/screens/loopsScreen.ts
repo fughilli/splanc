@@ -21,6 +21,9 @@ import {
 } from "../../net/loop";
 import { GroupOutcome, sendToGroup, targetWords, writeTarget, type GroupClient } from "../../net/groupWrite";
 import type { ClientMessage } from "@ledmapper/protocol";
+import type { MeshStateInfo } from "../../net/mesh";
+import { meshMemberName } from "../../store/meshSession";
+import { nodeLabel } from "./meshModel";
 import { LoopBuilder, type LoopBuilderClient } from "./loopBuilder";
 import { installPowerStyles } from "./power.css";
 import { installScheduleStyles } from "./schedule.css";
@@ -34,7 +37,10 @@ export function LoopsScreen(_router: Router): Screen {
   el.className = "screen screen--pw";
   let st: LoopState | null = null;
   let err = "";
-  let busy = false;
+  /** The button just tapped: a loop to play, or the one that stops. */
+  let acting: { action: "play" | "stop"; loopId: number } | null = null;
+  /** What came of it, until the next tap or until the lamp plays something else. */
+  let result: { text: string; error: boolean; loopId: number } | null = null;
   const names = new Map<string, string>();
   let unsub: (() => void) | null = null;
   const client = () => (appState.client?.isConnected ? appState.client : null);
@@ -84,6 +90,15 @@ export function LoopsScreen(_router: Router): Screen {
     const running = st.loops.find((l) => l.id === now.loopId);
     status.textContent = now.loopId ? [loopNowLine(now, running?.name ?? "", (id) => names.get(id)), pauseWords(now)].filter(Boolean).join(" · ") : "No loop playing right now.";
     parts.push(status);
+    if (result && !result.error && result.loopId !== (now.loopId || 0)) result = null;
+    if (result) {
+      const p = document.createElement("div");
+      p.className = "sc-status";
+      p.dataset["warn"] = String(result.error);
+      p.setAttribute("role", "status");
+      p.textContent = result.text;
+      parts.push(p);
+    }
     const list = document.createElement("div");
     list.className = "pw-list";
     for (const l of st.loops) {
@@ -107,8 +122,8 @@ export function LoopsScreen(_router: Router): Screen {
       row.append(
         b,
         l.id === now.loopId
-          ? Button({ label: "Stop", variant: "quiet", disabled: busy, onClick: () => void control("stop") })
-          : Button({ label: "Play now", icon: "play", variant: "quiet", disabled: busy, onClick: () => void control("play", l.id) }),
+          ? Button({ label: acting?.action === "stop" ? "Stopping…" : "Stop", variant: "quiet", disabled: acting !== null, onClick: () => void control("stop", l.id) })
+          : Button({ label: acting?.action === "play" && acting.loopId === l.id ? "Starting…" : "Play now", icon: "play", variant: "quiet", disabled: acting !== null, onClick: () => void control("play", l.id) }),
       );
       list.append(row);
     }
@@ -127,7 +142,7 @@ export function LoopsScreen(_router: Router): Screen {
         label: full ? `The lamp holds ${st.capacity || MAX_LOOPS} loops` : "New loop",
         icon: "plus",
         variant: "primary",
-        disabled: busy || full,
+        disabled: acting !== null || full,
         onClick: () => (location.hash = "#/device/loops/new"),
       }),
     );
@@ -135,28 +150,33 @@ export function LoopsScreen(_router: Router): Screen {
     el.replaceChildren(...parts);
   }
 
-  async function control(action: "play" | "stop", loopId?: number): Promise<void> {
+  async function control(action: "play" | "stop", loopId: number): Promise<void> {
     const c = client();
     if (!c) return;
-    busy = true;
+    if (acting) return;
+    acting = { action, loopId };
+    result = null;
     render();
     try {
       if (writeTarget(c as unknown as Partial<GroupClient>).kind === "mesh") {
         // One anchor for every fixture (~1 s ahead): they start in step.
-        const msg = loopControlMessage(action, { ...(loopId ? { loopId } : {}), ...(action === "play" ? { anchorUnixMs: Date.now() + 1000 } : {}) });
+        const msg = loopControlMessage(action, action === "play" ? { loopId, anchorUnixMs: Date.now() + 1000 } : {});
         const out = new GroupOutcome();
         await sendToGroup(c as unknown as GroupClient, { type: "loop_control", ...msg } as unknown as ClientMessage, out);
-        if (!out.allOk) toast(out.line(), { error: true });
+        const mesh = (c as unknown as { meshState?: MeshStateInfo | null }).meshState ?? null;
+        out.missRest(mesh);
+        const text = out.actionLine(action === "play" ? "Playing" : "Stopped", (n) => meshMemberName({ meshState: mesh }, n) ?? nodeLabel(n));
+        result = { text, error: !out.allOk, loopId: action === "play" ? loopId : 0 };
       } else {
-        const r = await c.loopControl(loopControlMessage(action, loopId ? { loopId } : {}));
+        const r = await c.loopControl(loopControlMessage(action, action === "play" ? { loopId } : {}));
         const why = loopResultError(r.result);
         if (why) throw new Error(why);
       }
       st = await c.getLoops(0);
     } catch (e) {
-      toast(`Couldn't ${action}: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      result = { text: `Couldn't ${action} it: ${e instanceof Error ? e.message : String(e)}`, error: true, loopId: 0 };
     } finally {
-      busy = false;
+      acting = null;
       render();
     }
   }

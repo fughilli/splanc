@@ -1625,6 +1625,18 @@ export class LedMapperClient {
     return this.lane.shows(r);
   }
 
+  private meshStateSubs = new Set<() => void>();
+  /** Hear when the lamp's mesh state was read ({@link meshState}). */
+  onMeshState(fn: () => void): () => void {
+    this.meshStateSubs.add(fn);
+    return () => this.meshStateSubs.delete(fn);
+  }
+
+  /** How many lamps an effect put on the lights goes to now, the connected one included. */
+  get playLamps(): number {
+    return this.playNodes().length + 1;
+  }
+
   /** The other lamps an effect goes to now. */
   private playNodes(): number[] {
     return this.meshRouting() ? this.meshNodes(this.meshState_) : [];
@@ -2407,6 +2419,7 @@ export class LedMapperClient {
   async getMesh(timeoutMs = 5000): Promise<MeshStateInfo> {
     const r = (await this.meshRequest({ type: "get_mesh" } as unknown as ClientMessage, timeoutMs)) as unknown as MeshInfoMessage;
     this.meshState_ = r.state ?? {};
+    for (const fn of this.meshStateSubs) fn();
     return this.meshState_;
   }
 
@@ -2419,6 +2432,7 @@ export class LedMapperClient {
       return r.state ?? {};
     });
     this.meshState_ = s;
+    for (const fn of this.meshStateSubs) fn();
     return s;
   }
 

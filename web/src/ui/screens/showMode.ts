@@ -98,6 +98,7 @@ import { EffectNotPlayed, isReplaced, type EffectChoice } from "../../net/effect
 import { progressWords } from "../effectProgress";
 import { ensureUnlocked, isMemberOf, type MeshAdminClient } from "../../net/meshAdmin";
 import { meshAllPref, meshMemberName, meshSignerLookup } from "../../store/meshSession";
+import type { MeshStateInfo } from "../../net/mesh";
 import { meshStore } from "../../store/meshStore";
 import { mapStore } from "../../store/mapStore";
 import { deviceMap, learnDeviceMap, loadSceneLayout } from "../../store/previewMap";
@@ -1374,7 +1375,10 @@ export function ShowModeScreen(_router: Router): Screen {
   let sceneFocus = 0;
   let sceneState: SceneState | null = null;
   let sceneBook: LampSetBook | null = null;
-  let cueing = false;
+  /** The scene just cued, until the lamps have answered. */
+  let cueing: string | null = null;
+  /** What came of the last cue: who took it, or why nobody did. */
+  let cued: { scene: string; text: string; error: boolean } | null = null;
   const library_ = (): Map<string, string> => new Map(library.map((e) => [e.id, e.name]));
   const sceneEl = document.createElement("div");
   sceneEl.className = "show-scenes";
@@ -1496,7 +1500,7 @@ export function ShowModeScreen(_router: Router): Screen {
     if (!lampHasScenes()) return "This lamp's firmware doesn't keep scenes yet. Update it to cue scenes.";
     if (!sc.saved) return "Not on the lamps yet: save it from the library";
     if (sceneState && !sceneState.ids.includes(sc.id)) return "Not on this lamp: save it again from the library";
-    return cueing ? "Another scene is still being cued." : "";
+    return cueing !== null ? "Another scene is still being cued." : "";
   }
 
   /** A scene as a tile: what its lamps will show, its name, and (highlighted) its cue button. */
@@ -1527,6 +1531,7 @@ export function ShowModeScreen(_router: Router): Screen {
     over.className = "show-tile-cues";
     const cue = IconButton("cue", { title: `Cue ${label}`, className: "show-cue" });
     cue.disabled = sceneBlocked(sc) !== "";
+    cue.classList.toggle("is-busy", cueing === sc.id);
     cue.addEventListener("click", (ev) => {
       ev.stopPropagation();
       void cueScene(sc);
@@ -1543,6 +1548,13 @@ export function ShowModeScreen(_router: Router): Screen {
   function renderScenes(): void {
     if (listKind === "scenes") tiles.reset();
     sceneEl.replaceChildren(nowLine());
+    if (cued && (cued.error || cued.scene === sceneState?.current)) {
+      const p = document.createElement("p");
+      p.className = `show-scene-result${cued.error ? " is-error" : ""}`;
+      p.setAttribute("role", "status");
+      p.textContent = cued.text;
+      sceneEl.append(p);
+    }
     if (scenes.length === 0) {
       sceneEl.append(EmptyState({ icon: "sparkles", title: "No scenes yet. Make one in the library (Effects ▸ Scenes)." }));
       return;
@@ -1551,7 +1563,7 @@ export function ShowModeScreen(_router: Router): Screen {
       sceneEl.append(...scenes.map(sceneTile));
       return;
     }
-    const ok = !!sceneClient() && lampHasScenes() && !cueing;
+    const ok = !!sceneClient() && lampHasScenes() && cueing === null;
     scenes.forEach((sc, i) => {
       const row = document.createElement("div");
       row.className = "show-scene-row";
@@ -1574,7 +1586,7 @@ export function ShowModeScreen(_router: Router): Screen {
             : `${sc.entries.length} ${sc.entries.length === 1 ? "entry" : "entries"}`;
       text.append(name, meta);
       const cue = Button({
-        label: sceneState?.current === sc.id ? "Cue again" : "Cue",
+        label: cueing === sc.id ? "Starting…" : sceneState?.current === sc.id ? "Cue again" : "Cue",
         icon: "cue",
         variant: sceneState?.current === sc.id ? "quiet" : "primary",
         disabled: !ok || !sc.saved || !onLamp,
@@ -1602,20 +1614,24 @@ export function ShowModeScreen(_router: Router): Screen {
 
   async function cueScene(sc: SceneRecord): Promise<void> {
     const c = sceneClient();
-    if (!c || cueing) return;
-    cueing = true;
+    if (!c || cueing !== null) return;
+    cueing = sc.id;
+    cued = null;
     renderScenes();
     const deviceId = deviceStore.activeId();
     try {
       const r = await cueSceneOn(c, sc.id, sceneOnMesh(c) ? { unlock } : {});
       if (r.state) sceneState = r.state;
+      r.outcome?.missRest((c as { meshState?: MeshStateInfo | null }).meshState);
       const sum = outcomeSummary("Cued", r.outcome, lampName);
+      if (r.outcome) cued = { scene: sc.id, text: r.outcome.actionLine("Showing", lampName), error: !r.outcome.allOk };
       if (deviceId) void deviceEvents.record(sceneEvent(deviceId, { action: "cued", sceneId: sc.id, sceneName: sc.name, ok: sum.ok, line: sum.line, members: sum.members }, Date.now()));
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
+      cued = { scene: sc.id, text: `Couldn't cue ${sc.name || sc.id}: ${why}`, error: true };
       if (deviceId) void deviceEvents.record(sceneEvent(deviceId, { action: "cued", sceneId: sc.id, sceneName: sc.name, ok: false, line: `Refused: ${why}` }, Date.now()));
     } finally {
-      cueing = false;
+      cueing = null;
       renderScenes();
     }
   }

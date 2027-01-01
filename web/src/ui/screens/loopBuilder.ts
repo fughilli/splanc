@@ -56,6 +56,7 @@ import type { StoredEffectListMessage } from "../../net/proto";
 import { GroupOutcome, readyForGroup, sendToGroup, targetWords, writeTarget, type GroupClient, type MemberOutcome } from "../../net/groupWrite";
 import { noteMissed } from "./missedWrites";
 import type { MeshResultInfo } from "../../net/mesh";
+import { nodeLabel } from "./meshModel";
 import type { ClientMessage } from "@ledmapper/protocol";
 import { installPowerStyles } from "./power.css";
 import { installScheduleStyles } from "./schedule.css";
@@ -200,7 +201,10 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
   let status = "";
   let statusErr = false;
   let outcome: GroupOutcome | null = null;
+  /** Who took "play now", in a mesh. */
+  let played: GroupOutcome | null = null;
   let running = false;
+  let stopping = false;
   let destroyed = false;
   const target = writeTarget(c as Partial<GroupClient>);
 
@@ -539,7 +543,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     if (p.ids.length > 0) parts.push(note(`Saving first stores ${p.ids.length} effect${p.ids.length === 1 ? "" : "s"} from your library on the lamp${target.kind === "mesh" ? "s" : ""}.`));
     if (status) parts.push(note(status, statusErr));
     const save = Button({
-      label: busy ? "Saving…" : "Save loop",
+      label: busy && !stopping ? "Saving…" : "Save loop",
       variant: "primary",
       disabled: busy || !draft.name || !p.fits,
       onClick: () => void doSave(false),
@@ -547,9 +551,9 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     const play = document.createElement("div");
     play.className = "pw-actions";
     play.append(
-      Button({ label: "Save and play now on the lamp", icon: "play", variant: "quiet", disabled: busy || !draft.name || !p.fits, onClick: () => void doSave(true) }),
+      Button({ label: isGroup() ? "Save and play now on all lamps" : "Save and play now on the lamp", icon: "play", variant: "quiet", disabled: busy || !draft.name || !p.fits, onClick: () => void doSave(true) }),
     );
-    if (running) play.append(Button({ label: "Stop", variant: "quiet", disabled: busy, onClick: () => void stop() }));
+    if (running) play.append(Button({ label: stopping ? "Stopping…" : "Stop", variant: "quiet", disabled: busy, onClick: () => void stop() }));
     parts.push(play, footer(save, back));
     if (editing) {
       const d = document.createElement("div");
@@ -567,6 +571,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
   function resultStep(): HTMLElement[] {
     const o = outcome!;
     const parts = [...headline(o.allOk ? "Loop saved" : "Saved, with problems", o.line())];
+    if (played) parts.push(note(`${played.actionLine("Playing", lampName)}.`, !played.allOk));
     parts.push(memberList(o.rows(), opts.memberName));
     const f = document.createElement("div");
     f.className = "pw-footer";
@@ -834,13 +839,19 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     }
   }
 
-  async function play(o: GroupOutcome | null): Promise<void> {
+  const lampName = (n: number): string => opts.memberName?.(n) ?? nodeLabel(n);
+
+  async function play(): Promise<void> {
     status = "Starting it…";
     render();
     // One anchor for every lamp (~1 s ahead), so a mesh starts in step (D-712).
     const msg = loopControlMessage("play", { loopId: draft.id, ...(isGroup() ? { anchorUnixMs: Date.now() + 1000 } : {}) });
-    if (isGroup()) await sendToGroup(c as GroupClient, { type: "loop_control", ...msg } as unknown as ClientMessage, o!);
-    else {
+    if (isGroup()) {
+      const g = c as GroupClient;
+      played = new GroupOutcome();
+      await sendToGroup(g, { type: "loop_control", ...msg } as unknown as ClientMessage, played);
+      played.missRest(g.meshState);
+    } else {
       const st = await c.loopControl(msg);
       const why = loopResultError(st.result);
       if (why) throw new Error(why);
@@ -864,11 +875,12 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     status = "";
     render(); // waiting for the mesh can take seconds
     const o = isGroup() ? new GroupOutcome() : null;
+    played = null;
     try {
       if (o) await readyForGroup(c);
       await storeMissing(o);
       await writeLoop(o);
-      if (andPlay) await play(o);
+      if (andPlay) await play();
       const shown = await noteMissed(c as Partial<GroupClient>, o, { item: "loop", itemId: draft.id, name: draft.name });
       busy = false;
       if (shown) {
@@ -887,20 +899,31 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
   }
 
   async function stop(): Promise<void> {
+    if (busy) return;
     busy = true;
+    stopping = true;
     render();
     try {
       const msg = loopControlMessage("stop");
-      if (isGroup()) await sendToGroup(c as GroupClient, { type: "loop_control", ...msg } as unknown as ClientMessage, new GroupOutcome());
-      else await c.loopControl(msg);
+      let said = "Stopped. The lamp stays on the effect it was showing.";
+      let missed = false;
+      if (isGroup()) {
+        const g = c as GroupClient;
+        const o = new GroupOutcome();
+        await sendToGroup(g, { type: "loop_control", ...msg } as unknown as ClientMessage, o);
+        o.missRest(g.meshState);
+        said = `${o.actionLine("Stopped", lampName)}. They stay on the effect they were showing.`;
+        missed = !o.allOk;
+      } else await c.loopControl(msg);
       running = false;
-      status = "Stopped. The lamp stays on the effect it was showing.";
-      statusErr = false;
+      status = said;
+      statusErr = missed;
     } catch (e) {
       status = `Couldn't stop it: ${storeErrorText(e)}`;
       statusErr = true;
     } finally {
       busy = false;
+      stopping = false;
       render();
     }
   }

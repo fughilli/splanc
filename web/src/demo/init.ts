@@ -40,6 +40,7 @@
  *   meshall    — `meshadmin` without the joiner and with "Control the whole mesh" on: an
  *                effect change reports each member's answer (mesh M6 effect sharing).
  *   meshmiss   — (with `meshall`) Kitchen doesn't answer an effect change.
+ *   power      — (with `device`) the lamp has a power switch.
  *   meshnearby — `meshadmin` without the joiner: Stair Rail and two unnamed fixtures are in
  *                no mesh nearby, so the Mesh section lists them with a Join button each
  *                (docs/design/mesh-discovery-invite.md; one can't join until power-cycled).
@@ -163,6 +164,16 @@ export function initDemoMode(scenarios: Set<string>): void {
     setupLoopDemo(scenarios.has("loops-group") || scenarios.has("scenes"), scenarios.has("kiosk"), scenarios.has("kiosk-down"), scenarios.has("kiosk-locked") || scenarios.has("kiosk-old"), scenarios.has("kiosk-old"));
   }
   if (scenarios.has("scenes")) setupSceneDemo();
+  if (scenarios.has("power") && appState.client) {
+    const client = appState.client;
+    const w = client.welcome;
+    Object.defineProperty(client, "welcome", { configurable: true, get: () => ({ ...w, features: [...(w?.features ?? []), "power"] }) });
+    const power = { on: true, phase: 1, remainingMs: 0, source: "", seq: 1 };
+    Object.assign(client, {
+      getPower: async () => ({ ...power }),
+      setPower: async (r: { on?: boolean }) => ({ ...Object.assign(power, { on: r.on ?? !power.on, seq: power.seq + 1 }) }),
+    });
+  }
   if (scenarios.has("devlog")) setupDeviceLogDemo();
   if (scenarios.has("missed")) setupMissedDemo();
   const storage = [...scenarios].find((s) => s.startsWith("storage-"));

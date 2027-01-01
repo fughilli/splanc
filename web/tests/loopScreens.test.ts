@@ -99,6 +99,7 @@ let dom: FakeDomHandle;
 let ScheduleScreen: typeof import("../src/ui/screens/scheduleScreen").ScheduleScreen;
 let LoopBuilder: typeof import("../src/ui/screens/loopBuilder").LoopBuilder;
 let LoopCard: typeof import("../src/ui/screens/loopCard").LoopCard;
+let LoopsScreen: typeof import("../src/ui/screens/loopsScreen").LoopsScreen;
 let appState: typeof import("../src/ui/app/state").appState;
 
 before(async () => {
@@ -106,6 +107,7 @@ before(async () => {
   ({ ScheduleScreen } = await import("../src/ui/screens/scheduleScreen"));
   ({ LoopBuilder } = await import("../src/ui/screens/loopBuilder"));
   ({ LoopCard } = await import("../src/ui/screens/loopCard"));
+  ({ LoopsScreen } = await import("../src/ui/screens/loopsScreen"));
   ({ appState } = await import("../src/ui/app/state"));
   const { effectStore } = await import("../src/store/effectStore");
   mock.method(effectStore, "list", async () => []);
@@ -358,4 +360,48 @@ test("the device sheet's loop card: where the loop is, Skip and Pause; Back to t
   const none = LoopCard(lamp as never, { onOpen: () => {} });
   await settle(8);
   assert.equal(none.hidden, true, "hidden while no loop plays");
+});
+
+test("Loops: Play says Starting, then how many lamps took it and who didn't; no toast", async () => {
+  const lamp = new Lamp();
+  lamp.meshAll = true;
+  lamp.welcome = { ...lamp.welcome, features: [...lamp.welcome.features, "mesh"] };
+  lamp.meshState = { on: true, member: true, node: 1, members: [{ node: 1 }, { node: 2 }, { node: 3 }] };
+  let answer: (r: unknown) => void = () => undefined;
+  const sent: Record<string, unknown>[] = [];
+  const l = lamp as unknown as { meshSend(m: Record<string, unknown>): Promise<unknown>; loopControl(): Promise<unknown> };
+  l.meshSend = (m) => (sent.push(m), new Promise((r) => (answer = r)));
+  appState.client = lamp as unknown as typeof appState.client;
+  (appState as unknown as { setStatus(p: object): void }).setStatus({ state: "connected", text: "connected" });
+  const screen = LoopsScreen({} as Router);
+  document.body.append(screen.el);
+  screen.onMount?.();
+  await settle(8);
+  const before = toasts().length;
+  button("Play now", screen.el).click();
+  await settle();
+  assert.equal(button("Starting…", screen.el).disabled, true, "said on the button, at once");
+  assert.equal(sent.length, 1);
+  lamp.loopNow = { ...lamp.loopNow, loopId: EVENING.id };
+  answer({ complete: true, members: [{ node: 2, status: "MESH_MEMBER_OK" }, { node: 3, status: "MESH_MEMBER_MISSING" }] });
+  await settle(8);
+  assert.match(textOf(screen.el), /Playing on 2 of 3 lamps · Fixture 0003 didn't answer/);
+  assert.doesNotMatch(textOf(screen.el), /Saved/);
+  button("Stop", screen.el).click();
+  await settle();
+  assert.ok(button("Stopping…", screen.el));
+  assert.doesNotMatch(textOf(screen.el), /Playing on/, "the line before is gone");
+  lamp.loopNow = { ...lamp.loopNow, loopId: 0 };
+  answer({ complete: true, members: [{ node: 2, status: "MESH_MEMBER_OK" }, { node: 3, status: "MESH_MEMBER_OK" }] });
+  await settle(8);
+  assert.match(textOf(screen.el), /Stopped on 3 lamps/);
+  button("Play now", screen.el).click();
+  await settle();
+  answer({ error: "MESH_SEND_BUSY", complete: true });
+  await settle(8);
+  assert.match(textOf(screen.el), /Couldn't play it/);
+  assert.ok(button("Play now", screen.el));
+  assert.equal(toasts().length, before);
+  screen.onUnmount?.();
+  screen.el.remove();
 });
