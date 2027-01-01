@@ -88,9 +88,10 @@ over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
   added again. The app says so.
 - After a restart, rejoining Wi-Fi can occasionally take about 4 seconds longer. (#2185)
 - If the router was away for more than about ten minutes and comes back on another Wi-Fi
-  channel, lamps without their own connection to it need about 5 minutes on average to follow,
-  and with three or more lamps mostly under 10. With only two such lamps it can take up to 20
-  minutes, with poor reception up to about 40. Their effects keep running.
+  channel, lamps without their own connection to it need a while to follow. By our calculation
+  it typically takes about 5 minutes, and with three or more lamps mostly under 10. With only
+  two such lamps it can take up to 20 minutes, with poor reception in rare cases up to about 40.
+  Their effects keep running.
 - While a lamp looks for its lost mesh, it can miss some commands if more than one is sent per
   second. The app says when a lamp didn't answer. (#2570)
 - If you share an effect right after starting a scene, the scene can replace it; just choose
