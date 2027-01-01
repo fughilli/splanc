@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6809,
-    "test_cases_owned": 1126,
-    "test_cases_unowned": 5683,
+    "test_cases": 6823,
+    "test_cases_owned": 1129,
+    "test_cases_unowned": 5694,
     "test_cases_quarantined": 0,
-    "gaps": 184
+    "gaps": 187
   },
   "attribution": {
     "mode": "model",
@@ -968,6 +968,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//firmware/loader:version_floor_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//firmware/lpcore:lp_kernels_test": {
         "cases": 1,
         "owned": 0,
@@ -1104,8 +1113,8 @@
         "in_lane": true
       },
       "//firmware/ota:ota_test": {
-        "cases": 28,
-        "owned": 28,
+        "cases": 30,
+        "owned": 30,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -1638,7 +1647,7 @@
         "in_lane": true
       },
       "//firmware/player_app:dhcp_reply_test": {
-        "cases": 6,
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -1832,6 +1841,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//firmware/player_app:held_lock_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//firmware/player_app:i2c_dfu_test": {
         "cases": 1,
         "owned": 0,
@@ -1897,6 +1915,24 @@
         "ran": true,
         "in_lane": true
       },
+      "//firmware/player_app:kiosk_frames_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:kiosk_gate_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//firmware/player_app:kiosk_test": {
         "cases": 1,
         "owned": 0,
@@ -1952,7 +1988,7 @@
         "in_lane": true
       },
       "//firmware/player_app:link_sim_test": {
-        "cases": 54,
+        "cases": 56,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -2165,6 +2201,15 @@
         "in_lane": true
       },
       "//firmware/player_app:p4_internal_ram_budget_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:p4_lock_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -5459,6 +5504,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//tools:ota_release_floor_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//tools:ota_release_test": {
         "cases": 1,
         "owned": 0,
@@ -7768,8 +7822,8 @@
         "in_lane": true
       },
       "//web:otaUpdate_test": {
-        "cases": 49,
-        "owned": 49,
+        "cases": 50,
+        "owned": 50,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -9017,6 +9071,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//firmware/ota:ota_test#ota_test::a_p4_keeps_a_firmware_that_knows_its_c6_layout is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//firmware/ota:ota_test#ota_test::a_p4_keeps_a_firmware_that_knows_its_c6_layout",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//firmware/ota:ota_test#ota_test::an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//firmware/ota:ota_test#ota_test::an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it",
         "entities": [
@@ -9037,6 +9100,15 @@
         "severity": "warning",
         "message": "//firmware/ota:ota_test#ota_test::recovery_returns_by_itself_whatever_brought_it_there is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//firmware/ota:ota_test#ota_test::recovery_returns_by_itself_whatever_brought_it_there",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//firmware/ota:ota_test#ota_test::the_version_floor is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//firmware/ota:ota_test#ota_test::the_version_floor",
         "entities": [
           "PR-39"
         ]
@@ -9791,6 +9863,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a version below the lamp's floor is refused in words, not with a code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a version below the lamp's floor is refused in words, not with a code",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::an update started while the lamp is disconnected begins once it is back is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::an update started while the lamp is disconnected begins once it is back",
         "entities": [
@@ -9863,7 +9944,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 867,
+      "owned_by_pattern": 870,
       "owned_by_whole": 8,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -10995,6 +11076,16 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/loader:version_floor_test#[target]",
+      "target": "//firmware/loader:version_floor_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/lpcore:lp_kernels_test#[target]",
       "target": "//firmware/lpcore:lp_kernels_test",
       "path": "[target]",
@@ -11537,6 +11628,16 @@
       "declared": []
     },
     {
+      "case": "//firmware/ota:ota_test#ota_test::a_p4_keeps_a_firmware_that_knows_its_c6_layout",
+      "target": "//firmware/ota:ota_test",
+      "path": "ota_test::a_p4_keeps_a_firmware_that_knows_its_c6_layout",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": []
+    },
+    {
       "case": "//firmware/ota:ota_test#ota_test::a_p4_takes_only_p4_player_images",
       "target": "//firmware/ota:ota_test",
       "path": "ota_test::a_p4_takes_only_p4_player_images",
@@ -11740,6 +11841,16 @@
       "case": "//firmware/ota:ota_test#ota_test::the_network_only_counts_when_the_loader_had_it",
       "target": "//firmware/ota:ota_test",
       "path": "ota_test::the_network_only_counts_when_the_loader_had_it",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ota_test#ota_test::the_version_floor",
+      "target": "//firmware/ota:ota_test",
+      "path": "ota_test::the_version_floor",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -13167,6 +13278,15 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:dhcp_reply_test#dhcp_reply::a_lamp_deaf_to_broadcasts_renews_at_most_once_a_minute",
+      "target": "//firmware/player_app:dhcp_reply_test",
+      "path": "dhcp_reply::a_lamp_deaf_to_broadcasts_renews_at_most_once_a_minute",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:dhcp_reply_test#dhcp_reply::accepts_own_ack_with_padding",
       "target": "//firmware/player_app:dhcp_reply_test",
       "path": "dhcp_reply::accepts_own_ack_with_padding",
@@ -13176,9 +13296,27 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:dhcp_reply_test#dhcp_reply::every_exchange_has_its_own_number",
+      "target": "//firmware/player_app:dhcp_reply_test",
+      "path": "dhcp_reply::every_exchange_has_its_own_number",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:dhcp_reply_test#dhcp_reply::lease_options_survive_bad_lengths",
       "target": "//firmware/player_app:dhcp_reply_test",
       "path": "dhcp_reply::lease_options_survive_bad_lengths",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:dhcp_reply_test#dhcp_reply::nothing_answers_a_closed_request",
+      "target": "//firmware/player_app:dhcp_reply_test",
+      "path": "dhcp_reply::nothing_answers_a_closed_request",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -13502,6 +13640,16 @@
     {
       "case": "//firmware/player_app:heap_census_core_test#[target]",
       "target": "//firmware/player_app:heap_census_core_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:held_lock_test#[target]",
+      "target": "//firmware/player_app:held_lock_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -13931,6 +14079,26 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:kiosk_frames_test#[target]",
+      "target": "//firmware/player_app:kiosk_frames_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:kiosk_gate_test#[target]",
+      "target": "//firmware/player_app:kiosk_gate_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/player_app:kiosk_test#[target]",
       "target": "//firmware/player_app:kiosk_test",
       "path": "[target]",
@@ -13994,6 +14162,16 @@
       "case": "//firmware/player_app:link_sim_test#link_sim::a_bodged_board_on_our_layout_uses_its_flasher",
       "target": "//firmware/player_app:link_sim_test",
       "path": "link_sim::a_bodged_board_on_our_layout_uses_its_flasher",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::a_c6_with_a_flasher_is_the_new_layout",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::a_c6_with_a_flasher_is_the_new_layout",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -14464,6 +14642,16 @@
       "case": "//firmware/player_app:link_sim_test#link_sim::stall_past_deadline_sends_nothing",
       "target": "//firmware/player_app:link_sim_test",
       "path": "link_sim::stall_past_deadline_sends_nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::the_front_end_knows_the_p4_lock",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::the_front_end_knows_the_p4_lock",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -15112,6 +15300,16 @@
     {
       "case": "//firmware/player_app:p4_internal_ram_budget_test#[target]",
       "target": "//firmware/player_app:p4_internal_ram_budget_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:p4_lock_test#[target]",
+      "target": "//firmware/player_app:p4_lock_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -48974,6 +49172,16 @@
       "synthetic": true
     },
     {
+      "case": "//tools:ota_release_floor_test#[target]",
+      "target": "//tools:ota_release_floor_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//tools:ota_release_test#[target]",
       "target": "//tools:ota_release_test",
       "path": "[target]",
@@ -71682,6 +71890,17 @@
       "file": "web/dist-test/tests/otaUpdate.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::a version below the lamp's floor is refused in words, not with a code",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a version below the lamp's floor is refused in words, not with a code",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::an in-app device (the P4 player) takes the image without a loader handoff",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::an in-app device (the P4 player) takes the image without a loader handoff",
@@ -94232,8 +94451,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 96,
-        "passed": 89,
+        "members": 99,
+        "passed": 92,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -94308,6 +94527,15 @@
         },
         {
           "case": "//firmware/ota:ota_test#ota_test::a_healthy_slot_boots_straight_through",
+          "target": "//firmware/ota:ota_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//firmware/ota:ota_test#ota_test::a_p4_keeps_a_firmware_that_knows_its_c6_layout",
           "target": "//firmware/ota:ota_test",
           "selector": "*",
           "via": "model",
@@ -94527,6 +94755,15 @@
         },
         {
           "case": "//firmware/ota:ota_test#ota_test::the_network_only_counts_when_the_loader_had_it",
+          "target": "//firmware/ota:ota_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//firmware/ota:ota_test#ota_test::the_version_floor",
           "target": "//firmware/ota:ota_test",
           "selector": "*",
           "via": "model",
@@ -94855,6 +95092,15 @@
         },
         {
           "case": "//web:otaUpdate_test#otaUpdate::a stalled chunk (no reply, socket open) resumes on a fresh connection",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::a version below the lamp's floor is refused in words, not with a code",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -97751,7 +97997,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "89/96 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "92/99 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -98113,6 +98359,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//firmware/ota:ota_test#ota_test::a_p4_keeps_a_firmware_that_knows_its_c6_layout is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//firmware/ota:ota_test#ota_test::an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -98126,6 +98378,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//firmware/ota:ota_test#ota_test::recovery_returns_by_itself_whatever_brought_it_there is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//firmware/ota:ota_test#ota_test::the_version_floor is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -98624,6 +98882,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a refusal this app has no words for: what to do, and the code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a version below the lamp's floor is refused in words, not with a code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
