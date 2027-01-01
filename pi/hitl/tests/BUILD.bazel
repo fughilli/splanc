@@ -339,6 +339,19 @@ py_test(
     ],
 )
 
+# The long mesh run on three fake lamps and a fake rig: a clean run, each fault it must see,
+# and giving the boards back to somebody who waits.
+py_test(
+    name = "mesh_soak_test",
+    size = "medium",
+    srcs = ["test_mesh_soak.py"],
+    main = "test_mesh_soak.py",
+    deps = [
+        "//pi/hitl/harness:mesh_soak_lib",
+        requirement("websockets"),
+    ],
+)
+
 # hitl_loader_write.py on fakes (#2501 review): the factory-sector check and the restore's report.
 py_test(
     name = "crash_guard_test",

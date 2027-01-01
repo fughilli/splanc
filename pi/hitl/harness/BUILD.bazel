@@ -3388,6 +3388,40 @@ py_binary(
     ],
 )
 
+# A long run of one mesh (a P4 lamp and two C6 lamps, hours): commands both ways, low marks,
+# restarts, membership. It yields its boards to anybody who waits. A manual tool, not a CI gate.
+py_library(
+    name = "mesh_soak_lib",
+    srcs = [
+        "hitl_mesh_soak.py",
+        "mesh_soak_core.py",
+    ],
+    imports = ["."],
+    deps = [
+        ":harness",
+        ":p4_mesh_member_lib",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+py_binary(
+    name = "mesh_soak",
+    srcs = ["hitl_mesh_soak.py"],
+    data = [
+        ":plasma_hue_fixed_fxb",
+        "//firmware/mesh:mesh_admin_tool",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_soak.py",
+    tags = ["manual"],
+    deps = [":mesh_soak_lib"],
+)
+
 # Mesh link ranging (docs/design/mesh-ftm.md): two DUTs of one rig on the meshdev image with
 # `MESH RANGE on`. --mode gate (default): both sides' estimate of the link (n, sigma, A->B vs
 # B->A, phase states flagged, never "calibrated") with render cadence unchanged (no blipping);
