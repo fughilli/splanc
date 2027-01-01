@@ -83,6 +83,9 @@ over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
 
 - **Update all lamps of a mesh together.** Until then, a lamp on 1.19.5 can ignore a newly set
   time for up to about 10 minutes, and in rooms with more than nine lamps effects can jump.
+- Blocking a lamp for good, or taking back someone's access, changes the mesh's key. Switch on
+  all your lamps first: a lamp that is off at that moment has to be removed and added again. The
+  app says so.
 - After a restart, rejoining Wi-Fi can occasionally take about 4 seconds longer. (#2185)
 - If the router was away for more than about ten minutes and comes back on another Wi-Fi
   channel, lamps without their own connection to it need about 5 minutes on average to follow,
