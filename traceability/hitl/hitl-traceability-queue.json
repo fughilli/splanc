@@ -129,11 +129,12 @@
       "provided_level": "hitl"
     },
     {
-      "kind": "failed",
+      "kind": "pyramid",
       "entity": "PR-40",
-      "message": "failing evidence: [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl"
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "pyramid",
@@ -210,12 +211,6 @@
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
-    },
-    {
-      "kind": "unattributed-failure",
-      "entity": "//pi/hitl/ci:hitl_verdict",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin failed and is owned by no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "unclaimed-tag",
@@ -526,6 +521,18 @@
     {
       "kind": "unclaimed-tag",
       "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite_short declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
@@ -533,6 +540,12 @@
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_phone_in declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
