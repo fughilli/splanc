@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="The Splanc manifesto" href="manifesto.html"><link rel="prev" title="Architecture" href="../architecture.html">
-        <link rel="prefetch" href="../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>What’s new - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -396,7 +396,7 @@ loop, a schedule or an AI agent. (#1571)</p></li>
 lamp in the mesh. Tilt a rock, and the lamps around it react. (#1543)</p></li>
 <li><p><strong>Connect to any lamp of your mesh,</strong> also one this phone has never saved. (#1552)</p></li>
 <li><p><strong>Lamps without your Wi-Fi.</strong> A lamp you invited can stay in the mesh without knowing your
-Wi-Fi password, and lamps also link to each other over Bluetooth. (#1217 #1200)</p></li>
+Wi-Fi password. (#1217)</p></li>
 <li><p><strong>Touch to join.</strong> A lamp with a touch sensor takes an invitation when you touch it, so you
 don’t have to switch it off and on. (#1160)</p></li>
 <li><p><strong>Forgot the kiosk password?</strong> The lamp’s power switch is a way back in; the app shows the
@@ -467,13 +467,14 @@ fixtures like any other. (#2053)</p></li>
 <li><p><strong>Update all lamps of a mesh together.</strong> Until then, a lamp on 1.19.5 can ignore a newly set
 time for up to about 10 minutes, and in rooms with more than nine lamps effects can jump.</p></li>
 <li><p>Blocking a lamp for good, or taking back someone’s access, changes the mesh’s key. Switch on
-all your lamps first: a lamp that is off at that moment has to be removed and added again. The
-app says so.</p></li>
+all your lamps first: a lamp that is off or out of reach at that moment has to be removed and
+added again. The app says so.</p></li>
 <li><p>After a restart, rejoining Wi-Fi can occasionally take about 4 seconds longer. (#2185)</p></li>
 <li><p>If the router was away for more than about ten minutes and comes back on another Wi-Fi
-channel, lamps without their own connection to it need about 5 minutes on average to follow,
-and with three or more lamps mostly under 10. With only two such lamps it can take up to 20
-minutes, with poor reception up to about 40. Their effects keep running.</p></li>
+channel, lamps without their own connection to it need a while to follow. By our calculation
+it typically takes about 5 minutes, and with three or more lamps mostly under 10. With only
+two such lamps it can take up to 20 minutes, with poor reception in rare cases up to about 40.
+Their effects keep running.</p></li>
 <li><p>While a lamp looks for its lost mesh, it can miss some commands if more than one is sent per
 second. The app says when a lamp didn’t answer. (#2570)</p></li>
 <li><p>If you share an effect right after starting a scene, the scene can replace it; just choose
