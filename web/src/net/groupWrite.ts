@@ -125,9 +125,14 @@ export class GroupOutcome {
   }
 }
 
-/** Opens this connection's admin session on the mesh (store/meshSession.ts): `fresh` signs a
- * new grant whatever session the fixture reports. False: this phone can't, or it was refused. */
-export type GroupUnlock = (c: object, opts: { fresh: boolean }) => Promise<boolean>;
+/** How a connection stands for a group write: "ready", "locked" (this phone can't open the
+ * mesh, or was refused), or "alone" (open, but no other fixture has confirmed the session
+ * yet: a write would reach nobody, and the gateway would never answer it). */
+export type GroupReady = "ready" | "locked" | "alone";
+/** Opens this connection's admin session on the mesh and waits for the other fixtures to
+ * confirm it (store/meshSession.ts). `fresh` signs a new grant whatever session the fixture
+ * reports. */
+export type GroupUnlock = (c: object, opts: { fresh: boolean }) => Promise<GroupReady>;
 let groupUnlock: GroupUnlock | null = null;
 export function setGroupUnlock(fn: GroupUnlock | null): void {
   groupUnlock = fn;
@@ -136,7 +141,7 @@ export function setGroupUnlock(fn: GroupUnlock | null): void {
 /** Before a run of group writes: make sure the connection still holds its admin session (a
  * reconnect or a restarted lamp ends it). Quiet: a write that is refused says why. */
 export async function readyForGroup(c: object): Promise<void> {
-  await groupUnlock?.(c, { fresh: false }).catch(() => false);
+  await groupUnlock?.(c, { fresh: false }).catch(() => undefined);
 }
 
 /** Send one message to the whole mesh and fold the answers into `out`. Refused because the
@@ -145,8 +150,10 @@ export async function readyForGroup(c: object): Promise<void> {
  * too big): nothing was applied anywhere. */
 export async function sendToGroup(c: GroupClient, inner: ClientMessage, out: GroupOutcome, timeoutMs = 4000): Promise<void> {
   let r = await c.meshSend(inner, { timeoutMs });
-  if (meshResultCode(r) === "MESH_SEND_LOCKED" && (await groupUnlock?.(c, { fresh: true }).catch(() => false))) {
-    r = await c.meshSend(inner, { timeoutMs });
+  if (meshResultCode(r) === "MESH_SEND_LOCKED" && groupUnlock) {
+    const now = await groupUnlock(c, { fresh: true }).catch((): GroupReady => "locked");
+    if (now === "alone") throw new Error("the other fixtures in this mesh didn't answer. Try again in a few seconds");
+    if (now === "ready") r = await c.meshSend(inner, { timeoutMs });
   }
   if (meshResultCode(r) !== null) throw new Error(meshResultError(r) ?? "the mesh refused it");
   out.add(r, c.meshState?.node ?? 0);

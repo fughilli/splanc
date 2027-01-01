@@ -9,7 +9,7 @@
  * once sent.
  */
 
-import { meshAdminError, meshModeName, MESH_MODE, type MeshAdminOp, type MeshAdminResultInfo, type MeshNearbyInfo, type MeshPendingInfo, type MeshStateInfo } from "./mesh";
+import { meshAdminError, meshModeName, meshPeers, MESH_MODE, type MeshAdminOp, type MeshAdminResultInfo, type MeshNearbyInfo, type MeshPendingInfo, type MeshStateInfo } from "./mesh";
 import { decodeDelegation, keyHash, NO_EXPIRY, ORDER_REVOKED, randomBytes, randomU32, signGrant, signInvite, signRekeyOrder, toHex, type MeshAdminSigner } from "./meshKeys";
 import type { MeshMemberRecord, MeshRecord } from "../store/meshStore";
 
@@ -199,6 +199,24 @@ export async function ensureUnlocked(
     return true;
   } catch {
     return false;
+  }
+}
+
+/** After unlocking: wait until the other fixtures have confirmed the new session
+ * (MeshState.roster; each one checks the grant when it hears it, a second or so later). A
+ * mesh_send before the first of them reaches nobody and gets no result at all. Resolves as
+ * soon as every fixture the gateway hears is in, or at the deadline: true if any is. */
+export async function waitForRoster(c: MeshAdminClient, opts: { timeoutMs?: number; intervalMs?: number } = {}): Promise<boolean> {
+  const deadline = Date.now() + (opts.timeoutMs ?? 6000);
+  let roster = 0;
+  for (;;) {
+    const s = await c.getMesh().catch(() => null);
+    if (s) {
+      roster = s.session ? (s.roster ?? 0) : 0;
+      if (roster > 0 && roster >= meshPeers(s).length) return true;
+    }
+    if (Date.now() >= deadline) return roster > 0;
+    await sleep(opts.intervalMs ?? 300);
   }
 }
 

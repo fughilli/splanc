@@ -47,7 +47,7 @@ import {
   type ScheduleRule,
 } from "../src/net/schedule";
 import type { MeshResultInfo } from "../src/net/mesh";
-import { GroupOutcome, MEMBER_STORE_FULL, memberText, readyForGroup, sendToGroup, setGroupUnlock, writeTarget, type GroupClient } from "../src/net/groupWrite";
+import { GroupOutcome, MEMBER_STORE_FULL, memberText, readyForGroup, sendToGroup, setGroupUnlock, writeTarget, type GroupClient, type GroupReady } from "../src/net/groupWrite";
 import { durationIndex, DURATIONS, storePlan } from "../src/ui/screens/loopBuilder";
 import { flowSteps } from "../src/ui/screens/scheduleModel";
 
@@ -280,10 +280,10 @@ const TOOK_IT: MeshResultInfo = { members: [{ node: 2, status: "MESH_MEMBER_OK" 
 
 test("a whole-mesh save refused because the session is gone unlocks the mesh and goes again", async () => {
   const asked: boolean[] = [];
-  let allowed = true;
+  let answer: GroupReady = "ready";
   setGroupUnlock(async (_c, { fresh }) => {
     asked.push(fresh);
-    return allowed;
+    return answer;
   });
   try {
     const gone = gateway([{ error: "MESH_SEND_LOCKED" }, TOOK_IT]);
@@ -299,10 +299,16 @@ test("a whole-mesh save refused because the session is gone unlocks the mesh and
     assert.equal(still.sent.length, 2);
 
     // A phone without the mesh's key: nothing to send again.
-    allowed = false;
+    answer = "locked";
     const foreign = gateway([{ error: "MESH_SEND_LOCKED" }]);
     await assert.rejects(sendToGroup(foreign.c, SET_LOOP, new GroupOutcome()), /cannot control the mesh/);
     assert.equal(foreign.sent.length, 1);
+
+    // Open again, but no other fixture confirmed it: a send would never be answered.
+    answer = "alone";
+    const alone = gateway([{ error: "MESH_SEND_LOCKED" }]);
+    await assert.rejects(sendToGroup(alone.c, SET_LOOP, new GroupOutcome()), /didn't answer/);
+    assert.equal(alone.sent.length, 1);
 
     // Any other refusal is not about the session.
     asked.length = 0;

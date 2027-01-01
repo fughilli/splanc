@@ -26,6 +26,7 @@ import {
 import { MemoryMeshBackend, MeshStore } from "../src/store/meshStore";
 import {
   ensureUnlocked,
+  waitForRoster,
   isMemberOf,
   MeshAdminFailure,
   provisionFixture,
@@ -573,4 +574,27 @@ test("a member that rejoined its mesh with many LEDs stays a member and says it'
   // A member with room: no note.
   const roomy: MeshStateInfo = { on: true, member: true, node: 1, meshId: 9, adminKey: false };
   assert.equal(meshSectionModel(roomy, undefined, "Desk").listenNote, null);
+});
+
+test("after unlocking, a write waits until the other fixtures have confirmed the session", async () => {
+  const members = [{ node: 1 }, { node: 2 }, { node: 3 }];
+  const at = { on: true, member: true, node: 1, session: 7, members };
+  const answers = (states: MeshStateInfo[]) => {
+    let n = 0;
+    const c = {
+      asked: () => n,
+      getMesh: async (): Promise<MeshStateInfo> => states[Math.min(n++, states.length - 1)]!,
+      meshAdmin: async (): Promise<MeshAdminResultInfo> => ({}),
+    };
+    return c;
+  };
+  // Nobody, one, then both others.
+  const c = answers([{ ...at, roster: 0 }, { ...at, roster: 1 }, { ...at, roster: 2 }]);
+  assert.equal(await waitForRoster(c, { timeoutMs: 60_000, intervalMs: 0 }), true);
+  assert.equal(c.asked(), 3);
+  // One lamp is off: at the deadline, the ones that are in will do.
+  assert.equal(await waitForRoster(answers([{ ...at, roster: 1 }]), { timeoutMs: 0, intervalMs: 0 }), true);
+  // Nobody confirmed it, or the session is gone again.
+  assert.equal(await waitForRoster(answers([{ ...at, roster: 0 }]), { timeoutMs: 0, intervalMs: 0 }), false);
+  assert.equal(await waitForRoster(answers([{ ...at, session: 0, roster: 2 }]), { timeoutMs: 0, intervalMs: 0 }), false);
 });

@@ -71,7 +71,7 @@ import {
   type UntilSpec,
 } from "../../net/schedule";
 import { deviceHasLoops, durationWords, readLoop, summaryDetail, type Loop, type LoopSummary } from "../../net/loop";
-import { GroupOutcome, sendToGroup, targetWords, writeTarget, type GroupClient } from "../../net/groupWrite";
+import { GroupOutcome, readyForGroup, sendToGroup, targetWords, writeTarget, type GroupClient } from "../../net/groupWrite";
 import { meshStore } from "../../store/meshStore";
 import { noteMissed } from "./missedWrites";
 import { ruleSum } from "../../net/catchUp";
@@ -1394,6 +1394,7 @@ export function ScheduleScreen(_router: Router): Screen {
       if ((draft.when !== "time" || (isLoop() && until.kind === "sunrise")) && pickedLoc) await sendLocation();
       draft.label = clampLabel(draft.label);
       const group = writeTarget(c as Partial<GroupClient>).kind === "mesh" ? new GroupOutcome() : null;
+      if (group) await readyForGroup(c);
       const ids = [...(isLoop() ? previewBlock() : [draft]).map((r) => r.id), ...(editStop ? [editStop.id] : [])];
       const rules = touched([...new Set(ids)]);
       if (isLoop()) await saveBlock(c, group);
