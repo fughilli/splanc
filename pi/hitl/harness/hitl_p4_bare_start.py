@@ -314,6 +314,15 @@ def layout_problems(payload: bytes, slot: int, area_ok: bool) -> list[str]:
     return out
 
 
+def update_floor(
+    settled: bool, bare: bool, nvs_version: int, built: str, asked: bool
+) -> tuple[int, bool]:
+    """lm_safestart::update_floor (safe_start_core.h): (version floor, older taken if asked)."""
+    if not settled:
+        return 0, asked
+    return (bare_floor(nvs_version, built), False) if bare else (nvs_version, asked)
+
+
 def offer_result(tool, pkg, ring, floor, room, downgrade, chunk=4096) -> str:
     """The receiver's answer to `pkg` (ota_sign offer: the OTA core's C ABI, as the P4
     calls it): "ok" or its refusal code."""
@@ -729,7 +738,7 @@ class BareGate(Gate):
         """The app's offline path (no router needed), straight out of the bare start: over
         Bluetooth it answers hello and the update status (with a max_chunk that fits a
         Bluetooth frame), refuses a setting with "bare_start", answers a too-long frame with
-        "too_large", refuses the older package, and takes the whole signed update (this
+        "too_large", accepts the older package's begin (then aborted), and takes the whole signed update (this
         branch's normal image, test-signed) in chunks of the app's size. Then the new version
         runs, healthy, with the kiosk lock still in force. Timed from the begin to the new
         version answering."""
@@ -830,8 +839,8 @@ class BareGate(Gate):
             arm, st = reply(i_older)
             why = ota_refusal(st) if arm == "ota_status" else None
             ph.check(
-                "older_refused",
-                why == "downgrade",
+                "older_accepted",
+                why is None and arm == "ota_status" and st.state == oc.RECEIVING,
                 f"{arm} {oc.status_dict(st) if arm == 'ota_status' else getattr(st, 'code', '')}",
             )
         arm, st = reply(i_begin)
@@ -1074,8 +1083,9 @@ class BareGate(Gate):
 
     # --- the older package over Wi-Fi, after the install ------------------------------------
     def wifi(self) -> Phase:
-        """Over Wi-Fi on the installed image: max_chunk is the Wi-Fi one again, and the older
-        package is refused ("downgrade"), the way the real lamp says it (a STATE_FAILED status)."""
+        """Over Wi-Fi: max_chunk is the Wi-Fi one again. The older package: on the installed,
+        proven image refused ("downgrade"), the way the real lamp says it (a STATE_FAILED
+        status); in the bare start after a crash loop its begin is accepted, then aborted."""
         ph = Phase("wifi")
         if self.host is None:
             ph.check("network_checks", False, "no provisioned address (setup did not provision)")
@@ -1088,7 +1098,8 @@ class BareGate(Gate):
         out: dict = {}
         _fm, _bc, wifi_chunk = self.limits()
         link = WssLink(self)
-        await link.open(time.monotonic() + 120)
+        w = await link.open(time.monotonic() + 120)
+        bare = w.safe_start.waiting_for_update
         try:
             st = await oc.rpc(link, oc.client(get_ota_status=oc.pb.GetOtaStatus()))
             out["wifi_max_chunk"] = (
@@ -1126,6 +1137,7 @@ class BareGate(Gate):
                         if e.code != "bare_start":
                             raise
                 old_manifest, _i, _m = oc.split_package(open(self.args.older_pkg, "rb").read())
+                older = "wifi_older_accepted" if bare else "wifi_older_refused"
                 try:
                     st = await oc.rpc(
                         link,
@@ -1136,9 +1148,12 @@ class BareGate(Gate):
                     why = ota_refusal(st)
                     if why is None:
                         await oc.rpc(link, oc.client(ota_abort=oc.pb.OtaAbort()))
-                    out["wifi_older_refused"] = (why == "downgrade", str(oc.status_dict(st))[:200])
+                    out[older] = (
+                        st.state == oc.RECEIVING if bare else why == "downgrade",
+                        str(oc.status_dict(st))[:200],
+                    )
                 except oc.OtaError as e:
-                    out["wifi_older_refused"] = (
+                    out[older] = (
                         False,
                         f"an error message, not a status: {e}"[:200],
                     )
@@ -1275,17 +1290,17 @@ class BareGate(Gate):
             return ph
         built = app_version_string(app)
         # USB-flashed: NVS records no version (hold 4: app_version 0), so the built one.
-        floor = bare_floor(0, built)
+        # A crash loop led to the bare start, so it takes every signed version.
+        floor, _ = update_floor(False, True, 0, built, False)
         room = slot + (AREA_SIZE if area_ok else 0)
-        ph.note(f"crash image: ring {ring}, built {built!r} -> bare floor {floor}, room {room}")
-        ph.check("bare_floor", floor > 0, f"LM_VERSION {built!r} -> {floor}")
+        ph.note(f"crash image: ring {ring}, built {built!r}, floor {floor}, room {room}")
+        ph.check("version_known", bare_floor(0, built) > 0, f"LM_VERSION {built!r}")
         cases = [
             ("update_wifi", a.update_pkg, False, "ok"),
             ("update_ble", a.update_pkg, False, "ok"),
         ]
         if a.older_pkg:
-            # Sent with allow_downgrade; the bare start ignores it (ota_p4.cpp on_begin).
-            cases.insert(0, ("older_wifi", a.older_pkg, False, "downgrade"))
+            cases.insert(0, ("older_wifi", a.older_pkg, False, "ok"))
         for name, pkg, downgrade, want in cases:
             try:
                 got = offer_result(a.ota_sign, pkg, ring, floor, room, downgrade)
@@ -1416,7 +1431,7 @@ def parse_args(argv=None):
     ap.add_argument("--normal-tar", required=True)
     ap.add_argument("--crash-tar", required=True)
     ap.add_argument("--update-pkg", required=True, help="esp32p4_player_c6_ota_test_next.ota")
-    ap.add_argument("--older-pkg", help="a package below the build's version (refused in bare)")
+    ap.add_argument("--older-pkg", help="a package below the build's version, from 1.19.4 on")
     ap.add_argument("--cleanup-tar", required=True)
     ap.add_argument("--cleanup-version", default="1.19.5")
     ap.add_argument("--cleanup-commit", default="5cace5a7c5")

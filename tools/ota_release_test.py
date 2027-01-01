@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -14,11 +15,6 @@ import unittest
 import ota_release as rel
 
 SIGNER = os.path.abspath(os.environ["OTA_SIGN"])
-
-
-def key_hex(path):
-    with open(path) as f:
-        return "".join(ln.strip() for ln in f if not ln.startswith("#"))
 
 
 def loader(seed, version=1020000, features=0b111, magic=b"SPLD", blocks=3, tail=100):
@@ -36,6 +32,10 @@ def bundle(path, files, manifest):
             t.addfile(info, io.BytesIO(data))
 
 
+# A release key of its own: the tool refuses images that trust the test key.
+RELEASE_KEY = "11" * 32
+
+
 C6 = {
     "chip": "esp32c6",
     "images": [
@@ -51,7 +51,17 @@ class OtaRelease(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.dir = d.name
-        self.app = bytes(range(256)) * 40
+        keys = os.path.dirname(os.environ["TEST_PUB"])
+        for name in ("test.pub", "test_backup.pub"):
+            shutil.copy(os.path.join(keys, name), self.path(name))
+        env = {**os.environ, "OTA_SIGNING_KEY": RELEASE_KEY}
+        argv = [SIGNER, "pubkey", "--key-env", "OTA_SIGNING_KEY"]
+        pub = subprocess.run(argv, env=env, capture_output=True, text=True, check=True).stdout
+        with open(self.path("release.pub"), "w") as f:
+            f.write(pub)
+        # The app holds the key and the version floor, as a P4's does.
+        mark = b"splanc-floor:1.20.0\0"
+        self.app = bytes(range(256)) * 40 + bytes.fromhex(pub.strip()) + mark
         self.new, self.old = loader(1), loader(2, magic=b"\0\0\0\0", tail=4096)
         self.back = self.path("published.tar")
         self.publish(self.old)
@@ -74,10 +84,10 @@ class OtaRelease(unittest.TestCase):
         bundle(self.path("in.tar"), files, manifest)
         argv = [sys.executable, rel.__file__, "--target", target, "--version", "1.20.0"]
         argv += ["--bundle", self.path("in.tar"), "--signer", SIGNER]
-        argv += ["--pubkey", os.environ["TEST_PUB"], "--out-dir", self.path("out")]
+        argv += ["--pubkey", self.path("release.pub"), "--out-dir", self.path("out")]
         argv += ["--loader-return-pin", self.path("pin.json")]
         argv += ["--loader-return-bundle", self.back] if back else []
-        env = {**os.environ, "OTA_SIGNING_KEY": key_hex(os.environ["TEST_KEY"])}
+        env = {**os.environ, "OTA_SIGNING_KEY": RELEASE_KEY}
         return subprocess.run([*argv, *extra], env=env, capture_output=True, text=True)
 
     def refused(self, r, why):
@@ -185,7 +195,7 @@ class OtaRelease(unittest.TestCase):
             for name, content in (("m", m), ("i", data)):
                 with open(self.path(name), "wb") as f:
                     f.write(content)
-            argv = [SIGNER, "verify", "--pubkey-file", os.environ["TEST_PUB"]]
+            argv = [SIGNER, "verify", "--pubkey-file", self.path("release.pub")]
             argv += ["--manifest", self.path("m"), "--in", self.path("i")]
             self.assertEqual(subprocess.run(argv, capture_output=True).returncode != 0, bool(ok))
 
@@ -206,6 +216,18 @@ class OtaRelease(unittest.TestCase):
         with open(os.path.join(os.environ["WORKFLOWS"], "release.yaml")) as f:
             text = f.read()
         self.assertIn("--loader-return-bundle _return/", text)
+
+    def test_only_the_pull_request_check_makes_test_packages(self):
+        """No workflow names the option; the one step that passes it (tools/ci/
+        updater_release_check.sh package) is run by test.yaml alone."""
+        users = []
+        for name in sorted(os.listdir(os.environ["WORKFLOWS"])):
+            with open(os.path.join(os.environ["WORKFLOWS"], name)) as f:
+                text = f.read()
+            self.assertNotIn("--test-packages", text, name)
+            if "updater_release_check.sh package" in text:
+                users.append(name)
+        self.assertEqual(users, ["test.yaml"])
 
 
 if __name__ == "__main__":

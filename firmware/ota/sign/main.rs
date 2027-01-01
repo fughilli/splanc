@@ -23,6 +23,8 @@
 //!       next record's hash (the last by 32 zero bytes).
 //!   ota_sign verify --pubkey HEX|--pubkey-file F --manifest M --in app.bin
 //!       Exit 0 when the manifest is signed by that key and matches the image.
+//!   ota_sign floor --version 1.20.0
+//!       The oldest version that release takes over the air; fails if it has no such floor.
 //!   ota_sign corrupt --in M --out M2
 //!       Flip a signature bit (tests: a manifest that must be refused).
 //!   ota_sign epoch --epoch N --revoke 0[,2] --key-id SIGNER --out rec.bin [key]
@@ -472,6 +474,18 @@ fn run() -> Result<(), String> {
             let vk = VerifyingKey::from_sec1_bytes(&unhex(&text)?).map_err(|e| format!("{f}: not a P-256 public key: {e}"))?;
             println!("{}", hex(vk.to_encoded_point(false).as_bytes()));
             Ok(())
+        }
+        "floor" => {
+            // The oldest version a release takes over the air. None at all is an error: the
+            // version is older than the floor, or a development build's.
+            let v = a.req("--version")?;
+            match manifest::version_floor(&v, true) {
+                0 => Err(format!("{v} would take any older firmware (the floor is {})", manifest::VERSION_FLOOR)),
+                f => {
+                    println!("{f}");
+                    Ok(())
+                }
+            }
         }
         "epoch" => {
             let key = signing_key(&a)?;

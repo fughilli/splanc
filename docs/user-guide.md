@@ -536,7 +536,7 @@ same frame.
   cleared, take each fixture out of the mesh yourself and create a new one: switch it off and on 6
   times, on for about 3 seconds each time. It blinks, and its first light pulses for 2 minutes. In
   that time open the fixture in the app and tap **Take it out of this mesh**. The switching alone
-  changes nothing.
+  changes nothing. It works on a locked kiosk too; that doesn't unlock it.
 
 ### Flashing firmware
 

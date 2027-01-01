@@ -136,6 +136,12 @@ a router that is gone fails nobody. An image that dies before `setup()` is still
 bootloader's to roll back. Safe start counts right behind the mark, so an image that crashes
 in the first steps of `setup()` still ends in a safe start or in the loader.
 
+The result is five entries, and the proven note is the last: a cut before it only repeats the
+trial. At every start that isn't on trial, an image without a result (none at all, still the loader's
+"installed", or its `pending` mark still set beside an "ok") writes all of them again after a good
+minute, so a cut or a full store never leaves it unproven until the next update. An image installed
+by cable gets its "ok" the same way.
+
 A failed trial also clears `app_ver`: the image stays valid, and the loader refuses a package
 older than a valid app's version, so the previous release could not be installed over it.
 The same holds for an image that runs but hasn't proved itself ("unconfirmed", or still on
@@ -578,6 +584,27 @@ or equal epoch is ignored. Neither value is ever lowered, and an NVS erase (USB
   N`) when they fix a vulnerability. Installing that release makes every older
   release uninstallable over the air on that device. A USB flash still works:
   physical access is trusted.
+
+- **The version floor** (`VERSION_FLOOR` in `firmware/ota/src/manifest.rs`, 1.20.0):
+  no image older than it is installed over the air, whatever `allow_downgrade`
+  says (also `security_floor`).
+  - It is compiled in, not stored: a storage reset can't clear it, and nothing
+    can be damaged. It applies while the installed app is 1.20.0 or later, isn't on trial, its last result
+    is `ok`, and nothing says that it can't start (three failed starts in a row, safe start's
+    notes): app and loader follow the same rule (`firmware/loader/version_floor.h`). In doubt
+    every correctly signed version is taken. A P4 leaves out the last result, which speaks of its
+    other slot.
+  - A 1.20.0 that hasn't proved itself must always be able to go back.
+  - It covers app packages. Loader packages are the app's to judge (`ota_ldr_write.h`).
+  - An image that is itself older or a development build applies none, so no
+    image refuses its own version. 1.20.5 still takes 1.20.0.
+  - A release can't be made without it: `ota_release.py` reads the finished images and
+    stops if one lacks the floor, was built as another version, or trusts a test key.
+- **A P4 lamp and its C6** (`C6_FLASHER_FLOOR`, 1.19.4): firmware before 1.19.4 can't talk to a C6 on
+  the layout with the small flasher, so a C6 update cut off later would leave the lamp without
+  Wi-Fi and Bluetooth. Such a lamp refuses it (`radio_layout`) before anything is written, whatever
+  `allow_downgrade` says and even while its own image is on trial. Only a C6 known to have the old
+  layout is exempt: a board with the IO9 wire whose front end, answering now, has no flasher.
 
 ### Runbook: planned rotation (`release` → `next`)
 

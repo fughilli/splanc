@@ -41,6 +41,7 @@ fn c(code: &str) -> *const c_char {
         "unknown_key" => c"unknown_key",
         "revoked_key" => c"revoked_key",
         "security_floor" => c"security_floor",
+        "radio_layout" => c"radio_layout",
         "bad_epoch" => c"bad_epoch",
         "stale_epoch" => c"stale_epoch",
         "bad_revocation" => c"bad_revocation",
@@ -110,6 +111,44 @@ pub unsafe extern "C" fn ota_manifest_parse(p: *const u8, len: usize, out: *mut 
 #[no_mangle]
 pub unsafe extern "C" fn ota_parse_version(s: *const c_char) -> u32 {
     crate::manifest::parse_version(str_or_empty(s)).unwrap_or(0)
+}
+
+/// The version floor an image applies: `own` is its version string, `proven` whether its trial
+/// start has passed (true in a loader).
+///
+/// # Safety
+/// `own` is null or a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn ota_version_floor(own: *const c_char, proven: bool) -> u32 {
+    crate::manifest::version_floor(str_or_empty(own), proven)
+}
+
+/// Null, or "radio_layout" if the P4 firmware offered can't talk to this lamp's C6
+/// (`session::check_c6_layout`). Checked before the signature: it only ever refuses.
+///
+/// # Safety
+/// `p` points to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ota_check_c6_layout(p: *const u8, len: usize, old_layout: bool) -> *const c_char {
+    let Some(m) = Manifest::decode(bytes(p, len)) else { return core::ptr::null() }; // on_begin says so
+    match session::check_c6_layout(&m, old_layout) {
+        Ok(()) => core::ptr::null(),
+        Err(r) => refusal(r),
+    }
+}
+
+/// Null, or "security_floor" if the package (an app or a loader image) is older than `floor`.
+/// Binding only once its signature was checked.
+///
+/// # Safety
+/// `p` points to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ota_check_floor(p: *const u8, len: usize, floor: u32) -> *const c_char {
+    let Some(m) = Manifest::decode(bytes(p, len)) else { return c("bad_manifest") };
+    match session::check_floor(&m, floor) {
+        Ok(()) => core::ptr::null(),
+        Err(r) => refusal(r),
+    }
 }
 
 /// The app's pre-check of an offer (before it reboots into the loader).

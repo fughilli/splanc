@@ -7999,7 +7999,7 @@ export type SafeStart = Message<"ledmapper.v1.SafeStart"> & {
 
   /**
    * It couldn't start normally even without its settings and waits for an update (the P4's
-   * bare start): it answers only hello, get_ota_status and an update (same version or newer);
+   * bare start): it answers only hello, get_ota_status and an update (of any signed version from 1.19.4 on);
    * anything else is refused with error code "bare_start". It tries a normal start again by
    * itself now and then while nothing is going on.
    *

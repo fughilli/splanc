@@ -200,7 +200,8 @@ unlock does not re-enable it; disable the kiosk first.
   and drops all unlocks. `kiosk status` (or bare `kiosk`) prints the state.
 - **Recovery without a cable** (`power_rhythm_core.h`, #2294): switching the lamp off and
   on in a set rhythm turns kiosk mode off and nothing else (on a lamp in a mesh the same rhythm also
-  opens the way out of it, mesh.md "The way out"). `set_kiosk_config.power_unlock`
+  opens the way out of it, mesh.md "The way out": it works while the kiosk is locked, whatever
+  `power_unlock` says, and leaves the lock on). `set_kiosk_config.power_unlock`
   (default on) switches this off; `kiosk_status` always reports it, so a missing field
   means firmware without it. Whoever can reach the switch can do it: that is the point,
   and the reason for the setting.

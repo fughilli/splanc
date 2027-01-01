@@ -10,6 +10,7 @@
 //! (for the encrypted-GTK KDE in message 3) is provided by [`ccmp`](crate::ccmp)
 //! via the [`KeyUnwrap`] hook, keeping this module free of a block cipher.
 
+use crate::rxpn::{GroupPn, PairPn};
 use crate::rx::{Buf, Overflow};
 
 pub type Nonce = [u8; 32];
@@ -371,8 +372,13 @@ pub struct Supplicant {
     // key installs the new one under the other key id and may keep sending under the old
     // one until every station has the new one (or switch at once, before we have it), so
     // both stay usable until the next change.
-    groups: [GroupKey; 2],
+    pub(crate) groups: [GroupKey; 2],
     replay: [u8; 8], // last received replay counter, echoed in our reply
+    /// The highest replay counter of a message whose MIC was right.
+    proven: Option<[u8; 8]>,
+    /// Received packet numbers under the pairwise key and each of `groups` ([`crate::rxpn`]).
+    pub(crate) rx_pair: PairPn,
+    pub(crate) rx_groups: [GroupPn; 2],
 }
 
 impl Supplicant {
@@ -386,6 +392,9 @@ impl Supplicant {
             ptk: Ptk::default(),
             groups: [GroupKey::EMPTY; 2],
             replay: [0; 8],
+            proven: None,
+            rx_pair: PairPn::NEW,
+            rx_groups: [GroupPn::NEW; 2],
         }
     }
 
@@ -401,29 +410,32 @@ impl Supplicant {
         }
     }
 
-    /// The group key the AP sends under key id `id`, if we hold it.
-    pub fn group_key(&self, id: u8) -> Option<&[u8; 16]> {
-        self.groups.iter().find(|g| g.id == id).map(|g| &g.key)
+    /// Which slot holds the key the AP sends under key id `id`.
+    pub(crate) fn group_slot(&self, id: u8) -> Option<usize> {
+        self.groups.iter().position(|g| g.id == id)
     }
 
     /// Install the group key `key` for key id `id` (message 3 and the group key handshake).
     /// A new id moves the newest key to the second slot (the AP may still send under it);
-    /// a new key under the newest id replaces it; the same key again changes nothing. A
-    /// key shorter than CCMP's 16 bytes is refused.
-    pub(crate) fn set_gtk(&mut self, id: u8, key: &[u8]) {
+    /// a new key under the newest id replaces it. A key shorter than CCMP's 16 bytes is
+    /// refused. A key we still hold, in either slot and under whatever id, keeps its packet
+    /// numbers and is held once.
+    /// `rsc`: the Key RSC, where a new key's numbers start.
+    pub(crate) fn set_gtk(&mut self, id: u8, key: &[u8], rsc: &[u8]) {
         if key.len() < 16 {
             return;
         }
         let mut k = [0u8; 16];
         k.copy_from_slice(&key[..16]);
         let g = GroupKey { key: k, id: id & 0x03 };
-        if self.groups[0] == g {
-            return;
-        }
-        if self.groups[0].id != g.id {
+        let held = self.groups.iter().position(|h| h.id != GroupKey::NONE && h.key == k);
+        let rx = held.map_or_else(|| GroupPn::after(rsc), |i| self.rx_groups[i]);
+        if held == Some(1) || (held.is_none() && self.groups[0].id != g.id) {
             self.groups[1] = self.groups[0];
+            self.rx_groups[1] = self.rx_groups[0];
         }
         self.groups[0] = g;
+        self.rx_groups[0] = rx;
     }
 
     /// Feed a received EAPOL-Key frame. On M1 derives the PTK and emits M2; on M3
@@ -432,17 +444,30 @@ impl Supplicant {
         let Some(k) = EapolKey::parse(frame) else {
             return Step::Ignored;
         };
+        // A key message counts once
+        // (802.11's replay counter, noted when the MIC is right).
+        let mut replay = [0u8; 8];
+        replay.copy_from_slice(&frame[EAPOL_HDR + 5..EAPOL_HDR + 13]); // big-endian: compares as bytes
+        if self.proven.is_some_and(|p| replay <= p) {
+            return Step::Ignored;
+        }
         // Echo the peer's replay counter in our reply (real authenticators require
         // M2/M4 to carry M1/M3's replay counter). It sits at descriptor offset 5..13.
-        self.replay.copy_from_slice(&frame[EAPOL_HDR + 5..EAPOL_HDR + 13]);
         let has_mic = k.key_info & KEY_INFO_MIC != 0;
         let ver = k.key_info & 0x0007; // key-descriptor version to echo
+        let rsc = &frame[EAPOL_HDR + 61..EAPOL_HDR + 69]; // the group key's last packet number
         if !has_mic && k.key_info & KEY_INFO_ACK != 0 {
+            // On a link that is up, a message 1 doesn't touch the keys.
+            if self.state == HsState::Done {
+                return Step::Ignored;
+            }
+            self.replay = replay;
             // Message 1: ANonce, no MIC. Derive the PTK and emit M2 (carries the
             // pairwise key type + the STA's RSN IE in the key data).
             let mut anonce = [0u8; 32];
             anonce.copy_from_slice(k.nonce);
             self.ptk = derive_ptk(&self.pmk, &self.aa, &self.sa, &anonce, &self.snonce);
+            self.rx_pair = PairPn::NEW; // a new key; no data is taken under it before message 3
             self.state = HsState::PtkStart;
             let snonce = self.snonce;
             return match self.build_reply(
@@ -459,18 +484,24 @@ impl Supplicant {
             };
         }
         if has_mic && k.key_info & KEY_INFO_INSTALL != 0 {
-            // Message 3: verify MIC over the frame, then unwrap the GTK KDE.
+            // Message 3: verify MIC over the frame, then unwrap the GTK KDE. Before message 1
+            // there is no key yet.
+            if self.state == HsState::Idle {
+                return Step::Ignored;
+            }
             if !self.verify_mic(frame) {
                 self.state = HsState::Failed;
                 return Step::Ignored;
             }
+            self.replay = replay;
+            self.proven = Some(replay);
             // Real M3 key data holds several wrapped KDEs (GTK + IGTK + padding), not
             // just one — so decrypt into a full-size buffer and walk the KDE list for
             // the GTK KDE (OUI 00-0f-ac, data type 1) rather than assuming a lone KDE.
             let mut kd_buf = [0u8; 128];
             if let Ok(n) = unwrap.aes_unwrap(&self.ptk.kek, k.key_data, &mut kd_buf) {
                 if let Some((id, gtk)) = find_gtk_kde(&kd_buf[..n]) {
-                    self.set_gtk(id, gtk);
+                    self.set_gtk(id, gtk, rsc);
                 }
             }
             let empty = [0u8; 32]; // M4 carries no nonce and no key data
@@ -507,10 +538,12 @@ impl Supplicant {
             if !self.verify_mic(frame) {
                 return Step::Ignored; // a bad group msg must not fail the whole supplicant
             }
+            self.replay = replay;
+            self.proven = Some(replay);
             let mut kd_buf = [0u8; 128];
             if let Ok(n) = unwrap.aes_unwrap(&self.ptk.kek, k.key_data, &mut kd_buf) {
                 if let Some((id, gtk)) = find_gtk_kde(&kd_buf[..n]) {
-                    self.set_gtk(id, gtk);
+                    self.set_gtk(id, gtk, rsc);
                 }
             }
             let empty = [0u8; 32]; // group M2 carries no nonce and no key data
@@ -540,6 +573,7 @@ impl Supplicant {
             return None;
         }
         self.replay.copy_from_slice(replay);
+        self.proven = Some(self.replay);
         let ver = k.key_info & 0x0007;
         self.build_reply(KEY_INFO_KEY_TYPE | KEY_INFO_MIC | KEY_INFO_SECURE | ver, &[0u8; 32], &[], out)
             .ok()
