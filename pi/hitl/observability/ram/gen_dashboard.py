@@ -396,6 +396,10 @@ def build() -> dict:
         10,
     )
 
+    two = lambda flash, ram: [  # noqa: E731
+        ov(flash, ("color", {"mode": "fixed", "fixedColor": "orange"})),
+        ov(ram, ("color", {"mode": "fixed", "fixedColor": "blue"})),
+    ]
     daily = lambda *cols: target(  # noqa: E731
         "ram-daily.json", "$", [col("t", "time", "timestamp"), *cols]
     )
@@ -411,8 +415,8 @@ def build() -> dict:
             description="C6 player, after the day's last main build. Flash: the app image's room to the image "
             "size gate, which itself keeps 64 KiB of the update slot free. RAM: predicted boot heap minus what "
             "1024+1024 LEDs need.",
-            steps=[{"color": "transparent", "value": None}, {"color": "red", "value": 0}],
             decimals=1,
+            overrides=two("flash, to the image size gate", "RAM at boot, above the 1024+1024 need"),
         ),
         12,
         8,
@@ -426,8 +430,9 @@ def build() -> dict:
                     col("ram_days", "RAM at boot", "number"),
                 )
             ],
-            unit="d",
+            unit="suffix: days",
             decimals=0,
+            overrides=two("flash", "RAM at boot"),
             description="How hard it is to add a feature right now: the room left ÷ what commits added per day "
             "over the last 7 days, savings not counted. Low = the next features need space freed first. Empty "
             "until a week of builds is on record.",
@@ -485,7 +490,11 @@ def build() -> dict:
                 sort=("added", True),
                 description="C6 player, summed over every main build of the week. Objects and symbols: the "
                 "'Top objects' and 'What changed vs baseline' tables below.",
-                overrides=[bar_override("added"), delta_override("net")],
+                overrides=[
+                    delta_override("net"),
+                    ov("component", ("custom.width", 300)),
+                    *(ov(c, ("custom.width", 90)) for c in ("added", "freed", "size now")),
+                ],
             ),
             12,
             9,
