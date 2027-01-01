@@ -459,7 +459,10 @@ def verdict_short(
     phases: dict, resets: dict[str, list[str]], errors: dict[str, str]
 ) -> tuple[bool, list[str]]:
     """The links as shipped: c listed and invited over Bluetooth, joined, every link between
-    lamps down within SHORT_LINK_S, none later, then control 8/8 (over Wi-Fi: there is no link)."""
+    lamps down within SHORT_LINK_S, none later, then control 8/8 (over Wi-Fi: there is no link).
+    A link to a lamp that is not part of the test (`own`: the test's boards) has the same time
+    limit, but it is no proof of the invite's link and may come later: lamps of other tests are
+    in Bluetooth range, and a look at one that has just started is normal."""
     g = Gate()
     for k, v in errors.items():
         g.reasons.append(f"phase {k} raised {v}")
@@ -475,14 +478,21 @@ def verdict_short(
     g.need(i.get("c_mesh_id") == i.get("mesh_id"), "c joined another mesh")
     s = phases.get("short", {})
     links = s.get("links") or {}
-    g.need(any(links.values()), "no link between lamps seen: the invite went another way")
+    own = set(s.get("own") or [])
+    now = s.get("now") or {}
+    g.need(
+        any(x["peer"] in own for spans in links.values() for x in spans),
+        "no link between the test's lamps seen: the invite went another way",
+    )
     for d, spans in links.items():
         for x in spans:
-            if x["down"] is None:
+            if x["down"] is None and x["peer"] in own:
                 g.reasons.append(f"{d}: a link to {x['peer']} is still up")
-            elif x["down"] - x["up"] > SHORT_LINK_S + SHORT_SLACK_S:
-                g.reasons.append(f"{d}: a link lasted {x['down'] - x['up']:.1f} s")
-    later = {d: n for d, n in (s.get("later") or {}).items() if n}
+                continue
+            held = (now.get(d, float("inf")) if x["down"] is None else x["down"]) - x["up"]
+            if held > SHORT_LINK_S + SHORT_SLACK_S:
+                g.reasons.append(f"{d}: a link to {x['peer']} lasted {held:.1f} s")
+    later = {d: n for d, v in (s.get("later") or {}).items() if (n := [x for x in v if x in own])}
     g.need(not later, f"links made after the invite: {later}")
     c = phases.get("control", {})
     g.need(

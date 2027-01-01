@@ -261,12 +261,13 @@ def test_verdict_ble():
 
 
 def test_verdict_short():
-    """The links as shipped: short, and none after the invite."""
+    """The links as shipped: short, and none between the test's lamps after the invite."""
     key = {"via": VIA_BLE, "key_hash": b"k" * 16, "nonce": 7, "node": 3}
     assert invitable(key)
     span = {"peer": "c0:00", "up": 10.0, "down": 14.0}
+    foreign = {"peer": "f0:00", "up": 70.0, "down": 74.2}
 
-    def phases(spans=(span,), later=0, **invite):
+    def phases(spans=(span,), later=(), **invite):
         return {
             "form": {"formed": True},
             "nearby": {"entry": key},
@@ -277,17 +278,33 @@ def test_verdict_short():
                 "mesh_id": 5,
                 **invite,
             },
-            "short": {"links": {"b": list(spans), "c": []}, "later": {"b": later, "c": 0}},
+            "short": {
+                "links": {"b": list(spans), "c": []},
+                "later": {"b": list(later), "c": []},
+                "own": ["a0:00", "b0:00", "c0:00"],
+                "now": {"b": 90.0, "c": 90.0},
+            },
             "control": {"sent": 8, "ok": 8},
             "touch": {"held": 1, "joined_untouched": False, "joined": True},
         }
 
     assert verdict_short(phases(), {}, {}) == (True, [])
+    # A lamp of another test started nearby: a look at it, over or still going, is normal.
+    assert verdict_short(phases(spans=(span, foreign), later=["f0:00"]), {}, {}) == (True, [])
+    just_up = {**foreign, "up": 88.0, "down": None}
+    assert verdict_short(phases(spans=(span, just_up), later=["f0:00"]), {}, {})[0]
+    unknown = phases()
+    del unknown["short"]["own"]
     for bad in (
+        unknown,
         phases(spans=()),
+        phases(spans=(foreign,)),  # no proof that the invite went over Bluetooth
+        phases(spans=(span, {**foreign, "down": 93.0})),
+        phases(spans=(span, {**foreign, "up": 60.0, "down": None})),
         phases(spans=({**span, "down": None},)),
         phases(spans=({**span, "down": 40.0},)),
-        phases(later=1),
+        phases(later=["c0:00"]),
+        phases(later=["f0:00", "c0:00"]),
         phases(joined=False),
         {**phases(), "touch": {"held": 1, "joined_untouched": True, "joined": True}},
         {**phases(), "touch": {"held": 0, "joined": True}},

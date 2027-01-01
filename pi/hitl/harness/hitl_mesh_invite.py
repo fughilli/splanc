@@ -90,7 +90,7 @@ from hitl_mesh_gateway import Gw, mesh_send
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_apply_at_skew_core import agreement, ap_pairs
-from mesh_ble_proof_core import link_spans
+from mesh_ble_proof_core import ble_address, link_spans
 from mesh_gang import acquire_gang
 from mesh_invite_core import (
     CAMP_RE,
@@ -297,9 +297,11 @@ def run(args: argparse.Namespace) -> int:
 
         # ---- flash (littlefs erased: no mesh state) + boot + the rig AP + the effect -------
         boot: dict[str, str] = {}
+        addr: dict[str, str] = {}  # each board's Bluetooth address
 
         def flash(d: TimeDut) -> None:
             boot[d.label] = _flash(d.res, bundle, d.label)
+            addr[d.label] = ble_address(boot[d.label])
 
         ts = [threading.Thread(target=flash, args=(d,)) for d in duts]
         for t in ts:
@@ -307,7 +309,7 @@ def run(args: argparse.Namespace) -> int:
         for t in ts:
             t.join()
         for d in duts:
-            if d.label not in boot:
+            if d.label not in addr:
                 raise SystemExit(f"[mesh_invite] {d.label}: flash did not complete")
             if not ble_advertising(boot[d.label]):
                 p = d.res.ssh("hitl-monitor --reset --seconds 12", capture=True, timeout=90)
@@ -874,12 +876,23 @@ def run(args: argparse.Namespace) -> int:
             return link_spans(d.since_timed(start[d.label]))
 
         async def short(p: dict) -> None:
-            """Links between lamps end by themselves, and none comes later."""
+            """Links between the test's lamps end by themselves, and none comes later. Lamps of
+            other tests are in Bluetooth range: a short look at one may come at any time."""
             await asyncio.sleep(SHORT_LINK_S + 5.0)
             first = {d.label: spans(d) for d in duts}
             await asyncio.sleep(args.short_quiet_s)
             p["links"] = {d.label: spans(d) for d in duts}
-            p["later"] = {d.label: len(p["links"][d.label]) - len(first[d.label]) for d in duts}
+            p["now"] = {
+                d.label: max(
+                    (t for t, _ in d.since_timed(start[d.label]) if t is not None), default=0
+                )
+                for d in duts
+            }
+            p["own"] = sorted(addr.values())
+            p["later"] = {
+                d.label: [x["peer"] for x in p["links"][d.label][len(first[d.label]) :]]
+                for d in duts
+            }
 
         async def touch_short(p: dict) -> None:
             """An invite outside the pairing window, over a short link: held until the touch."""
