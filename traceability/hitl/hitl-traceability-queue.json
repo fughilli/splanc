@@ -213,6 +213,18 @@
       "provided_level": "hitl"
     },
     {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite_short failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:mesh_invite_short",
+      "message": "//pi/hitl/harness:mesh_invite_short#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ap_drop declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
@@ -516,12 +528,6 @@
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite_short declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {

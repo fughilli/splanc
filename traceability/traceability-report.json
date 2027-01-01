@@ -24,7 +24,7 @@
     "test_cases_owned": 1190,
     "test_cases_unowned": 5839,
     "test_cases_quarantined": 0,
-    "gaps": 256
+    "gaps": 257
   },
   "attribution": {
     "mode": "model",
@@ -8993,18 +8993,6 @@
         "severity": "warning",
         "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
         "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
-        "entities": [
-          "PR-36"
-        ],
-        "declared": [
-          "PR-36"
-        ]
-      },
-      {
-        "code": "unclaimed-tag",
-        "severity": "warning",
-        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite_short declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite_short",
         "entities": [
           "PR-36"
         ],
@@ -23883,12 +23871,11 @@
       "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_invite_short",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "failed",
       "level": "hitl",
-      "declared": [
-        "PR-36"
-      ],
-      "file": "pi/hitl/ci/hitl_verdict.py"
+      "declared": [],
+      "file": "pi/hitl/ci/hitl_verdict.py",
+      "message": "test failed: bazel FAILED"
     },
     {
       "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
@@ -25584,10 +25571,10 @@
       "path": "[target]",
       "owner": null,
       "via": null,
-      "status": "passed",
+      "status": "error",
       "declared": [],
-      "synthetic": true,
-      "flaky": true
+      "message": "exited with error code 1",
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/harness:mesh_invite_short_imports#[target]",
@@ -100487,6 +100474,18 @@
       "route": "autonomous"
     },
     {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/ci:hitl_verdict",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite_short failed and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unattributed-failure",
+      "entity": "//pi/hitl/harness:mesh_invite_short",
+      "message": "//pi/hitl/harness:mesh_invite_short#[target] error and is owned by no requirement",
+      "route": "autonomous"
+    },
+    {
       "kind": "unclaimed-tag",
       "entity": "PR-28",
       "message": "//firmware/player_app:starvation_guard_test#starvation_guard_test::a_runaway_shade_in_either_effect_of_a_crossfade_stays_bounded_per_led declares PR-28, but no claim selects it (attribution: model); add a selector for it to PR-28, or drop the tag",
@@ -100796,12 +100795,6 @@
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unclaimed-tag",
-      "entity": "PR-36",
-      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite_short declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
