@@ -3,10 +3,153 @@
  "product": "app",
  "releases": [
   {
+   "version": "1.25.1",
+   "tag": "app-v1.25.1",
+   "name": "app-v1.25.1",
+   "date": "2027-01-01T11:44:47Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.25.1",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "p",
+     "c": [
+      "Fixes saving to a whole mesh. Lamps need no update for this."
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Fixed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Saving to the whole mesh works on the first tap"
+         ]
+        },
+        " after a reconnect, after a lamp restart, or after another device looked at the mesh. Before, it could fail with \"this connection cannot control the mesh\" until the app had connected to the lamp again. This applies to loops, schedules, scenes and kiosk settings. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/issues/2674"
+         },
+         "c": [
+          "#2674"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "\"Saving the loop…\" appears at once"
+         ]
+        },
+        " when you tap Save. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/issues/2674"
+         },
+         "c": [
+          "#2674"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "If no other lamp of the mesh answers,"
+         ]
+        },
+        " the app says so and saves nothing, so you can try again. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/issues/2674"
+         },
+         "c": [
+          "#2674"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "If saving fails, you see the reason once,"
+         ]
+        },
+        " on the page where you save. Before, the same message also covered the buttons. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/issues/2674"
+         },
+         "c": [
+          "#2674"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Known issue"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "If a second app or an AI assistant uses the same lamp while you save to the whole mesh, saving can still fail, or the app can report an error although it was saved. Close the other one, check whether it was saved, and save again if not. The fix for this is part of the lamp's firmware and comes in a version after 1.20.0. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/issues/2674"
+         },
+         "c": [
+          "#2674"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.25.0",
    "tag": "app-v1.25.0",
    "name": "app-v1.25.0",
-   "date": "2026-12-31T20:29:47Z",
+   "date": "2026-12-31T23:05:01Z",
    "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.25.0",
    "prerelease": false,
    "body": [
