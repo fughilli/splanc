@@ -3,7 +3,7 @@
 Notable changes, newest first. Each entry links the PRs and the doc that covers
 it in depth. The full history is in the git log and [`WORKLOG.md`](../WORKLOG.md).
 
-## December 2026
+## January 2027
 
 ### Firmware 1.20.0
 
@@ -112,6 +112,8 @@ together.
   join one, even with "Join anyway". Set a lower LED count (for example 700), restart the lamp,
   let it join, then set the count back. Lamps already in a mesh aren't affected. (#2665)
 - Very heavy effects can run slower while a lamp has a lot of network traffic. (#2672)
+
+## December 2026
 
 ### App 1.25.0
 
