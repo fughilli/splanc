@@ -231,6 +231,10 @@ test("provision, unlock on connect, and a refused re-provision", async () => {
   fx.state.meshS = held.notAfter - 60;
   assert.equal(await ensureUnlocked(fx, lookup), true);
   assert.equal(fx.grants.length, 2);
+  // The gateway refused a send although it reports that session: a new grant all the same.
+  fx.state.meshS = 100;
+  assert.equal(await ensureUnlocked(fx, lookup, undefined, { fresh: true }), true);
+  assert.equal(fx.grants.length, 3);
   // A mesh this app doesn't hold: nothing sent.
   const other = new FakeFixture();
   other.state = { on: true, member: true, meshId: 99, adminKey: true, node: 1, deviceKey: GK };

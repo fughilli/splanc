@@ -53,7 +53,7 @@ import {
 import { secondsLabel } from "../../net/schedule";
 import { normalizeStoredEffects, storeErrorText, type StoredEffects } from "../../net/effectStore";
 import type { StoredEffectListMessage } from "../../net/proto";
-import { GroupOutcome, sendToGroup, targetWords, writeTarget, type GroupClient, type MemberOutcome } from "../../net/groupWrite";
+import { GroupOutcome, readyForGroup, sendToGroup, targetWords, writeTarget, type GroupClient, type MemberOutcome } from "../../net/groupWrite";
 import { noteMissed } from "./missedWrites";
 import type { MeshResultInfo } from "../../net/mesh";
 import type { ClientMessage } from "@ledmapper/protocol";
@@ -863,6 +863,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     step = "saving";
     const o = isGroup() ? new GroupOutcome() : null;
     try {
+      if (o) await readyForGroup(c);
       await storeMissing(o);
       await writeLoop(o);
       if (andPlay) await play(o);

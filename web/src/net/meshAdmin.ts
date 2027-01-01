@@ -177,18 +177,20 @@ export function unlockedSession(c: object): (Unlocked & { meshId: number }) | nu
 
 /** Unlock `c` if its fixture is in a mesh this app administers and the connection holds no
  * live session (or one about to expire). Quiet: returns false when there is nothing to do or
- * the fixture refused (the caller shows the state it reads). */
+ * the fixture refused (the caller shows the state it reads). `fresh`: the gateway just refused
+ * a send as locked, so sign a new grant even if the session it reports looks live. */
 export async function ensureUnlocked(
   c: MeshAdminClient & object,
   lookup: (meshId: number) => Promise<{ signer: MeshAdminSigner; delegation?: Uint8Array | null } | null>,
   state?: MeshStateInfo,
+  opts: { fresh?: boolean } = {},
 ): Promise<boolean> {
   const s = state ?? (await c.getMesh());
   if (!isMemberOf(s) || !s.adminKey) return false;
   const meshId = (s.meshId ?? 0) >>> 0;
   const held = unlockedBy.get(c);
   const live = !!s.session && held !== undefined && held.session === s.session && held.meshId === meshId;
-  if (live && (s.meshS ?? 0) + GRANT_RENEW_S < held.notAfter) return true;
+  if (!opts.fresh && live && (s.meshS ?? 0) + GRANT_RENEW_S < held.notAfter) return true;
   const k = await lookup(meshId);
   if (!k) return false;
   try {

@@ -16,6 +16,7 @@ import type { MeshAdminSigner } from "../net/meshKeys";
 import { ensureUnlocked, type MeshAdminClient } from "../net/meshAdmin";
 import { setMeshLargeSender, type MeshResultInfo, type MeshStateInfo } from "../net/mesh";
 import { meshLargeShare } from "../net/meshEffect";
+import { setGroupUnlock } from "../net/groupWrite";
 import { meshStore } from "./meshStore";
 
 setMeshLargeSender({
@@ -34,6 +35,9 @@ export async function meshSignerLookup(meshId: number): Promise<{ signer: MeshAd
     return null;
   }
 }
+
+// A save to the whole mesh (a loop, a schedule) on a connection whose session is gone.
+setGroupUnlock((c, { fresh }) => ensureUnlocked(c as MeshAdminClient & object, meshSignerLookup, undefined, { fresh }));
 
 const RENEW_CHECK_MS = 10 * 60 * 1000;
 

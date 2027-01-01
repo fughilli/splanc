@@ -125,10 +125,29 @@ export class GroupOutcome {
   }
 }
 
-/** Send one message to the whole mesh and fold the answers into `out`. Throws when the
- * gateway refused it outright (locked, busy, too big): nothing was applied anywhere. */
+/** Opens this connection's admin session on the mesh (store/meshSession.ts): `fresh` signs a
+ * new grant whatever session the fixture reports. False: this phone can't, or it was refused. */
+export type GroupUnlock = (c: object, opts: { fresh: boolean }) => Promise<boolean>;
+let groupUnlock: GroupUnlock | null = null;
+export function setGroupUnlock(fn: GroupUnlock | null): void {
+  groupUnlock = fn;
+}
+
+/** Before a run of group writes: make sure the connection still holds its admin session (a
+ * reconnect or a restarted lamp ends it). Quiet: a write that is refused says why. */
+export async function readyForGroup(c: object): Promise<void> {
+  await groupUnlock?.(c, { fresh: false }).catch(() => false);
+}
+
+/** Send one message to the whole mesh and fold the answers into `out`. Refused because the
+ * connection's admin session is gone, it unlocks the mesh again and sends it once more (a
+ * refusal applied nothing). Throws when the gateway refused it outright (still locked, busy,
+ * too big): nothing was applied anywhere. */
 export async function sendToGroup(c: GroupClient, inner: ClientMessage, out: GroupOutcome, timeoutMs = 4000): Promise<void> {
-  const r = await c.meshSend(inner, { timeoutMs });
+  let r = await c.meshSend(inner, { timeoutMs });
+  if (meshResultCode(r) === "MESH_SEND_LOCKED" && (await groupUnlock?.(c, { fresh: true }).catch(() => false))) {
+    r = await c.meshSend(inner, { timeoutMs });
+  }
   if (meshResultCode(r) !== null) throw new Error(meshResultError(r) ?? "the mesh refused it");
   out.add(r, c.meshState?.node ?? 0);
 }
