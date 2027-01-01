@@ -1,6 +1,8 @@
 /**
  * How an effect is getting on, in words, for the control that started it (net/effectLane.ts):
- * "Starting on 3 lamps…", "Next: Pulse", "Playing on 2 of 3 lamps · Kitchen didn't answer".
+ * "Starting on 3 lamps…", "Next: Pulse", "Playing on 2 of 3 lamps so far · Kitchen
+ * hasn't answered yet". A lamp that answers later, or gets the effect when it is back, isn't
+ * reported to the app (the gateway only logs it), so the words leave that open.
  */
 
 import type { EffectProgress } from "../net/effectLane";
@@ -31,8 +33,8 @@ export function progressWords(p: EffectProgress, w: ProgressWords): string {
       const silent = missed.filter((m) => !m.answered).map((m) => w.nameOf(m.node));
       const not = missed.filter((m) => m.answered).map((m) => w.nameOf(m.node));
       return [
-        `${on} ${p.took} of ${p.lamps} lamps`,
-        ...(silent.length ? [`${names(silent)} didn't answer`] : []),
+        `${on} ${p.took} of ${p.lamps} lamps${silent.length ? " so far" : ""}`,
+        ...(silent.length ? [`${names(silent)} ${silent.length > 1 ? "haven't" : "hasn't"} answered yet`] : []),
         ...(not.length ? [`${names(not)} couldn't play it`] : []),
       ].join(" · ");
     }

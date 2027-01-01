@@ -135,7 +135,7 @@ test("a lamp that answers late: the sheet takes the failure back by itself", asy
   }
 });
 
-test("a mesh: the sheet says how many lamps play it, and that one didn't answer", async () => {
+test("a mesh: the sheet says how many lamps play it, and that one hasn't answered", async () => {
   let refuse = false;
   const client = {
     isConnected: true,
@@ -152,7 +152,7 @@ test("a mesh: the sheet says how many lamps play it, and that one didn't answer"
     appState.setDemoConnection(client, { state: "connected", text: "connected", certUrl: null, error: null });
     openEffectTune({} as Router, example, async () => undefined);
     await flushAsync();
-    assert.match(sheet(), /Playing on 2 of 3 lamps · .+ didn't answer/);
+    assert.match(sheet(), /Playing on 2 of 3 lamps so far · .+ hasn't answered yet/);
     document.querySelector<HTMLButtonElement>('.k-sheet button[title="Close"]')?.click();
     refuse = true;
     openEffectTune({} as Router, example, async () => undefined);

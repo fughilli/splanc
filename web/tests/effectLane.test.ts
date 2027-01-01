@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  AGAIN_MS, ALONE_MS, EffectLane, EffectNotPlayed, EffectReplaced, SHARE_MS, SWITCH_MS, WAIT_MS,
+  AGAIN_MS, ALONE_MS, EffectLane, EffectNotPlayed, EffectReplaced, FETCH_LONGEST_MS, FETCH_MS, REPORT_MS, SWITCH_MS, WAIT_MS,
   type EffectProgress, type LaneJob,
 } from "../src/net/effectLane";
 import { progressWords } from "../src/ui/effectProgress";
@@ -106,7 +106,7 @@ test("it only says what the lamps reported", async () => {
   assert.equal(r.told.at(-1), "a: Starting on 3 lamps…");
   await r.report("a", "MESH_MEMBER_MISSING");
   await r.pass(SWITCH_MS);
-  assert.equal(r.told.at(-1), "a: Playing on 2 of 3 lamps · Kitchen didn't answer");
+  assert.equal(r.told.at(-1), "a: Playing on 2 of 3 lamps so far · Kitchen hasn't answered yet");
   r.play("b");
   await settle();
   await r.report("b", 3);
@@ -118,10 +118,10 @@ test("it only says what the lamps reported", async () => {
   await settle();
   await r.report("c");
   await r.pass(SWITCH_MS);
-  assert.equal(r.told.at(-1), "c: Playing on 3 of 4 lamps · Lamp 4 didn't answer");
+  assert.equal(r.told.at(-1), "c: Playing on 3 of 4 lamps so far · Lamp 4 hasn't answered yet");
   // No report at all.
   r.play("d");
-  await r.pass(SHARE_MS);
+  await r.pass(FETCH_LONGEST_MS + REPORT_MS);
   assert.equal(r.told.at(-1), "d: Sent to 4 lamps");
   // Nobody else there.
   r.state.alone = true;
@@ -240,7 +240,7 @@ test("a stored look doesn't hold up the next tap", async () => {
   await settle();
   assert.deepEqual(r.sent, ["look", "b"]);
   await r.report("look", "MESH_MEMBER_MISSING");
-  assert.ok(r.told.includes("look: Playing on 2 of 3 lamps · Kitchen didn't answer"));
+  assert.ok(r.told.includes("look: Playing on 2 of 3 lamps so far · Kitchen hasn't answered yet"));
 });
 
 test("a measurement goes on once the connected lamp has it; the next effect still waits for the others", async () => {
@@ -253,4 +253,82 @@ test("a measurement goes on once the connected lamp has it; the next effect stil
   assert.deepEqual(r.sent, ["a"]);
   await r.report("a");
   assert.deepEqual(r.sent, ["a", "b"]);
+});
+
+/** The gateway as its firmware does it, with one lamp out of reach: the others wait for that one
+ * as long as the app said, switch 0.25 s later, and the report comes when its 3 s to answer are up.
+ * Only until the switch is ordered does it refuse another effect. */
+function missingOne(fetchMs: number | undefined) {
+  const r = rig();
+  let clock = 0;
+  const plays: { name: string; at: number }[] = [];
+  const due: { at: number; fn: () => void }[] = [];
+  let busyUntil = 0;
+  const tap = (name: string): { end: string } => r.play(name, {
+    ...(fetchMs === undefined ? {} : { fetchMs }),
+    send: async (shared) => {
+      if (clock < busyUntil) throw "busy";
+      const op = 100 + r.sent.length;
+      shared(op);
+      r.sent.push(name);
+      busyUntil = clock + (fetchMs ?? FETCH_LONGEST_MS);
+      due.push({ at: busyUntil + 250, fn: () => void plays.push({ name, at: clock }) });
+      due.push({ at: busyUntil + 3000, fn: () => r.lane.onResult({ opId: op, members: [{ node: 2, status: "MESH_MEMBER_OK" }, { node: 3, status: "MESH_MEMBER_MISSING" }] } as never) });
+      return name;
+    },
+  });
+  const until = async (at: number): Promise<void> => {
+    for (; clock < at; clock += 10) {
+      for (const d of due.filter((x) => x.at <= clock)) {
+        due.splice(due.indexOf(d), 1);
+        d.fn();
+      }
+      await r.pass(10);
+    }
+  };
+  return { ...r, tap, until, plays };
+}
+
+test("one lamp out of reach: the others play the last of three taps within 2 s, and then it is named", async () => {
+  const r = missingOne(FETCH_MS);
+  const a = r.tap("a");
+  await r.until(2260);
+  const b = r.tap("b");
+  await r.until(4250);
+  const c = r.tap("c");
+  await r.until(12_000);
+  assert.deepEqual(r.plays.map((p) => p.name), ["a", "b", "c"]);
+  const took = r.plays[2]!.at - 4250;
+  assert.ok(took <= 2000, `${took} ms`);
+  assert.deepEqual([a.end, b.end, c.end], ["replaced", "replaced", "plays"]);
+  assert.equal(r.told.at(-1), "c: Playing on 2 of 3 lamps so far · Kitchen hasn't answered yet");
+  // The report on an overtaken one says nothing any more.
+  assert.ok(!r.told.some((t) => /^[ab]: Playing/.test(t)), r.told.join("; "));
+});
+
+test("one lamp out of reach, tapped right after another: the last still plays soon", async () => {
+  const r = missingOne(FETCH_MS);
+  r.tap("a");
+  await r.until(100);
+  r.tap("b");
+  await r.until(200);
+  r.tap("c");
+  await r.until(9000);
+  assert.deepEqual(r.plays.map((p) => p.name), ["a", "c"]);
+  assert.ok(r.plays[1]!.at <= 2 * (FETCH_MS + SWITCH_MS) + 50, `${r.plays[1]!.at} ms`);
+});
+
+test("only a newer effect for the same deck overtakes: the rest waits for the report", async () => {
+  const r = missingOne(FETCH_MS);
+  const a = r.tap("a");
+  await r.until(100);
+  // A lamp that still fetches `a` would put it over a small change, and holds one effect at a time.
+  r.play("look", { small: true });
+  r.play("deck b", { decks: [1] });
+  await r.until(FETCH_MS + 2900);
+  assert.deepEqual(r.sent, ["a"]);
+  assert.equal(a.end, "");
+  await r.until(FETCH_MS + 3600);
+  assert.ok(r.sent.includes("look"));
+  assert.equal(a.end, "plays");
 });
