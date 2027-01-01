@@ -105,6 +105,39 @@ pub fn version_number(major: u32, minor: u32, patch: u32) -> Option<u32> {
     Some(major * 1_000_000 + minor * 1_000 + patch)
 }
 
+/// The oldest firmware that may be installed over the air (D-993): 1.20.0. Raise it only on
+/// purpose; every later release can still go back to this one.
+pub const VERSION_FLOOR: u32 = 1_020_000;
+
+/// The first P4 firmware that can update and recover a C6 on the layout with the small flasher.
+pub const C6_FLASHER_FLOOR: u32 = 1_019_004;
+
+/// In front of the version string an image hands to [`version_floor`], so that the release job
+/// can read in the finished image which floor it applies (tools/ota_release.py).
+pub const FLOOR_MARK: &str = "splanc-floor:";
+
+/// The floor a running image applies. `own`: its own version, as built; a "-rc" counts as the
+/// release. `proven`: its trial start has passed (the loader: loader/version_floor.h).
+///
+/// Nothing is stored for it, so nothing can be cleared or damaged. An image older than the
+/// floor applies none, so no image ever refuses itself; nor does a development build, which
+/// `git describe` names after the last release ("1.20.0-5-g1a2b3c4d").
+pub fn version_floor(own: &str, proven: bool) -> u32 {
+    let own = own.strip_prefix(FLOOR_MARK).unwrap_or(own);
+    // "…-<digits>-g<hash>", read from the end.
+    let b = own.as_bytes();
+    let dash = |end: usize| b[..end].iter().rposition(|&c| c == b'-');
+    let development = dash(b.len()).is_some_and(|g| {
+        let n = dash(g).map_or(0, |n| n + 1);
+        b.len() > g + 2 && b[g + 1] == b'g' && n < g && b[n..g].iter().all(u8::is_ascii_digit)
+    });
+    if proven && !development && parse_version(own).unwrap_or(0) >= VERSION_FLOOR {
+        VERSION_FLOOR
+    } else {
+        0
+    }
+}
+
 /// Parse "X.Y.Z" (an optional leading 'v', and any "-suffix" after Z ignored)
 /// into its [`version_number`].
 pub fn parse_version(s: &str) -> Option<u32> {

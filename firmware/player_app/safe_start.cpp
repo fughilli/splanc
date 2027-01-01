@@ -122,6 +122,9 @@ lm_safestart::Start safe_start_boot(bool watch, bool has_loader, bool bare_ok) {
 bool safe_start_active(void) { return g_safe.safe(); }
 bool safe_start_bare(void) { return g_safe.bare(); }
 extern "C" bool lm_safe_start_active(void) { return g_safe.safe(); }
+extern "C" bool lm_safe_start_failing(void) {
+  return g_remembered || g_loader_tried || !intact(g_kept) || failing(g_kept);
+}
 
 void safe_start_left_off(const char *what) {
   Log().printf("[safe] left off: %s\n", what);

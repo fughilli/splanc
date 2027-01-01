@@ -31,6 +31,9 @@ With --target p4 (the ESP32-P4 player, docs/design/p4-c6-split.md section 5.1), 
                               "Update over Wi-Fi" stream to a P4;
   esp32p4-player-X.Y.Z.tar    the P4's USB flash bundle with the same package inside.
 
+Refuses to sign an image without the version floor, or with a test key in it
+(check_images: read from the finished images, not from the build's settings).
+
 Refuses to sign when the key isn't the one whose public half is committed
 (keys/release.pub): a release signed with any other key would be refused by every
 loader in the field. Stdlib only; the signing itself is //firmware/ota:ota_sign.
@@ -41,6 +44,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -181,6 +185,36 @@ def check_bundle(path, wanted, verify):
     check_published_flag(path, members, manifest)
 
 
+# firmware/ota/ota_ffi.h OTA_OWN_FLOOR. An image also holds the bare mark, without a version
+# (firmware/ota/src/manifest.rs FLOOR_MARK): that one says nothing.
+FLOOR_MARK = re.compile(rb"splanc-floor:([^\0]{1,64})\0")
+
+
+def check_images(images, app, version, release_key, test_key, test_backup):
+    """What is wrong with the images of a release, as a list of sentences.
+
+    images: {file name: bytes}; app: the app's file name. The keys are raw SEC1 points. The
+    images that decide what gets installed are the ones holding the release key: the C6's
+    recovery program, the P4's app. Those hold the test key once as well, for the crypto
+    self-test (ota_kat.h), which trusts nothing; a ring that trusts it holds it again, and
+    its backup."""
+    wrong = []
+    if release_key in (test_key, test_backup):
+        wrong.append("the release key is a test key")
+    deciding = [n for n, b in images.items() if release_key[1:33] in b]
+    if not deciding:
+        wrong.append("no image holds the release key")
+    for name, data in sorted(images.items()):
+        if data.count(test_key[1:33]) > 1 or test_backup[1:33] in data:
+            wrong.append(f"{name} trusts a test key")
+        marks = {m.decode("latin-1") for m in FLOOR_MARK.findall(data)}
+        if marks - {version}:
+            wrong.append(f"{name} was built as version {', '.join(sorted(marks))}, not {version}")
+        if not marks and (name == app or name in deciding):
+            wrong.append(f"{name} does not refuse firmware older than the version floor")
+    return wrong
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", choices=sorted(TARGETS), default="c6")
@@ -203,6 +237,11 @@ def main():
         default=os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "../firmware/ota/loader_return.json"
         ),
+    )
+    ap.add_argument(
+        "--test-packages",
+        action="store_true",
+        help="packages for a check, signed with the test key: any version, no look at the images",
     )
     a = ap.parse_args()
     target = TARGETS[a.target]
@@ -235,6 +274,25 @@ def main():
     else:
         app_off = target["app_offset"]
     image = image_at(manifest, members, app_off, "app")
+    # A release without the version floor, or with a test key in it, must
+    # not get out (docs/design/ota.md "Anti-rollback").
+    keys = os.path.dirname(a.pubkey)
+    test_key = read_pub(os.path.join(keys, "test.pub"))
+    if a.test_packages:
+        if want != test_key:
+            sys.exit("ota_release: --test-packages is for the test key only")
+    else:
+        subprocess.run([a.signer, "floor", "--version", a.version], check=True)
+        wrong = check_images(
+            {i["file"]: members[i["file"]] for i in manifest["images"]},
+            next(i["file"] for i in manifest["images"] if int(i["offset"], 16) == app_off),
+            a.version,
+            bytes.fromhex(want),
+            bytes.fromhex(test_key),
+            bytes.fromhex(read_pub(os.path.join(keys, "test_backup.pub"))),
+        )
+        if wrong:
+            sys.exit("ota_release: " + "; ".join(wrong))
     fe_off = target.get("front_end_offset")
     fe = [i for i in manifest["images"] if fe_off is not None and int(i["offset"], 16) == fe_off]
     if fe:

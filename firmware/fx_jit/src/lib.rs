@@ -36,7 +36,7 @@
 extern crate alloc;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
-use ledmapper_fx_vm::Op;
+use ledmapper_fx_vm::{Op, MAX_LOCALS, MAX_STATE};
 
 /// The straight-line opcode subset the JIT accepts. These mirror `fx_vm::Op`
 /// (scalar integer/fixed), the cheap dispatch-bound ops that dominate hot loops.
@@ -198,6 +198,17 @@ pub struct SegMeta {
     pub len: usize,
     pub net_delta: i32,
     pub min_depth: i32,
+    pub max_depth: i32,
+}
+
+impl SegMeta {
+    /// The block's `net_delta` and `reach` ([`ledmapper_fx_vm::JitBlock`]); `None`
+    /// if the block isn't accepted.
+    fn packed(&self) -> Option<(i8, u8)> {
+        let (lo, hi) = (-self.min_depth, self.max_depth);
+        let net = i8::try_from(self.net_delta).ok()?;
+        (lo <= 15 && hi <= 15).then_some((net, (lo << 4 | hi) as u8))
+    }
 }
 
 /// no-alloc twin of [`compile`]: emit the segment into `out` (the firmware's
@@ -206,7 +217,7 @@ pub struct SegMeta {
 pub fn compile_into(block: &[Ir], out: &mut [u32]) -> Option<SegMeta> {
     let mut sink = SliceSink { buf: out, n: 0 };
     let meta = emit_block(block, &mut sink)?;
-    Some(SegMeta { len: sink.n, net_delta: meta.net_delta, min_depth: meta.min_depth })
+    Some(SegMeta { len: sink.n, net_delta: meta.net_delta, min_depth: meta.min_depth, max_depth: meta.max_depth })
 }
 
 /// A destination for emitted RV32 words. `emit` returns false when full, so the
@@ -241,6 +252,7 @@ impl Sink for SliceSink<'_> {
 struct BlockMeta {
     net_delta: i32,
     min_depth: i32,
+    max_depth: i32,
 }
 
 /// Scratch registers the register-cached codegen may hold stack values in: the
@@ -264,6 +276,7 @@ fn emit_block(block: &[Ir], sink: &mut impl Sink) -> Option<BlockMeta> {
     use rv32::*;
     let mut depth: i32 = 0; // slots relative to the entry top-of-stack
     let mut min_depth: i32 = 0;
+    let mut max_depth: i32 = 0;
 
     // Byte offset of stack slot at model-depth `k` from a0 (may be negative).
     let stack_off = |k: i32| k * 4;
@@ -352,6 +365,7 @@ fn emit_block(block: &[Ir], sink: &mut impl Sink) -> Option<BlockMeta> {
             let i = idx(depth)?;
             slot[i] = $r;
             depth += 1;
+            max_depth = max_depth.max(depth);
         }};
     }
 
@@ -567,7 +581,7 @@ fn emit_block(block: &[Ir], sink: &mut impl Sink) -> Option<BlockMeta> {
         k += 1;
     }
     emit!(ret());
-    Some(BlockMeta { net_delta: depth, min_depth })
+    Some(BlockMeta { net_delta: depth, min_depth, max_depth })
 }
 
 // -- bytecode planner: find + compile hot blocks ------------------------------
@@ -655,6 +669,17 @@ fn op_to_ir(code: &[u8], pc: usize) -> Option<(Ir, usize)> {
         }
         _ => return None,
     })
+}
+
+/// Whether the compiler accepts every local / state slot `ir` names; the
+/// interpreter takes the others.
+fn slots_exist(ir: &Ir) -> bool {
+    match *ir {
+        Ir::LoadLocal(s) | Ir::StoreLocal(s) | Ir::TeeLocal(s) => (s as usize) < MAX_LOCALS,
+        Ir::LoadState(s) | Ir::StoreState(s) => (s as usize) < MAX_STATE,
+        Ir::PhaseStep(_, s, h) => (s.max(h) as usize) < MAX_STATE,
+        _ => true,
+    }
 }
 
 /// Like [`op_to_ir`], but an opcode may lower to several IR ops: the optimizer's
@@ -770,7 +795,7 @@ fn scan_blocks(code: &[u8], is_target: &mut [u32], mut on_block: impl FnMut(usiz
             }
             let mut tmp = [Ir::AddI; 4];
             match op_to_irs(code, q, &mut tmp) {
-                Some((k, len)) if n + k <= MAX_BLOCK_IR => {
+                Some((k, len)) if n + k <= MAX_BLOCK_IR && tmp[..k].iter().all(slots_exist) => {
                     irs[n..n + k].copy_from_slice(&tmp[..k]);
                     n += k;
                     end = q + len;
@@ -813,7 +838,8 @@ pub fn plan_blocks(code: &[u8]) -> Vec<Plan> {
 pub struct PlanOut {
     pub start: u16,
     pub end: u16,
-    pub net_delta: i16,
+    pub net_delta: i8,
+    pub reach: u8,
     pub code_off: u16,
     pub code_len: u16,
 }
@@ -851,11 +877,14 @@ pub fn plan_blocks_into_consts(
         if irs.iter().any(|ir| matches!(*ir, Ir::PushConst(i) if i as usize >= n_consts)) {
             return;
         }
-        if let Some(meta) = compile_into(irs, &mut seg_code[cursor..]) {
+        if let Some((meta, (net_delta, reach))) =
+            compile_into(irs, &mut seg_code[cursor..]).and_then(|m| Some((m, m.packed()?)))
+        {
             plans[count] = PlanOut {
                 start: start as u16,
                 end: end as u16,
-                net_delta: meta.net_delta as i16,
+                net_delta,
+                reach,
                 code_off: cursor as u16,
                 code_len: meta.len as u16,
             };
@@ -1480,5 +1509,56 @@ mod tests {
         assert!(compile(&[Ir::PushConst(1000)]).is_none());
         // A local slot whose byte offset exceeds the range.
         assert!(compile(&[Ir::LoadLocal(255), Ir::LoadLocal(255)]).is_some()); // 255*4 = 1020, fits
+    }
+
+    /// Plans of the no-alloc path, as the firmware runs it.
+    fn plans_of(code: &[u8]) -> Vec<PlanOut> {
+        let mut targets = vec![0u32; target_words(code.len())];
+        let mut plans = [PlanOut::default(); 8];
+        let mut seg = [0u32; 512];
+        let n = plan_blocks_into(code, &mut targets, &mut plans, &mut seg);
+        plans[..n].to_vec()
+    }
+
+    #[test]
+    fn the_last_slot_compiles_the_next_ends_the_block() {
+        let block = |op: Op, slot: u8| {
+            let mut c = vec![Op::PushConst as u8, 0, 0, Op::PushConst as u8, 0, 0, Op::AddI as u8];
+            c.extend([Op::PushConst as u8, 0, 0, op as u8, slot, 1]);
+            c
+        };
+        let last = MAX_LOCALS as u8 - 1;
+        for op in [Op::LoadLocal, Op::StoreLocal, Op::TeeLocal] {
+            assert_eq!(plans_of(&block(op, last))[0].end, 13, "{op:?}: the last slot compiles");
+            assert_eq!(plans_of(&block(op, last + 1))[0].end, 10, "{op:?}: one further ends the block");
+        }
+        let phase = |slot: usize, hidden: usize| {
+            let mut c = block(Op::StoreLocal, 0);
+            c.extend([Op::PhaseStep as u8, 16]);
+            c.extend((slot as u16).to_le_bytes());
+            c.extend((hidden as u16).to_le_bytes());
+            plans_of(&c)[0].end
+        };
+        assert_eq!(phase(0, MAX_STATE - 1), 19);
+        assert_eq!(phase(0, MAX_STATE), 13);
+        assert_eq!(phase(MAX_STATE, 0), 13);
+    }
+
+    #[test]
+    fn a_plan_says_its_reach() {
+        let add = Op::AddI as u8;
+        let push = [Op::PushConst as u8, 0, 0];
+        // Two entry operands below, three slots above.
+        let mut c = vec![add, Op::NegI as u8];
+        for _ in 0..4 {
+            c.extend(push);
+        }
+        let p = plans_of(&c);
+        assert_eq!((p[0].net_delta, p[0].reach), (3, 0x23));
+        // A longer reach, either way: not compiled.
+        assert!(plans_of(&push.repeat(16)).is_empty());
+        assert_eq!(plans_of(&push.repeat(15))[0].reach, 0x0F);
+        assert!(plans_of(&[add; 15]).is_empty());
+        assert!(plans_of(&[Op::Pop as u8, 50, Op::Pop as u8, 50, Op::Pop as u8, 50, Op::Pop as u8, 50]).is_empty());
     }
 }

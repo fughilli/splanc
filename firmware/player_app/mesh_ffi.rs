@@ -2274,7 +2274,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 n.retries,
                 n.channel,
                 adv.is_some() as u8,
-                adv.map_or(-1, |a| (now - a.last_us) / 1000),
+                adv.map_or(-1, |a| a.age_us(now) / 1000),
                 adv.map_or(0, |a| a.channel),
                 n.power.level(&b.cfg.power),
                 n.power.estimate(&b.cfg.power, n.power.level(&b.cfg.power)).map_or(-1, |e| e as i32),
@@ -3494,6 +3494,96 @@ mod tests {
                 ns_mesh_destroy(m);
             }
         }
+        // Set up with a wrong site secret, before and after a restart: the app still gets its state,
+        // which says that it isn't in the mesh, another connection may do nothing, and the
+        // owner's takes it out and sets it up again.
+        for restart in [false, true] {
+            use splanc_mesh::membership::SUSPECT_BAD;
+            // ServerMessage{mesh{state}}: on, member, phase, site secret.
+            fn varints(mut b: &[u8]) -> std::collections::BTreeMap<u64, u64> {
+                fn num(b: &mut &[u8]) -> u64 {
+                    let (mut v, mut n) = (0, 0);
+                    loop {
+                        let x = b[0];
+                        *b = &b[1..];
+                        v |= u64::from(x & 0x7f) << n;
+                        n += 7;
+                        if x < 0x80 {
+                            return v;
+                        }
+                    }
+                }
+                let mut out = std::collections::BTreeMap::new();
+                let mut depth = 0;
+                while !b.is_empty() {
+                    let k = num(&mut b);
+                    match k & 7 {
+                        0 => {
+                            let v = num(&mut b);
+                            out.insert(k >> 3, v);
+                        }
+                        2 => {
+                            let l = num(&mut b) as usize;
+                            if depth < 2 {
+                                (b, depth) = (&b[..l], depth + 1);
+                            } else {
+                                b = &b[l..];
+                            }
+                        }
+                        5 => b = &b[4..],
+                        x => panic!("wire type {x}"),
+                    }
+                }
+                out
+            }
+            let seen = |m: *mut Mesh| {
+                let v = varints(&app(m, 1, &[0xa2, 0x06, 0x00]));
+                [1, 2, 14, 17].map(|k| v.get(&k).copied().unwrap_or(0))
+            };
+            let set_up = |secret: u8| {
+                frame(mesh_gw::op::PROVISION, |p| {
+                    p.u(1, MESH.into());
+                    p.bytes(2, &[secret; 32]);
+                    p.bytes(3, &admin.public());
+                })
+            };
+            let mut block = vec![0u8; ns_mesh_size() as usize];
+            let mut m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+            assert_eq!(error(&app(m, 1, &set_up(0x99))), 0);
+            if restart {
+                let mut st = vec![0u8; ns_mesh_state_len() as usize];
+                unsafe {
+                    ns_mesh_persist(m, st.as_mut_ptr(), st.len() as u32);
+                    ns_mesh_destroy(m);
+                    m = ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+                    assert_eq!(ns_mesh_restore(m, st.as_ptr(), st.len() as u32, 0), 1);
+                }
+            }
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                unsafe {
+                    if t <= i64::from(SUSPECT_BAD) * 5_000 {
+                        (*m).stack.membership.note_rx(false);
+                    }
+                    ns_mesh_tick(m, t, 1, 1);
+                }
+            }
+            assert_eq!(seen(m), [1, 0, 2, 1], "on, no member, joining, holds a secret; restart={restart}");
+            let leave = frame(mesh_gw::op::LEAVE, |_| {});
+            assert_eq!(error(&app(m, 2, &leave)) as u32, mesh_gw::aerr::LOCKED);
+            assert_eq!(error(&app(m, 2, &set_up(0x51))) as u32, mesh_gw::aerr::LOCKED);
+            let (me, dk) = unsafe { ((*m).stack.me(), (*m).stack.dev.public_key()) };
+            let mut gb = [0u8; 200];
+            let gn = splanc_mesh::admin::SessionMsg::Grant(admin.grant(MESH, 7, me, dk, 3_600)).encode(&mut gb).unwrap();
+            assert_eq!(error(&app(m, 1, &frame(mesh_gw::op::UNLOCK, |p| p.bytes(1, &gb[..gn])))), 0);
+            assert_eq!(error(&app(m, 1, &set_up(0x51))), 0, "set up again");
+            unsafe {
+                let s = (*m).stack.membership.state.unwrap();
+                assert_eq!((s.site_secret, (*m).stack.membership.reads_nothing()), (Some([0x51; 32]), false));
+                ns_mesh_destroy(m);
+            }
+        }
         let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
         assert!(!m.is_null());
         let pk = admin.public();
@@ -4298,6 +4388,38 @@ mod tests {
                 p.bytes(3, &pk);
             })
         });
+        // A mesh without an admin key: a visitor who may not send is
+        // refused by the kiosk's word, and nothing goes out, here or to the others.
+        {
+            let mut block = vec![0u8; ns_mesh_size() as usize];
+            let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+            let open = pb(101, |a| {
+                a.msg(mesh_gw::op::PROVISION, |p| {
+                    p.u(1, MESH.into());
+                    p.bytes(2, &[0x54; 32]);
+                })
+            });
+            assert!(app(m, 1, &open).0 > 0);
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                unsafe { ns_mesh_tick(m, t, 1, 1) };
+            }
+            assert!(unsafe { (*m).stack.membership.is_member() });
+            GROUP.with(|g| g.set(mesh_gw::VISITOR_REFUSED));
+            let light = pb(arm::SET_BRIGHTNESS, |b| b.u(3, 1));
+            for inner in [light, pb(arm::SUBMIT_DRIVER, |d| d.bytes(1, b"x")), pb(arm::SUBMIT_EFFECT, |e| e.bytes(2, &[0x46u8; 300]))] {
+                let f = pb(99, |s| s.bytes(3, &inner));
+                let (n, r, _) = app(m, 2, &f);
+                assert!(n > 0 && r.windows(2).any(|w| w == [0x10, mesh_gw::err::LOCKED as u8]), "{n} {r:02x?}");
+                assert!(!unsafe { (*m).stack.gate.is_unlocked(2) }, "no session for a visitor");
+            }
+            GROUP.with(|g| g.set(-1));
+            let light = pb(arm::SET_BRIGHTNESS, |b| b.u(3, 1));
+            let (n, r, _) = app(m, 2, &pb(99, |s| s.bytes(3, &light)));
+            assert!(n == -3 || !r.windows(2).any(|w| w == [0x10, mesh_gw::err::LOCKED as u8]), "the owner's still goes: {n} {r:02x?}");
+            unsafe { ns_mesh_destroy(m) };
+        }
         // Provisioned over the owner's connection (1); the visitor is on BLE (2), no grant.
         assert!(app(m, 1, &prov).0 > 0);
         unsafe {

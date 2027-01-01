@@ -21,7 +21,7 @@ use swarm_net::update::Flash;
 
 use crate::backhaul::{Backhaul, BackhaulId, Flood, NodeId, RxMeta, TxClass};
 use crate::envelope::Header;
-use crate::link::{self, Frame, Reject, MIN_MTU};
+use crate::link::{self, Frame, Reject, MIN_MTU, Here};
 use crate::security::{FrameGuard, Opened, Plain};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,7 +89,7 @@ pub enum Rx<'a> {
     /// A plain frame (membership traffic) for the caller.
     Plain { meta: RxMeta, header: Header, body: &'a [u8] },
     /// A time beacon from neighbour `src` (opened; M4) for the caller.
-    Time { meta: RxMeta, src: NodeId, body: &'a [u8] },
+    Time { meta: RxMeta, src: NodeId, body: &'a [u8], here: Here },
     /// A ranging message from neighbour `src` to this node (opened) for the caller.
     Range { meta: RxMeta, src: NodeId, body: &'a [u8] },
 }
@@ -98,7 +98,7 @@ pub enum Rx<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Up<'f> {
     Plain(Header, &'f [u8]),
-    Time(NodeId, &'f [u8]),
+    Time(NodeId, &'f [u8], Here),
     Range(NodeId, &'f [u8]),
 }
 
@@ -277,9 +277,9 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
             Frame::FwData(b) => self.net.on_fw_data(t, b, flash),
             Frame::FwManifest(b) => self.net.on_fw_manifest(b, flash),
             Frame::Summary(s) => self.net.on_summary(t, r.src, s),
-            Frame::Time(b) => {
+            Frame::Time { body, here } => {
                 self.stats.time_rx += 1;
-                return Some(Up::Time(r.src, b));
+                return Some(Up::Time(r.src, body, here));
             }
             Frame::Range { dest, payload } => {
                 if dest == me {
@@ -298,7 +298,7 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
         let len = meta.len.min(scratch.len());
         match self.on_rx(now_us, &mut scratch[..len], &meta, flash) {
             Some(Up::Plain(header, body)) => Rx::Plain { meta, header, body },
-            Some(Up::Time(src, body)) => Rx::Time { meta, src, body },
+            Some(Up::Time(src, body, here)) => Rx::Time { meta, src, body, here },
             Some(Up::Range(src, body)) => Rx::Range { meta, src, body },
             None => Rx::Handled,
         }
@@ -307,16 +307,17 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
     /// Send a time beacon body (one hop, broadcast, sealed; [`TxClass::Time`] so the
     /// backhaul stamps its completion). `frame` and `sealed` are scratch for the link frame
     /// and the envelope.
-    pub fn send_time(&mut self, now_us: i64, body: &[u8], frame: &mut [u8], sealed: &mut [u8]) -> bool {
-        self.send_time_to(now_us, None, body, frame, sealed)
+    pub fn send_time(&mut self, now_us: i64, body: &[u8], here: Here, frame: &mut [u8], sealed: &mut [u8]) -> bool {
+        self.send_time_to(now_us, None, body, here, frame, sealed)
     }
 
     /// [`Node::send_time`] to one neighbour (a BLE link's peer: the link carries it alone).
-    pub fn send_time_to(&mut self, now_us: i64, dst: Option<NodeId>, body: &[u8], frame: &mut [u8], sealed: &mut [u8]) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_time_to(&mut self, now_us: i64, dst: Option<NodeId>, body: &[u8], here: Here, frame: &mut [u8], sealed: &mut [u8]) -> bool {
         if !self.guard.can_seal() {
             return false;
         }
-        let Some(m) = link::encode(self.net.me(), Frame::Time(body), frame) else {
+        let Some(m) = link::encode(self.net.me(), Frame::Time { body, here }, frame) else {
             self.stats.tx_encode_failed += 1;
             return false;
         };

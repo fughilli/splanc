@@ -463,6 +463,9 @@ bool has_state();
 // too because the lamp's rhythm may be recognised before the mesh is up.
 int64_t g_way_out_until_us = 0;
 bool g_way_out_handed = false;  // to the running mesh, and not used there yet
+int64_t g_way_out_end_us = 0;
+// It is open now (the kiosk gate asks).
+bool way_out_open() { return g_way_out_handed && g_mesh && ns_mesh_get(g_mesh, 21) && esp_timer_get_time() < g_way_out_end_us; }
 // After an app request: the way out was used, so the lamp stops showing it.
 void way_out_poll_used(uint32_t conn) {
   if (!g_way_out_handed || (g_mesh && ns_mesh_get(g_mesh, 21))) return;
@@ -482,7 +485,7 @@ void way_out(uint32_t ms) {
     if (lm_mesh_way_out_used) lm_mesh_way_out_used(0);
     return;
   }
-  g_way_out_until_us = esp_timer_get_time() + (int64_t)ms * 1000;
+  g_way_out_end_us = g_way_out_until_us = esp_timer_get_time() + (int64_t)ms * 1000;
   Console().printf("[mesh] way out open for %lu s: the app may leave or change the mesh\n", (unsigned long)(ms / 1000));
   apply_way_out();
 }

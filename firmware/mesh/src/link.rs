@@ -48,6 +48,35 @@ pub const fn mesh_payload_for_mtu(mtu: usize) -> usize {
 const _: () = assert!(mesh_payload_for_mtu(125) == 91);
 const _: () = assert!(mesh_payload_for_mtu(MIN_MTU) >= MAX_PAYLOAD);
 
+/// What a time beacon says about its sender's place, beside the time ([`crate::camp`] goes by
+/// this). All zero before 1.20.0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Here {
+    /// Where the mesh is, as its advert says too (0: not said).
+    pub channel: u8,
+    /// How old its contact with a lamp on a router is, plus one (0: not said).
+    contact: u8,
+    /// The sender's free relay slots plus one (0: not said).
+    pub room: u8,
+}
+
+impl Here {
+    pub fn new(channel: u8, contact: u8, room: u8) -> Here {
+        Here { channel, contact: contact + 1, room: room.saturating_add(1).min(127) }
+    }
+
+    /// As in [`crate::camp::Near`].
+    pub fn contact(&self) -> u8 {
+        match self.contact {
+            0 => crate::camp::NOT_SAID,
+            c => (c - 1).min(crate::camp::NO_CONTACT),
+        }
+    }
+}
+
+/// Bytes a [`Here`] adds to a link frame.
+pub const HERE_MAX: usize = 6;
+
 /// What a link frame carries for the mesh layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Frame<'a> {
@@ -63,7 +92,7 @@ pub enum Frame<'a> {
     Summary(&'a [u8]),
     /// A time beacon ([`crate::meshtime::TimeBeacon`], M4): one hop, link broadcast, never
     /// relayed.
-    Time(&'a [u8]),
+    Time { body: &'a [u8], here: Here },
     /// A ranging message ([`crate::ranging::RangeMsg`]): one hop, link unicast to `dest`,
     /// never relayed.
     Range { dest: NodeId, payload: &'a [u8] },
@@ -118,7 +147,7 @@ pub fn encode(src: NodeId, frame: Frame<'_>, out: &mut [u8]) -> Option<usize> {
         Frame::FwData(b) => (pb::FrameType::FwData, b),
         Frame::FwManifest(b) => (pb::FrameType::FwManifest, b),
         Frame::Summary(b) => (pb::FrameType::Beacon, b),
-        Frame::Time(b) => (pb::FrameType::Time, b),
+        Frame::Time { body, .. } => (pb::FrameType::Time, body),
         Frame::Range { payload, .. } => (pb::FrameType::Range, payload),
     };
     let dst = frame.dst();
@@ -131,6 +160,9 @@ pub fn encode(src: NodeId, frame: Frame<'_>, out: &mut [u8]) -> Option<usize> {
             m.summary(s)?;
         } else {
             m.payload(body)?;
+        }
+        if let Frame::Time { here, .. } = frame {
+            m.room(here.room.into())?.channel(here.channel.into())?.contact(here.contact.into())?;
         }
         m.ver(VERSION)?;
         Ok(())
@@ -156,7 +188,10 @@ pub fn decode(b: &[u8]) -> Result<Received<'_>, Reject> {
         Ok(pb::FrameType::FwManifest) => Frame::FwManifest(f.payload()),
         Ok(pb::FrameType::Beacon) => Frame::Summary(f.summary()),
         Ok(pb::FrameType::Poll) if !f.summary().is_empty() => Frame::Summary(f.summary()),
-        Ok(pb::FrameType::Time) => Frame::Time(f.payload()),
+        Ok(pb::FrameType::Time) => {
+            let small = |v: u32| u8::try_from(v).unwrap_or(0);
+            Frame::Time { body: f.payload(), here: Here { channel: small(f.channel()), contact: small(f.contact()), room: small(f.room()) } }
+        }
         Ok(pb::FrameType::Range) => Frame::Range { dest: dst.ok_or(Reject::Malformed)?, payload: f.payload() },
         _ => return Err(Reject::NotMesh),
     };
@@ -208,10 +243,14 @@ mod tests {
     #[test]
     fn time_frames_round_trip() {
         let mut b = [0u8; 64];
-        let n = encode(0x1130, Frame::Time(&[1, 2, 3]), &mut b).unwrap();
-        assert!(n <= link_overhead(false, 3) + 3);
+        let here = Here::new(13, crate::camp::NO_CONTACT, 200);
+        let n = encode(0x1130, Frame::Time { body: &[1, 2, 3], here }, &mut b).unwrap();
+        assert!(n <= link_overhead(false, 3) + HERE_MAX + 3);
         let r = decode(&b[..n]).unwrap();
-        assert_eq!((r.src, r.dst, r.frame), (0x1130, None, Frame::Time(&[1, 2, 3])));
+        assert_eq!((r.src, r.dst, r.frame), (0x1130, None, Frame::Time { body: &[1, 2, 3], here }));
+        assert_eq!((here.channel, here.contact(), here.room), (13, crate::camp::NO_CONTACT, 127));
+        assert_eq!((Here::new(6, 0, 4).contact(), Here::new(6, 0, 4).room), (0, 5));
+        assert_eq!(Here::default().contact(), crate::camp::NOT_SAID, "up to 1.19.5");
     }
 
     #[test]

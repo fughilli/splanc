@@ -1024,11 +1024,27 @@ fn jitcall_renders_identically_to_the_interpreter() {
     let bufj = fxb(0, 0, NO_ENTRY, 0, &consts, &jcode);
     let progj = Program::parse(&bufj).expect("parse jit");
     let jit_consts: [i32; 3] = [150, 37, 0];
-    let blocks = [JitBlock { func: seg_add_consts, end: 7, net_delta: 1 }];
+    let blocks = [JitBlock { func: seg_add_consts, end: 7, net_delta: 1, reach: 0x02 }];
     let mut vm = Vm::new();
     unsafe { vm.set_jit(&blocks, jit_consts.as_ptr()) };
     let got = vm.run_shade(&progj, &Frame::default(), &Led::default());
     assert_eq!(got, base, "JIT segment must render identically to the interpreter");
+
+    // A segment whose reach isn't accepted isn't called: a fault, like
+    // the interpreter's own.
+    let shade = |reach: u8, code: &[u8]| {
+        let b = fxb(0, 0, NO_ENTRY, 0, &consts, code);
+        let p = Program::parse(&b).expect("parse");
+        let blocks = [JitBlock { func: seg_add_consts, end: code.len() as u16 - 7, net_delta: 1, reach }];
+        let mut vm = Vm::new();
+        unsafe { vm.set_jit(&blocks, jit_consts.as_ptr()) };
+        vm.run_shade_bounded(&p, &Frame::default(), &Led::default(), &Budget::default()).1
+    };
+    assert_eq!(shade(0x02, &jcode), Outcome::Ok);
+    assert_eq!(shade(0x12, &jcode), Outcome::Fault);
+    let mut deep = [Op::PushConst as u8, 0, 0].repeat(MAX_STACK - 1);
+    deep.extend(jcode);
+    assert_eq!(shade(0x02, &deep), Outcome::Fault);
 
     // With the JIT cleared, the patched program still has JitCall but an empty
     // table -> the dispatch is a no-op that just skips to block.end; the red

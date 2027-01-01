@@ -110,6 +110,8 @@ mod ram;
 pub use ram::lm_ram_test_refuse;
 // Live moves: replies the transport may drop on a full send window (live_move.rs, C8).
 pub mod live_move;
+// What a client message is, for the kiosk lock and every reader alike.
+pub mod one_arm;
 pub use live_move::lm_live_move;
 
 /// The frame's `ClientMessage` arm, read IN PLACE (pbview: no by-value
@@ -350,7 +352,7 @@ const JIT_MAX_CODE: usize = 1024;
 // diverge from what the shipped firmware runs. See WORKLOG / FUG-125 follow-up.
 static mut FX_JIT_ENABLED: bool = true;
 static mut FX_JIT_BLOCKS: [JitBlock; MAX_JIT_BLOCKS] =
-    [JitBlock { func: jit_noop, end: 0, net_delta: 0 }; MAX_JIT_BLOCKS];
+    [JitBlock { func: jit_noop, end: 0, net_delta: 0, reach: 0 }; MAX_JIT_BLOCKS];
 static mut FX_JIT_N: usize = 0;
 // Diagnostics for the HITL bring-up: how many blocks the planner found + the
 // segment words used. Surfaced via lm_fx_jit_diag.
@@ -362,6 +364,7 @@ static mut FX_JIT_PLANS: [PlanOut; MAX_JIT_BLOCKS] = [PlanOut {
     start: 0,
     end: 0,
     net_delta: 0,
+    reach: 0,
     code_off: 0,
     code_len: 0,
 }; MAX_JIT_BLOCKS];
@@ -472,7 +475,7 @@ unsafe fn fx_build_jit(prog: &Program, vm: &mut FxVm) {
         let p = *p;
         // SAFETY: region_ptr+code_off is the compiled+synced segment for this block.
         let func: JitFn = core::mem::transmute::<*mut u32, JitFn>(region_ptr.add(p.code_off as usize));
-        blocks[installed] = JitBlock { func, end: p.end, net_delta: p.net_delta };
+        blocks[installed] = JitBlock { func, end: p.end, net_delta: p.net_delta, reach: p.reach };
         let at = code_off + p.start as usize;
         // Keep the bytes the patch overwrites: the FX debugger un-patches them to
         // serve the .fxb as uploaded and to run the deck on the interpreter.
@@ -2672,6 +2675,10 @@ pub unsafe extern "C" fn lm_player_handle(
     }
     AUX_NOW_MS = recv_ms as u32;
     let frame = core::slice::from_raw_parts(data, len);
+    // (A stored file's replay was checked when it came.)
+    if !REPLAYING && one_arm::one_arm(frame).is_none() {
+        return encode_reply(&fx_error("bad_message", "not one message"), out, out_cap);
+    }
     note_live_control(frame, recv_ms);
     loop_ffi::note_frame(frame);
     scene_ffi::note_frame(frame);
@@ -3298,17 +3305,19 @@ pub(crate) unsafe fn note_user_load_at(d: usize, ok: bool, at_us: i64) -> bool {
     false
 }
 
-/// The applied staged frame, its length, its outcome (1 loaded, 2 refused, 3 superseded) and deck,
-/// until taken.
-static mut STAGED_DONE: Option<(*const u8, usize, u8, u8)> = None;
+/// An applied staged frame, its length, its outcome (1 loaded, 2 refused, 3 superseded), its deck, and
+/// whether a kiosk visitor sent it (never kept).
+type StagedDone = (*const u8, usize, u8, u8, bool);
+/// The mesh's, until taken.
+static mut STAGED_DONE: Option<StagedDone> = None;
 /// As STAGED_DONE, for a direct held load (lm_fx_direct_take).
-static mut DIRECT_DONE: Option<(*const u8, usize, u8, u8)> = None;
+static mut DIRECT_DONE: Option<StagedDone> = None;
 /// A held direct load waits for its set_effect: due never, until one names it.
 const HELD: i64 = i64::MAX;
 /// When the direct load was held (lm_fx_direct_expire drops it after a while).
 static mut DIRECT_HELD_AT: i64 = 0;
 
-unsafe fn done_slot(direct: bool) -> *mut Option<(*const u8, usize, u8, u8)> {
+unsafe fn done_slot(direct: bool) -> *mut Option<StagedDone> {
     if direct {
         addr_of_mut!(DIRECT_DONE)
     } else {
@@ -3347,12 +3356,12 @@ unsafe fn held_done(s: StagedLoad, ok: bool) {
         Some(CArm::SubmitEffect(m)) => deck_index(m.deck()) as u8,
         _ => 0,
     };
-    *done_slot(s.direct) = Some((s.frame, s.len, if ok { 1 } else { 2 }, d));
+    *done_slot(s.direct) = Some((s.frame, s.len, if ok { 1 } else { 2 }, d, s.scratch));
 }
 
 unsafe fn apply_staged(s: StagedLoad) -> u32 {
     if !s.direct && lm_fx_user_chose_since(staged_deck(&s) as u32, s.since_us) {
-        *done_slot(s.direct) = Some((s.frame, s.len, STAGED_SUPERSEDED as u8, staged_deck(&s) as u8));
+        *done_slot(s.direct) = Some((s.frame, s.len, STAGED_SUPERSEDED as u8, staged_deck(&s) as u8, s.scratch));
         return SCHED_APPLIED;
     }
     // The loopTask's persist step reads these after its own dispatches: keep them.
@@ -3379,7 +3388,7 @@ unsafe fn apply_staged(s: StagedLoad) -> u32 {
         Some(CArm::SubmitEffect(m)) => deck_index(m.deck()) as u8,
         _ => 0,
     };
-    *done_slot(s.direct) = Some((s.frame, s.len, if ok { 1 } else { 2 }, d));
+    *done_slot(s.direct) = Some((s.frame, s.len, if ok { 1 } else { 2 }, d, s.scratch));
     // What lm_sched_apply held back for this load: its start values, after it.
     let mut bits = SCHED_APPLIED | SCHED_LOADED;
     (*addr_of_mut!(SCHED)).pop_due(sched_ffi::frame_ms(), |f| bits |= sched_apply_frame(f));
@@ -3437,7 +3446,7 @@ pub unsafe extern "C" fn lm_fx_stage(
 /// Under the player mutex; the out pointers valid.
 #[no_mangle]
 pub unsafe extern "C" fn lm_fx_staged_take(frame: *mut *const u8, len: *mut usize, deck: *mut u32) -> u32 {
-    let Some((f, n, r, d)) = (*addr_of_mut!(STAGED_DONE)).take() else { return 0 };
+    let Some((f, n, r, d, _)) = (*addr_of_mut!(STAGED_DONE)).take() else { return 0 };
     *frame = f;
     *len = n;
     *deck = d as u32;
@@ -3584,18 +3593,18 @@ pub unsafe extern "C" fn lm_fx_direct_pending() -> *const u8 {
 }
 
 /// The direct held load the render task did (or refused): the frame in `*frame` (free it
-/// after), `*persist` = 1 when it loaded onto deck A and activated (persist it as a
-/// deck-A upload); 1 loaded, 2 refused, 0 none done.
+/// after), `*persist` = 1 when it loaded onto deck A and activated, not from a kiosk visitor
+/// (persist it as a deck-A upload); 1 loaded, 2 refused, 0 none done.
 ///
 /// # Safety
 /// Under the player mutex; the out pointers valid.
 #[no_mangle]
 pub unsafe extern "C" fn lm_fx_direct_take(frame: *mut *const u8, len: *mut usize, persist: *mut u32) -> u32 {
-    let Some((f, n, r, d)) = (*addr_of_mut!(DIRECT_DONE)).take() else { return 0 };
+    let Some((f, n, r, d, visitor)) = (*addr_of_mut!(DIRECT_DONE)).take() else { return 0 };
     *frame = f;
     *len = n;
     let act = matches!(client_arm(core::slice::from_raw_parts(f, n)), Some(CArm::SubmitEffect(m)) if m.activate());
-    *persist = (r == 1 && d == 0 && act) as u32;
+    *persist = (r == 1 && d == 0 && act && !visitor) as u32;
     r as u32
 }
 

@@ -86,6 +86,7 @@ rust_test(
     name = "sign_test",
     srcs = ["tests/sign.rs"],
     data = [
+        "keys/backup.pub",
         "keys/release.pub",
         "keys/test.key",
         "keys/test.pub",
@@ -97,6 +98,7 @@ rust_test(
     edition = "2021",
     env = {
         "OTA_KAT_H": "$(rootpath //firmware/loader:ota_kat.h)",
+        "OTA_BACKUP_PUB": "$(rootpath keys/backup.pub)",
         "OTA_RELEASE_PUB": "$(rootpath keys/release.pub)",
         "OTA_TEST_BACKUP_KEY": "$(rootpath keys/test_backup.key)",
         "OTA_TEST_BACKUP_PUB": "$(rootpath keys/test_backup.pub)",

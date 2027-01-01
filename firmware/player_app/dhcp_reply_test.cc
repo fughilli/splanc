@@ -1,6 +1,8 @@
 #include "firmware/player_app/dhcp_reply.h"
 #include <array>
 #include <cassert>
+#include <cstring>
+#include <vector>
 #include "rr_case.h"
 
 static const uint8_t mac[] = {2, 12, 106, 1, 2, 3};
@@ -77,6 +79,36 @@ static void request_flags_alternate_broadcast_then_unicast() {
   // Every pair of consecutive tries has one of each, even after the counter wraps.
   assert(dhcp_request_flags(0xffffffffu) == 0 && dhcp_request_flags(0xfffffffeu) == 0x8000);
 }
+static void every_exchange_has_its_own_number() {
+  DhcpAsk a;
+  const uint32_t d = a.next(1, 11);
+  assert(d == 11 && a.next(3, 12) == 11);  // the REQUEST after its OFFER
+  assert(a.next(1, 13) == 13);             // a DISCOVER again
+  a.close();
+  assert(a.next(3, 14) == 14 && a.next(3, 15) == 14);  // a renewal or rejoin, and its retry
+  a.close();
+  assert(a.next(3, 0) != 0);  // 0 means none
+}
+static void nothing_answers_a_closed_request() {
+  const uint8_t mac[] = {1, 2, 3, 4, 5, 6};
+  std::vector<uint8_t> p(244, 0);
+  p[0] = 2; p[1] = 1; p[2] = 6;
+  std::memcpy(p.data() + 28, mac, 6);
+  const uint8_t tail[] = {0x63, 0x82, 0x53, 0x63, 255};
+  std::memcpy(p.data() + 236, tail, sizeof(tail));
+  assert(dhcp_reply_for_client(p.data(), p.size(), mac, 0));
+  assert(!DhcpAsk{}.answered_by(p.data(), p.size(), mac));
+  p[7] = 9;
+  DhcpAsk a;
+  a.next(1, 9);
+  assert(a.answered_by(p.data(), p.size(), mac));
+  a.close();
+  assert(!a.answered_by(p.data(), p.size(), mac));
+}
+static void a_lamp_deaf_to_broadcasts_renews_at_most_once_a_minute() {
+  assert(!dhcp_renew_early(0, 1000000) && !dhcp_renew_early(2, 1000000));
+  assert(dhcp_renew_early(3, 60001) && !dhcp_renew_early(200, 60000));
+}
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "dhcp_reply", {
     {"accepts_own_ack_with_padding", accepts_own_ack_with_padding},
@@ -86,5 +118,9 @@ int main(int argc, char **argv) {
     {"lease_options_survive_bad_lengths", lease_options_survive_bad_lengths},
     {"request_flags_alternate_broadcast_then_unicast",
      request_flags_alternate_broadcast_then_unicast},
+    {"every_exchange_has_its_own_number", every_exchange_has_its_own_number},
+    {"nothing_answers_a_closed_request", nothing_answers_a_closed_request},
+    {"a_lamp_deaf_to_broadcasts_renews_at_most_once_a_minute",
+     a_lamp_deaf_to_broadcasts_renews_at_most_once_a_minute},
   });
 }

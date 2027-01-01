@@ -156,7 +156,7 @@ uint8_t g_features = 0;  // LK_FE_* (frontend_link_set_features)
 // The P4's player status (its HEARTBEAT body), for the mesh's member broadcasts.
 lk_status g_p4_status = {};
 bool g_p4_status_valid = false;
-bool g_p4_kiosk = false;  // the last status's LK_ST_KIOSK (kept while the P4 is down)
+lm_p4lock::P4Lock g_lock;  // LK_ST_KIOSK, also while the P4 is down (p4_lock.h)
 // The P4's telemetry record (#1424), as its last HEARTBEAT that carried one had it.
 uint8_t g_p4_tm[LK_TM_MAX];
 uint8_t g_p4_tm_len = 0;
@@ -349,7 +349,12 @@ void on_frame(const lk_header &h, const uint8_t *p) {
           g_p4_tm_at_us = esp_timer_get_time();
         }
         if (g_p4_status_valid) {
-          g_p4_kiosk = g_p4_status.flags & LK_ST_KIOSK;
+          const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+          if (g_p4_status.flags & LK_ST_LOCK_UNREAD) {
+            g_lock.status_unread(now_ms);
+          } else {
+            g_lock.status(g_p4_status.flags & LK_ST_KIOSK, now_ms);
+          }
           g_unlock_suppressed &= g_p4_status.flags;  // the P4 says locked: believe it again
           int64_t off = 0;
           if (lk_clock_offset(&g_clock, esp_timer_get_time(), &off, nullptr))
@@ -787,7 +792,7 @@ int frontend_mesh_time_stats(char *buf, size_t cap) {
                   (unsigned)g_tb.resends);
 }
 
-bool frontend_p4_kiosk() { return g_p4_kiosk; }
+lm_p4lock::P4Lock &frontend_p4_lock() { return g_lock; }
 
 uint32_t frontend_p4_telemetry(uint8_t *out, uint32_t *layout, int64_t *at_us, int64_t *off_us, int32_t *rtt_us) {
   if (g_p4_tm_len == 0) return 0;

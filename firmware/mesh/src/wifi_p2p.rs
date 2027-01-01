@@ -1936,6 +1936,105 @@ mod tests {
         fn hold(&mut self, _: i64, _: u32) {}
     }
 
+    /// Random and cut frames beside real traffic: two members, a listener and a lamp in
+    /// no mesh take them all without a panic, and keep their key.
+    #[test]
+    fn random_frames_keep_the_key() {
+        use crate::membership::{Credentials, Mode, ProvisionSource};
+        use crate::stack::{Event, MeshStack, StackConfig};
+
+        const D: [u8; 6] = [0x02, 0, 0, 0, 0x2d, 0x5e];
+        let macs = [A, B, C, D];
+        let creds = Credentials { mesh_id: 0x5350_4C33, channel: 1, mode: Mode::Closed, site_secret: Some([0x42; 32]), ..Default::default() };
+        let mut nodes: Vec<MeshStack<WifiP2p, 200, Key, Rng, 16>> = macs
+            .iter()
+            .enumerate()
+            .map(|(i, mac)| {
+                let w = WifiP2p::new(P2pConfig::new(*mac), 1);
+                let mut s = MeshStack::new(node_id_from_mac(mac), *mac, w, Key(i as u8 + 1), Rng(i as u32 + 9), StackConfig::default()).unwrap();
+                if i < 2 {
+                    s.provision(0, &creds, ProvisionSource::App);
+                } else {
+                    s.disco.hello = true;
+                    s.disco.channel = 1;
+                }
+                s
+            })
+            .collect();
+        let key0 = nodes[0].membership.state.map(|s| s.mesh_key);
+        let mut radios: Vec<AirRadio> = (0..4).map(|_| AirRadio::default()).collect();
+        let mut scratch = vec![0u8; nodes[0].scratch_len()];
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut r = move |m: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 20) as usize % m
+        };
+        let secs: i64 = std::env::var("RANDOM_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let mut t = 0i64;
+        while t < secs * 1_000_000 {
+            t += 1_000;
+            for i in 0..4 {
+                let mut air = core::mem::take(&mut radios[i].out);
+                for k in 0..air.len() {
+                    for _ in 0..3 {
+                        let mut f = air[k].clone();
+                        for _ in 0..1 + r(4) {
+                            let at = p2p::OVERHEAD + r(f.len() - p2p::OVERHEAD);
+                            f[at] = [0, 1, 0x7f, 0xff, r(256) as u8][r(5)];
+                        }
+                        if r(3) == 0 {
+                            f.truncate(p2p::OVERHEAD + r(f.len() - p2p::OVERHEAD + 1));
+                        }
+                        air.push(f);
+                    }
+                }
+                if r(4) == 0 {
+                    // A plain frame of any type and length.
+                    let body: Vec<u8> = (0..1 + r(230)).map(|k| if k == 0 { r(0x20) as u8 } else { [0, 0xff, r(256) as u8][r(3)] }).collect();
+                    let mut e = [0u8; 260];
+                    let id = [creds.mesh_id, 0, r(1 << 30) as u32][r(3)];
+                    let n = crate::envelope::seal_plain(id, r(65536) as u16, r(1 << 20) as u64, &body, &mut e).unwrap();
+                    let mut f = [0u8; 400];
+                    let sa = [2, 0, 0, 0, r(256) as u8, 9];
+                    let n = p2p::encode(&p2p::BROADCAST, &sa, r(4096) as u16, p2p::KIND_MESH_V1, &e[..n], &mut f).unwrap();
+                    air.push(f[..n].to_vec());
+                }
+                for f in &air {
+                    for (j, n) in nodes.iter_mut().enumerate() {
+                        if j != i {
+                            let mut v = rxv(-40, t as u32);
+                            // The signal fields only: the time stamp is the radio's own.
+                            if r(4) == 0 {
+                                let at = r(12);
+                                v[at] = r(256) as u8;
+                            }
+                            n.node.backhaul.on_frame(t, f, Some(&v));
+                        }
+                    }
+                }
+                let n = &mut nodes[i];
+                n.node.backhaul.pump(t, &mut radios[i]);
+                let mut mark = None;
+                n.tick(t, &mut NoFlash, &mut scratch, &mut |e| {
+                    if let Event::PersistCounter(m) = e {
+                        mark = Some(m)
+                    }
+                });
+                if let Some(m) = mark {
+                    n.node.guard.counter_reserved(m);
+                }
+                n.node.backhaul.pump(t, &mut radios[i]);
+            }
+        }
+        for (i, n) in nodes.iter().enumerate() {
+            // A member may be asking for a newer key, but never gives up the one it has.
+            assert_eq!(n.membership.state.map(|s| s.mesh_key), if i < 2 { key0 } else { None }, "node {i}");
+            println!("node {i}: {:?}", n.node.backhaul.stats);
+        }
+    }
+
     /// mesh_invite on rig-5 (3 of 42 runs): the lamp being invited heard none of the six
     /// invite copies two members sent, while it went on hearing the AP. A listener (no mesh)
     /// drains its 8-slot receive queue only every [listen pass]; a busy mesh on the channel

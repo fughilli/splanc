@@ -78,6 +78,10 @@ message LinkFrame {
   // POLL / RESPONSE riders.
   bytes advert = 11;       // widget.v1.PoseAdvertisement, <= 64 bytes
   bytes summary = 12;      // POLL (Splanc: and BEACON) only: Summary, the sender's network state
+  // TIME only (Splanc, since 1.20.0): where the mesh is, as the sender knows it (link.rs `Here`).
+  uint32 room = 7;         // the sender's free relay slots + 1
+  uint32 channel = 13;     // the Wi-Fi channel the mesh is on
+  uint32 contact = 14;     // how old the contact with a lamp on a router is (camp.rs) + 1
 }
 
 // ---------------------------------------------------------------------------------------

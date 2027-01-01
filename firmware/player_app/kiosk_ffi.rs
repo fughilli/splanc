@@ -62,7 +62,7 @@ use core::ptr::{addr_of, addr_of_mut};
 use ledmapper_store::parse_upload_chunk;
 
 use super::{
-    client_arm, deck_renders, envelope_arm, fx_clear, fx_set_active, player, sched_ffi, submit_effect_view, write_arm,
+    client_arm, deck_renders, one_arm::one_arm, fx_clear, fx_set_active, player, sched_ffi, submit_effect_view, write_arm,
     CArm, PbOut, DECK_A, DECK_A_IDX, DECK_B_IDX, FX_JIT_N, FX_JIT_ORIG,
 };
 
@@ -224,6 +224,7 @@ fn is_resume(frame: &[u8]) -> bool {
 pub fn visitor_mesh_inner(frame: &[u8]) -> Option<&[u8]> {
     let Some(CArm::MeshSend(m)) = client_arm(frame) else { return None };
     let inner = m.inner();
+    one_arm(inner)?;
     match client_arm(inner)? {
         CArm::SetEffect(_) | CArm::SetUniforms(_) | CArm::SetBrightness(_) | CArm::SetCrossfade(_) | CArm::BlendKeypoints(_) => {
             Some(inner)
@@ -628,7 +629,7 @@ unsafe fn write_status(src: u8, now_ms: u32, event: u8, reply: bool, out: *mut u
 
 /// The P4's bare start (#2435): what it answers. Status (hello, time_sync_ping, which apps send
 /// right after the welcome, get_ota_status) and an update (ota_begin / chunk / finish / abort;
-/// ota_p4.cpp takes only the same version or newer then), whoever asks: the kiosk lock isn't
+/// ota_p4.cpp decides which versions), whoever asks: the kiosk lock isn't
 /// read in a bare start, and none of these change a setting.
 pub fn bare_start_allows(arm: u32) -> bool {
     matches!(arm, 1 | 2 | 70 | 71 | 72 | 73 | 74)
@@ -645,7 +646,7 @@ pub unsafe extern "C" fn lm_bare_start_gate(data: *const u8, len: usize, out: *m
         return -1;
     }
     let frame = core::slice::from_raw_parts(data, len);
-    if envelope_arm(frame).is_some_and(|a| bare_start_allows(a as u32)) {
+    if one_arm(frame).is_some_and(bare_start_allows) {
         return 0;
     }
     write_error(out, cap, "bare_start", "this lamp couldn't start normally and only takes an update now")
@@ -656,7 +657,9 @@ pub unsafe extern "C" fn lm_bare_start_gate(data: *const u8, len: usize, out: *m
 /// [`SRC_MESH_VISITOR`] for a visitor's play relayed over the mesh). Returns 0 to let it
 /// through, or the length of the refusal (`kiosk_locked`, `kiosk_pass_required`,
 /// `kiosk_not_allowed`) written to `out` (the transport sends it instead of handling the
-/// message).
+/// message), or a negative number: refused, no reply in `out`
+/// (kiosk_gate.h). A frame that isn't exactly one arm is `bad_message` on any lamp, kiosk or
+/// not (one_arm.rs).
 ///
 /// # Safety
 /// `data` readable for `len`; `out` writable for `cap`. Loop task.
@@ -673,31 +676,32 @@ pub unsafe extern "C" fn lm_kiosk_gate(
     MSG_LOCKED = false;
     let c = *addr_of!(CFG);
     let refuse = |code: &str, msg: &str| if out.is_null() { -1 } else { write_error(out, cap, code, msg) };
+    if data.is_null() || len == 0 {
+        return 0; // nothing in it: the handlers answer
+    }
+    let frame = core::slice::from_raw_parts(data, len);
+    let Some(arm) = one_arm(frame) else {
+        MSG_LOCKED = c.enabled;
+        return refuse("bad_message", "not one message");
+    };
     if src == SRC_MESH_VISITOR {
         // A visitor's play relayed by the gateway lamp (D-720): only into a kiosk that lets
         // its group's visitors play here, and only the visitor scope.
         MSG_LOCKED = true;
-        let frame = if data.is_null() { &[][..] } else { core::slice::from_raw_parts(data, len) };
-        let play = envelope_arm(frame).is_some_and(|a| classify(a, frame) == Class::Play);
+        let play = classify(arm, frame) == Class::Play;
         if !c.enabled || !c.visitor_mesh || !play {
             return refuse("kiosk_locked", "this lamp does not take a kiosk visitor's play");
         }
-        if !c.visitor_ai && envelope_arm(frame).is_some_and(|a| visitor_own_effect(a, frame)) {
+        if !c.visitor_ai && visitor_own_effect(arm, frame) {
             return refuse("kiosk_not_allowed", OWN_OFF);
         }
         note_activity(now_ms);
         MESH_HELD = true;
         return 0;
     }
-    if !c.enabled || data.is_null() || len == 0 {
+    if !c.enabled {
         return 0;
     }
-    let frame = core::slice::from_raw_parts(data, len);
-    let Some(arm) = envelope_arm(frame) else {
-        // Malformed: the handlers answer it (nothing to protect); never persisted.
-        MSG_LOCKED = true;
-        return 0;
-    };
     let i = src as usize;
     let unlocked = (*addr_of!(UNLOCKED)).get(i).copied().unwrap_or(false);
     let mut class = classify(arm, frame);
@@ -858,7 +862,8 @@ pub unsafe extern "C" fn lm_kiosk_adv_flags() -> u8 {
 }
 
 /// D-720 on the gateway lamp: the mesh group a visitor's mesh_send goes to (0 = every
-/// member), or -1 when this connection may not relay (no valid pass, visitor_mesh off).
+/// member), -1 when the message is no visitor's, -2 when a visitor may not relay (no valid pass,
+/// visitor_mesh off): mesh_gw.rs refuses that one.
 ///
 /// # Safety
 /// Loop task (after the gate).
@@ -868,8 +873,11 @@ pub unsafe extern "C" fn lm_kiosk_visitor_group() -> i32 {
     let i = CUR_SRC as usize;
     let unlocked = (*addr_of!(UNLOCKED)).get(i).copied().unwrap_or(false);
     let ok = (*addr_of!(VISITOR_OK)).get(i).copied().unwrap_or(false) || !c.pass_needed();
-    if !c.enabled || unlocked || !MSG_LOCKED || !c.visitor_mesh || !ok {
+    if !c.enabled || unlocked || !MSG_LOCKED {
         return -1;
+    }
+    if !c.visitor_mesh || !ok {
+        return -2;
     }
     i32::from(c.visitor_mesh_group)
 }

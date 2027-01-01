@@ -26,6 +26,8 @@ bool safe_start_active(void);
 bool safe_start_bare(void);
 // The same for code that also links without this file (mesh_glue.h; weak there).
 extern "C" bool lm_safe_start_active(void);
+// kFails failed starts in a row and no good one since, or safe settings (safe_start_core.h).
+extern "C" bool lm_safe_start_failing(void);
 
 // After lm_player_init: what this start left off goes into every welcome.
 void safe_start_publish(void);
