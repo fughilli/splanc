@@ -11,6 +11,9 @@ Scenes for a whole mesh, meshes that hold together better, and lamps that stay r
 when something goes wrong. Update the app first, then the lamps, and all lamps of a mesh
 together.
 
+**There is no way back over the air.** Once a lamp works on 1.20.0, it takes no older version
+over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
+
 #### New
 
 - **Scenes.** One cue switches every lamp of a mesh at the same moment, each to its own
