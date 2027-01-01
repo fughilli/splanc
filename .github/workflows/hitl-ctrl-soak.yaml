@@ -1,59 +1,36 @@
 name: HITL control-link soak
 
-# The control-link soak (//pi/hitl/phone:ctrl_soak): a real phone drives the real app
-# against a gateway lamp and its mesh, >= 5 min per scenario, hammered the whole time,
-# while a seeded random walk changes the topology (mesh size, members added/removed,
-# power cuts, resets) and the phone's state (background, screen off, Chrome restart,
-# Wi-Fi toggle). Owner rule (2026-12-20): the phone -> gateway control link must never
-# drop. Every drop is a failure, recorded with the phone's logcat, the app console,
-# every lamp's serial log and a screenshot, and classified into a failure taxonomy
-# (TAXONOMY.md in the artifact).
+# ON THIS BRANCH ONLY: the long mesh run (//pi/hitl/harness:mesh_soak) in place of the
+# control-link soak. GitHub starts a workflow by hand only if its file is on main, so the
+# branch borrows this one. Never merge this commit.
 #
-# NOT a PR gate: it holds a phone and three lamps (3 reservations, all hitl-rig-mac-2
-# admits at once) for ~40 min with 6 scenarios, so it runs once a day and on demand.
-# A failing soak fails this workflow; a replay of one scenario is `--seed <seed> --only
-# <index>` (both in the log and the artifact). Reservations use the dev class: CI's
-# gating runs go first.
+# The lamps' images are built from `sha`, in a checkout of their own; the test from the branch.
+# It books nothing but the three named units, in the dev class, and gives them back to anybody
+# who waits on the rig.
 
 on:
-  schedule:
-    # 09:40 UTC = 01:40 Pacific, after the overnight merge trains. GitHub may delay or
-    # drop a scheduled run on this repo; dispatch it by hand when it matters.
-    - cron: '40 9 * * *'
   workflow_dispatch:
     inputs:
-      seed:
-        description: 'Walk seed (empty = a new one; the same seed replays the same walk)'
-        required: false
-        default: ''
-      scenarios:
-        description: 'Scenarios in the pass'
-        required: false
-        default: '6'
-      duration:
-        description: 'Seconds of hammering per scenario (>= 300)'
-        required: false
-        default: '300'
-      only:
-        description: 'Replay only these scenario indices (comma list)'
-        required: false
-        default: ''
+      sha:
+        description: 'Commit the lamps are built from (40 hex digits)'
+        required: true
       server:
-        description: 'Bench daemon'
+        description: 'Rig daemon'
+        required: true
+      units:
+        description: 'P4 C6 C6, unit names'
+        required: true
+      seconds:
+        description: 'Seconds to run'
         required: false
-        default: 'http://hitl-rig-mac-2:8087'
-      ota:
-        description: 'Also update the gateway over Wi-Fi from the app (test-key loader on the lamps)'
-        type: boolean
-        required: false
-        default: false
+        default: '18000'
 
 concurrency:
-  group: hitl-ctrl-soak
+  group: hitl-mesh-soak
   cancel-in-progress: false
 
 jobs:
-  ctrl_soak:
+  mesh_soak:
     if: github.repository == 'fughilli/splanc'
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -62,18 +39,22 @@ jobs:
       contents: read
     env:
       HITL_PRIORITY: dev
-      HITL_OWNER: ctrl-soak-ci
-      # The longest hold any CI test gets (hitl.yaml). 6 x 300 s took 39 min; a longer
-      # dispatch is stopped 5 min before this, and its finished scenarios are reported.
-      HITL_HOLD_MAX: '3600'
-      HITL_CTRL_SOAK_SEED: ${{ github.event.inputs.seed }}
-      HITL_CTRL_SOAK_SCENARIOS: ${{ github.event.inputs.scenarios || '6' }}
-      HITL_CTRL_SOAK_DURATION: ${{ github.event.inputs.duration || '300' }}
-      HITL_CTRL_SOAK_SERVER: ${{ github.event.inputs.server || 'http://hitl-rig-mac-2:8087' }}
-      ONLY: ${{ github.event.inputs.only }}
+      HITL_OWNER: mesh-soak-ci
+      # Setup and the leave included; the soak itself is `seconds`.
+      HITL_HOLD_MAX: '19800'
+      SHA: ${{ github.event.inputs.sha }}
+      SERVER: ${{ github.event.inputs.server }}
+      UNITS: ${{ github.event.inputs.units }}
+      SECONDS_TO_RUN: ${{ github.event.inputs.seconds }}
     steps:
       - name: Setup repository
         uses: actions/checkout@v4
+
+      - name: Check out the lamps' commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.sha }}
+          path: lamps
 
       - name: Free runner disk space
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
@@ -105,11 +86,23 @@ jobs:
             bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
             bazel-disk-fw-${{ runner.os }}-
 
-      - name: Build the soak (app, firmware, harness)
+      - name: Build the lamps' images and the test
         run: |
-          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
-            --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
-            //pi/hitl/phone:ctrl_soak
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$(git -C lamps rev-parse HEAD)" = "$SHA" ]
+          opts=(-c opt --disk_cache="$HOME/.cache/bazel-disk"
+            --experimental_worker_for_repo_fetching=off --loading_phase_threads=1)
+          mkdir -p "$RUNNER_TEMP/images" "$RUNNER_TEMP/soak"
+          mv lamps "$RUNNER_TEMP/lamps" # out of this workspace: a repository of its own
+          (cd "$RUNNER_TEMP/lamps" &&
+            bazel build "${opts[@]}" //firmware/player_app:esp32c6_ota_flashbundle &&
+            cp -L bazel-bin/firmware/player_app/esp32c6_ota_flashbundle.tar "$RUNNER_TEMP/images" &&
+            # as release.yaml builds it
+            bazel build "${opts[@]}" --//firmware/p4:tracker \
+              //firmware/player_app:esp32p4_player_c6_flashbundle &&
+            cp -L bazel-bin/firmware/player_app/esp32p4_player_c6_flashbundle.tar "$RUNNER_TEMP/images" &&
+            bazel shutdown)
+          sha256sum "$RUNNER_TEMP"/images/*.tar | sed "s|$RUNNER_TEMP/||" | tee "$RUNNER_TEMP/soak/images.txt"
+          bazel build "${opts[@]}" //pi/hitl/harness:mesh_soak
 
       - name: Join the tailnet
         uses: tailscale/github-action@v3
@@ -117,21 +110,20 @@ jobs:
           authkey: ${{ secrets.TS_AUTHKEY }}
           args: --accept-routes
 
-      - name: Soak
+      - name: Run
         run: |
-          out="$RUNNER_TEMP/ctrl-soak"
-          mkdir -p "$out"
-          args=(--out "$out")
-          if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
-          if [ "${{ github.event.inputs.ota }}" = "true" ]; then args+=(--ota); fi
+          read -ra units <<< "$UNITS"
           bazel run -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
-            //pi/hitl/phone:ctrl_soak -- "${args[@]}"
+            //pi/hitl/harness:mesh_soak -- --server "$SERVER" --units "${units[@]}" \
+            --p4-tar "$RUNNER_TEMP/images/esp32p4_player_c6_flashbundle.tar" \
+            --c6-tar "$RUNNER_TEMP/images/esp32c6_ota_flashbundle.tar" \
+            --soak-seconds "$SECONDS_TO_RUN" --out "$RUNNER_TEMP/soak"
 
       - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ctrl-soak-${{ github.run_id }}
-          path: ${{ runner.temp }}/ctrl-soak
+          name: mesh-soak-${{ github.run_id }}
+          path: ${{ runner.temp }}/soak
           retention-days: 30
