@@ -306,6 +306,21 @@ def test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main
     assert "PR_BODY: ${{ github.event.pull_request.body }}" in step and "${{" not in script
 
 
+def test_a_push_to_main_selects_against_what_the_trains_tested():
+    text = _text()
+    job = re.search(r"(?ms)^  train_gate:\n(.*?)(?=^  [a-z_]+:\n)", text)[1]
+    assert "base: ${{ steps.gate.outputs.base }}" in job
+    step = re.search(r"(?ms)^      - name: Changed files\n(.*?)(?=^      # Free)", text)[1]
+    assert "TESTED_BASE: ${{ needs.train_gate.outputs.base }}" in step
+    assert re.search(r"push\) base=\"\$TESTED_BASE\"", step)
+    # No base (the gate found none, or broke) = no changed-file list = every test runs. The commit
+    # before the push must not stand in for it: that one may be untested too.
+    assert "github.event.before" not in text
+    # Only the scheduled and manual runs are full whatever changed.
+    force = re.search(r'(?ms)^          force=""\n(.*?)^          esac', text)[1]
+    assert re.findall(r"(?m)^ +(\w+)\) force=", force) == ["workflow_dispatch"]
+
+
 def test_mains_own_run_still_gates_main():
     text = _text()
     # It is the same job with the same verdict, so a failure there is main's: no continue-on-error.

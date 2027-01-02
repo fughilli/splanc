@@ -157,7 +157,7 @@ STAGES: list[Stage] = []
 # Soak gating (owner decision 2026-12-17): the long single-DUT soak tests are ~22% of
 # the suite's board time and its critical path. On a PR / merge train they gate only
 # a diff that touches the DUT image they flash (firmware/ and everything Bazel builds
-# into it) or the soak's own files. push and workflow_dispatch run the full suite
+# into it) or the soak's own files. workflow_dispatch runs the full suite
 # (force_all skips every stage), so periodic main runs keep them.
 
 
@@ -222,8 +222,8 @@ def soak_stage(soak: Soak, image_files: Iterable[str] | None) -> Stage:
 
 # ---------------------------------------------------------------------------
 # Path gating: a test that only a narrow part of the tree can break (and that costs board
-# time) runs on a PR / merge train only if the diff touches one of its paths. push and
-# workflow_dispatch run the full suite (force_all skips every stage), so the periodic main
+# time) runs on a PR / merge train only if the diff touches one of its paths.
+# workflow_dispatch runs the full suite (force_all skips every stage), so the periodic main
 # runs keep it. Narrower than the soak gating (the whole DUT image).
 
 
