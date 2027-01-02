@@ -391,9 +391,17 @@ class Broker:
                 req.group = g
                 req.event.set()
                 self.log(f"{g.gid}: turn {g.turns} -> {req.target or 'a test'} ({req.n} boards)")
-            # Dirty free groups: reset them (light, or full after a crash).
+            # Dirty free groups: reset them (light, or full after a crash). Not once every
+            # expected test has had its turn and none waits: the group then only waits out
+            # the retry grace and is released (the release parks the boards); a reset
+            # would race the broker's stop. A retry that asks in the grace gets the reset.
+            done = bool(self.expected) and not self.outstanding and not self.queue
             for g in self.groups:
-                if g.state == "free" and g.reset is not None:
+                if g.state == "free" and g.reset is not None and done:
+                    if now - g.idle_since >= self.idle_release_s:
+                        self.log(f"{g.gid}: every expected test has had its turn; releasing")
+                        self._retire(g, None, actions)
+                elif g.state == "free" and g.reset is not None:
                     g.state = "resetting"
                     actions.append(lambda g=g, kind=g.reset: self._do_reset(g, kind))
             # Release what no queued or expected request can use.

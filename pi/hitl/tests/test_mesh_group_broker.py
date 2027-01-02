@@ -281,6 +281,30 @@ def test_release_when_no_expected_or_queued_test_is_left(env):
     assert b.groups == [] and len(env.released) == 2
 
 
+def test_the_last_expected_test_hands_back_without_a_reset(env):
+    # Board run 2027-01-02: a reset after the last test raced the broker's stop.
+    b = env.make(k=1, expect={"//t:a": None})
+    a = b.request(3, "//t:a")
+    env.clock.now += 100
+    b.hand_back(a.group, "ok")
+    b.step()
+    assert env.resets.calls == [] and len(b.groups) == 1  # the retry grace
+    env.clock.now += mgb.IDLE_RELEASE_S
+    b.step()
+    assert b.groups == [] and env.resets.calls == []
+    assert len(env.released) == 1
+
+
+def test_a_retry_in_the_grace_gets_the_reset_first(env):
+    b = env.make(k=1, expect={"//t:a": None})
+    a = b.request(3, "//t:a")
+    b.hand_back(a.group, "crashed")
+    b.step()
+    again = b.request(3, "//t:a")
+    assert env.resets.calls == [(a.group.res.id, "full")]
+    assert again.group is a.group
+
+
 def test_stop_releases_everything_and_declines_the_queue(env):
     b = env.make(k=1)
     one = b.request(3, "//t:one")

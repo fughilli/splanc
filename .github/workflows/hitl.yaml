@@ -1217,6 +1217,11 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(github.event.pull_request.labels.*.name, 'hitl-mesh-group-check') &&
       (github.event.action != 'labeled' || github.event.label.name == 'hitl-mesh-group-check')
+    # One check per PR at a time: a push and the label a second apart started two
+    # (2027-01-02), and two would hold two groups. A later one waits for the running one.
+    concurrency:
+      group: mesh-group-check-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 240
     environment: HITL
