@@ -2454,8 +2454,8 @@ class Reservation:
 class GangMember(Reservation):
     """Member i (>= 1) of an active shaped reservation: its own unit, endpoint and
     environment, sharing the parent's lease and ssh key. ssh/scp/tmp/forward work as
-    on a Reservation; release() only fetches its serial log and cleans its scratch
-    dir (the parent's release ends the lease for every member)."""
+    on a Reservation; release() fetches its serial log, parks its board and cleans its
+    scratch dir (the parent's release ends the lease for every member)."""
 
     def __init__(self, parent: Reservation, index: int, unit: str, ep: dict) -> None:
         super().__init__(server=parent.server, owner=parent.owner, sku=parent.sku, needs_ap=False)
@@ -2491,8 +2491,18 @@ class GangMember(Reservation):
         if self.id is None:
             return
         self._serial_fetch()
+        self._probe_unit_env()
+        self._park_duts()  # or the board stays on the air, and joins any open mesh near it
         self._tmp_cleanup()
         self.id = None
+
+    def _probe_unit_env(self) -> None:
+        """This member's own unit env: what the park goes by. Never fails the test."""
+        try:
+            p = self.ssh(esptool_reset.PROBE_CMD, capture=True, timeout=30, _raw=True)
+            self._unit_env = esptool_reset.parse_probe(p.stdout or "")[1]
+        except Exception as e:  # noqa: BLE001 — hygiene, never the verdict
+            print(f"[park] {self._unit}: unavailable: {e}", flush=True)
 
 
 def shape_body(

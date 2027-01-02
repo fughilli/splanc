@@ -314,6 +314,39 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(raw)
         self.assertEqual(timeout, dut_park.REMOTE_TIMEOUT)
 
+    def _member(self, ssh):
+        m = hitl_client.GangMember.__new__(hitl_client.GangMember)
+        m.user, m.id, m.server, m._unit, m._unit_env = "hitl", "abc123-1", "", "c6-blue", None
+        m._serial_on, m._tmp, m._shipped, m.ssh = False, None, {}, ssh
+        return m
+
+    def test_every_board_of_a_group_is_parked(self) -> None:
+        # The first board is the reservation's own; the others are GangMembers, released with it.
+        cmds = []
+
+        def ssh(cmd, capture=False, timeout=None, _raw=False):
+            cmds.append(cmd)
+            probe = cmd == dut_park.esptool_reset.PROBE_CMD
+            out = "Linux\nHITL_UNIT_TYPE=esp32c6\n" if probe else "park: dut0 /dev/ttyACM0 parked\n"
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+
+        m = self._member(ssh)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HITL_PARK_ON_RELEASE", None)
+            m.release()
+        self.assertEqual(cmds, [dut_park.esptool_reset.PROBE_CMD, dut_park.park_cmd([0])])
+        self.assertIsNone(m.id)
+        m.release()  # once only
+        self.assertEqual(len(cmds), 2)
+
+    def test_a_group_member_that_cannot_be_reached_is_still_released(self) -> None:
+        def boom(*a, **k):
+            raise OSError("ssh: connection refused")
+
+        m = self._member(boom)
+        m.release()
+        self.assertIsNone(m.id)
+
     def test_a_dead_ssh_never_raises(self) -> None:
         r = self._res({"HITL_UNIT_TYPE": "esp32c6"})
 
