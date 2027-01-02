@@ -34,8 +34,8 @@
 # at the commit that is about to merge. Adding the label (`labeled`) starts a run;
 # later pushes to a labelled PR re-run it. An unlabelled PR gets a skipped
 # hitl_tests plus a ~5 s "HITL not requested" marker check — not a pass, just
-# "nobody asked"; add the `hitl` label to request a run. push to main and workflow_dispatch
-# (the Mac's 6h periodic + manual runs) always run the full suite. hitl_tests is not
+# "nobody asked"; add the `hitl` label to request a run. workflow_dispatch
+# (the Mac's 6h periodic + manual runs) always runs the full suite. hitl_tests is not
 # a required status check (main has no branch protection), so the skip never blocks
 # a merge by itself; the merge queue enforces HITL-green for non-`nohitl` PRs.
 #
@@ -51,8 +51,8 @@
 # it reports but doesn't gate unless its rig was down. PR, push and merge-queue runs
 # skip it, so a known-broken test costs no board time there.
 #
-# Which tests run. push to main and workflow_dispatch run the whole pool. A
-# pull_request or merge_group runs only the pool tests its diff can affect
+# Which tests run. workflow_dispatch runs the whole pool. A pull_request, merge_group
+# or push to main runs only the pool tests its diff can affect
 # (pi/hitl/ci/hitl_select.py): Target Determinator compares the -c opt configured
 # Bazel graph of the HITL tests at the base and head revisions, and a small reviewed
 # map (pi/hitl/ci/overrides.toml) adds what Bazel can't see (this workflow, the rig
@@ -63,9 +63,10 @@
 # and merges first (pi/hitl/ci/README.md, "Merge trains"). The step summary lists every test with why it ran or didn't. The five long
 # soak tests ([soak] in pi/hitl/ci/overrides.toml) additionally run on a PR / merge
 # train only when its diff touches the DUT image they flash (firmware/ and what Bazel
-# builds into it) or the soak itself; push and workflow_dispatch keep the full suite.
-# A push to main whose tree a merge train's run already tested skips the suite (see
-# the train_gate job).
+# builds into it) or the soak itself; workflow_dispatch keeps the full suite.
+# A push to main whose tree a merge train's run already tested skips the suite. Any other
+# is compared with the newest commit of main that the trains cover, so it runs what no
+# train has tested; without such a commit it runs everything (see the train_gate job).
 name: HITL tests
 on:
   # Runs on `hitl`-labelled PRs (full flash + improv + ws against a real rig),
@@ -251,14 +252,15 @@ jobs:
       # The paths this run's change touched, for the test selection and the phone-lane
       # gates. pull_request: the merge commit vs its first parent (the base branch tip
       # it merged onto), or for a merge train vs the train it was built on. merge_group: the group's head vs its base_sha — the union of
-      # every PR in the group. push: before..sha. No list (e.g. a new branch, a failed
+      # every PR in the group. push: the newest commit the trains cover..sha. No list (e.g. a new branch, a failed
       # fetch) makes the selection fail safe and run everything.
       - name: Changed files
         id: changes
         env:
           EVENT: ${{ github.event_name }}
           MG_BASE: ${{ github.event.merge_group.base_sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
+          # A push to main: the newest commit before it that merge trains cover (train_gate).
+          TESTED_BASE: ${{ needs.train_gate.outputs.base }}
           # A merge train is compared with the train it was built on (train_base.py).
           # Through the environment: the body is text, never part of the script.
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
@@ -272,7 +274,7 @@ jobs:
               base=$(python3 pi/hitl/ci/train_base.py || true)
               [ -n "$base" ] || base=$(git rev-parse HEAD^1 2>/dev/null || true) ;;
             merge_group) base="$MG_BASE" ;;
-            push) base="$PUSH_BEFORE" ;;
+            push) base="$TESTED_BASE" ;;
           esac
           if [ -n "$base" ] && ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$base" || base=""
@@ -375,7 +377,6 @@ jobs:
           bazel query "$universe" > "$t/hitl-universe.txt" || : > "$t/hitl-universe.txt"
           force=""
           case "$EVENT" in
-            push) force="push to main: the full suite" ;;
             workflow_dispatch) force="workflow_dispatch: the full suite" ;;
           esac
           rm -f "$t/td.err"
@@ -386,7 +387,6 @@ jobs:
           # (train 1222-283: "no such target //pi/hitl/harness:mesh_invite", new in #1151).
           head=$(git rev-parse HEAD)
           if [ -n "$BASE" ]; then
-            # push runs it too (result unused) so main's per-commit results get cached.
             td="$t/target-determinator"
             if curl -fsSL -o "$td" "https://github.com/bazel-contrib/target-determinator/releases/download/$TD_VERSION/target-determinator.linux.amd64" \
                 && echo "$TD_SHA256  $td" | sha256sum -c - && chmod +x "$td"; then
@@ -652,7 +652,7 @@ jobs:
             ) &
           fi
           # The selected pool tests (the select step discovered the `hitl`-tagged set and
-          # kept those this change can affect; push/dispatch keep all of them).
+          # kept those this change can affect; dispatch keeps all of them).
           # On a repeat of a PR's job only the open ones ("On a repeat, leave out ...").
           all=$(cat "$RUNNER_TEMP/hitl-selected.txt")
           echo "selected HITL tests (${{ steps.select.outputs.mode }}):"; echo "$all"
@@ -1180,7 +1180,8 @@ jobs:
   # exact tree if a merge train landed the commit, so repeating it only takes boards from
   # the next trains. pi/hitl/ci/train_gate.py works that out from the train PRs themselves
   # with this workflow's token (nothing has to post a status) and runs the suite on any
-  # doubt. workflow_dispatch (the Mac's periodic main runs) never comes here and always
+  # doubt. Its `base` is the newest commit the trains cover: what landed since is all the
+  # run has to test. workflow_dispatch (the Mac's periodic main runs) never comes here and always
   # runs everything.
   train_gate:
     name: Merge-train gate
@@ -1193,6 +1194,7 @@ jobs:
       checks: read
     outputs:
       run: ${{ steps.gate.outputs.run }}
+      base: ${{ steps.gate.outputs.base }}
     steps:
       - name: Setup repository
         uses: actions/checkout@v4
