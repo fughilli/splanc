@@ -176,7 +176,7 @@ pub unsafe extern "C" fn ns5_sta_encrypt(hdr: *const u8, hl: u32, p: *const u8, 
 /// Writes the plaintext (LLC/SNAP + L3) to `out`; 0 on failure.
 #[no_mangle]
 pub unsafe extern "C" fn ns5_sta_decrypt(f: *const u8, fl: u32, out: *mut u8, cap: u32) -> u32 {
-    let Some(sta) = STA.as_ref() else { return 0 };
+    let Some(sta) = STA.as_mut() else { return 0 };
     let f = core::slice::from_raw_parts(f, fl as usize);
     let o = core::slice::from_raw_parts_mut(out, cap as usize);
     sta.decrypt_data(f, o).unwrap_or(0) as u32

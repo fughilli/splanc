@@ -63,6 +63,17 @@ typedef struct {
 
 bool ota_manifest_parse(const uint8_t *p, size_t len, OtaManifestC *out);
 uint32_t ota_parse_version(const char *s);
+// The oldest version an image takes over the air (manifest.rs VERSION_FLOOR; 0 = any). `own`:
+// its LM_VERSION; `proven`: its trial start has passed (the loader: loader/version_floor.h). Call it as
+// OTA_OWN_FLOOR: the release job looks for that string in the image (tools/ota_release.py).
+uint32_t ota_version_floor(const char *own, bool proven);
+#define OTA_OWN_FLOOR(proven) ota_version_floor("splanc-floor:" LM_VERSION, proven)
+// NULL, or "security_floor" for a package older than `floor`. App and loader images alike;
+// binding only once the signature was checked.
+const char *ota_check_floor(const uint8_t *p, size_t len, uint32_t floor);
+// P4: NULL, or "radio_layout" for a firmware before 1.19.4, unless the C6 is known to have the
+// layout without the flasher (`old_layout`; not known = false).
+const char *ota_check_c6_layout(const uint8_t *p, size_t len, bool old_layout);
 const char *ota_check_offer(const uint8_t *p, size_t len, bool signature_ok, uint32_t slot_size,
                             uint32_t installed_version, bool allow_downgrade);
 

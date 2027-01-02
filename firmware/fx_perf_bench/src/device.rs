@@ -110,10 +110,10 @@ const MAX_JIT_BLOCKS: usize = 8;
 const MAX_JIT_CONSTS: usize = 64;
 const JIT_MAX_CODE: usize = 1024;
 unsafe extern "C" fn jit_noop(_s: *mut i32, _l: *mut i32, _c: *const i32, _st: *mut i32) {}
-static mut JIT_BLOCKS: [JitBlock; MAX_JIT_BLOCKS] = [JitBlock { func: jit_noop, end: 0, net_delta: 0 }; MAX_JIT_BLOCKS];
+static mut JIT_BLOCKS: [JitBlock; MAX_JIT_BLOCKS] = [JitBlock { func: jit_noop, end: 0, net_delta: 0, reach: 0 }; MAX_JIT_BLOCKS];
 static mut JIT_CONSTS: [i32; MAX_JIT_CONSTS] = [0; MAX_JIT_CONSTS];
 static mut JIT_PLANS: [PlanOut; MAX_JIT_BLOCKS] =
-    [PlanOut { start: 0, end: 0, net_delta: 0, code_off: 0, code_len: 0 }; MAX_JIT_BLOCKS];
+    [PlanOut { start: 0, end: 0, net_delta: 0, reach: 0, code_off: 0, code_len: 0 }; MAX_JIT_BLOCKS];
 static mut JIT_TARGETS: [u32; target_words(JIT_MAX_CODE)] = [0; target_words(JIT_MAX_CODE)];
 
 /// Why the JIT did (not) engage: the firmware's own limits.
@@ -164,7 +164,7 @@ unsafe fn build_jit() -> JitInfo {
             break;
         }
         let func: JitFn = core::mem::transmute::<*mut u32, JitFn>(region_ptr.add(p.code_off as usize));
-        blocks[installed] = JitBlock { func, end: p.end, net_delta: p.net_delta };
+        blocks[installed] = JitBlock { func, end: p.end, net_delta: p.net_delta, reach: p.reach };
         let at = code_off + p.start as usize;
         fxb[at] = Op::JitCall as u8;
         fxb[at + 1] = (installed & 0xff) as u8;

@@ -323,6 +323,183 @@ def build() -> dict:
 
     L.add({"type": "text", "title": "", "options": {"mode": "markdown", "content": INTRO}}, 24, 6)
 
+    # ---------------------------------------------------------------- memory vs merge rate
+    L.row("Memory pressure and PR merge rate — C6 player")
+    L.add(
+        timeseries(
+            "Lowest free memory on the C6 player vs PRs merged per day",
+            [
+                target(
+                    "ram-daily.json",
+                    "$",
+                    [
+                        col("t", "time", "timestamp"),
+                        col("merged_memory", "PRs about memory or space", "number"),
+                        col("merged_other", "other PRs", "number"),
+                        col("min_free", "lowest free heap", "number"),
+                        col("min_dma_max", "largest DMA block at the tightest moment", "number"),
+                        col("runs", "HITL runs", "number"),
+                    ],
+                )
+            ],
+            description="Always the C6 player, one point per UTC day. **A lower line means more memory "
+            "pressure.** Lines (left axis): the lowest free heap and the smallest largest-free DMA block any "
+            "test of a main HITL run reached, as the median over that day's runs (only runs with at least 35 "
+            "tests). Bars (right axis): all PRs merged to main that day; the red part is the PRs whose title "
+            "is about memory or image space. Two scales: compare the timing, not the heights. New, "
+            "heavier tests can lower the lines too. The newest day is still filling up.",
+            overrides=[
+                *(
+                    ov(
+                        name,
+                        ("unit", "none"),
+                        ("decimals", 0),
+                        ("min", 0),
+                        ("color", {"mode": "fixed", "fixedColor": color}),
+                        ("custom.drawStyle", "bars"),
+                        ("custom.lineWidth", 0),
+                        ("custom.fillOpacity", opacity),
+                        ("custom.showPoints", "never"),
+                        ("custom.stacking", {"mode": "normal", "group": "prs"}),
+                        ("custom.axisPlacement", "right"),
+                        ("custom.axisLabel", "PRs merged per day"),
+                        ("custom.axisGridShow", False),
+                    )
+                    for name, color, opacity in (
+                        ("PRs about memory or space", "red", 70),
+                        ("other PRs", "#8e8e8e", 35),
+                    )
+                ),
+                *(
+                    ov(
+                        name,
+                        ("min", 0),
+                        ("decimals", 1),
+                        ("color", {"mode": "fixed", "fixedColor": color}),
+                        ("custom.axisLabel", "free memory (lower = more pressure)"),
+                    )
+                    for name, color in (
+                        ("lowest free heap", "blue"),
+                        ("largest DMA block at the tightest moment", "orange"),
+                    )
+                ),
+                ov(
+                    "HITL runs",
+                    ("unit", "none"),
+                    ("decimals", 0),
+                    ("custom.axisPlacement", "hidden"),
+                    ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": True}),
+                ),
+            ],
+        ),
+        24,
+        10,
+    )
+
+    two = lambda flash, ram: [  # noqa: E731
+        ov(flash, ("color", {"mode": "fixed", "fixedColor": "orange"})),
+        ov(ram, ("color", {"mode": "fixed", "fixedColor": "blue"})),
+    ]
+    daily = lambda *cols: target(  # noqa: E731
+        "ram-daily.json", "$", [col("t", "time", "timestamp"), *cols]
+    )
+    L.add(
+        timeseries(
+            "Room left before a gate stops a PR",
+            [
+                daily(
+                    col("flash_room", "flash, to the image size gate", "number"),
+                    col("ram_room", "RAM at boot, above the 1024+1024 need", "number"),
+                )
+            ],
+            description="C6 player, after the day's last main build. Flash: the app image's room to the image "
+            "size gate, which itself keeps 64 KiB of the update slot free. RAM: predicted boot heap minus what "
+            "1024+1024 LEDs need.",
+            decimals=1,
+            overrides=two("flash, to the image size gate", "RAM at boot, above the 1024+1024 need"),
+        ),
+        12,
+        8,
+    )
+    L.add(
+        timeseries(
+            "Days until that room is used up, if nobody frees any",
+            [
+                daily(
+                    col("flash_days", "flash", "number"),
+                    col("ram_days", "RAM at boot", "number"),
+                )
+            ],
+            unit="suffix: days",
+            decimals=0,
+            overrides=two("flash", "RAM at boot"),
+            description="How hard it is to add a feature right now: the room left ÷ what commits added per day "
+            "over the last 7 days, savings not counted. Low = the next features need space freed first. Empty "
+            "until a week of builds is on record.",
+        ),
+        12,
+        8,
+    )
+    for kind, name in (("flash", "Flash"), ("ram", "Static RAM")):
+        L.add(
+            timeseries(
+                f"{name} added and freed per day",
+                [
+                    daily(
+                        col(f"{kind}_added", "added", "number"),
+                        col(f"{kind}_freed", "freed", "number"),
+                    )
+                ],
+                points="never",
+                decimals=1,
+                description="C6 player. Each main build against the one before: builds that grew count as added, "
+                "builds that shrank as freed. Large bars on both sides with a flat total mean features are paid "
+                "for by saving work. Days with few main builds (before 21 December) net several PRs into one step.",
+                overrides=[
+                    ov(
+                        n,
+                        ("color", {"mode": "fixed", "fixedColor": color}),
+                        ("custom.drawStyle", "bars"),
+                        ("custom.lineWidth", 0),
+                        ("custom.fillOpacity", 70),
+                        ("custom.stacking", {"mode": "normal", "group": "A"}),
+                    )
+                    for n, color in (("added", "orange"), ("freed", "blue"))
+                ],
+            ),
+            12,
+            8,
+        )
+    for kind, name in (("flash", "Flash"), ("ram", "Static RAM")):
+        L.add(
+            table(
+                f"{name}: which components grew in the last 7 days",
+                [
+                    target(
+                        "ram-growth.json",
+                        where(f"kind='{kind}'"),
+                        [
+                            col("component", "component"),
+                            col("added", "added", "number"),
+                            col("freed", "freed", "number"),
+                            col("net", "net", "number"),
+                            col("now", "size now", "number"),
+                        ],
+                    )
+                ],
+                sort=("added", True),
+                description="C6 player, summed over every main build of the week. Objects and symbols: the "
+                "'Top objects' and 'What changed vs baseline' tables below.",
+                overrides=[
+                    delta_override("net"),
+                    ov("component", ("custom.width", 300)),
+                    *(ov(c, ("custom.width", 90)) for c in ("added", "freed", "size now")),
+                ],
+            ),
+            12,
+            9,
+        )
+
     # ---------------------------------------------------------------- static over time
     L.row("Static RAM over commits — $target")
     last = lambda field, text: target(  # noqa: E731

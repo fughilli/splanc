@@ -145,6 +145,16 @@ py_binary(
 )
 
 py_test(
+    name = "ota_release_floor_test",
+    size = "small",
+    srcs = [
+        "ota_release.py",
+        "ota_release_floor_test.py",
+    ],
+    imports = ["."],
+)
+
+py_test(
     name = "image_slot_check_test",
     size = "small",
     srcs = [
@@ -221,15 +231,14 @@ py_test(
     ],
     data = [
         "//:github_workflows",
-        "//firmware/ota:keys/test.key",
         "//firmware/ota:keys/test.pub",
+        "//firmware/ota:keys/test_backup.pub",
         "//firmware/ota:loader_return.json",
         "//firmware/ota:ota_sign",
     ],
     env = {
         "OTA_SIGN": "$(rootpath //firmware/ota:ota_sign)",
         "PIN": "$(rootpath //firmware/ota:loader_return.json)",
-        "TEST_KEY": "$(rootpath //firmware/ota:keys/test.key)",
         "TEST_PUB": "$(rootpath //firmware/ota:keys/test.pub)",
         "WORKFLOWS": ".github/workflows",
     },

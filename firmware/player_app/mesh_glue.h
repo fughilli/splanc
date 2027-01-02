@@ -28,7 +28,8 @@
 //   MESH POLICY bcast|ucast       data to everyone: one broadcast, or ACKed unicasts (desk #70)
 //   MESH IP on|off                the IP leg: host members (UDP 47811) through this fixture (on)
 //   MESH RATE b|u <code>  MESH TRIES <n>  MESH PWR <byte>   TX rate codes (p2p::RATE_*), retries, power
-//   MESH BLE on|off               the BLE leg: mesh links to other lamps (mesh-discovery-invite.md §7)
+//   MESH BLE on|off|lasting       the BLE leg: mesh links to other lamps (mesh-discovery-invite.md §7);
+//                                 lasting: also links that stay (tests; off again at a restart)
 //   MESH AIR on|off               the mesh on the air (off: a BLE-only lamp on a shared bench; tests)
 //   MESH CONFIRM                  the physical confirmation of an invite (design §6.4): opens the
 //                                 pairing window for 10 min and accepts an invite held for it
@@ -463,6 +464,9 @@ bool has_state();
 // too because the lamp's rhythm may be recognised before the mesh is up.
 int64_t g_way_out_until_us = 0;
 bool g_way_out_handed = false;  // to the running mesh, and not used there yet
+int64_t g_way_out_end_us = 0;
+// It is open now (the kiosk gate asks).
+bool way_out_open() { return g_way_out_handed && g_mesh && ns_mesh_get(g_mesh, 21) && esp_timer_get_time() < g_way_out_end_us; }
 // After an app request: the way out was used, so the lamp stops showing it.
 void way_out_poll_used(uint32_t conn) {
   if (!g_way_out_handed || (g_mesh && ns_mesh_get(g_mesh, 21))) return;
@@ -482,7 +486,7 @@ void way_out(uint32_t ms) {
     if (lm_mesh_way_out_used) lm_mesh_way_out_used(0);
     return;
   }
-  g_way_out_until_us = esp_timer_get_time() + (int64_t)ms * 1000;
+  g_way_out_end_us = g_way_out_until_us = esp_timer_get_time() + (int64_t)ms * 1000;
   Console().printf("[mesh] way out open for %lu s: the app may leave or change the mesh\n", (unsigned long)(ms / 1000));
   apply_way_out();
 }
@@ -1418,9 +1422,10 @@ bool console(const char *line) {
     // MESH BLE on|off: the BLE leg (links to other lamps). MESH AIR on|off: the mesh on the
     // air (off: a BLE-only lamp on a shared bench, the T4/T5 HITL).
     const bool ble = a[0] == 'B';
-    const bool on = !strcmp(a + 4, "on");
-    bool ok = ns_mesh_set(g_mesh, ble ? 22 : 23, ble ? on : !on);
-    Console().printf("[mesh] %s %s %s\n", ok ? "ok" : "fail", ble ? "ble" : "air", on ? "on" : "off");
+    const bool lasting = ble && !strcmp(a + 4, "lasting");
+    const bool on = lasting || !strcmp(a + 4, "on");
+    bool ok = ns_mesh_set(g_mesh, ble ? 22 : 23, ble ? on + lasting : !on);
+    Console().printf("[mesh] %s %s %s\n", ok ? "ok" : "fail", ble ? "ble" : "air", lasting ? "lasting" : on ? "on" : "off");
   } else if (!strcmp(a, "CONFIRM")) {
     const uint32_t r = ns_mesh_confirm ? ns_mesh_confirm(g_mesh, esp_timer_get_time()) : 0;
     Console().printf("[mesh] ok confirm held=%lu\n", (unsigned long)r);

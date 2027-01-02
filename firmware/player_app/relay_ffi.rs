@@ -21,6 +21,8 @@ use pv::client_message::Msg as CArm;
 
 // The protobuf reply writer (pb_out.rs), shared with the player's ffi.rs.
 mod pb_out;
+// What a message is, for this chip as for the player (one_arm.rs).
+pub mod one_arm;
 use pb_out::{write_arm, PbOut};
 // The Wi-Fi rejoin policy (auto / fixed / manual / offline): config + protocol arms.
 mod wifi_ffi;

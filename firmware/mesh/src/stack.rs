@@ -23,7 +23,7 @@ use swarm_net::net::NetOf;
 use swarm_net::update::Flash;
 
 use crate::admin::{self, AdminGate, Delegation, GatewaySession, Grant, GrantReject, SessionMsg, Sessions, UnlockError};
-use crate::backhaul::{Backhaul, NodeId};
+use crate::backhaul::{Backhaul, NodeId, RxMeta};
 use crate::blob::{BlobDone, BlobStore, Blobs, Fetch, Hash, NoBlobs, SceneMsg};
 use crate::crypto::{key_hash, DeviceKey, Entropy, KeyHash};
 use crate::devlog::{self, Ask, InFlight, MemberLimit};
@@ -36,12 +36,13 @@ use crate::guest::{FollowEvent, Follower};
 #[cfg(feature = "open_mode")]
 use crate::membership::Follow;
 use crate::membership::{Credentials, Groups, MeshState, Membership, Mode, Note, Out, Phase, ProvisionSource};
+use crate::link::Here;
 use crate::meshtime::{MeshTime, ShowEpoch, TimeBeacon, BEACON_MAX};
 #[cfg(feature = "open_mode")]
 use crate::msg::GuestHello;
 use crate::discovery::{mesh_tag, Beacon, Disco, Hello, Kind, Role as LampRole, T_HELLO};
 use crate::invite::{Decide, Delivery, Invite, InviteCmd, InviteRx, InviteState, Inviting, INVITE_FOR_US, INVITING, T_INVITE};
-use crate::ble_leg::{Why, BLE_BACKHAUL, LINK_LONG_US, ORPHAN_US, PARENT_DELAY_MAX_US, PARENT_HEARD_US, PARENT_RETRY_US, DELIVER_RETRY_US};
+use crate::ble_leg::{Why, BLE_BACKHAUL, LINK_LONG_US, ORPHAN_US, PARENT_DELAY_MAX_US, PARENT_HEARD_US, PARENT_RETRY_US};
 use crate::nearby::{GatewayNearby, NearbyAsk, NearbyDevices, NearbyEntry, NearbyMeshes, NearbyReport, Reporter, Via, NONCE_OLD_US, NONCE_RENEW_US, T_NEARBY, T_NEARBY_ASK};
 
 /// Nearby table sizes (design §5.4): a lamp's own view, other meshes, a gateway's merge.
@@ -462,9 +463,35 @@ pub struct Neighbour {
     pub diameter: u8,
     /// The channel its advert announces (§4.2: where the mesh is).
     pub channel: u8,
-    /// How old its contact with a router is ([`crate::camp::NO_CONTACT`]).
-    pub contact: u8,
-    pub last_us: i64,
+    /// The free relay slots plus one it said in its last time beacon (0: before 1.20.0, see
+    /// its advert).
+    pub room: u8,
+    /// Its last advert, and its last time beacon, sealed: only then is it a member. In ms
+    /// ([`stamp`]), wrapping: the table is eight times this struct, in MESH ON's block.
+    heard_ms: u32,
+    proven_ms: u32,
+}
+
+/// `now_us` in ms, wrapping after 49 days; 0 is kept for "never".
+fn stamp(now_us: i64) -> u32 {
+    ((now_us / 1000) as u32).max(1)
+}
+
+impl Neighbour {
+    /// How long ago its last advert was (µs).
+    pub fn age_us(&self, now_us: i64) -> i64 {
+        i64::from(stamp(now_us).wrapping_sub(self.heard_ms)) * 1000
+    }
+
+    /// When its last time beacon came, if one did.
+    fn proven_at(&self, now_us: i64) -> Option<i64> {
+        (self.proven_ms != 0).then(|| now_us - i64::from(stamp(now_us).wrapping_sub(self.proven_ms)) * 1000)
+    }
+
+    /// A member's frame came from it in the last `us`.
+    fn proven(&self, now_us: i64, us: i64) -> bool {
+        self.proven_at(now_us).is_some_and(|t| now_us - t < us)
+    }
 }
 
 /// Why a member could not have a scene's blob (the code in its `REPLY`).
@@ -583,6 +610,10 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub neighbours: [Option<Neighbour>; NEIGHBOURS],
     cfg: StackConfig,
     next_advert_us: OptUs,
+    /// When the last member's time beacon came: on the air, over BLE.
+    beacon_us: [OptUs; 2],
+    /// The newest word on where the mesh is.
+    near: crate::camp::Near,
     next_grant_us: OptUs,
     last_bulk_us: OptUs,
     /// The (mesh id, epoch, key) installed in the envelope.
@@ -733,6 +764,9 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// Gateway: the controls nobody answers, to say again ([`MeshStack::keep_again`]).
     again: Again,
     pub said_again: u32,
+    /// Beacons as up to 1.19.5: nothing beside the time (the simulator's mixed mesh).
+    #[cfg(feature = "host")]
+    pub plain_beacon: bool,
 }
 
 impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> MeshStack<B, P, K, E, R> {
@@ -821,6 +855,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(neighbours, [None; NEIGHBOURS]);
         w!(cfg, cfg);
         w!(next_advert_us, OptUs::NONE);
+        w!(beacon_us, [OptUs::NONE; 2]);
+        w!(near, crate::camp::Near { at_us: 0, channel: 0, contact: crate::camp::NOT_SAID });
         w!(next_grant_us, OptUs::NONE);
         w!(last_bulk_us, OptUs::NONE);
         w!(installed, None);
@@ -901,6 +937,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(driven_us, OptUs::NONE);
         w!(again, Again::NONE);
         w!(said_again, 0);
+        #[cfg(feature = "host")]
+        w!(plain_beacon, false);
         w!(search, false);
         Ok(())
     }
@@ -1113,8 +1151,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             // 1. Deliver an invite to a target heard only over BLE.
             for d in self.deliveries.iter().flatten().filter(|d| d.wants_link()) {
                 let live = d.live(now_us, mesh_s);
-                let joined = self.neighbours.iter().flatten().any(|n| n.id == d.cmd.target && d.heard_since(now_us, n.last_us));
-                let tried = self.node.backhaul.ble_leg().is_some_and(|b| b.tried_within(d.cmd.target, Why::Deliver, now_us, DELIVER_RETRY_US));
+                let joined = self.neighbours.iter().flatten().any(|n| n.id == d.cmd.target && n.proven_at(now_us).is_some_and(|t| d.heard_since(now_us, t)));
+                let tried = self.node.backhaul.ble_leg().is_some_and(|b| b.delivery_waits(d.cmd.target, now_us));
                 if let Some(x) = self.nearby.get(d.cmd.target).filter(|x| live && !joined && !tried && x.linkable && x.ble_addr != [0; 6] && now_us - x.last_us < crate::invite::HEARD_US && !x.wifi_heard(now_us, crate::invite::WIFI_REACH_US)) {
                     want = Some((x.ble_addr, x.node, x.rssi, Why::Deliver));
                     break;
@@ -1274,6 +1312,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             .or_else(|| self.deliveries.iter().position(|d| d.is_some_and(|d| d.done())))
             .unwrap_or(0);
         self.deliveries[slot] = Some(Delivery::new(cmd, now_us, jitter));
+        if let Some(b) = self.node.backhaul.ble_leg() {
+            b.invited_anew(cmd.target);
+        }
     }
 
     /// Deliver carried invites to targets this lamp hears (plain frames, a few tries).
@@ -1289,7 +1330,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let heard = linked == Some(d.cmd.target) || self.nearby.get(d.cmd.target).is_some_and(|x| x.wifi_heard(now_us, crate::invite::WIFI_REACH_US));
             let live = d.live(now_us, mesh_s);
             // Expired, or delivered: the target is a member now (a neighbour of this mesh).
-            let joined = self.neighbours.iter().flatten().any(|n| n.id == d.cmd.target && d.heard_since(now_us, n.last_us));
+            let joined = self.neighbours.iter().flatten().any(|n| n.id == d.cmd.target && n.proven_at(now_us).is_some_and(|t| d.heard_since(now_us, t)));
             if !live || joined {
                 self.deliveries[i] = None;
                 continue;
@@ -1399,7 +1440,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// from the last 5 minutes.
     pub fn diameter(&self, now_us: i64) -> u8 {
         let own = if now_us - self.hops_seen.1 < DIAMETER_WINDOW_US { self.hops_seen.0 } else { 0 };
-        self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < DIAMETER_WINDOW_US).map(|n| n.diameter).fold(own.max(1), u8::max)
+        self.neighbours.iter().flatten().filter(|n| n.proven(now_us, DIAMETER_WINDOW_US)).map(|n| n.diameter).fold(own.max(1), u8::max)
     }
 
     /// The hop limit this node originates with now.
@@ -1411,18 +1452,19 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
-    fn note_neighbour(&mut self, now_us: i64, id: NodeId, capacity: Capacity, diameter: u8, channel: u8, contact: u8) {
-        self.fanout.touch(now_us, id);
+    fn note_neighbour(&mut self, now_us: i64, id: NodeId, capacity: Capacity, diameter: u8, channel: u8) {
         let i = self
             .neighbours
             .iter()
             .position(|n| n.is_some_and(|n| n.id == id))
             .or_else(|| self.neighbours.iter().position(|n| n.is_none()))
-            .unwrap_or_else(|| (0..NEIGHBOURS).min_by_key(|&i| self.neighbours[i].map_or(i64::MIN, |n| n.last_us)).unwrap_or(0));
-        self.neighbours[i] = Some(Neighbour { id, capacity, diameter, channel, contact, last_us: now_us });
+            // Full: a member stays before one that only advertises, then the latest.
+            .unwrap_or_else(|| (0..NEIGHBOURS).min_by_key(|&i| self.neighbours[i].map_or((false, i64::MIN), |n| (n.proven(now_us, 5_000_000), -n.age_us(now_us)))).unwrap_or(0));
+        let (proven_ms, room) = self.neighbours[i].filter(|n| n.id == id).map_or((0, 0), |n| (n.proven_ms, n.room));
+        self.neighbours[i] = Some(Neighbour { id, capacity, diameter, channel, room, heard_ms: stamp(now_us), proven_ms });
         if self.cfg.capacity_aware {
             let mut pref = [0xFFFFu16; swarm_net::update::PREFERRED];
-            for (p, n) in pref.iter_mut().zip(self.neighbours.iter().flatten().filter(|n| n.capacity.class.custodian() && now_us - n.last_us < 5_000_000)) {
+            for (p, n) in pref.iter_mut().zip(self.neighbours.iter().flatten().filter(|n| n.capacity.class.custodian() && n.proven(now_us, 5_000_000))) {
                 *p = n.id;
             }
             self.node.net.updater.set_preferred(&pref);
@@ -1449,14 +1491,91 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         Ok(id)
     }
 
-    /// The channel the freshest advert of our mesh announces (§4.2), if any in 10 s.
+    /// The channel the newest time beacon of our mesh names (§4.2), if any in 10 s.
     pub fn heard_channel(&self, now_us: i64) -> Option<u8> {
         self.newest(now_us).map(|n| n.channel)
     }
 
+    /// A member's time beacon (sealed): only this says who is a member, that the mesh is here and
+    /// where it is ([`crate::camp`]). Every member sends two a second.
+    /// True: the state changed (persist it: once in a membership).
+    #[inline(never)]
+    fn note_here(&mut self, now_us: i64, src: NodeId, meta: &RxMeta, here: Here) -> bool {
+        let ble = meta.backhaul == BLE_BACKHAUL;
+        // When it was on the air: the radio may have moved on since.
+        let at_us = if (0..1_000_000).contains(&(now_us - meta.rx_us)) { meta.rx_us } else { now_us };
+        self.beacon_us[usize::from(ble)] = OptUs::some(at_us);
+        let contact = here.contact();
+        if contact != crate::camp::NOT_SAID {
+            self.near = crate::camp::Near { at_us, channel: here.channel, contact };
+            self.camp.contact(now_us, contact);
+        } else if !ble {
+            // Up to 1.19.5 it says neither: it is where it was heard.
+            let home = self.membership.state.map_or(0, |s| s.channel);
+            self.near = crate::camp::Near { at_us, channel: self.camp.channel_at(at_us, home), contact };
+        }
+        // (Not by an advert alone: a share waits for everyone
+        // on the gateway's list.)
+        self.fanout.touch(now_us, src);
+        if let Some(n) = self.neighbours.iter_mut().flatten().find(|n| n.id == src) {
+            (n.room, n.proven_ms) = (here.room, stamp(now_us));
+        }
+        match self.membership.state.as_mut().filter(|s| contact < crate::camp::NO_CONTACT && !s.knows_router) {
+            Some(s) => {
+                s.knows_router = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A plain frame of our mesh, for a lamp that can't read its beacons
+    /// ([`Self::note_here`]). One
+    /// with an older key (`epoch`, before this frame) asks where its sweep hears of a later one;
+    /// the answer carries the site secret's proof, so the mesh is here.
+    #[inline(never)]
+    fn plain_here(&mut self, now_us: i64, meta: &RxMeta, body: &[u8], epoch: Option<u8>) {
+        let ble = meta.backhaul == BLE_BACKHAUL;
+        let sweep = self.membership.state.and_then(|s| self.camp.sweep_channel(s.channel)).filter(|_| !ble);
+        let channel = match Advert::decode(body) {
+            Some(a) if self.membership.waiting() => a.channel,
+            Some(a) => {
+                if sweep.is_some() && self.membership.ask_here(now_us, a.epoch) {
+                    self.camp.ask_here(now_us);
+                }
+                return;
+            }
+            None => match (sweep, self.membership.state) {
+                (Some(ch), Some(s)) if Some(s.epoch) != epoch && s.has_key() && s.site_secret.is_some() => ch,
+                _ => return,
+            },
+        };
+        self.beacon_us[usize::from(ble)] = OptUs::some(now_us);
+        self.near = crate::camp::Near { at_us: now_us, channel, contact: crate::camp::NOT_SAID };
+    }
+
+    /// What this member's time beacon says ([`Here`]).
+    fn here(&self, now_us: i64) -> Here {
+        #[cfg(feature = "host")]
+        if self.plain_beacon {
+            return Here::default();
+        }
+        Here::new(self.said_channel(), self.said_contact(now_us), self.node.net.mesh.relay_room() as u8)
+    }
+
+    /// The channel this lamp says the mesh is on: while it sweeps, the one its radio is on.
+    fn said_channel(&self) -> u8 {
+        self.membership.state.map_or(0, |s| self.camp.sweep_channel(s.channel).unwrap_or(s.channel))
+    }
+
+    /// Sweeping, it knows of no router here: what it heard was on the channel it left. A group
+    /// would follow a younger contact to a channel where nobody stays.
+    fn said_contact(&self, now_us: i64) -> u8 {
+        if self.camp.sweeping() { crate::camp::NO_CONTACT } else { self.camp.contact_age(now_us, self.on_router) }
+    }
+
     fn newest(&self, now_us: i64) -> Option<crate::camp::Near> {
-        let n = self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < 10_000_000).max_by_key(|n| n.last_us)?;
-        Some(crate::camp::Near { at_us: n.last_us, channel: n.channel, contact: n.contact })
+        Some(self.near).filter(|n| n.channel != 0 && now_us - n.at_us < 10_000_000)
     }
 
     /// This lamp's turn to look around ([`crate::camp::Turn`]): by its place among the lamps it
@@ -1464,7 +1583,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     fn turn(&self, now_us: i64) -> crate::camp::Turn {
         let me = self.me();
         let (mut rank, mut of) = (0, 1);
-        for n in self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < 10_000_000) {
+        for n in self.neighbours.iter().flatten().filter(|n| n.proven(now_us, 10_000_000)) {
             of += 1;
             rank += u8::from(n.id < me);
         }
@@ -1495,33 +1614,31 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             self.camp.reset();
             return None;
         };
-        let heard = self.neighbours.iter().flatten().map(|n| n.last_us).max();
+        let waiting = self.membership.waiting();
+        self.camp.set_waiting(waiting);
+        if self.camp.asking(now_us) {
+            self.membership.ask_now(now_us);
+        }
+        // A sweep looks for the mesh on the air; until then a BLE link's beacons count too.
+        let ble = self.beacon_us[1].get().filter(|_| !self.camp.sweeping());
+        let heard = self.beacon_us[0].get().max(ble);
         // This lamp's own full-duty Bluetooth connect holds the radio: not listening on the
         // channel. A gentle one (a quarter of the air) leaves Wi-Fi the radio, so it counts.
         let listening = tuned && !self.node.backhaul.ble_leg().is_some_and(|b| {
             matches!(b.connecting, Some((crate::ble_leg::Order::Connect { gentle: false, .. }, _, _)))
         });
         let near = self.newest(now_us);
-        let mut looked = None;
-        if s.knows_router {
-            let (turn, scouts, away) = (self.turn(now_us), self.camp.stats.scouts, self.camp.looking());
-            looked = self.camp.scout(now_us, s.channel, near, listening, turn);
-            if looked.is_some_and(|l| l.home.is_some()) || self.camp.stats.scouts != scouts {
-                // Tell the others at once; or say on arrival that this lamp is looking.
-                self.next_advert_us = OptUs::some(now_us);
-            } else if self.camp.looking() && self.next_advert_us.get().is_some_and(|t| t - now_us > crate::camp::ASK_US) {
-                self.next_advert_us = OptUs::some(now_us + crate::camp::ASK_US);
-            }
-            if away && !self.camp.looking() {
-                // Back: a neighbour that streams has given it up meanwhile, and sends to it again
-                // once it hears it (wifi_p2p.rs AWAY_AFTER). (The radio is home by then.)
-                self.node.beacon_by(now_us + 20_000);
-            }
+        let away = self.camp.looking();
+        let looked = if s.knows_router && !waiting { self.camp.scout(now_us, s.channel, near, listening, self.turn(now_us)) } else { None };
+        if away && !self.camp.looking() {
+            // Back: a neighbour that streams has given it up meanwhile, and sends to it again
+            // once it hears it (wifi_p2p.rs AWAY_AFTER). (The radio is home by then.)
+            self.node.beacon_by(now_us + 20_000);
         }
         // Another lamp's channel counts if its contact is no older than ours is stale (else the
         // finder would follow those it just told back).
         let stale = self.camp.contact_age(now_us, false) == crate::camp::NO_CONTACT;
-        let announced = near.filter(|n| !s.knows_router || n.contact < crate::camp::NO_CONTACT || stale && n.channel < s.channel || self.camp.sweeping()).map(|n| n.channel);
+        let announced = near.filter(|n| !s.knows_router || waiting || n.contact < crate::camp::NO_CONTACT || stale && n.channel < s.channel || self.camp.sweeping()).map(|n| n.channel);
         let step = looked.unwrap_or_else(|| self.camp.step(now_us, self.me(), s.channel, heard, announced, listening));
         if let Some(h) = step.home {
             self.set_channel(h);
@@ -1540,10 +1657,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
-    /// The lowest relay credit any recently heard neighbour advertises (custodians release
-    /// stored bulk only while it is positive).
+    /// The lowest relay credit of any member heard recently (custodians release stored bulk only
+    /// while it is positive): from its sealed beacon, before 1.20.0 from its advert.
     pub fn min_neighbour_credit(&self, now_us: i64) -> u8 {
-        self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < 3_000_000 && !n.capacity.class.custodian()).map(|n| n.capacity.credit).min().unwrap_or(u8::MAX)
+        self.neighbours.iter().flatten().filter(|n| n.proven(now_us, 3_000_000) && !n.capacity.class.custodian()).map(|n| n.room.checked_sub(1).unwrap_or(n.capacity.credit)).min().unwrap_or(u8::MAX)
     }
 
     /// Run the device's mesh for one step: receive, timers, adverts, sessions, the mesh slot,
@@ -1632,16 +1749,25 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     let mut buf = [0u8; PLAIN_MAX];
                     let n = body.len().min(PLAIN_MAX);
                     buf[..n].copy_from_slice(&body[..n]);
+                    let epoch = self.membership.state.map(|s| s.epoch);
                     self.on_plain(now_us, &header, &buf[..n], on);
+                    if Some(header.mesh_id) == self.membership.mesh_id() {
+                        self.plain_here(now_us, &meta, &buf[..n], epoch);
+                    }
                 }
-                Rx::Time { meta, src, body } => match TimeBeacon::decode(body) {
+                Rx::Time { meta, src, body, here } => {
+                    if self.note_here(now_us, src, &meta, here) {
+                        on(Event::StateChanged);
+                    }
+                    match TimeBeacon::decode(body) {
                     Some(b) => {
                         if let Some(e) = self.time.on_beacon_air(now_us, src, meta.rx_us, meta.air_us, &b) {
                             on(Event::ShowEpoch(e));
                         }
                     }
                     None => self.time.stats.bad += 1,
-                },
+                    }
+                }
                 Rx::Range { src, body, .. } => self.node.backhaul.range_in(now_us, src, body),
             }
         }
@@ -1686,10 +1812,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let capacity = Capacity { class: self.cfg.class, credit: self.node.net.mesh.relay_room() as u8 };
             let epoch = self.node.guard.epoch().unwrap_or(0);
             let diameter = self.diameter(now_us);
-            let on = self.membership.state.map_or(0, |s| self.camp.sweep_channel(s.channel).unwrap_or(s.channel));
-            // Sweeping, it knows of no router here: what it heard was on the channel it left. A
-            // group would follow a younger contact to a channel where nobody stays.
-            let contact = if self.camp.sweeping() { crate::camp::NO_CONTACT } else { self.camp.contact_age(now_us, self.on_router) };
+            let on = self.said_channel();
+            let contact = self.said_contact(now_us);
             if let Some(n) = self.membership.advert(&mut self.rng, 0, mtu, capacity, epoch, diameter, on, contact, &mut self.plain_tx) {
                 self.send_plain_buf(n);
             }
@@ -1714,8 +1838,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 self.look_jump_s = self.look_jump_s.saturating_add(s);
             }
             let mut body = [0u8; BEACON_MAX];
+            let here = self.here(now_us);
             let sent = match b.encode(&mut body) {
-                Some(n) => self.node.send_time(now_us, &body[..n], &mut self.plain_tx, &mut self.plain_sealed),
+                Some(n) => self.node.send_time(now_us, &body[..n], here, &mut self.plain_tx, &mut self.plain_sealed),
                 None => false,
             };
             if !sent {
@@ -1726,7 +1851,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if let Some(p) = peer.filter(|&p| !self.node.backhaul.reaches_directly(p, now_us)) {
                 let b = self.time.link_beacon(now_us);
                 let sent = match b.encode(&mut body) {
-                    Some(n) => self.node.send_time_to(now_us, Some(p), &body[..n], &mut self.plain_tx, &mut self.plain_sealed),
+                    Some(n) => self.node.send_time_to(now_us, Some(p), &body[..n], here, &mut self.plain_tx, &mut self.plain_sealed),
                     None => false,
                 };
                 if !sent {
@@ -1987,7 +2112,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     }
 
     fn is_neighbour(&self, now_us: i64, id: NodeId) -> bool {
-        self.neighbours.iter().flatten().any(|n| n.id == id && now_us - n.last_us < 5_000_000)
+        self.neighbours.iter().flatten().any(|n| n.id == id && n.proven(now_us, 5_000_000))
     }
 
     // ---- Blobs and scenes (M6, crate::blob) ----
@@ -2429,17 +2554,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if body.first() == Some(&T_ADVERT) {
             if let Some(a) = Advert::decode(body) {
                 if Some(h.mesh_id) == self.membership.mesh_id() {
-                    self.note_neighbour(now_us, h.src, a.capacity, a.diameter, a.channel, a.contact);
-                    self.camp.contact(now_us, a.contact);
-                    let mine = self.camp.contact_age(now_us, self.on_router);
-                    if self.next_advert_us.get().is_some_and(|t| crate::camp::answer(mine, a.contact, t - now_us)) {
-                        self.next_advert_us = OptUs::some(now_us + i64::from(self.rng.u32()) % crate::camp::ANSWER_US);
-                    }
-                    if a.contact < crate::camp::NO_CONTACT {
-                        if let Some(s) = self.membership.state.as_mut() {
-                            s.knows_router = true;
-                        }
-                    }
+                    self.note_neighbour(now_us, h.src, a.capacity, a.diameter, a.channel);
                 }
                 #[cfg(feature = "open_mode")]
                 if self.membership.state.is_none() && !self.membership.discover {

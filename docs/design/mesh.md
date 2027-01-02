@@ -1382,8 +1382,8 @@ or the provisioner token, once.
   the lamp switched off in the app. `MeshState.way_out_s` tells the app the seconds left; the
   feature is "mesh_way_out".
 - It allows leaving and adding, nothing else: no Wi-Fi details, firmware, kiosk unlock or other
-  setting, and effects, maps and Wi-Fi stay on the lamp. A locked kiosk refuses it, as
-  before: turn kiosk mode off first.
+  setting, and effects, maps and Wi-Fi stay on the lamp. A locked kiosk
+  lets exactly these through while the window is open, and `get_mesh`; its lock stays.
 - The app proves nothing: the person it is for has no key left. Six short power outages in a row
   open the window on every lamp of a circuit, healthy ones too; it matters only if somebody in
   range acts within the two minutes.

@@ -35,6 +35,8 @@ pub struct Sta {
     phase: Phase,
     tx_pn: u64,
     have_keys: bool,
+    /// The open DHCP request's number, 0 without one ([`Sta::dhcp_ask`]).
+    dhcp_ask: u32,
     last_tx: [u8; 128],
     last_tx_len: usize,
 }
@@ -59,6 +61,7 @@ impl Sta {
             phase: Phase::Idle,
             tx_pn: 1,
             have_keys: false,
+            dhcp_ask: 0,
             last_tx: [0; 128],
             last_tx_len: 0,
         }
@@ -199,6 +202,17 @@ impl Sta {
         n
     }
 
+    /// The lamp asks for an address with this request number, drawn just now (0: it has one).
+    pub fn dhcp_ask(&mut self, xid: u32) {
+        self.dhcp_ask = xid;
+    }
+
+    /// Group frames left out although the access point sent them, none being good so far: the
+    /// lamp may get no broadcasts ([`crate::rxpn`]).
+    pub fn group_refused(&self) -> u8 {
+        self.sup.rx_groups[0].refused()
+    }
+
     /// CCMP-verify + decrypt an inbound protected data frame into `out`.
     ///
     /// Group-addressed frames (multicast/broadcast — addr1's I/G bit set, e.g. a
@@ -206,7 +220,9 @@ impl Sta {
     /// NOT the pairwise key. Decrypting them with the PTK fails the MIC, so they were
     /// silently dropped — invisible on an AP that unicasts the DHCP reply (the rig's
     /// dnsmasq), but fatal on one that broadcasts it. Select the key by frame type.
-    pub fn decrypt_data(&self, frame: &[u8], out: &mut [u8]) -> Option<usize> {
+    ///
+    /// A frame counts once ([`crate::rxpn`]).
+    pub fn decrypt_data(&mut self, frame: &[u8], out: &mut [u8]) -> Option<usize> {
         if !self.have_keys {
             return None;
         }
@@ -215,11 +231,27 @@ impl Sta {
         if group {
             // The key the AP sent it under: during a group key change both the old and the
             // new id are in use. An id we hold no key for is dropped (the link stays up).
-            let gk = *self.sup.group_key(crate::ccmp::ccmp_key_id(frame)?)?;
-            return ccmp_decap(frame, &gk, out).map(|(n, _pn)| n);
+            let slot = self.sup.group_slot(crate::ccmp::ccmp_key_id(frame)?)?;
+            let gk = self.sup.groups[slot].key;
+            if !self.sup.rx_groups[slot].fresh(frame) {
+                if !self.sup.rx_groups[slot].unheard() {
+                    return None;
+                }
+                let (n, _) = ccmp_decap(frame, &gk, out)?;
+                let ours = crate::rxpn::about_our_request(&out[..n], self.dhcp_ask, &self.self_mac);
+                return self.sup.rx_groups[slot].old_but(frame, ours).then_some(n);
+            }
+            let (n, _) = ccmp_decap(frame, &gk, out)?;
+            self.sup.rx_groups[slot].note(frame);
+            return Some(n);
+        }
+        if !self.sup.rx_pair.fresh(frame) {
+            return None;
         }
         let tk = self.sup.ptk().tk;
-        ccmp_decap(frame, &tk, out).map(|(n, _pn)| n)
+        let (n, _) = ccmp_decap(frame, &tk, out)?;
+        self.sup.rx_pair.note(frame);
+        Some(n)
     }
 }
 
@@ -245,6 +277,423 @@ mod tests {
             f[4 + 77..4 + 93].copy_from_slice(m);
         }
         f
+    }
+
+    /// The messages an AP with the right PMK sends, and its keys.
+    struct Peer {
+        ptk: crate::wpa::Ptk,
+    }
+    impl Peer {
+        fn m1(nonce: u8, replay: u8) -> Vec<u8> {
+            let mut m: Buf<256> = Buf::new();
+            crate::wpa::build_eapol_key(0x008a, &[nonce; 32], &[0, 0, 0, 0, 0, 0, 0, replay], &[], None, &mut m).unwrap();
+            m.as_slice().to_vec()
+        }
+        fn new(nonce: u8) -> Peer {
+            Peer { ptk: crate::wpa::derive_ptk(&[7; 32], &AP, &STA, &[nonce; 32], &[3; 32]) }
+        }
+        fn msg(&self, info: u16, nonce: u8, replay: u8, gtk: u8) -> Vec<u8> {
+            let mut kde = [gtk; 24];
+            kde[..8].copy_from_slice(&[0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0]);
+            let mut w = [0u8; 32];
+            let n = crate::ccmp::aes_wrap(&self.ptk.kek, &kde, &mut w);
+            let mut m: Buf<256> = Buf::new();
+            crate::wpa::build_eapol_key(info, &[nonce; 32], &[0, 0, 0, 0, 0, 0, 0, replay], &w[..n], Some(&self.ptk.kck), &mut m).unwrap();
+            m.as_slice().to_vec()
+        }
+        fn m3(&self, nonce: u8, replay: u8) -> Vec<u8> {
+            self.msg(0x13ca, nonce, replay, 0x44)
+        }
+        fn group(&self, replay: u8, gtk: u8) -> Vec<u8> {
+            self.msg(0x1382, 0, replay, gtk)
+        }
+        fn joined() -> (Sta, Peer) {
+            let mut sta = Sta::from_pmk([7; 32], AP, STA, [3; 32]);
+            let p = Peer::new(9);
+            assert!(matches!(sta.on_eapol(&Peer::m1(9, 1)), Out::Send(_)));
+            assert_eq!(sta.on_eapol(&p.m3(9, 2)), Out::Connected);
+            (sta, p)
+        }
+    }
+
+    #[test]
+    fn message_3_counts_once() {
+        let (mut sta, p) = Peer::joined();
+        let mut f = [0u8; 128];
+        let h = [8u8; 24];
+        for _ in 0..5 {
+            sta.encrypt_data(&h, b"x", &mut f);
+        }
+        let (pn, tk) = (sta.tx_pn, sta.tk());
+        sta.on_m3_again(&p.m3(9, 2));
+        sta.on_eapol(&p.m3(9, 2));
+        assert_eq!((sta.tx_pn, sta.tk()), (pn, tk));
+        assert_eq!(sta.gtk_for_test(), &[0x44; 16]);
+    }
+
+    #[test]
+    fn group_keys_need_the_pairwise_key() {
+        // Before the handshake.
+        let zero = Peer { ptk: crate::wpa::Ptk::default() };
+        let mut sta = Sta::from_pmk([7; 32], AP, STA, [3; 32]);
+        assert_eq!(sta.on_eapol(&zero.group(1, 0x66)), Out::None);
+        assert_eq!(sta.on_eapol(&Peer::m1(9, 1)), Out::Send(121));
+        assert_eq!(sta.on_eapol(&Peer::new(9).group(2, 0x66)), Out::None); // right key, too early
+        assert_eq!(sta.gtk_len(), 0);
+        let (mut sta, _) = Peer::joined();
+        assert_eq!(sta.on_eapol(&zero.group(3, 0x66)), Out::None);
+        assert_eq!(sta.gtk_for_test(), &[0x44; 16]);
+    }
+
+    #[test]
+    fn the_newer_group_key_stays() {
+        let (mut sta, p) = Peer::joined();
+        let old = p.group(3, 0x55);
+        assert!(matches!(sta.on_eapol(&old), Out::Send(_)));
+        assert!(matches!(sta.on_eapol(&p.group(4, 0x56)), Out::Send(_)));
+        sta.on_eapol(&old);
+        assert_eq!(sta.gtk_for_test(), &[0x56; 16]);
+    }
+
+    /// Another message 1 in the middle: the link
+    /// opens with the AP's own message 3 for the last nonce.
+    #[test]
+    fn a_second_message_1() {
+        let mut sta = Sta::from_pmk([7; 32], AP, STA, [3; 32]);
+        let p = Peer::new(9);
+        sta.on_eapol(&Peer::m1(9, 1));
+        sta.on_eapol(&Peer::m1(0x77, 2));
+        assert_eq!(sta.on_eapol(&p.m3(9, 3)), Out::None);
+        sta.on_eapol(&Peer::m1(9, 4)); // the AP starts over
+        assert_eq!(sta.on_eapol(&p.m3(9, 5)), Out::Connected);
+    }
+
+    /// On a link that is up a message 1 moves nothing: its key is a proposal.
+    #[test]
+    fn a_message_1_on_a_live_link_keeps_the_keys() {
+        let (mut sta, _) = Peer::joined();
+        let tk = sta.tk();
+        sta.on_eapol(&Peer::m1(0x77, 9));
+        assert_eq!(sta.tk(), tk);
+    }
+
+    /// A data frame from the access point: `to` us or a group, `tid` None without a class.
+    fn from_ap(key: &[u8; 16], to: Mac, tid: Option<u8>, pn: u64) -> Vec<u8> {
+        let mut h = vec![if tid.is_some() { 0x88 } else { 8 }, 0x42];
+        h.resize(24, 0);
+        h[4..10].copy_from_slice(&to);
+        h[10..16].copy_from_slice(&AP);
+        h.extend(tid.iter().flat_map(|t| [*t, 0]));
+        let mut f = vec![0u8; 128];
+        let n = ccmp_encap(&h, key, pn, to[0] & 1, b"once", &mut f); // the group key has id 1
+        f.truncate(n);
+        f
+    }
+    fn takes(sta: &mut Sta, f: &[u8]) -> bool {
+        sta.decrypt_data(f, &mut [0u8; 128]) == Some(4)
+    }
+    impl Peer {
+        /// A group rekey whose Key RSC says `rsc` was the last packet number.
+        fn group_from(&self, replay: u8, gtk: u8, rsc: u64) -> Vec<u8> {
+            let mut m = self.group(replay, gtk);
+            m[4 + 61..4 + 69].copy_from_slice(&rsc.to_le_bytes());
+            m[4 + 77..4 + 93].fill(0);
+            let mut mic = [0u8; 20];
+            hmac_sha1(&self.ptk.kck, &[&m[..]], &mut mic);
+            m[4 + 77..4 + 93].copy_from_slice(&mic[..16]);
+            m
+        }
+    }
+    const ALL: Mac = [0xff; 6];
+
+    #[test]
+    fn a_data_frame_counts_once() {
+        let (mut sta, p) = Peer::joined();
+        for (key, to, tid) in [(p.ptk.tk, STA, None), (p.ptk.tk, STA, Some(6)), ([0x44; 16], ALL, None)] {
+            let f = from_ap(&key, to, tid, 5);
+            assert!(takes(&mut sta, &f));
+            for _ in 0..3 {
+                assert!(!takes(&mut sta, &f), "{to:?} {tid:?}");
+            }
+            assert!(takes(&mut sta, &from_ap(&key, to, tid, 6)));
+            assert!(!takes(&mut sta, &f));
+        }
+    }
+
+    /// One row of numbers, sent from several queues: a class that waited is not old.
+    #[test]
+    fn each_traffic_class_counts_for_itself() {
+        let (mut sta, p) = Peer::joined();
+        for (tid, pn) in [(Some(6), 900), (Some(1), 3), (Some(0), 40), (Some(6), 901), (Some(1), 4), (None, 41)] {
+            assert!(takes(&mut sta, &from_ap(&p.ptk.tk, STA, tid, pn)), "{tid:?} {pn}");
+        }
+        for (tid, pn) in [(Some(6), 900), (Some(1), 3), (Some(0), 40), (None, 41), (Some(0), 41)] {
+            assert!(!takes(&mut sta, &from_ap(&p.ptk.tk, STA, tid, pn)), "{tid:?} {pn}");
+        }
+    }
+
+    /// The transport tries a frame at up to five lengths.
+    #[test]
+    fn a_wrong_mic_is_not_counted() {
+        let (mut sta, p) = Peer::joined();
+        for (key, to) in [(p.ptk.tk, STA), ([0x44; 16], ALL)] {
+            let mut bad_mic = from_ap(&key, to, None, 0xffff_ffff_ffff);
+            let last = bad_mic.len() - 1;
+            bad_mic[last] ^= 1;
+            assert!(!takes(&mut sta, &bad_mic));
+            let mut padded = from_ap(&key, to, None, 2);
+            padded.push(0);
+            assert!(!takes(&mut sta, &padded));
+            padded.pop();
+            assert!(takes(&mut sta, &padded));
+        }
+    }
+
+    #[test]
+    fn group_frames_a_little_out_of_order_are_taken_once() {
+        let (mut sta, _) = Peer::joined();
+        let g = |pn| from_ap(&[0x44; 16], ALL, None, pn);
+        for pn in [1, 3, 2, 40, 9, 8, 100] {
+            assert!(takes(&mut sta, &g(pn)), "{pn}");
+        }
+        for pn in [1, 2, 3, 8, 9, 40, 67, 100] {
+            assert!(!takes(&mut sta, &g(pn)), "{pn}");
+        }
+        assert!(takes(&mut sta, &g(68)));
+        assert!(!takes(&mut sta, &g(68)));
+    }
+
+    /// A group frame under any key and id, the way the access point sends it during a change.
+    fn group_at(key: u8, id: u8, pn: u64) -> Vec<u8> {
+        let mut h = [0u8; 24];
+        h[..2].copy_from_slice(&[8, 0x42]);
+        h[4..10].copy_from_slice(&ALL);
+        h[10..16].copy_from_slice(&AP);
+        let mut f = vec![0u8; 128];
+        let n = ccmp_encap(&h, &[key; 16], pn, id, b"once", &mut f);
+        f.truncate(n);
+        f
+    }
+
+    /// Both keys of a change count for themselves, and neither starts over while it is held.
+    #[test]
+    fn a_frame_is_good_once_in_either_slot() {
+        let (mut sta, _) = Peer::joined(); // 0x44 under id 1
+        assert!(takes(&mut sta, &group_at(0x44, 1, 500)));
+        sta.sup.set_gtk(2, &[0x55; 16], &[7, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(!takes(&mut sta, &group_at(0x44, 1, 500)), "the older key, again");
+        assert!(takes(&mut sta, &group_at(0x44, 1, 501)));
+        assert!(!takes(&mut sta, &group_at(0x55, 2, 7)));
+        assert!(takes(&mut sta, &group_at(0x55, 2, 8)));
+        for _ in 0..2 {
+            sta.sup.set_gtk(1, &[0x44; 16], &[0; 8]); // the older key is made the newest again
+            for (key, id, pn) in [(0x44, 1, 501), (0x44, 1, 500), (0x55, 2, 8)] {
+                assert!(!takes(&mut sta, &group_at(key, id, pn)), "{key:x} {pn}");
+            }
+        }
+        assert!(takes(&mut sta, &group_at(0x44, 1, 502)));
+        assert!(takes(&mut sta, &group_at(0x55, 2, 9)));
+    }
+
+    /// One key held under two ids is one key.
+    #[test]
+    fn a_key_under_another_id_is_the_same_key() {
+        let (mut sta, _) = Peer::joined();
+        assert!(takes(&mut sta, &group_at(0x44, 1, 5)));
+        sta.sup.set_gtk(2, &[0x44; 16], &[0; 8]);
+        for id in 0..4 {
+            assert!(!takes(&mut sta, &group_at(0x44, id, 5)), "{id}");
+        }
+        assert!(takes(&mut sta, &group_at(0x44, 2, 6)));
+        assert!(!takes(&mut sta, &group_at(0x44, 1, 6)));
+    }
+
+    /// The new key's numbers start where the access point says, below or above the old key's.
+    /// A repeated message with the same key starts nothing over.
+    #[test]
+    fn a_new_group_key_starts_its_own_count() {
+        let (mut sta, p) = Peer::joined();
+        assert!(takes(&mut sta, &from_ap(&[0x44; 16], ALL, None, 5000)));
+        sta.on_eapol(&p.group_from(3, 0x55, 7));
+        let g = |pn| from_ap(&[0x55; 16], ALL, None, pn);
+        assert!(!takes(&mut sta, &g(7)), "sent before the lamp got the key");
+        assert!(takes(&mut sta, &g(8)));
+        sta.on_eapol(&p.group_from(4, 0x55, 0));
+        assert!(!takes(&mut sta, &g(8)), "same key again");
+        assert!(takes(&mut sta, &g(9)));
+    }
+
+    /// Whatever the counters say, a fresh join takes the first frame under its new keys.
+    #[test]
+    fn a_rejoin_starts_over() {
+        let (mut sta, p) = Peer::joined();
+        assert!(takes(&mut sta, &from_ap(&p.ptk.tk, STA, None, 0xffff_ffff_ffff)));
+        assert!(takes(&mut sta, &from_ap(&[0x44; 16], ALL, None, 0xffff_ffff_ffff)));
+        let (mut sta, p) = Peer::joined();
+        assert!(takes(&mut sta, &from_ap(&p.ptk.tk, STA, None, 1)));
+        assert!(takes(&mut sta, &from_ap(&[0x44; 16], ALL, None, 1)));
+    }
+
+    /// Against a plain list of what was seen: random order, never a frame twice, and nothing
+    /// refused that is new and at most 32 behind.
+    #[test]
+    fn the_group_window_agrees_with_a_list() {
+        let mut r = 1u64;
+        let (mut w, mut seen, mut high) = (crate::rxpn::GroupPn::NEW, std::collections::HashSet::new(), 0u64);
+        for _ in 0..200_000 {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let pn = (high + (r >> 33) % 48).saturating_sub(36).max(1);
+            let f = from_hdr(pn);
+            let want = pn > high || (high - pn <= 32 && !seen.contains(&pn));
+            assert_eq!(w.fresh(&f), want, "{pn} after {high}");
+            if want {
+                w.note(&f);
+                seen.insert(pn);
+                high = high.max(pn);
+            }
+        }
+        assert!(high > 1000);
+    }
+    /// DHCP on a group frame: `op` 1 = our request relayed back, 2 = the answer.
+    fn dhcp(op: u8, xid: u32, mac: Mac, pn: u64) -> Vec<u8> {
+        let mut p = vec![0u8; 8 + 20 + 8 + 240 + 1];
+        p[..8].copy_from_slice(&[0xaa, 0xaa, 3, 0, 0, 0, 8, 0]);
+        p[8] = 0x45;
+        p[8 + 9] = 17;
+        p[28..32].copy_from_slice(if op == 1 { &[0, 68, 0, 67] } else { &[0, 67, 0, 68] });
+        p[36] = op;
+        p[40..44].copy_from_slice(&xid.to_be_bytes());
+        p[64..70].copy_from_slice(&mac);
+        p[36 + 236..36 + 240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
+        let mut h = [0u8; 24];
+        h[..2].copy_from_slice(&[8, 0x42]);
+        h[4..10].fill(0xff);
+        h[10..16].copy_from_slice(&AP);
+        let mut f = vec![0u8; 400];
+        let n = ccmp_encap(&h, &[0x44; 16], pn, 1, &p, &mut f);
+        f.truncate(n);
+        f
+    }
+    fn hears(sta: &mut Sta, f: &[u8]) -> bool {
+        sta.decrypt_data(f, &mut [0u8; 512]).is_some()
+    }
+    /// Joined to an access point whose real count is `real` and that says `rsc`.
+    fn joined_with(rsc: [u8; 8]) -> Sta {
+        let p = Peer::new(9);
+        let mut m3 = p.m3(9, 2);
+        m3[4 + 61..4 + 69].copy_from_slice(&rsc);
+        m3[4 + 77..4 + 93].fill(0);
+        let mut mic = [0u8; 20];
+        hmac_sha1(&p.ptk.kck, &[&m3[..]], &mut mic);
+        m3[4 + 77..4 + 93].copy_from_slice(&mic[..16]);
+        let mut sta = Sta::from_pmk([7; 32], AP, STA, [3; 32]);
+        sta.on_eapol(&Peer::m1(9, 1));
+        assert_eq!(sta.on_eapol(&m3), Out::Connected);
+        sta
+    }
+    fn le(n: u64) -> [u8; 8] {
+        n.to_le_bytes()
+    }
+    fn be6(n: u64) -> [u8; 8] {
+        let b = n.to_be_bytes();
+        [b[2], b[3], b[4], b[5], b[6], b[7], 0, 0]
+    }
+
+    /// The access point's start value is right, 0, too high, or has its bytes swapped (six or
+    /// eight of them): the broadcast answer arrives each time, on this join and the next, and
+    /// so does the ARP request after it. What was sent before the answer stays refused.
+    #[test]
+    fn a_wrong_start_value_does_not_keep_the_lamp_from_an_address() {
+        for real in [1u64, 200, 256, 300, 65536, 70_000] {
+            for rsc in [le(real), le(0), le(real + 1), le(real + 100), le(real + 1_000_000), le(0xffff_ffff_ffff), le(u64::MAX), be6(real), real.to_be_bytes()] {
+                for join in 0..2u32 {
+                    let mut sta = joined_with(rsc);
+                    sta.dhcp_ask(0xabc0 + join);
+                    assert!(hears(&mut sta, &dhcp(2, 0xabc0 + join, STA, real + 1)), "{real} {rsc:x?}");
+                    assert!(!hears(&mut sta, &dhcp(2, 0xabc0 + join, STA, real + 1)), "twice");
+                    sta.dhcp_ask(0);
+                    assert!(takes(&mut sta, &from_ap(&[0x44; 16], ALL, None, real + 2)), "ARP: {real} {rsc:x?}");
+                    // Refused as far as the access point's own start value goes.
+                    if (real..1 << 40).contains(&u64::from_le_bytes(rsc)) {
+                        assert!(!takes(&mut sta, &from_ap(&[0x44; 16], ALL, None, real)), "older: {real} {rsc:x?}");
+                    }
+                    assert_eq!(sta.group_refused(), 0);
+                }
+            }
+        }
+    }
+
+    /// The answer came straight to the lamp: its own request, relayed to everyone, does it.
+    #[test]
+    fn the_request_relayed_back_corrects_the_count_too() {
+        let mut sta = joined_with(le(1_000_000));
+        sta.dhcp_ask(7);
+        assert!(hears(&mut sta, &dhcp(1, 7, STA, 50)));
+        assert!(takes(&mut sta, &from_ap(&[0x44; 16], ALL, None, 51)));
+    }
+
+    #[test]
+    fn an_old_answer_or_another_lamps_corrects_nothing() {
+        let mut sta = joined_with(le(1000));
+        sta.dhcp_ask(8);
+        let other: Mac = [0xb0, 0xb1, 0xb2, 0xb3, 0xb4, 0xb6];
+        assert!(!hears(&mut sta, &dhcp(2, 7, STA, 900)), "an earlier request");
+        assert!(!hears(&mut sta, &dhcp(2, 8, other, 901)), "another lamp");
+        assert!(!takes(&mut sta, &from_ap(&[0x44; 16], ALL, None, 902)), "not DHCP");
+        assert_eq!(sta.group_refused(), 3);
+        sta.dhcp_ask(0);
+        assert!(!hears(&mut sta, &dhcp(2, 0, STA, 903)), "no request open");
+        // One good frame, and the start value has proven itself: no exception any more.
+        assert!(takes(&mut sta, &from_ap(&[0x44; 16], ALL, None, 1001)));
+        sta.dhcp_ask(8);
+        assert!(!hears(&mut sta, &dhcp(2, 8, STA, 904)));
+        assert_eq!(sta.group_refused(), 0);
+    }
+
+    /// Never past the end of a short or odd frame.
+    #[test]
+    fn a_payload_of_any_length_is_read_within_its_end() {
+        let sta = joined_with(le(9));
+        let mut o = [0u8; 512];
+        let mut s2 = joined_with(le(0));
+        let n = s2.decrypt_data(&dhcp(2, 8, STA, 5), &mut o).unwrap();
+        assert!(crate::rxpn::about_our_request(&o[..n], 8, &STA));
+        for len in 0..n - 1 {
+            assert!(!crate::rxpn::about_our_request(&o[..len], 8, &STA));
+        }
+        for ihl in 0..16 {
+            o[8] = 0x40 | ihl;
+            crate::rxpn::about_our_request(&o[..n], 8, &STA);
+        }
+        assert_eq!(sta.group_refused(), 0);
+    }
+
+    /// Just the headers: what the counters read.
+    fn from_hdr(pn: u64) -> [u8; 32] {
+        let (mut f, p) = ([0u8; 32], pn.to_le_bytes());
+        f[0] = 8;
+        f[24..26].copy_from_slice(&p[..2]);
+        f[28..32].copy_from_slice(&p[2..6]);
+        f
+    }
+
+    /// The messages come in
+    /// their order.
+    #[test]
+    fn message_3_comes_after_message_1() {
+        let mut kde = [0u8; 24];
+        kde[..8].copy_from_slice(&[0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0]);
+        let mut wrapped = [0u8; 32];
+        let n = crate::ccmp::aes_wrap(&[0; 16], &kde, &mut wrapped);
+        let m3 = |kck: &[u8; 16]| {
+            let mut m: Buf<256> = Buf::new();
+            crate::wpa::build_eapol_key(0x13ca, &[9; 32], &[0, 0, 0, 0, 0, 0, 0, 1], &wrapped[..n], Some(kck), &mut m).unwrap();
+            m.as_slice().to_vec()
+        };
+        let mut sta = Sta::from_pmk([7; 32], [1; 6], [2; 6], [3; 32]);
+        assert_eq!(sta.on_eapol(&m3(&[5; 16])), Out::None); // a wrong MIC first changes nothing
+        assert_eq!(sta.on_eapol(&m3(&[0; 16])), Out::None);
+        assert_ne!(sta.phase(), Phase::Connected);
     }
 
     #[test]
@@ -292,46 +741,48 @@ mod tests {
     fn group_frames_decrypt_under_old_and_new_key_during_a_group_key_change() {
         let mut sta = Sta::new(b"testnet", b"password12", AP, STA, [0xc0; 32]);
         sta.have_keys = true;
-        let group = |key: &[u8; 16], id: u8| {
+        let mut pn = 0;
+        let mut group = |key: &[u8; 16], id: u8| {
+            pn += 1;
             let mut hdr = [0u8; 24];
             hdr[0] = 0x08;
             hdr[1] = 0x02; // FromDS
             hdr[4..10].copy_from_slice(&[0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb]); // multicast
             hdr[10..16].copy_from_slice(&AP);
             let mut f = [0u8; 128];
-            let n = crate::ccmp::ccmp_encap(&hdr, key, 1, id, b"mdns query", &mut f);
+            let n = crate::ccmp::ccmp_encap(&hdr, key, pn, id, b"mdns query", &mut f);
             (f, n)
         };
-        let ok = |sta: &Sta, key: &[u8; 16], id: u8| {
+        let mut ok = |sta: &mut Sta, key: &[u8; 16], id: u8| {
             let (f, n) = group(key, id);
             let mut out = [0u8; 128];
             sta.decrypt_data(&f[..n], &mut out).map(|l| &out[..l] == b"mdns query") == Some(true)
         };
         let (k1, k2, k3) = ([0x11u8; 16], [0x22u8; 16], [0x33u8; 16]);
-        sta.sup.set_gtk(1, &k1); // message 3
-        assert!(ok(&sta, &k1, 1));
+        sta.sup.set_gtk(1, &k1, &[0; 8]); // message 3
+        assert!(ok(&mut sta, &k1, 1));
         // The AP changes its key: the new one under id 2, the old one still in use.
-        sta.sup.set_gtk(2, &k2);
-        assert!(ok(&sta, &k1, 1), "the old key, during the change");
-        assert!(ok(&sta, &k2, 2), "the new key");
+        sta.sup.set_gtk(2, &k2, &[0; 8]);
+        assert!(ok(&mut sta, &k1, 1), "the old key, during the change");
+        assert!(ok(&mut sta, &k2, 2), "the new key");
         // The next change, under id 1 again: it replaces the oldest.
-        sta.sup.set_gtk(1, &k3);
-        assert!(!ok(&sta, &k1, 1));
-        assert!(ok(&sta, &k3, 1));
-        assert!(ok(&sta, &k2, 2));
+        sta.sup.set_gtk(1, &k3, &[0; 8]);
+        assert!(!ok(&mut sta, &k1, 1));
+        assert!(ok(&mut sta, &k3, 1));
+        assert!(ok(&mut sta, &k2, 2));
         // The same key again (a repeated handshake) moves nothing.
-        sta.sup.set_gtk(1, &k3);
-        assert!(ok(&sta, &k2, 2) && ok(&sta, &k3, 1));
+        sta.sup.set_gtk(1, &k3, &[0; 8]);
+        assert!(ok(&mut sta, &k2, 2) && ok(&mut sta, &k3, 1));
         // An AP that reuses the same id for a new key: the new key replaces it.
-        sta.sup.set_gtk(1, &k1);
-        assert!(ok(&sta, &k1, 1) && !ok(&sta, &k3, 1));
-        assert!(ok(&sta, &k2, 2));
+        sta.sup.set_gtk(1, &k1, &[0; 8]);
+        assert!(ok(&mut sta, &k1, 1) && !ok(&mut sta, &k3, 1));
+        assert!(ok(&mut sta, &k2, 2));
         // A key id we hold no key for: dropped, nothing else changes.
-        assert!(!ok(&sta, &k2, 3));
+        assert!(!ok(&mut sta, &k2, 3));
         // A key shorter than 16 bytes is refused.
-        sta.sup.set_gtk(3, &[0x44u8; 8]);
-        assert!(ok(&sta, &k1, 1) && ok(&sta, &k2, 2));
-        assert_eq!(sta.sup.group_key(3), None);
+        sta.sup.set_gtk(3, &[0x44u8; 8], &[0; 8]);
+        assert!(ok(&mut sta, &k1, 1) && ok(&mut sta, &k2, 2));
+        assert_eq!(sta.sup.group_slot(3), None);
     }
 
     /// KRACK (CVE-2017-13077): a replayed message 3 must not install the key again, which

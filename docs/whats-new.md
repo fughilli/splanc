@@ -3,6 +3,143 @@
 Notable changes, newest first. Each entry links the PRs and the doc that covers
 it in depth. The full history is in the git log and [`WORKLOG.md`](../WORKLOG.md).
 
+## January 2027
+
+### Firmware 1.20.0
+
+Scenes for a whole mesh, meshes that hold together better, and lamps that stay reachable
+when something goes wrong. Update the app first, then the lamps, and all lamps of a mesh
+together.
+
+**There is no way back over the air.** Once a lamp works on 1.20.0, it takes no older version
+over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
+
+#### New
+
+- **Scenes.** One cue switches every lamp of a mesh at the same moment, each to its own
+  effect and brightness. Make them in the effects library and start them from Show mode, a
+  loop, a schedule or an AI agent. (#1571)
+- **One lamp moves the others.** Effects on every lamp can follow the motion sensor of one
+  lamp in the mesh. Tilt a rock, and the lamps around it react. (#1543)
+- **Connect to any lamp of your mesh,** also one this phone has never saved. (#1552)
+- **Lamps without your Wi-Fi.** A lamp you invited can stay in the mesh without knowing your
+  Wi-Fi password. (#1217)
+- **Touch to join.** A lamp with a touch sensor takes an invitation when you touch it, so you
+  don't have to switch it off and on. (#1160)
+- **Forgot the kiosk password?** The lamp's power switch is a way back in; the app shows the
+  steps. You can turn this off in the kiosk setup. (#2415)
+- **Faster effects on ESP32-P4 lamps.** Most effects are computed about twice as fast. (#924)
+- **New board:** Seeed XIAO ESP32-C6, with its antenna switched on properly. (#1535)
+
+#### Meshes hold together better
+
+- **Lost messages are sent again,** for changes and for shared effects. Until now a shared
+  effect could start 12 seconds late because one message got lost. (#1709 #2340)
+- **A lamp that was off catches up** with the effect or scene it missed, the next time the app is
+  connected to its mesh. (#1958)
+- **What you choose last stays.** An older share or a waiting scene no longer replaces it.
+  (#2329)
+- **Lamps find their mesh again** when they have lost the router or are on another Wi-Fi
+  channel. (#2342)
+- **Rooms with more than nine lamps** keep one shared time. (#2390)
+- **A time or time zone you set** wins on every lamp of the mesh. (#2102)
+
+#### Lamps stay reachable
+
+- **Safe start.** A lamp that can't start with its settings starts without them, so you can
+  correct them in the app. Nothing is deleted. (#1880 #1894)
+- **A lamp left in an old mesh** no longer needs a USB cable, for example when the phone that
+  made the mesh is gone. Switch it off and on six times: for two minutes the app can take it
+  out of that mesh or add it to another. Until then the switching changes nothing. The app
+  shows the steps. In those two minutes, another app in range could do it too. (#2639)
+- **Ethernet and many LEDs on an ESP32-P4 lamp** no longer cost it its Wi-Fi and Bluetooth.
+  This was a known issue in 1.19.5. (#1638 #2057)
+- **ESP32-P4 lamps:** if a new program for the Wi-Fi chip doesn't start, the lamp puts the
+  previous one back by itself. (#2381)
+- **Restarting a lamp right after an update** no longer leaves an ESP32-C6 lamp waiting in its
+  updater. (#2336)
+- **A phone that went quiet** no longer keeps everyone else off a lamp's Wi-Fi. (#1967)
+- **An effect with a very long loop** gets slow, but no longer blocks the lamp. (#2308)
+- **The lamp notices when its router vanished or restarted,** and joins again. (#2138)
+- **Storage the lamp can't read** is left alone instead of being erased, and the app says so.
+  (#2056)
+
+#### Smoother light
+
+- **Changing an effect no longer freezes the animation.** Very heavy effects can still slow
+  down a little while the lamp saves. (#2583)
+- **ESP32-P4 lamps keep playing smoothly** while they save or receive an update. (#2082)
+- **Strips with WS2812B-V5, WS2813 or WS2815 chips** no longer skip a frame now and then.
+  This was a known issue in 1.19.5. (#1708)
+
+#### Splanc bridge
+
+- **The bridge's software 1.20.0 passes lamp messages on,** so the app can use the bridge's
+  fixtures like any other. (#2053)
+- **It finds a lamp that joins your network later.** (#2252)
+- **A slider's last move** still arrives when a lamp reconnects at that moment. (#2568)
+
+#### Known issues
+
+- **Update all lamps of a mesh together.** Until then, a lamp on 1.19.5 can ignore a newly set
+  time for up to about 10 minutes, and in rooms with more than nine lamps effects can jump.
+- Blocking a lamp for good, or taking back someone's access, changes the mesh's key. Switch on
+  all your lamps first: a lamp that is off or out of reach at that moment has to be removed and
+  added again. The app says so.
+- After a restart, rejoining Wi-Fi can occasionally take about 4 seconds longer. (#2185)
+- If the router was away for more than about ten minutes and comes back on another Wi-Fi
+  channel, lamps without their own connection to it need a while to follow. By our calculation
+  it typically takes about 5 minutes, and with three or more lamps mostly under 10. With only
+  two such lamps it can take up to 20 minutes, with poor reception in rare cases up to about 40.
+  Their effects keep running.
+- While a lamp looks for its lost mesh, it can miss some commands if more than one is sent per
+  second. The app says when a lamp didn't answer. (#2570)
+- If you share an effect right after starting a scene, the scene can replace it; just choose
+  the effect again. With the app this can happen for about 1.5 seconds. An AI agent can start
+  scenes with a longer delay (up to a minute), and then it can happen until the scene starts.
+  (#2287)
+- If you pick an effect on a lamp while it can't reach its group, the group's look can replace
+  it when it comes back; pick it again then. (#2425)
+- If you change a group's look while the mesh's gateway lamp is off, and that lamp was updated
+  from 1.19 and hasn't stored a group look since, the group can go back to the older look when
+  it comes on again. Choose the look for the group once more. (#2347)
+- A phone or tablet can lose track of a lamp's name (the one ending in `.local`), for example
+  after the lamp was off. If the lamp also has a new address, the app may not find it. Turn the
+  phone's Wi-Fi off and on, or choose "Find it over Bluetooth" on the lamp's card. In Safari on
+  an iPhone, only turning the Wi-Fi off and on helps. (#2168)
+- If a lamp can't save a new map, for example because its storage is full, the app still says
+  that it was sent. The lamp shows the new map until its next restart; then the old one is
+  back, or none. Make room on the lamp and send the map again. (#2169)
+- LED groups are lost if saving a new map fails. If the app has them saved with the map, send
+  the map again; otherwise make them again. (#2177)
+- If a lamp's storage is completely full, it can pause for about 2 to 3 seconds at start or
+  when joining a mesh. Removing saved looks then can make it answer slowly, usually for about
+  half a second per look, up to about 1.7 seconds. The LEDs keep running. (#2474)
+- An ESP32-C6 lamp with about 1,400 LEDs or more that isn't in a mesh yet may not be able to
+  join one, even with "Join anyway". Set a lower LED count (for example 700), restart the lamp,
+  let it join, then set the count back. Lamps already in a mesh aren't affected. (#2665)
+- Very heavy effects can run slower while a lamp has a lot of network traffic. (#2672)
+- A lamp that is alone in its mesh can show as waiting for a while; it stays a member, and
+  Admit appears as soon as another lamp asks to join.
+
+### App 1.25.1
+
+Fixes saving to a whole mesh. Lamps need no update for this.
+
+- **Saving to the whole mesh works on the first tap** after a reconnect, after a lamp restart,
+  or after another device looked at the mesh. Before, it could fail with "this connection
+  cannot control the mesh" until the app had connected to the lamp again. This applies to
+  loops, schedules, scenes and kiosk settings. (#2674)
+- **"Saving the loop…" appears at once** when you tap Save. (#2674)
+- **If no other lamp of the mesh answers,** the app says so and saves nothing, so you can try
+  again. (#2674)
+- **If saving fails, you see the reason once,** on the page where you save. Before, the same
+  message also covered the buttons. (#2674)
+- **Known issue:** if a second app or an AI assistant uses the same lamp while you save to the
+  whole mesh, saving can still fail, or the app can report an error although it was saved.
+  Close the other one, check whether it was saved, and save again if not. The fix for this is
+  part of the lamp's firmware and comes in a version after 1.20.0. (#2674)
+
 ## December 2026
 
 ### App 1.25.0

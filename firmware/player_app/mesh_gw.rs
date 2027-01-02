@@ -585,7 +585,9 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
             // app it is not on (it offers "Create a mesh" / "Add to ..." as when off).
             let listening = s.membership.state.is_none();
             st.u(1, (!listening) as u64);
-            st.u(2, s.membership.is_member() as u64);
+            // It hears its mesh and reads none of it: to the app it isn't in it.
+            let lost = s.membership.reads_nothing();
+            st.u(2, (s.membership.is_member() && !lost) as u64);
             st.u(3, s.me().into());
             st.u(4, s.membership.mesh_id().unwrap_or(0).into());
             st.u(5, s.node.backhaul.channel().into());
@@ -646,7 +648,7 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
             // Membership (M7).
             let ms = s.membership.state;
             st.u(13, ms.map_or(0, |x| proto_mode(x.mode)).into());
-            st.u(14, phase_code(s.membership.phase()).into());
+            st.u(14, phase_code(if lost { Phase::Joining } else { s.membership.phase() }).into());
             st.u(15, ms.map_or(0, |x| x.epoch).into());
             st.u(16, ms.is_some_and(|x| x.admin_key.is_some()) as u64);
             st.u(17, ms.is_some_and(|x| x.site_secret.is_some()) as u64);
@@ -778,13 +780,18 @@ fn phase_code(p: Phase) -> u8 {
 
 // The kiosk (kiosk_ffi.rs, D-720).
 extern "C" {
-    /// The gateway: the group a visitor's mesh_send goes to (0 = all), -1 = not a visitor's.
+    /// The gateway: the group a visitor's mesh_send goes to (0 = all), -1 = not a visitor's,
+    /// below = a visitor's who may not send to the mesh ([`VISITOR_REFUSED`]).
     fn lm_kiosk_visitor_group() -> i32;
     /// A member: its kiosk takes a visitor's play relayed over the mesh.
     pub(crate) fn lm_kiosk_mesh_visitor_ok() -> bool;
     /// The next member dispatch is (not) a visitor's play.
     pub(crate) fn lm_kiosk_set_mesh_visitor(v: bool);
 }
+
+/// `lm_kiosk_visitor_group`: a locked kiosk's visitor who may not send to the mesh. Answered here,
+/// in every mesh.
+pub(crate) const VISITOR_REFUSED: i32 = -2;
 
 /// The player's local epoch (ms, esp_timer domain) as the mesh last mapped it.
 pub(crate) fn local_epoch_ms(m: &Mesh) -> Option<i64> {
@@ -839,6 +846,10 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
             // A kiosk visitor's play for the group (D-720): no admin session; the visitor
             // scope; the kiosk's group, whatever the app asked.
             let vg = lm_kiosk_visitor_group();
+            if vg <= VISITOR_REFUSED {
+                m.gw.stats.send_refused += 1;
+                return encode_result::<16>(out, op, err::LOCKED, None, None, 0) as i32;
+            }
             if vg >= 0 {
                 return visitor_send(m, conn, op, &s, vg as u8, now_us, out, inner, inner_len);
             }
@@ -1769,7 +1780,7 @@ fn devlog_read(m: &mut Mesh, conn: usize, frame: &[u8], now_us: i64, out: &mut [
         devlog::error_reply(&ask, e, out).map_or(0, |n| n as i32)
     };
     // The owner's diagnostics: never a kiosk visitor's.
-    if unsafe { lm_kiosk_visitor_group() } >= 0 {
+    if unsafe { lm_kiosk_visitor_group() } != -1 {
         return refuse(m, out, "not_allowed");
     }
     if let Err(e) = gate(m, conn) {

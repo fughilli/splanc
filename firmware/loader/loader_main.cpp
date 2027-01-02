@@ -40,6 +40,7 @@
 
 #include "firmware/loader/build_info.h"
 #include "device_cert.h"
+#include "firmware/loader/version_floor.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/player_app/fs_mount_idf.h"
 #include "firmware/ota/ota_key.h"
@@ -374,6 +375,25 @@ int refuse_offer(const char *err) {
   return reply_refusal(err);
 }
 
+// The installed app's version if it may refuse an older package (version_floor.h), else 0.
+uint32_t settled_app_version() {
+  uint8_t rec[OTA_RESUME_LEN];
+  // No app that starts, and not because a transfer has begun over it: any version is taken.
+  const bool broken = !g_app_bootable && g_ota.getBytes("job", rec, sizeof rec) != sizeof rec;
+  Preferences safe;
+  const bool has = safe.begin("splanc_safe", true);  // not there on a healthy lamp
+  unsigned keep = 0;
+  const uint8_t *app_rtc = loader_app_rtc(&keep);
+  const auto *kept = lm_loader::find_kept(app_rtc, keep);
+  const bool failing = broken || strcmp(g_reason, "crash_loop") == 0 ||
+                       lm_loader::app_failing(kept, has ? &safe : nullptr);
+  if (has) safe.end();
+  const uint32_t v = lm_loader::settled_version(g_ota, failing);
+  log_line("installed app v%lu last=%s failing=%d: older versions %s", (unsigned long)g_app_version,
+           g_last, failing, v ? "refused" : "allowed");
+  return v;
+}
+
 // Also from a kiosk, over Bluetooth too: without an intact app, finishing the update is the
 // way back when the lamp's network is gone. It changes neither settings nor the lock.
 int on_begin(const uint8_t *frame, const OtaClientMsg &m) {
@@ -386,8 +406,14 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m) {
   bool sig = key_err == nullptr;
   uint8_t rec[OTA_RESUME_LEN];
   size_t rn = g_ota.getBytes("job", rec, sizeof rec);
+  const bool resumed = rn == sizeof rec && lm_loader::begun_before(rec, rn, mf, m.manifest_len);
+  const uint32_t settled = resumed ? 0 : settled_app_version();
+  if (sig) {
+    const uint32_t floor = lm_loader::applied_floor(settled, OTA_OWN_FLOOR(true));
+    if (const char *err = ota_check_floor(mf, m.manifest_len, floor)) return refuse_offer(err);
+  }
   const char *err = ota_session_begin(mf, m.manifest_len, sig, g_app ? g_app->size : 0,
-                                      OTA_CHIP_ESP32C6, g_app_bootable ? g_app_version : 0,
+                                      OTA_CHIP_ESP32C6, g_app_bootable ? settled : 0,
                                       m.allow_downgrade, rn == sizeof rec ? rec : nullptr,
                                       rn == sizeof rec ? rn : 0);
   if (err != nullptr) return refuse_offer(err);
@@ -476,13 +502,7 @@ int on_finish() {
       if (k.security_floor != g_keys.security_floor) save_key_state(k);
     }
   }
-  // What's in the slot, so the app can tell whether it is still this image (a USB
-  // flash since makes its version unknown): version, size, and the signed digest.
-  g_ota.putUInt("app_ver", v);
-  g_ota.putUInt("app_size", ota_session_size());
-  g_ota.putBytes("app_sha", want, sizeof want);
-  g_ota.putUInt("pending", v);  // cleared by the app once it proves healthy
-  g_ota.putUChar("retry", 0);
+  lm_loader::note_installed(g_ota, v, ota_session_size(), want);
   g_ota.remove("job");
   set_last("installed");
   g_app_version = v;

@@ -93,9 +93,9 @@ Everything else needs a direct connection to the piece: LED maps, room positions
 names, power, video textures and Wi-Fi settings.
 
 On the radio, the pieces use their own small Wi-Fi frames (about 200 bytes of
-data each), encrypted with the mesh's key. Bluetooth links and the local network
-can carry the same messages. All pieces must be on the same Wi-Fi channel. Pieces on
-the same access point are on the same channel already.
+data each), encrypted with the mesh's key. The local network can carry the same
+messages. All pieces must be on the same Wi-Fi channel. Pieces on the same access
+point are on the same channel already.
 
 ## Topics: one piece drives the others
 

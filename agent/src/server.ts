@@ -1193,7 +1193,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "healthy, else it rolls itself back. Canary-first: one player updates alone; the rest follow only if it " +
         "came back healthy. Takes ~1-2 minutes per player and restarts them (lights pause). Ask the user first, and tell them " +
         "to keep the lamps switched on until it is done. A lamp that isn't on its Wi-Fi is refused (needs_wifi). " +
-        "allow_downgrade installs an older version. A player on the old flash layout needs a one-time USB update " +
+        "allow_downgrade installs an older version, but a player on 1.20.0 or later refuses anything older than " +
+        "1.20.0. A player on the old flash layout needs a one-time USB update " +
         "from the Splanc app first. A Splanc MAX (Raspberry Pi) downloads its own system image from the release " +
         "(it needs internet), boots it once and keeps it only if healthy: allow ~5-15 minutes.",
       inputSchema: { version: z.string().optional(), allow_downgrade: z.boolean().optional(), players },
