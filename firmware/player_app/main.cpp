@@ -140,6 +140,7 @@
 #endif
 #include "firmware/player_app/ws2812.h"
 #include "firmware/player_app/ws_codec.h"
+#include "firmware/player_app/heap_fail_log.h"
 #include "firmware/player_app/never_pins.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
 #if defined(LM_NETOUT)
@@ -336,47 +337,58 @@ static inline unsigned heap_largest() {
   return (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
 }
 
-// Rough backtrace for the alloc-failed hook. The C6 is RISC-V and the image is
-// built -O2 with no frame pointer, so a precise unwind isn't available without
-// EH-frame in the sdkconfig. Instead scan a small window of the current stack
-// and print words that point into executable memory — candidate return addresses
-// to run through addr2line. Not exact (there can be false positives), but enough
-// to see which call site attempted the failing allocation.
-static void heap_fail_backtrace() {
+// The failed-allocation hook (heap_caps_register_failed_alloc_callback) runs on whatever task
+// or interrupt was refused, BLE's 2,560 B ble_ll_task included. It only records (heap_fail_log.h):
+// printing there took ~1.7 KB of that stack, and a refused line buffer called the hook again
+// without end. loopTask prints the records (heap_fail_print), with the allocator's name, the
+// size, the caps, the free heap at the failure and the first code address on the refused
+// task's stack (run it through addr2line: the call site, or near it).
+static heap_fail::Log g_heap_fails;
+
+// The first word in a short window of the current stack that points into code: a candidate
+// return address. No calls and no locals beyond registers: safe on the smallest stack.
+// Low-power RAM counts as executable on the C6, but none of the player's code runs there:
+// a word pointing into it is data (the driver task's stack and TCB live there), not a caller.
+static inline uintptr_t heap_fail_first_pc() {
   const uintptr_t *sp = (const uintptr_t *)__builtin_frame_address(0);
-  unsigned shown = 0;
-  for (unsigned i = 0; i < 96 && shown < 8; i++) {
-    uintptr_t w = sp[i];
-    if (esp_ptr_executable((void *)w)) {
-      Log().printf("  [heap] pc#%u 0x%08x\n", shown++, (unsigned)w);
-    }
+  for (unsigned i = 0; i < 32; i++) {
+    void *w = (void *)sp[i];
+#if SOC_RTC_FAST_MEM_SUPPORTED
+    if (esp_ptr_in_rtc_iram_fast(w)) continue;
+#endif
+    if (esp_ptr_executable(w)) return sp[i];
   }
+  return 0;
 }
 
-// Fires on ANY heap allocation failure (heap_caps_register_failed_alloc_callback):
-// the exact requested size + caps + the allocator's immediate caller, plus the
-// live free heap and largest contiguous block and a rough backtrace. This is how
-// we pin the REAL size of the mbedtls TLS-session allocation that -0x7F00s on a
-// fragmented heap — vs the stale ~28 KiB / ~17 KB estimates in the comments.
-// Rate-limited: the same size again within a second is counted, not printed (a retry
-// on every tick was 1,025 lines with backtraces in 47 s; HITL c6-86ff9c 12-28); the next
-// line printed says how many it stood for.
 static void on_heap_alloc_failed(size_t size, uint32_t caps, const char *fn) {
-  static int64_t s_last_us = 0;
-  static size_t s_last_size = 0;
-  static uint32_t s_quiet = 0;
-  const int64_t now = esp_timer_get_time();
-  if (size == s_last_size && now - s_last_us < 1000000) {
-    s_quiet++;
-    return;
-  }
-  Log().printf("[heap] alloc FAILED: %u B caps=0x%x in %s  (free=%u max=%u) quiet=%u\n",
-               (unsigned)size, (unsigned)caps, fn ? fn : "?",
-               (unsigned)esp_get_free_heap_size(), heap_largest(), (unsigned)s_quiet);
-  s_last_us = now;
-  s_last_size = size;
-  s_quiet = 0;
-  heap_fail_backtrace();
+  heap_fail::record(g_heap_fails, (uint32_t)size, caps, fn ? fn : "?", (uint32_t)esp_get_free_heap_size(),
+                    heap_fail_first_pc());
+}
+
+// loopTask, every pass: the recorded failures, the ones it can't show counted. The same line
+// as before ("[heap] alloc FAILED: <n> B caps=..."), which the HITL harnesses read. The same
+// size again within a second is counted, not printed (a retry on every tick was 1,025 lines in
+// 47 s; HITL c6-86ff9c 12-28); the next line printed says how many it stood for (quiet=).
+static void heap_fail_print() {
+  if (heap_fail::pending(g_heap_fails) == 0) return;
+  const uint32_t lost = heap_fail::drain(g_heap_fails, 8, [](const heap_fail::Rec &r) {
+    static int64_t s_last_us = 0;
+    static uint32_t s_last_size = 0;
+    static uint32_t s_quiet = 0;
+    const int64_t now = esp_timer_get_time();
+    if (r.size == s_last_size && now - s_last_us < 1000000) {
+      s_quiet++;
+      return;
+    }
+    Log().printf("[heap] alloc FAILED: %u B caps=0x%x in %s  (free=%u max=%u) quiet=%u pc 0x%08x\n",
+                 (unsigned)r.size, (unsigned)r.caps, r.fn, (unsigned)r.free_b, heap_largest(), (unsigned)s_quiet,
+                 (unsigned)r.pc);
+    s_last_us = now;
+    s_last_size = r.size;
+    s_quiet = 0;
+  });
+  if (lost) Log().printf("[heap] %u more allocation failures not shown (faster than the log)\n", (unsigned)lost);
 }
 
 // LED cap (LM_MAX_LEDS, the SSOT in //firmware/player_app:led_caps.bzl): the most
@@ -9469,6 +9481,7 @@ void loop() {
 
 static void loop_pre() {
   boot_mark_poll();
+  heap_fail_print();
 #if !CONFIG_IDF_TARGET_ESP32P4 && LM_OTA_FAULT != 2
   if (!g_render_launched) render_task_launch(0);
 #endif
