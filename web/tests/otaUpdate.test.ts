@@ -12,6 +12,7 @@ import {
   chunker,
   inLoader,
   MANIFEST_LEN,
+  oneWayText,
   OtaError,
   RECOVERY_TEXT,
   rollbackMessage,
@@ -1046,7 +1047,20 @@ test("a version below the lamp's floor is refused in words, not with a code", as
   await assert.rejects(updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7, true, 16), fast), (e: unknown) => {
     assert.ok(e instanceof OtaError);
     assert.equal(e.code, "security_floor");
-    assert.match(e.message, /older than the lamp accepts.*1\.20\.0 or newer/s);
+    assert.match(e.message, /too old for the lamp.*Pick 1\.20\.0 or newer.*USB cable/s);
     return true;
   });
+});
+
+test("before an update that can't be undone over the air, the sheet says so", () => {
+  assert.match(oneWayText("1.19.5", "1.20.0")!, /no way back to 1\.19\.5 over Wi-Fi or Bluetooth/);
+  assert.match(oneWayText("1.18.0", "1.21.3")!, /USB cable/);
+  assert.equal(oneWayText("1.20.0", "1.21.0"), null, "already past it");
+  assert.equal(oneWayText("1.19.4", "1.19.5"), null);
+  assert.equal(oneWayText("", "1.20.0"), null, "version unknown");
+});
+
+test("over Bluetooth, a version below the lamp's floor is refused in words too", () => {
+  const e = new OtaError("security_floor");
+  assert.match(rescueErrorText(e), /too old for the lamp.*USB cable/s);
 });

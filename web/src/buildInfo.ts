@@ -32,6 +32,11 @@ export const appBuildInfo: BuildInfo =
     ? __BUILD_INFO__
     : { gitCommit: "", gitCommitShort: "", gitDirty: false };
 
+/** The release notes of a firmware version. */
+export function firmwareNotesUrl(version: string): string {
+  return `${REPO_URL}/releases/tag/firmware-v${version}`;
+}
+
 /** GitHub commit page for a full commit hash. */
 export function commitUrl(commit: string): string {
   return `${REPO_URL}/commit/${commit}`;
