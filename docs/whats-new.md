@@ -300,11 +300,11 @@ could be replaced, so check which network such a lamp is on.
 
 ##### What stays open
 
-- **Lamps in no mesh.** Such a lamp joins an open mesh it hears, by itself, and whoever runs
-  that mesh can then control it. Open meshes are meant to work this way, and it has been so
-  since 1.18.0. With two or more lamps you can stop it at once: in the app, open one lamp's
-  device details, tap **Create a mesh** and pick your lamps. A single lamp can't be protected
-  this way yet.
+- **Lamps in no mesh.** Such a lamp joins an open mesh it hears, by itself, and since 1.19.4 it
+  also accepts the first invitation from any mesh nearby. Whoever runs that mesh can then
+  control it. Both are meant to work this way; open meshes have done so since 1.18.0. With two
+  or more lamps you can stop it at once: in the app, open one lamp's device details, tap
+  **Create a mesh** and pick your lamps. A single lamp can't be protected this way yet.
 - **Lamps waiting for approval.** Somebody in range can keep such a lamp waiting. It joins once
   they stop.
 - **Invited or approved lamps.** They don't get the mesh's secret, so they can't fully check
