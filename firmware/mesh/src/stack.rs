@@ -1673,6 +1673,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     pub fn tick_blobs(&mut self, now_us: i64, flash: &mut dyn Flash, store: &mut dyn BlobStore, scratch: &mut [u8], on: &mut dyn FnMut(Event<'_>)) {
         // Signed epochs (M7): with an admin key, only the session's TIME_BASE sets the epoch.
         self.time.epoch_signed = !self.envelope_trust();
+        self.forget_silent(now_us);
         // 0. The last time beacon's completion (two-step stamp, M4).
         if let Some(st) = self.node.backhaul.take_tx_stamp() {
             self.time.on_stamp(st.done_us, st.err_us.into());
@@ -2108,6 +2109,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             self.rx_hops = pkt.hops;
             self.deliver(now_us, pkt.origin, pkt.port, &pkt.payload[..pkt.len], store, on);
+        }
+    }
+
+    /// A beacon older than every window counts as none, before its clock wraps ([`stamp`]).
+    fn forget_silent(&mut self, now_us: i64) {
+        for n in self.neighbours.iter_mut().flatten() {
+            if !n.proven(now_us, DIAMETER_WINDOW_US) {
+                n.proven_ms = 0;
+            }
         }
     }
 
@@ -3870,4 +3880,53 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 #[inline(never)]
 pub(crate) unsafe fn put<T>(dst: *mut T, f: impl FnOnce() -> T) {
     dst.write(f())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host_keys::{HostKey, TestRng};
+
+    struct NoFlash;
+    impl swarm_net::update::Flash for NoFlash {
+        fn capacity(&self) -> u32 {
+            0
+        }
+        fn erase(&mut self, _: u32, _: u32) -> bool {
+            false
+        }
+        fn write(&mut self, _: u32, _: &[u8]) -> bool {
+            false
+        }
+        fn read(&mut self, _: u32, _: &mut [u8]) -> bool {
+            false
+        }
+    }
+
+    /// The clock a lamp's last beacon is kept in wraps after 49.7 days. A lamp that went away
+    /// must not be taken for a direct neighbour again then, nor its distance count.
+    #[test]
+    fn a_lamp_long_gone_stays_gone_when_the_clock_wraps() {
+        const S: i64 = 1_000_000;
+        const WRAP: i64 = (1 << 32) * 1000;
+        let air = crate::loopback::Air::new(1);
+        let mut s: MeshStack<_, 200, _, _, 16> =
+            MeshStack::new(7, [2, 0, 0, 0, 0, 7], air.port(0, 7, 250), HostKey::from_seed(7), TestRng(9), StackConfig::default()).unwrap();
+        let t0 = 1000 * S;
+        s.note_neighbour(t0, 9, Capacity { class: Class::C6, credit: 3 }, 5, 1);
+        s.neighbours.iter_mut().flatten().for_each(|n| n.proven_ms = stamp(t0));
+        assert!(s.is_neighbour(t0 + 4 * S, 9) && s.diameter(t0 + 4 * S) == 5);
+        let own = s.diameter(t0 + 400 * S);
+        let mut scratch = vec![0u8; s.scratch_len()];
+        let (mut near, mut far, mut t) = (0, 0, t0 + 400 * S);
+        while t < t0 + 2 * WRAP + 400 * S {
+            s.tick(t, &mut NoFlash, &mut scratch, &mut |_| {});
+            near += i64::from(s.is_neighbour(t, 9));
+            far += i64::from(s.diameter(t) != own);
+            // By the second around each wrap, by the minute between them.
+            let past = (t - t0) % WRAP;
+            t += if past < 400 * S || WRAP - past <= 120 * S { S } else { 60 * S };
+        }
+        assert_eq!((near, far), (0, 0), "seconds as a direct neighbour, seconds its distance counted, over two wraps");
+    }
 }
