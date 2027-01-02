@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6903,
+    "test_cases": 6910,
     "test_cases_owned": 1133,
-    "test_cases_unowned": 5770,
+    "test_cases_unowned": 5777,
     "test_cases_quarantined": 0,
     "gaps": 192
   },
@@ -4818,7 +4818,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 2000,
+        "cases": 2007,
         "owned": 238,
         "quarantined": 0,
         "owners": [
@@ -32982,6 +32982,76 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_identify_blink_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_import_main::test_a_server_only_a_developer_has_does_not_help",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_import_main::test_a_server_only_a_developer_has_does_not_help",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_import_main.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_import_main::test_an_argument_the_test_does_not_know_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_import_main::test_an_argument_the_test_does_not_know_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_import_main.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_import_main::test_an_error_or_an_end_before_the_board_fails[import no_such_module]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_import_main::test_an_error_or_an_end_before_the_board_fails[import no_such_module]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_import_main.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_import_main::test_an_error_or_an_end_before_the_board_fails[pass]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_import_main::test_an_error_or_an_end_before_the_board_fails[pass]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_import_main.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_import_main::test_an_error_or_an_end_before_the_board_fails[undefined()]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_import_main::test_an_error_or_an_end_before_the_board_fails[undefined()]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_import_main.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_import_main::test_missing_data_is_not_a_failure_but_a_missing_name_after_it_is",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_import_main::test_missing_data_is_not_a_failure_but_a_missing_name_after_it_is",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_import_main.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_import_main::test_passes_where_the_test_asks_for_a_board",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_import_main::test_passes_where_the_test_asks_for_a_board",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_import_main.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_improv::test_build_wifi_rpc_layout_and_checksum",
