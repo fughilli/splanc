@@ -6,8 +6,10 @@ the gate. No hardware here; unit-tested in //pi/hitl/tests:hitl_test
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import re
+import time
 from dataclasses import dataclass, field
 
 _KV = re.compile(r"(\w+)=(\S+)")
@@ -85,6 +87,125 @@ def nearby_entry(state: dict, node: int) -> dict | None:
 
 def invitable(e: dict | None) -> bool:
     return bool(e) and len(e["key_hash"]) == 16 and e["nonce"] != 0
+
+
+# The gateway fills its Nearby list for 60 s after an ask (nearby.rs ASK_TTL_US); the app asks
+# again every 30 s (meshSection.ts WATCH_MS).
+WATCH_EVERY_S = 30.0
+
+
+async def listed(
+    state, watch, node: int, timeout: float, via: int | None = None, now=time.monotonic, sleep=None
+) -> tuple[dict | None, float | None, dict]:
+    """Wait until the gateway lists `node` with its key (`via`: heard that way). Keeps the list
+    open as the app does, and the last entry that had the key: a list that ran empty says
+    nothing about the lamp. Returns (entry, seconds if it was listed as asked, last state)."""
+    sleep = sleep or asyncio.sleep
+    t0 = asked = now()
+    await watch()
+    best, e, s = None, None, {}
+    while now() - t0 < timeout:
+        if now() - asked >= WATCH_EVERY_S:
+            asked = now()
+            await watch()
+        s = await state()
+        e = nearby_entry(s, node)
+        if invitable(e):
+            best = e
+            if via is None or e["via"] == via:
+                return e, round(now() - t0, 1), s
+        await sleep(2.0)
+    return best or e, None, s
+
+
+# A lamp heard on Wi-Fi this recently is invited over Wi-Fi (invite.rs WIFI_REACH_US, 15 s).
+WIFI_REACH_S = 15.0
+# Three links to deliver an invite, 20 s apart (ble_leg.rs DELIVER_LINKS, DELIVER_RETRY_US).
+HELD_WAIT_S = 65.0
+# How long c, back on the air with the invite held, must stay out before the touch.
+UNTOUCHED_S = 8.0
+
+
+async def touch_phase(p: dict, c, now=time.monotonic, sleep=None) -> None:
+    """The invite outside the pairing window, over a Bluetooth link, held until the touch.
+    `c`: the lamp and what the test does to it (hitl_mesh_invite.py TouchLamp; the unit test's
+    stand-in). Everything the verdict needs goes into `p`."""
+    sleep = sleep or asyncio.sleep
+    c.leave()
+    # Out of the mesh the lamp's mesh is off, and there `MESH AIR off` is refused: on first.
+    p["air_off"] = c.bluetooth_only()
+    c.close_window()
+    # A hello may have gone out before the air was off: until that is forgotten, a member would
+    # still invite over Wi-Fi.
+    await sleep(WIFI_REACH_S + 5.0)
+    await c.invite(p)
+    t0 = now()
+    while now() - t0 < HELD_WAIT_S:
+        p.update(c.look())  # held, member, air, ble_taken
+        if p["held"]:
+            break
+        await sleep(1.0)
+    p["air_at_held"] = p["air"]
+    p["links"] = c.links()
+    c.air_on()  # it joins on the mesh's channel
+    t0, p["joined_untouched"] = now(), False
+    while now() - t0 < UNTOUCHED_S:
+        p["joined_untouched"] = p["joined_untouched"] or c.look()["member"]
+        await sleep(1.0)
+    c.confirm()
+    t0, p["joined"] = now(), False
+    while not p["joined"] and now() - t0 < c.join_timeout:
+        p["joined"] = c.look()["member"]
+        await sleep(0.5)
+    p["join_s"] = round(now() - t0, 1)
+
+
+def put_back(cmd) -> list[str]:
+    """Undo what a try switched on a lamp, wherever it broke off: each command on its own, for one
+    is refused while the mesh is off. Leaving ends the mesh, and its next start begins with the air,
+    the IP leg and the pairing window as shipped. Returns what was not taken."""
+    bad = []
+    for line, secs in (
+        ("MESH AIR on", 5.0),
+        ("MESH IP on", 5.0),
+        ("MESH SCAN auto", 5.0),
+        ("MESH LEAVE", 6.0),
+    ):
+        try:
+            cmd(line, "ok", secs)
+        except Exception as e:  # noqa: BLE001
+            bad.append(f"{line}: {e!r}")
+    return bad
+
+
+def touch_problems(t: dict, own: set[str]) -> list[str]:
+    """What is missing for: c got the invite over a Bluetooth link from one of the test's lamps,
+    held it until it was touched, and joined only then."""
+    out = []
+    if not t.get("air_off"):
+        out.append("touch: c's Wi-Fi was not off after it left")
+    if not [x for x in t.get("links") or [] if x["peer"] in own]:
+        out.append("touch: c had no Bluetooth link with the test's lamps after it left")
+    if not t.get("held"):
+        out.append("touch: c did not hold the invite")
+    elif t.get("air_at_held") != 0 or not t.get("ble_taken"):
+        out.append("touch: the invite did not come over the Bluetooth link")
+    if "joined_untouched" not in t:
+        out.append("touch: the wait before the touch was not reached")
+    elif t["joined_untouched"]:
+        out.append("touch: c joined before it was touched")
+    if not t.get("joined"):
+        out.append("touch: c did not join once touched")
+    return out
+
+
+def ble_stats(lines: list[str]) -> dict[str, int | str]:
+    """The newest `[ble] on=.. air=.. taken=..` line (MESH INFO)."""
+    for t in reversed(lines):
+        i = t.find("[ble] on=")
+        if i >= 0:
+            return _ints(_kv(t[i:]))
+    return {}
 
 
 def percentile(xs: list[float], q: float) -> float | None:
@@ -459,7 +580,11 @@ def verdict_short(
     phases: dict, resets: dict[str, list[str]], errors: dict[str, str]
 ) -> tuple[bool, list[str]]:
     """The links as shipped: c listed and invited over Bluetooth, joined, every link between
-    lamps down within SHORT_LINK_S, none later, then control 8/8 (over Wi-Fi: there is no link)."""
+    lamps down within SHORT_LINK_S, none later, then control 8/8 (over Wi-Fi: there is no link).
+    A link to a lamp that is not part of the test (`own`: the test's boards) has the same time
+    limit, but it is no proof of the invite's link and may come later: lamps of other tests are
+    in Bluetooth range, and a look at one that has just started is normal. Then the touch
+    phase (touch_problems)."""
     g = Gate()
     for k, v in errors.items():
         g.reasons.append(f"phase {k} raised {v}")
@@ -475,24 +600,28 @@ def verdict_short(
     g.need(i.get("c_mesh_id") == i.get("mesh_id"), "c joined another mesh")
     s = phases.get("short", {})
     links = s.get("links") or {}
-    g.need(any(links.values()), "no link between lamps seen: the invite went another way")
+    own = set(s.get("own") or [])
+    now = s.get("now") or {}
+    g.need(
+        any(x["peer"] in own for spans in links.values() for x in spans),
+        "no link between the test's lamps seen: the invite went another way",
+    )
     for d, spans in links.items():
         for x in spans:
-            if x["down"] is None:
+            if x["down"] is None and x["peer"] in own:
                 g.reasons.append(f"{d}: a link to {x['peer']} is still up")
-            elif x["down"] - x["up"] > SHORT_LINK_S + SHORT_SLACK_S:
-                g.reasons.append(f"{d}: a link lasted {x['down'] - x['up']:.1f} s")
-    later = {d: n for d, n in (s.get("later") or {}).items() if n}
+                continue
+            held = (now.get(d, float("inf")) if x["down"] is None else x["down"]) - x["up"]
+            if held > SHORT_LINK_S + SHORT_SLACK_S:
+                g.reasons.append(f"{d}: a link to {x['peer']} lasted {held:.1f} s")
+    later = {d: n for d, v in (s.get("later") or {}).items() if (n := [x for x in v if x in own])}
     g.need(not later, f"links made after the invite: {later}")
     c = phases.get("control", {})
     g.need(
         c.get("ok", 0) == c.get("sent", -1) and c.get("sent", 0) > 0,
         f"control to c: {c.get('ok')}/{c.get('sent')}",
     )
-    t = phases.get("touch", {})
-    g.need(bool(t.get("held")), "touch: c did not hold the invite")
-    g.need(not t.get("joined_untouched"), "touch: c joined before it was touched")
-    g.need(bool(t.get("joined")), "touch: c did not join once touched")
+    g.reasons += touch_problems(phases.get("touch", {}), own)
     return not g.reasons, g.reasons
 
 

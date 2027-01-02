@@ -1,11 +1,13 @@
 """Unit tests for mesh_invite_core (docs/design/mesh-discovery-invite.md §13)."""
 
+import asyncio
 import base64
 
 from mesh_invite_core import (
     VIA_BLE,
     ble_drops,
     ble_links,
+    ble_stats,
     camp_channel,
     camp_home,
     drops_delta,
@@ -13,14 +15,18 @@ from mesh_invite_core import (
     inv_stats,
     invitable,
     joined_ap,
+    listed,
     mesh_info,
     near_rtts,
     nearby_entry,
+    put_back,
     rtt_summary,
     signflip_p,
     split_windows,
     stat_delta,
     t3_v2,
+    touch_phase,
+    touch_problems,
     uplink_writes,
     verdict,
     verdict_ble,
@@ -261,12 +267,22 @@ def test_verdict_ble():
 
 
 def test_verdict_short():
-    """The links as shipped: short, and none after the invite."""
+    """The links as shipped: short, and none between the test's lamps after the invite."""
     key = {"via": VIA_BLE, "key_hash": b"k" * 16, "nonce": 7, "node": 3}
     assert invitable(key)
     span = {"peer": "c0:00", "up": 10.0, "down": 14.0}
+    foreign = {"peer": "f0:00", "up": 70.0, "down": 74.2}
+    touch = {
+        "air_off": True,
+        "links": [{"peer": "b0:00", "up": 100.0, "down": 104.0}],
+        "held": 1,
+        "air_at_held": 0,
+        "ble_taken": 2,
+        "joined_untouched": False,
+        "joined": True,
+    }
 
-    def phases(spans=(span,), later=0, **invite):
+    def phases(spans=(span,), later=(), **invite):
         return {
             "form": {"formed": True},
             "nearby": {"entry": key},
@@ -277,22 +293,183 @@ def test_verdict_short():
                 "mesh_id": 5,
                 **invite,
             },
-            "short": {"links": {"b": list(spans), "c": []}, "later": {"b": later, "c": 0}},
+            "short": {
+                "links": {"b": list(spans), "c": []},
+                "later": {"b": list(later), "c": []},
+                "own": ["a0:00", "b0:00", "c0:00"],
+                "now": {"b": 90.0, "c": 90.0},
+            },
             "control": {"sent": 8, "ok": 8},
-            "touch": {"held": 1, "joined_untouched": False, "joined": True},
+            "touch": dict(touch),
         }
 
     assert verdict_short(phases(), {}, {}) == (True, [])
+    # A lamp of another test started nearby: a look at it, over or still going, is normal.
+    assert verdict_short(phases(spans=(span, foreign), later=["f0:00"]), {}, {}) == (True, [])
+    just_up = {**foreign, "up": 88.0, "down": None}
+    assert verdict_short(phases(spans=(span, just_up), later=["f0:00"]), {}, {})[0]
+    unknown = phases()
+    del unknown["short"]["own"]
     for bad in (
+        unknown,
         phases(spans=()),
+        phases(spans=(foreign,)),  # no proof that the invite went over Bluetooth
+        phases(spans=(span, {**foreign, "down": 93.0})),
+        phases(spans=(span, {**foreign, "up": 60.0, "down": None})),
         phases(spans=({**span, "down": None},)),
         phases(spans=({**span, "down": 40.0},)),
-        phases(later=1),
+        phases(later=["c0:00"]),
+        phases(later=["f0:00", "c0:00"]),
         phases(joined=False),
-        {**phases(), "touch": {"held": 1, "joined_untouched": True, "joined": True}},
-        {**phases(), "touch": {"held": 0, "joined": True}},
+        {**phases(), "touch": {}},
+        {**phases(), "touch": {**touch, "air_off": False}},
+        {**phases(), "touch": {**touch, "links": []}},
+        {**phases(), "touch": {**touch, "links": [foreign]}},
+        {**phases(), "touch": {**touch, "air_at_held": 1}},
+        {**phases(), "touch": {**touch, "ble_taken": 0}},
+        {**phases(), "touch": {**touch, "held": 0}},
+        {**phases(), "touch": {**touch, "joined_untouched": True}},
+        {**phases(), "touch": {**touch, "joined": False}},
     ):
         assert not verdict_short(bad, {}, {})[0]
+
+
+class Clock:
+    """Logical time: only sleep() moves it."""
+
+    t = 0.0
+
+    def now(self) -> float:
+        return self.t
+
+    async def sleep(self, s: float) -> None:
+        self.t += s
+
+
+class Gateway:
+    """The gateway's Nearby list: filled for 60 s after an ask, the lamp heard `via`."""
+
+    def __init__(self, clock: Clock, via: int = 1, heard_from: float = 0.0):
+        self.clock, self.via, self.heard_from = clock, via, heard_from
+        self.until, self.asks = 0.0, 0
+
+    async def watch(self) -> None:
+        self.asks += 1
+        self.until = self.clock.t + 60.0
+
+    async def state(self) -> dict:
+        self.clock.t += 0.07  # the answer takes a while: the 30th look comes after 60 s
+        if self.clock.t >= self.until or self.clock.t < self.heard_from:
+            return {}
+        key = base64.b64encode(b"k" * 8).decode()
+        return {"nearby": [{"node": 3, "keyHash": key, "nonce": 7, "via": self.via}]}
+
+
+def test_listed_keeps_the_list_open():
+    def ask(gw: Gateway, **kw):
+        return asyncio.run(
+            listed(gw.state, gw.watch, 3, 60.0, now=gw.clock.now, sleep=gw.clock.sleep, **kw)
+        )
+
+    e, secs, _ = ask(Gateway(Clock()))
+    assert invitable(e) and secs == 0.1
+    gw = Gateway(Clock(), heard_from=50.0)
+    e, secs, _ = ask(gw)
+    assert invitable(e) and secs is not None and 50 < secs < 53 and gw.asks == 2
+    # Heard, but not the way asked for: its entry, and no time.
+    e, secs, _ = ask(Gateway(Clock()), via=VIA_BLE)
+    assert invitable(e) and e["via"] == 1 and secs is None
+    e, secs, _ = ask(Gateway(Clock(), heard_from=1e9))
+    assert not invitable(e) and secs is None
+
+
+class Lamp:
+    """A lamp that left its mesh, as the firmware does it: the mesh is off, `AIR off` is refused
+    until it is on again, and a new mesh starts with the air on."""
+
+    join_timeout = 30.0
+
+    def __init__(self, clock: Clock, fault: str = ""):
+        self.clock, self.fault, self.on, self.air = clock, fault, True, 1
+        self.held = self.taken = 0
+        self.touched = self.joined = False
+        self.last_hello = -1e9
+        self.ups: list[dict] = []
+        self.refused = 0
+
+    def leave(self) -> None:
+        self.on = False
+
+    def _air(self, v: int) -> bool:
+        if not self.on:
+            self.refused += 1
+            return False
+        self.air = v
+        return True
+
+    def bluetooth_only(self) -> bool:
+        if self.fault != "mesh stays off":
+            self.on, self.air, self.last_hello = True, 1, self.clock.t  # one hello gets out
+        ok = self._air(0)
+        self.on = True  # DISCOVER on
+        return ok
+
+    def close_window(self) -> None:
+        pass
+
+    async def invite(self, p: dict) -> None:
+        if self.fault == "never invited":
+            return
+        if self.air or self.clock.t - self.last_hello < 15.0:
+            self.held = 1 if self.air else 0
+            return
+        peer = "f0:00" if self.fault == "a foreign link" else "b0:00"
+        self.ups.append({"peer": peer, "up": self.clock.t, "down": self.clock.t + 5.0})
+        self.held, self.taken = 1, 2
+        self.joined = self.fault == "joins at once"
+
+    def look(self) -> dict:
+        self.clock.t += 0.3
+        if self.fault == "joins untouched" and self.held and self.air:
+            self.joined = True
+        return {"held": self.held, "member": self.joined, "air": self.air, "ble_taken": self.taken}
+
+    def links(self) -> list[dict]:
+        return self.ups
+
+    def air_on(self) -> None:
+        self.air = 1
+
+    def confirm(self) -> None:
+        self.touched = True
+        self.joined = self.joined or (bool(self.held) and self.fault != "never joins")
+
+
+def test_touch_phase():
+    def run(fault: str = "") -> tuple[Lamp, list[str]]:
+        clock, p = Clock(), {}
+        lamp = Lamp(clock, fault)
+        asyncio.run(touch_phase(p, lamp, now=clock.now, sleep=clock.sleep))
+        return lamp, touch_problems(p, {"a0:00", "b0:00", "c0:00"})
+
+    lamp, why = run()
+    assert why == [] and lamp.touched and lamp.refused == 0
+    lamp, why = run("mesh stays off")  # `MESH AIR off` refused: the invite comes over Wi-Fi
+    assert lamp.refused == 1 and lamp.held and len(why) == 3, why
+    for fault, want in (
+        ("never invited", 3),
+        ("a foreign link", 1),
+        ("joins at once", 1),
+        ("joins untouched", 1),
+        ("never joins", 1),
+    ):
+        assert len(run(fault)[1]) == want, (fault, run(fault)[1])
+
+
+def test_ble_stats():
+    line = "[ble] on=1 air=0 orphan=0 link=None pending=0 rx=3 taken=2 no_link=0"
+    assert ble_stats(["x", line])["air"] == 0 and ble_stats([line])["taken"] == 2
+    assert ble_stats([]) == {}
 
 
 def test_ble_drops():
@@ -404,3 +581,24 @@ def test_verdict_camp():
     assert not ok and "control_sweep" in why[0]
     ok, why = verdict_camp(_camp_phases(sweep={"found_ch": None}), {}, {})
     assert not ok and "sweep" in why[0]
+
+
+def test_put_back_goes_on_after_a_refused_command():
+    """A try that broke off with the mesh off (`MESH AIR on` refused), or the radio still cut."""
+
+    def refusing(*refused):
+        took = []
+
+        def cmd(line, want, secs):
+            if line in refused:
+                raise TimeoutError(line)
+            took.append(line)
+
+        return cmd, took
+
+    cmd, took = refusing()
+    assert put_back(cmd) == []
+    assert took == ["MESH AIR on", "MESH IP on", "MESH SCAN auto", "MESH LEAVE"]
+    cmd, took = refusing("MESH AIR on", "MESH SCAN auto")
+    assert len(put_back(cmd)) == 2
+    assert took == ["MESH IP on", "MESH LEAVE"]
