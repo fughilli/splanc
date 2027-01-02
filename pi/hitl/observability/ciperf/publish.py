@@ -112,6 +112,19 @@ def ci_assets(data: dict, optimizations: list[dict]) -> dict[str, object]:
             by_day[d]["Train BUILT→MERGED"].append(tr["merged_min"])
         if tr.get("verdict_min") is not None:
             by_day[d]["Train BUILT→verdict"].append(tr["verdict_min"])
+        if tr.get("boards_to_merge_min") is not None:
+            pipelines.append(
+                {
+                    "t": tr["built"],
+                    "pipeline": "Train boards green→MERGED",
+                    "min": r1(tr["boards_to_merge_min"]),
+                }
+            )
+            by_day[d]["Train boards green→MERGED"].append(tr["boards_to_merge_min"])
+        if tr.get("runner_queue_max_min") is not None:
+            by_day[d]["queue:runner queue, longest job of a train"].append(
+                tr["runner_queue_max_min"]
+            )
     for d, n in A.merged_prs_by_day(data).items():
         by_day[d]["count:PRs merged"].append(n)
 
