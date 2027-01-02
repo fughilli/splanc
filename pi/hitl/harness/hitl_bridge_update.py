@@ -124,6 +124,11 @@ def run(args: argparse.Namespace) -> int:
         addr = rb.ssh(
             'printf %s "${HITL_ADDRESS:-$HITL_DUT_ADDR}"', capture=True, timeout=30
         ).stdout.strip()
+        # The start may be a system from before the mesh program (1.4.0 has none), and the
+        # updater doesn't need it.
+        bridge_recovery.REQUIRED_UNITS = tuple(
+            u for u in bridge_recovery.REQUIRED_UNITS if u != "splanc-mesh.service"
+        )
         record["precheck"] = bridge_recovery.ensure_healthy(rb, addr, KEY, args.bridge_unit)
         br = Bridge(stack.enter_context(rb.forward(addr, 22)))
         if not br.wait_up(120):
