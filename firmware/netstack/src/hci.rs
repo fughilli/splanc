@@ -107,6 +107,13 @@ fn clear_of_beacons(age_ms: u32, interval: u16) -> Option<bool> {
     Some(at >= BEACON_CLEAR.0 * 1000 && at + BEACON_CLEAR.1 * 1000 <= every)
 }
 
+/// The host ends a connection attempt itself after this long, whoever asked for it: a lamp that
+/// connects does not advertise, and the controller goes on until it is cancelled. Longer than
+/// the mesh's own limit (ble_leg.rs `CONNECT_TIMEOUT_US`, 4 s), which normally comes first.
+pub const CONNECT_LIMIT_MS: u32 = 6_000;
+/// A cancel that got no answer for this long: the host advertises again all the same.
+pub const CANCEL_LIMIT_MS: u32 = 2_000;
+
 /// How a connection attempt listens for the peer's advert, (window, interval) in 0.625 ms
 /// units. The lamp hears no Wi-Fi in a window. Full: all the time. The link is up soonest
 /// (0.54 s at most in 58 attempts on rig-4, -24 to -73 dBm), for a lamp that hears no mesh on Wi-Fi
@@ -219,6 +226,11 @@ pub struct BleHost {
     connect_scan: (u16, u16),
     /// Cancel the outstanding LE Create Connection.
     cancel: bool,
+    /// The running attempt: when it began (`scan_tick`'s clock), that the host has cancelled it
+    /// for its time limit, and that the cancel's time is up too.
+    connect_at: Option<u32>,
+    connect_late: bool,
+    connect_over: bool,
     /// This lamp is the central of the current (or attempted) connection.
     central: bool,
     /// The current connection's peer address.
@@ -261,6 +273,9 @@ impl BleHost {
             connect_to: None,
             connect_scan: CONNECT_FULL,
             cancel: false,
+            connect_at: None,
+            connect_late: false,
+            connect_over: false,
             central: false,
             peer: [0; 6],
             connect_failed: 0,
@@ -356,6 +371,7 @@ impl BleHost {
     /// is left to the controller.
     pub fn scan_tick(&mut self, now_ms: u32, rnd: u32, beacon: (u32, u16)) {
         self.scan_now = now_ms;
+        self.connect_tick(now_ms);
         if self.scan_want < 4 * SCAN_WINDOW {
             self.scan_hold = false;
             return;
@@ -410,6 +426,21 @@ impl BleHost {
     pub fn cancel_connect(&mut self) {
         if self.connect_to.take().is_none() && self.state == HostState::Connecting {
             self.cancel = true;
+        }
+    }
+
+    /// The attempt's own time limit ([`CONNECT_LIMIT_MS`]), every poll.
+    fn connect_tick(&mut self, now_ms: u32) {
+        if !matches!(self.state, HostState::AdvOffForConnect | HostState::Connecting) {
+            (self.connect_at, self.connect_late) = (None, false);
+            return;
+        }
+        let ran = now_ms.wrapping_sub(*self.connect_at.get_or_insert(now_ms));
+        if ran >= CONNECT_LIMIT_MS + CANCEL_LIMIT_MS {
+            self.connect_over = true;
+        } else if ran >= CONNECT_LIMIT_MS && !self.connect_late {
+            self.connect_late = true;
+            self.cancel_connect();
         }
     }
 
@@ -481,6 +512,9 @@ impl BleHost {
     }
 
     pub fn poll_cmd(&mut self, out: &mut Buf<64>) -> usize {
+        if core::mem::take(&mut self.connect_over) && matches!(self.state, HostState::AdvOffForConnect | HostState::Connecting) {
+            return self.connect_ended(out);
+        }
         if self.state != HostState::Init && self.cmd_busy() {
             return 0;
         }
@@ -551,6 +585,9 @@ impl BleHost {
     /// A connection attempt ended without a link: advertise again.
     fn connect_ended(&mut self, out: &mut Buf<64>) -> usize {
         self.connect_failed += 1;
+        self.connect_to = None;
+        self.cancel = false; // not for the next attempt
+        (self.connect_at, self.connect_late) = (None, false);
         self.central = false;
         self.state = HostState::AdvEnableSent;
         cmd(OP_LE_SET_ADV_ENABLE, &[0x01], out)
@@ -1233,6 +1270,80 @@ mod tests {
         h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
         assert!(h.on_event(&[H4_EVT, EV_CMD_STATUS, 0x04, 0x0c, 0x01, 0x0d, 0x20], &mut out) > 0);
         assert_eq!((h.connect_failed, h.state), (2, HostState::AdvEnableSent));
+    }
+
+    /// The peer went away and nobody cancels the attempt: the host does, once, and advertises
+    /// again; also if neither the cancel nor the advertising-off before it is ever answered.
+    #[test]
+    fn a_connection_attempt_ends_by_itself() {
+        let failed = [H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        for (scan, adv_off_answered, cancel_answered) in [(CONNECT_GENTLE, true, true), (CONNECT_FULL, true, true), (CONNECT_FULL, true, false), (CONNECT_FULL, false, false)] {
+            let mut h = BleHost::new();
+            bring_up(&mut h);
+            let mut out: Buf<64> = Buf::new();
+            let t0 = u32::MAX - 3_000; // the clock wraps meanwhile
+            h.scan_tick(t0, 0, (0, 0));
+            assert!(h.connect([9; 6], scan));
+            assert_eq!(opcode_of(&mut h, &mut out), Some(OP_LE_SET_ADV_ENABLE));
+            if adv_off_answered {
+                h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+                assert_eq!(opcode(&out), OP_LE_CREATE_CONN);
+            }
+            let (mut cancels, mut back) = (0, None);
+            for ms in (0..=10_000).step_by(10) {
+                h.scan_tick(t0.wrapping_add(ms), 0, (0, 0));
+                match opcode_of(&mut h, &mut out) {
+                    Some(OP_LE_CREATE_CONN_CANCEL) => {
+                        assert!(ms >= CONNECT_LIMIT_MS);
+                        cancels += 1;
+                        if cancel_answered {
+                            h.on_event(&complete_ok(OP_LE_CREATE_CONN_CANCEL), &mut out);
+                            assert!(h.on_event(&failed, &mut out) > 0);
+                            assert_eq!(opcode(&out), OP_LE_SET_ADV_ENABLE);
+                            back.get_or_insert(ms);
+                        }
+                    }
+                    Some(OP_LE_SET_ADV_ENABLE) => {
+                        assert_eq!(out.as_slice()[4], 1, "on");
+                        back.get_or_insert(ms);
+                    }
+                    Some(op) => panic!("{op:#x}"),
+                    None => {}
+                }
+            }
+            let limit = CONNECT_LIMIT_MS + if cancel_answered { 0 } else { CANCEL_LIMIT_MS };
+            assert!(back.is_some_and(|b| (limit..=limit + 10).contains(&b)), "{back:?}");
+            assert_eq!((cancels, h.connect_failed, h.connecting()), (adv_off_answered as u32, 1, false));
+            h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+            assert_eq!(h.state, HostState::Advertising);
+            // The next attempt has its whole time.
+            assert!(h.connect([9; 6], scan));
+            h.poll_cmd(&mut out);
+            h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+            for ms in (0..CONNECT_LIMIT_MS).step_by(10) {
+                h.scan_tick(ms, 0, (0, 0));
+                assert_eq!(opcode_of(&mut h, &mut out), None, "{ms}");
+            }
+        }
+    }
+
+    /// An attempt that fails just as it is cancelled: the cancel is not left for the next one.
+    #[test]
+    fn a_late_cancel_does_not_hit_the_next_attempt() {
+        let mut h = BleHost::new();
+        bring_up(&mut h);
+        let mut out: Buf<64> = Buf::new();
+        h.connect([9; 6], CONNECT_FULL);
+        h.poll_cmd(&mut out);
+        h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+        h.cancel_connect();
+        h.on_event(&[H4_EVT, EV_CMD_STATUS, 0x04, 0x0c, 0x01, 0x0d, 0x20], &mut out);
+        h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+        assert!(h.connect([9; 6], CONNECT_FULL));
+        h.poll_cmd(&mut out);
+        h.on_event(&complete_ok(OP_LE_SET_ADV_ENABLE), &mut out);
+        assert_eq!(opcode_of(&mut h, &mut out), None);
+        assert!(h.connecting());
     }
 
     #[test]
