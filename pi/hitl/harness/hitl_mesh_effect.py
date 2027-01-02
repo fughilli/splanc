@@ -762,6 +762,7 @@ def run(args: argparse.Namespace) -> int:
                     for d in duts:
                         mi = wait_info(d, lambda m: m.get("phase") == "member", args.form_timeout)
                         p[d.label] = mi.get("phase")
+                        d.paths_on()
                         st.setdefault("ids", {})[d.label] = int(mi.get("id", "0"), 16)
                 with phase("unlock") as p:
                     gw = Gw(await _hello(a.url))
