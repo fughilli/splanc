@@ -96,11 +96,11 @@ import { isAiConfigured, getAiConfig } from "../../effects/ai/provider";
 import { isFreeTierLimit, OpenRouterError } from "../../effects/ai/providers/openrouter";
 import { takePendingAsk } from "../../effects/ai/tiers";
 import { openModelSetup } from "./aiTierSheet";
-import { resolveFleetTargets } from "../../effects/fleet";
+import { connectedLamp, resolveFleetTargets } from "../../effects/fleet";
 import { estimateAcrossDevices, describeFleet } from "../../effects/multiDevice";
 import { estimateFrameTime, DEFAULT_BUDGET_MODEL, type BudgetModel } from "../../effects/costModel";
 import { budgetFromEstimate } from "../../effects/budget";
-import { costTableStore } from "../../store/costTableStore";
+import { costTableStore, DEFAULT_SOC } from "../../store/costTableStore";
 import { builtinCostsToPrompt } from "../../effects/perfContext";
 import {
   canMeasure,
@@ -129,6 +129,7 @@ import {
   pushOutcomeNote,
   readAutoPush,
   shouldPushOnConnect,
+  noModelEstimateToolResult,
   uncalibratedEstimateToolResult,
   writeAutoPush,
   type PushOutcome,
@@ -859,8 +860,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   async function draftBudgetOf(
     bytecode: Uint8Array,
   ): Promise<(DraftBudget & { status: ReturnType<typeof budgetFromEstimate> }) | null> {
+    // A model of another board never counts as calibrated for the connected lamp: only a
+    // calibrated one may hold a push back (#515).
+    const lamp = screenOpts.demo ? null : connectedLamp(appState.client);
+    const forLamp = <T extends DraftBudget>(b: T): T => (lamp && lamp.soc !== DEFAULT_SOC ? { ...b, calibrated: false } : b);
     const hit = draftBudgets.get(bytecode);
-    if (hit) return hit;
+    if (hit) return forLamp(hit);
     try {
       // "Calibrated" = a stored cost table whose origin is an on-device
       // benchmark of the user's board (StoredCostTable.origin, the notion the
@@ -872,7 +877,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       const status = budgetFromEstimate(est, model);
       const b = { fraction: status.fraction, source: "estimate" as const, calibrated: stored?.origin === "calibrated", status };
       draftBudgets.set(bytecode, b);
-      return b;
+      return forLamp(b);
     } catch {
       return null;
     }
@@ -1960,22 +1965,26 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
 
   /** Estimate the current program across the AI estimation fleet and render the
    * per-device budget report for the AI (FUG-11 feedback signal). Falls back to
-   * the map's LED count for any fleet target and to the active device / default
-   * when no fleet is configured. */
+   * the connected lamp when no fleet is configured. */
   async function estimateFleetReport(): Promise<string> {
     if (lastBytecode === null) {
       return "No compiled program to estimate — the current source does not compile. Fix the errors (or call set_script) first, then estimate again.";
     }
     const fallbackLeds = currentMap ? currentMap.leds.length : 256;
-    const targets = await resolveFleetTargets(fallbackLeds);
+    const measurable = !screenOpts.demo && canMeasure(perfDeviceFromClient(appState.client));
+    const { targets, noModelFor, noDevice } = await resolveFleetTargets(
+      fallbackLeds,
+      screenOpts.demo ? null : connectedLamp(appState.client),
+    );
+    if (noModelFor) return noModelEstimateToolResult(noModelFor, measurable);
     // Until the cost model is calibrated on the user's board the simulator is
     // noise: no numbers for the AI (the budget bar still shows humans its
     // labelled estimate). The fixture's measurement is the gold standard.
     if (!targets.some((t) => t.calibrated)) {
-      return uncalibratedEstimateToolResult(!screenOpts.demo && canMeasure(perfDeviceFromClient(appState.client)));
+      return uncalibratedEstimateToolResult(measurable);
     }
     const fleet = estimateAcrossDevices(lastBytecode, targets);
-    return describeFleet(fleet, { bytecode: lastBytecode, source: codeEl.value, warnings: lastWarnings });
+    return describeFleet(fleet, { bytecode: lastBytecode, source: codeEl.value, warnings: lastWarnings }, noDevice);
   }
 
   /** measure_on_device: run the latest compile on the connected fixture and
