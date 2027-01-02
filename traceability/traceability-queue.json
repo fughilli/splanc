@@ -25,10 +25,10 @@
     {
       "kind": "incomplete",
       "entity": "PR-10",
-      "message": "15/19 passed; 4 not run (//pi/hitl/harness:osc_deck_follow, //pi/hitl/harness:video_stream_netstack)",
+      "message": "16/18 passed; 2 not run (//pi/hitl/harness:video_stream_netstack)",
       "route": "human-gate",
       "demanded_level": "simulation",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -39,28 +39,28 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "incomplete",
+      "kind": "stale",
       "entity": "PR-13",
-      "message": "55/62 passed; 7 not run (//pi/hitl/harness:e2e_netstack)",
-      "route": "autonomous",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
+      "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
       "entity": "PR-14",
-      "message": "5/9 passed; 4 not run (//pi/hitl/harness:mdns_rename, //pi/hitl/harness:stable_identity)",
+      "message": "6/8 passed; 2 not run (//pi/hitl/harness:mdns_rename)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
       "entity": "PR-17",
-      "message": "22/30 passed; 8 not run (//pi/hitl/harness:fx_debug_netstack, //pi/hitl/harness:mesh_imu_share, //pi/hitl/harness:mesh_neighbour, //pi/hitl/harness:mesh_topic_pub)",
+      "message": "23/29 passed; 6 not run (//pi/hitl/harness:mesh_imu_share, //pi/hitl/harness:mesh_neighbour, //pi/hitl/harness:mesh_topic_pub)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -80,26 +80,26 @@
     {
       "kind": "incomplete",
       "entity": "PR-20",
-      "message": "29/33 passed; 4 not run (//pi/hitl/harness:led_capture_jit_netstack, //pi/hitl/harness:led_capture_netstack)",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-21",
-      "message": "8/14 passed; 6 not run (//pi/hitl/harness:preconnect_netstack, //pi/hitl/harness:tls_badmac_netstack, //pi/hitl/harness:tls_churn_netstack)",
+      "message": "30/32 passed; 2 not run (//pi/hitl/harness:led_capture_jit_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
       "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
+      "entity": "PR-21",
+      "message": "10/12 passed; 2 not run (//pi/hitl/harness:tls_churn_netstack)",
+      "route": "human-gate",
+      "demanded_level": "hil",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "stale",
       "entity": "PR-23",
-      "message": "48/49 passed; 1 not run (//pi/hitl/harness:e2e_netstack)",
-      "route": "autonomous",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
+      "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -112,18 +112,18 @@
     {
       "kind": "incomplete",
       "entity": "PR-26",
-      "message": "8/14 passed; 6 not run (//pi/hitl/harness:effect_store_netstack, //pi/hitl/harness:loaded_tls_netstack, //pi/hitl/harness:mesh_reform_heap)",
+      "message": "9/13 passed; 4 not run (//pi/hitl/harness:effect_store_netstack, //pi/hitl/harness:loaded_tls_netstack)",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
       "entity": "PR-27",
-      "message": "62/68 passed; 6 not run (//pi/hitl/harness:fx_bench_groups_netstack, //pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
+      "message": "63/67 passed; 4 not run (//pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -136,18 +136,10 @@
     {
       "kind": "incomplete",
       "entity": "PR-29",
-      "message": "28/38 passed; 10 not run (//pi/hitl/harness:fast_rejoin, //pi/hitl/harness:improv_fresh_join, //pi/hitl/harness:improv_wrong_password, //pi/hitl/harness:rejoin_loop, //pi/hitl/harness:upgrade_keeps_wifi)",
+      "message": "31/35 passed; 4 not run (//pi/hitl/harness:improv_fresh_join, //pi/hitl/harness:upgrade_keeps_wifi)",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-30",
-      "message": "25/27 passed; 2 not run (//pi/hitl/harness:rig_isolation)",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -158,12 +150,12 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "incomplete",
+      "kind": "stale",
       "entity": "PR-35",
-      "message": "41/43 passed; 2 not run (//pi/hitl/harness:e2e_netstack)",
-      "route": "autonomous",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
+      "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -200,14 +192,6 @@
       "route": "autonomous"
     },
     {
-      "kind": "incomplete",
-      "entity": "PR-38",
-      "message": "1/3 passed; 2 not run (//pi/hitl/harness:ble_rename)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
       "kind": "no-implementation",
       "entity": "PR-38",
       "message": "no source annotation implements it",
@@ -216,7 +200,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "80/87 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "92/99 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -264,14 +248,6 @@
       "entity": "PR-40",
       "message": "no source annotation implements it",
       "route": "autonomous"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-41",
-      "message": "4/8 passed; 4 not run (//pi/hitl/harness:flash_render_netstack, //pi/hitl/harness:relock_force_netstack)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
     },
     {
       "kind": "no-implementation",
@@ -564,8 +540,20 @@
     },
     {
       "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:deviceDiscovery_test#deviceDiscovery::the way back is there while the app still tries the lamp's old address declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
       "entity": "PR-5",
       "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//firmware/ota:ota_test#ota_test::a_p4_keeps_a_firmware_that_knows_its_c6_layout is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -584,6 +572,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//firmware/ota:ota_test#ota_test::recovery_returns_by_itself_whatever_brought_it_there is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//firmware/ota:ota_test#ota_test::the_version_floor is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -991,6 +985,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::Bluetooth is allowed only for a lamp that waits for an update is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -1009,13 +1009,43 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a P4 that runs normally still asks for Wi-Fi when connected over Bluetooth is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a P4 that waits for an update takes it over Bluetooth, in chunks its frame buffer holds is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a chunk size the lamp states below that is kept is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a dropped Bluetooth connection mid-update: it goes on where the lamp stopped is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp in kiosk mode is unlocked with the password this app knows, and updated is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -1039,7 +1069,19 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
-      "message": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "message": "//web:otaUpdate_test#otaUpdate::a locked lamp without its password here: said at once, not after a wait is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a refusal this app has no words for: what to do, and the code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a version below the lamp's floor is refused in words, not with a code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -1063,6 +1105,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::refused after everything was sent, or stopped on the way: the code too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::the app hears which network the lamp needs before it is sent to its updater is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -1070,6 +1118,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::the connection drops during the questions before the update: they are asked again is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::the time left goes by the measured speed, and says nothing before there is one is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -1099,12 +1153,6 @@
     {
       "kind": "high-risk-open",
       "entity": "RISK-4",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
-    },
-    {
-      "kind": "high-risk-open",
-      "entity": "RISK-5",
       "message": "high risk; mitigation is PARTIAL",
       "route": "human-gate"
     },

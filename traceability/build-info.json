@@ -1,12 +1,12 @@
 {
-  "commit": "fb280380107b260db5cabaf568d90d9a75c04f71",
-  "generated": "2027-01-02 13:25 UTC",
+  "commit": "b9c4c6a57ab1eb7d88983f4188d6827aa8bf1db7",
+  "generated": "2027-01-02 14:37 UTC",
   "software": {
-    "run": "https://github.com/fughilli/splanc/actions/runs/52878735604",
-    "commit": "fb280380107b260db5cabaf568d90d9a75c04f71"
+    "run": "https://github.com/fughilli/splanc/actions/runs/53297245637",
+    "commit": "b9c4c6a57ab1eb7d88983f4188d6827aa8bf1db7"
   },
   "hitl": {
-    "run": "https://github.com/fughilli/splanc/actions/runs/52858620700",
-    "commit": "8f9487a39c38b3403ed959ff6278e685dd59e591"
+    "run": "https://github.com/fughilli/splanc/actions/runs/53292569293",
+    "commit": "d78e083a03aafda02de4a63c1ec7410ee7eb474b"
   }
 }
