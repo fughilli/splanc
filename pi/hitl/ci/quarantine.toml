@@ -12,11 +12,12 @@
 # since = 2026-10-25
 # review_by = 2026-11-08
 
-# A single late render frame on deck_b (one frame at ~21 ms), intermittent; root-cause pending.
+# Late frames of 45 to 137 ms during a file save (cause not fixed); after the fix, 20 clean
+# attempts in a row are needed, about five days of scheduled runs.
 [[quarantine]]
 test = "//pi/hitl/harness:mesh_effect"
-reason = "intermittent single late frame on deck_b (21 ms, 2026-12-16 on #852); on the 2026-12-15 flake list"
+reason = "late frames of 45 to 137 ms during a file save (cause not fixed); after the fix, 20 clean attempts in a row are needed, about five days of scheduled runs"
 issue = "https://github.com/fughilli/splanc/issues/867"
 owner = "orchestrator"
 since = 2026-12-16
-review_by = 2026-12-23
+review_by = 2027-01-12
