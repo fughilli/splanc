@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 54,
-    "requirements_verified": 19,
-    "requirements_under_verified": 8,
+    "requirements_verified": 22,
+    "requirements_under_verified": 5,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 8,
     "requirements_incomplete": 19,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 4,
+    "risks_mitigated": 5,
     "mitigations": 16,
-    "mitigations_verified": 4,
-    "test_cases": 6883,
+    "mitigations_verified": 5,
+    "test_cases": 6909,
     "test_cases_owned": 1159,
-    "test_cases_unowned": 5724,
+    "test_cases_unowned": 5750,
     "test_cases_quarantined": 0,
-    "gaps": 183
+    "gaps": 180
   },
   "attribution": {
     "mode": "model",
@@ -6002,8 +6002,16 @@
         "synthetic": false,
         "ran": true
       },
+      "//web:effectLane_test": {
+        "cases": 15,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//web:effectStore_test": {
-        "cases": 5,
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6019,7 +6027,7 @@
         "ran": true
       },
       "//web:effectTune_test": {
-        "cases": 3,
+        "cases": 4,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6947,7 +6955,7 @@
         "ran": true
       },
       "//web:meshNoGateway_test": {
-        "cases": 8,
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7529,6 +7537,14 @@
       },
       "//web:rollingStride_test": {
         "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:roomLocalize_test": {
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -59931,9 +59947,169 @@
       "file": "web/dist-test/tests/driverCamera.test.js"
     },
     {
+      "case": "//web:effectLane_test#effectLane::a choice that waits too long is dropped and says so; it never plays later",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::a choice that waits too long is dropped and says so; it never plays later",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::a dropped connection drops what waits",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::a dropped connection drops what waits",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::a measurement goes on once the connected lamp has it; the next effect still waits for the others",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::a measurement goes on once the connected lamp has it; the next effect still waits for the others",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::a phone that slept doesn't play the waiting choice when it wakes",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::a phone that slept doesn't play the waiting choice when it wakes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::a stored look doesn't hold up the next tap",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::a stored look doesn't hold up the next tap",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::busy with another phone's effect: again after a moment",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::busy with another phone's effect: again after a moment",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::each deck keeps its own choice, and black gives way to one",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::each deck keeps its own choice, and black gives way to one",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::five quick taps: the first goes out, then the fifth; the ones between never do",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::five quick taps: the first goes out, then the fifth; the ones between never do",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::it only says what the lamps reported",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::it only says what the lamps reported",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::one lamp out of reach, tapped right after another: the last still plays soon",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::one lamp out of reach, tapped right after another: the last still plays soon",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::one lamp out of reach: the others play the last of three taps within 2 s, and then it is named",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::one lamp out of reach: the others play the last of three taps within 2 s, and then it is named",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::only a newer effect for the same deck overtakes: the rest waits for the report",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::only a newer effect for the same deck overtakes: the rest waits for the report",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::stop drops the waiting effect, and goes out after the one on its way",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::stop drops the waiting effect, and goes out after the one on its way",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::the tap counts, not how long the effect took to prepare",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::the tap counts, not how long the effect took to prepare",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::whoever holds the device can still load an effect while a tap waits for it",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::whoever holds the device can still load an effect while a tap waits for it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
       "case": "//web:effectStore_test#effectStore::Stored effects section: list, open an effect's sheet, play with live uniforms, delete",
       "target": "//web:effectStore_test",
       "path": "effectStore::Stored effects section: list, open an effect's sheet, play with live uniforms, delete",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectStore.test.js"
+    },
+    {
+      "case": "//web:effectStore_test#effectStore::Stored effects: the button says how the other lamps are getting on",
+      "target": "//web:effectStore_test",
+      "path": "effectStore::Stored effects: the button says how the other lamps are getting on",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -60044,6 +60220,16 @@
       "case": "//web:effectTune_test#effectTune::a lamp that never answers: the sheet says what to do and offers another try",
       "target": "//web:effectTune_test",
       "path": "effectTune::a lamp that never answers: the sheet says what to do and offers another try",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectTune.test.js"
+    },
+    {
+      "case": "//web:effectTune_test#effectTune::a mesh: the sheet says how many lamps play it, and that one hasn't answered",
+      "target": "//web:effectTune_test",
+      "path": "effectTune::a mesh: the sheet says how many lamps play it, and that one hasn't answered",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -69161,6 +69347,16 @@
       "file": "web/dist-test/tests/meshNoGateway.test.js"
     },
     {
+      "case": "//web:meshNoGateway_test#meshNoGateway::taps while an effect is on its way: the last one plays next, the ones between never go out",
+      "target": "//web:meshNoGateway_test",
+      "path": "meshNoGateway::taps while an effect is on its way: the last one plays next, the ones between never go out",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNoGateway.test.js"
+    },
+    {
       "case": "//web:meshNoGateway_test#meshNoGateway::which lamps can be the gateway",
       "target": "//web:meshNoGateway_test",
       "path": "meshNoGateway::which lamps can be the gateway",
@@ -74668,6 +74864,86 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/rollingStride.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::a bridge that doesn't answer: the saved fixtures, and the screen says why the others are missing",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::a bridge that doesn't answer: the saved fixtures, and the screen says why the others are missing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::a fixture that can't be reached is named before the capture starts",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::a fixture that can't be reached is named before the capture starts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::a fixture that didn't get the stop is named: it flashes on until its own limit",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::a fixture that didn't get the stop is named: it flashes on until its own limit",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::a lamp that is busy for a moment is tried again",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::a lamp that is busy for a moment is tried again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::a saved bridge that answers and two fixtures that aren't on it: both are offered and captured directly",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::a saved bridge that answers and two fixtures that aren't on it: both are offered and captured directly",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::every picked fixture is on the bridge: one query to the bridge, no connection from the phone",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::every picked fixture is on the bridge: one query to the bridge, no connection from the phone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::mixed: one on the bridge, one not: each in turn, the bridge's through the bridge while it is in use there",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::mixed: one on the bridge, one not: each in turn, the bridge's through the bridge while it is in use there",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::the list is there while the bridge is still being reached, and what the user unticked stays so",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::the list is there while the bridge is still being reached, and what the user unticked stays so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
     },
     {
       "case": "//web:safeStart_test#safeStart::a normal start, or older firmware: nothing",
@@ -85124,7 +85400,7 @@
     {
       "id": "PR-13",
       "title": "Browser provisioning, rename, discovery, LAN and direct connection",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "The browser experience shall support device provisioning, rename, discovery, LAN connection, and direct connection by available connection modes.",
       "basis": "own",
       "set": {
@@ -85237,8 +85513,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.improv_provision::provisioned",
@@ -85247,8 +85522,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::agent_manifest",
@@ -85257,8 +85531,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::cert_page",
@@ -85267,8 +85540,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::rename",
@@ -85277,8 +85549,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::time_sync",
@@ -85287,8 +85558,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::ws_connect",
@@ -85297,8 +85567,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:improv_e2e_led-mapper-pi#[target]",
@@ -85720,7 +85989,6 @@
         "pi/hitl",
         "web"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -87939,7 +88207,7 @@
     {
       "id": "PR-23",
       "title": "HITL + CI infrastructure validates representative operational flows",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "HITL and CI infrastructure shall validate provisioning, flashing, connectivity, mapping, and representative operational flows.",
       "basis": "own",
       "set": {
@@ -87962,8 +88230,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
@@ -88410,7 +88677,6 @@
         "pi/hitl",
         "requirements"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -92401,7 +92667,7 @@
     {
       "id": "PR-35",
       "title": "Reconcile device identity on stable attributes",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "Reconcile identity on stable hardware attributes where possible, keep naming surfaces consistent, and refresh network-facing identity correctly after changes so IP/hostname/AP/device-record confusion is avoided.",
       "category": "risk-control",
       "basis": "own",
@@ -92425,8 +92691,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::build_info",
@@ -92435,8 +92700,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//web:deviceIdentity_test#deviceIdentity::a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry",
@@ -92822,7 +93086,6 @@
         "firmware",
         "web"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -96824,7 +97087,7 @@
     {
       "id": "MIT-10",
       "title": "Reconcile device identity on stable attributes",
-      "status": "PARTIAL",
+      "status": "VERIFIED",
       "description": "Risk control for RISK-10 (Device identity inconsistencies across IP/hostname/AP/records); FUG-88 prose mitigation, specified as PR-35.",
       "basis": "derived",
       "derived_from": [
@@ -97214,7 +97477,7 @@
     {
       "id": "RISK-10",
       "title": "Device identity inconsistencies across IP/hostname/AP/records",
-      "status": "PARTIAL",
+      "status": "MITIGATED",
       "description": "Cause connection confusion, harming UN-5.",
       "basis": "derived",
       "derived_from": [
@@ -97411,14 +97674,6 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
-      "entity": "PR-13",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "incomplete",
       "entity": "PR-14",
       "message": "6/8 passed; 2 not run (//pi/hitl/harness:mdns_rename)",
@@ -97463,14 +97718,6 @@
       "message": "10/12 passed; 2 not run (//pi/hitl/harness:tls_churn_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-23",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
-      "route": "human-gate",
-      "demanded_level": "hitl",
       "provided_level": "hitl"
     },
     {
@@ -97520,14 +97767,6 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-35",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",

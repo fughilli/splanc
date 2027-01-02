@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6834,
+    "test_cases": 6860,
     "test_cases_owned": 1129,
-    "test_cases_unowned": 5705,
+    "test_cases_unowned": 5731,
     "test_cases_quarantined": 0,
     "gaps": 187
   },
@@ -6521,8 +6521,17 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:effectLane_test": {
+        "cases": 15,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:effectStore_test": {
-        "cases": 5,
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6540,7 +6549,7 @@
         "in_lane": true
       },
       "//web:effectTune_test": {
-        "cases": 3,
+        "cases": 4,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7578,7 +7587,7 @@
         "in_lane": true
       },
       "//web:meshNoGateway_test": {
-        "cases": 8,
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -8228,6 +8237,15 @@
       },
       "//web:rollingStride_test": {
         "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:roomLocalize_test": {
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -60155,9 +60173,169 @@
       "file": "web/dist-test/tests/driverCamera.test.js"
     },
     {
+      "case": "//web:effectLane_test#effectLane::a choice that waits too long is dropped and says so; it never plays later",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::a choice that waits too long is dropped and says so; it never plays later",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::a dropped connection drops what waits",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::a dropped connection drops what waits",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::a measurement goes on once the connected lamp has it; the next effect still waits for the others",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::a measurement goes on once the connected lamp has it; the next effect still waits for the others",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::a phone that slept doesn't play the waiting choice when it wakes",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::a phone that slept doesn't play the waiting choice when it wakes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::a stored look doesn't hold up the next tap",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::a stored look doesn't hold up the next tap",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::busy with another phone's effect: again after a moment",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::busy with another phone's effect: again after a moment",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::each deck keeps its own choice, and black gives way to one",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::each deck keeps its own choice, and black gives way to one",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::five quick taps: the first goes out, then the fifth; the ones between never do",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::five quick taps: the first goes out, then the fifth; the ones between never do",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::it only says what the lamps reported",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::it only says what the lamps reported",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::one lamp out of reach, tapped right after another: the last still plays soon",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::one lamp out of reach, tapped right after another: the last still plays soon",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::one lamp out of reach: the others play the last of three taps within 2 s, and then it is named",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::one lamp out of reach: the others play the last of three taps within 2 s, and then it is named",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::only a newer effect for the same deck overtakes: the rest waits for the report",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::only a newer effect for the same deck overtakes: the rest waits for the report",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::stop drops the waiting effect, and goes out after the one on its way",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::stop drops the waiting effect, and goes out after the one on its way",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::the tap counts, not how long the effect took to prepare",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::the tap counts, not how long the effect took to prepare",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
+      "case": "//web:effectLane_test#effectLane::whoever holds the device can still load an effect while a tap waits for it",
+      "target": "//web:effectLane_test",
+      "path": "effectLane::whoever holds the device can still load an effect while a tap waits for it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectLane.test.js"
+    },
+    {
       "case": "//web:effectStore_test#effectStore::Stored effects section: list, open an effect's sheet, play with live uniforms, delete",
       "target": "//web:effectStore_test",
       "path": "effectStore::Stored effects section: list, open an effect's sheet, play with live uniforms, delete",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectStore.test.js"
+    },
+    {
+      "case": "//web:effectStore_test#effectStore::Stored effects: the button says how the other lamps are getting on",
+      "target": "//web:effectStore_test",
+      "path": "effectStore::Stored effects: the button says how the other lamps are getting on",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -60268,6 +60446,16 @@
       "case": "//web:effectTune_test#effectTune::a lamp that never answers: the sheet says what to do and offers another try",
       "target": "//web:effectTune_test",
       "path": "effectTune::a lamp that never answers: the sheet says what to do and offers another try",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/effectTune.test.js"
+    },
+    {
+      "case": "//web:effectTune_test#effectTune::a mesh: the sheet says how many lamps play it, and that one hasn't answered",
+      "target": "//web:effectTune_test",
+      "path": "effectTune::a mesh: the sheet says how many lamps play it, and that one hasn't answered",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -69385,6 +69573,16 @@
       "file": "web/dist-test/tests/meshNoGateway.test.js"
     },
     {
+      "case": "//web:meshNoGateway_test#meshNoGateway::taps while an effect is on its way: the last one plays next, the ones between never go out",
+      "target": "//web:meshNoGateway_test",
+      "path": "meshNoGateway::taps while an effect is on its way: the last one plays next, the ones between never go out",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNoGateway.test.js"
+    },
+    {
       "case": "//web:meshNoGateway_test#meshNoGateway::which lamps can be the gateway",
       "target": "//web:meshNoGateway_test",
       "path": "meshNoGateway::which lamps can be the gateway",
@@ -74892,6 +75090,86 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/rollingStride.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::a bridge that doesn't answer: the saved fixtures, and the screen says why the others are missing",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::a bridge that doesn't answer: the saved fixtures, and the screen says why the others are missing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::a fixture that can't be reached is named before the capture starts",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::a fixture that can't be reached is named before the capture starts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::a fixture that didn't get the stop is named: it flashes on until its own limit",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::a fixture that didn't get the stop is named: it flashes on until its own limit",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::a lamp that is busy for a moment is tried again",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::a lamp that is busy for a moment is tried again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::a saved bridge that answers and two fixtures that aren't on it: both are offered and captured directly",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::a saved bridge that answers and two fixtures that aren't on it: both are offered and captured directly",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::every picked fixture is on the bridge: one query to the bridge, no connection from the phone",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::every picked fixture is on the bridge: one query to the bridge, no connection from the phone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::mixed: one on the bridge, one not: each in turn, the bridge's through the bridge while it is in use there",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::mixed: one on the bridge, one not: each in turn, the bridge's through the bridge while it is in use there",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
+    },
+    {
+      "case": "//web:roomLocalize_test#roomLocalize::the list is there while the bridge is still being reached, and what the user unticked stays so",
+      "target": "//web:roomLocalize_test",
+      "path": "roomLocalize::the list is there while the bridge is still being reached, and what the user unticked stays so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/roomLocalize.test.js"
     },
     {
       "case": "//web:safeStart_test#safeStart::a normal start, or older firmware: nothing",
