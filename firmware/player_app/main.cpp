@@ -346,10 +346,16 @@ static heap_fail::Log g_heap_fails;
 
 // The first word in a short window of the current stack that points into code: a candidate
 // return address. No calls and no locals beyond registers: safe on the smallest stack.
+// Low-power RAM counts as executable on the C6, but none of the player's code runs there:
+// a word pointing into it is data (the driver task's stack and TCB live there), not a caller.
 static inline uintptr_t heap_fail_first_pc() {
   const uintptr_t *sp = (const uintptr_t *)__builtin_frame_address(0);
   for (unsigned i = 0; i < 32; i++) {
-    if (esp_ptr_executable((void *)sp[i])) return sp[i];
+    void *w = (void *)sp[i];
+#if SOC_RTC_FAST_MEM_SUPPORTED
+    if (esp_ptr_in_rtc_iram_fast(w)) continue;
+#endif
+    if (esp_ptr_executable(w)) return sp[i];
   }
   return 0;
 }
