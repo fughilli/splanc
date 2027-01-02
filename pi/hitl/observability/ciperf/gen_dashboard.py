@@ -153,11 +153,14 @@ def panels():
         ts_panel(
             "Merge-train gate: BUILT → verdict → MERGED, and the HITL job (daily p50)",
             "Per merge train (draft PR `mergetrain <id>`): BUILT = PR opened; verdict = the last gating job of its "
-            "runs; MERGED = the last member merged. The HITL job is that train's `hitl_tests` job wall time.",
+            "runs; MERGED = the last member merged. The HITL job is that train's `hitl_tests` job wall time. "
+            "Boards green → MERGED = from the train's passing `hitl_tests` to its merge: the other checks, their "
+            "runner queues and the runner's merge.",
             [
                 daily(
                     "pipeline",
-                    "(metric='Train BUILT→MERGED' or metric='Train BUILT→verdict' or metric='HITL job (train)')",
+                    "(metric='Train BUILT→MERGED' or metric='Train BUILT→verdict' or metric='HITL job (train)' "
+                    "or metric='Train boards green→MERGED')",
                 )
             ],
         )
@@ -171,12 +174,13 @@ def panels():
     )
     P.append(
         ts_panel(
-            "Each run: HITL job (train), Train BUILT→MERGED, Test gate (PR)",
+            "Each run: HITL job (train), Train BUILT→MERGED, boards green→MERGED, Test gate (PR)",
             "One point per run, to see the spread behind the daily p50.",
             [
                 tgt(
                     "ciperf-pipelines.json",
-                    "$[pipeline='HITL job (train)' or pipeline='Train BUILT→MERGED' or pipeline='Test gate (pr)']",
+                    "$[pipeline='HITL job (train)' or pipeline='Train BUILT→MERGED' or pipeline='Test gate (pr)' "
+                    "or pipeline='Train boards green→MERGED']",
                     [
                         col("t", "time", "timestamp"),
                         col("pipeline", "pipeline"),
@@ -197,7 +201,8 @@ def panels():
             [
                 daily(
                     "pipeline",
-                    "(metric='Train BUILT→MERGED' or metric='HITL job (train)' or metric='Test gate (pr)')",
+                    "(metric='Train BUILT→MERGED' or metric='HITL job (train)' or metric='Test gate (pr)' "
+                    "or metric='Train boards green→MERGED')",
                     value="p90",
                 )
             ],

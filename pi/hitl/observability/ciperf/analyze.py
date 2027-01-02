@@ -343,8 +343,12 @@ def trains(data, runs):
         if mem and len(merged) == len(mem) and closed and max(merged) <= closed + 600:
             row["outcome"] = "merged"
             row["merged_min"] = (max(merged) - built) / 60
-        hitl_jobs, gate_end, red = [], None, False
+        hitl_jobs, gate_end, red, boards_green, queue = [], None, False, None, 0.0
         for r in by_branch.get(p["train"], []):
+            for j in r["jobs"]:
+                # The longest a job of the train waited for a runner (created -> started).
+                if j["name"] in GATING_TEST_JOBS + ("ios-build", "hitl_tests"):
+                    queue = max(queue, j.get("queue_s") or 0)
             for j in ran_jobs(r):
                 if (
                     j["name"] in ("test", "firmware", "lint", "ios-build", "hitl_tests")
@@ -355,6 +359,8 @@ def trains(data, runs):
                     red = red or j["conclusion"] == "failure"
                     if j["name"] == "hitl_tests":
                         hitl_jobs.append(j)
+                        if j["conclusion"] == "success":
+                            boards_green = max(boards_green or 0, end)
                     if j["name"] == "test":
                         row["test_end_min"] = (end - built) / 60
         if hitl_jobs:
@@ -366,6 +372,12 @@ def trains(data, runs):
             row["outcome"] = "open" if not closed else ("red" if red else "cancelled")
         if row["outcome"] == "merged" and gate_end:
             row["merge_lag_min"] = row["merged_min"] - row["verdict_min"]
+        # Boards green -> merged: what the train waited for after its HITL run passed (the
+        # Test / lint / firmware / iOS jobs and their runner queues, then the runner's merge).
+        if row["outcome"] == "merged" and boards_green:
+            row["boards_to_merge_min"] = max(0.0, row["merged_min"] - (boards_green - built) / 60)
+        if queue:
+            row["runner_queue_max_min"] = queue / 60
         out.append(row)
     out.sort(key=lambda t: t["built"])
     return out
