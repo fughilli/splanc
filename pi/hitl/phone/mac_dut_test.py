@@ -71,6 +71,31 @@ class EsptoolCmdTests(unittest.TestCase):
 
 
 class BootTests(unittest.TestCase):
+    def test_a_lamp_that_listens_for_an_open_mesh_is_told_to_stop(self) -> None:
+        said: list[bytes] = []
+
+        class Port:
+            left = [
+                b"[mesh] discovery: heard nothing\r\n[mesh] discovery: in no me",
+                b"sh (boot); listening for an open mesh to join\r\n[end]\r\n",
+            ]
+
+            def read(self, n):
+                return self.left.pop(0) if self.left else b""
+
+            def write(self, d):
+                said.append(d)
+
+            def flush(self):
+                pass
+
+        con = mac_dut.Console.__new__(mac_dut.Console)
+        con.sp, con.buf = Port(), b""
+        for line in con.lines(mac_dut.time.monotonic() + 5):
+            if line == "[end]":
+                break
+        self.assertEqual(said, [b"MESH DISCOVER off\n"])
+
     def test_rom_line_or_app_banner_proves_the_boot(self) -> None:
         self.assertTrue(mac_dut.booted("rst:0x15 (USB_UART_HPSYS),boot:0xc (SPI_FAST_FLASH_BOOT)"))
         self.assertTrue(mac_dut.booted('[ble] advertising "Led Widget 4F56" as 98:88:E0'))

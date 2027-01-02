@@ -7,12 +7,14 @@ from __future__ import annotations
 import base64
 import os
 import pty
+import select
 import shlex
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import tty
 import unittest
 from unittest import mock
 
@@ -132,6 +134,40 @@ class LoggerTests(unittest.TestCase):
         # Every line carries a UTC wall-clock stamp (HH:MM:SS.mmmZ) to line up with CI.
         for ln in lines:
             self.assertRegex(ln, r"^\d\d:\d\d:\d\d\.\d{3}Z ")
+
+
+class KeepOutOfOpenMeshesTests(unittest.TestCase):
+    """The logger tells a lamp that listens for an open mesh to stop, only where asked to."""
+
+    LISTENS = b"[mesh] discovery: in no mesh (boot); listening for an open mesh to join\r\n"
+
+    def _said(self, keep_out: bool) -> bytes:
+        master, slave = pty.openpty()
+        tty.setraw(slave)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "logger.py")
+            with open(path, "w") as f:
+                f.write(sc.REMOTE_LOGGER)
+            if keep_out:
+                subprocess.run(["sh", "-c", sc.keep_out_cmd(d)], check=True)
+            env = dict(os.environ, HITL_TTY=os.ttyname(slave), PYTHONPATH=os.pathsep.join(sys.path))
+            env.pop("HITL_ESP_PORT", None)
+            subprocess.run([sys.executable, path, "start", d], env=env, capture_output=True)
+            log = os.path.join(d, "dut0.log")
+            self.assertTrue(_logged(log, "[probe]", 30, lambda: os.write(master, b"[probe]\r\n")))
+            os.write(master, b"[mesh] discovery: heard nothing\r\n" + self.LISTENS + b"[end]\r\n")
+            self.assertTrue(_logged(log, "[end]", 30))  # the answer is sent before this line
+            subprocess.run([sys.executable, path, "stop", d, "done"], env=env, capture_output=True)
+        said = os.read(master, 200) if select.select([master], [], [], 0)[0] else b""
+        os.close(master)
+        os.close(slave)
+        return said
+
+    def test_answers_the_listening_line_once(self) -> None:
+        self.assertEqual(self._said(True), b"MESH DISCOVER off\n")
+
+    def test_says_nothing_unless_asked_to(self) -> None:
+        self.assertEqual(self._said(False), b"")
 
 
 class AdapterSerialTests(unittest.TestCase):
