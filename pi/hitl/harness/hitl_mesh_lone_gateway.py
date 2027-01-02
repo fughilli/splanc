@@ -240,6 +240,8 @@ def run(args: argparse.Namespace) -> int:
             asyncio.run(_load_effect(d.url, fx["tint"], args.leds))
         time.sleep(args.settle)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+        for d in duts:
+            d.alone()
         site, akey = tool.new["site_secret"], tool.new["admin_key"]
         st: dict = {}
 
@@ -285,6 +287,8 @@ def run(args: argparse.Namespace) -> int:
             if any(p != "member" for p in phases.values()):
                 step("form", f"not both members: {phases}")
                 return
+            for d in duts:
+                d.paths_on()
             # b must be in a's mesh view before it goes dark, or "alone" proves nothing.
             # (MeshState.members lists the other members: a itself is not in it.)
             gw, s = await unlock(a)

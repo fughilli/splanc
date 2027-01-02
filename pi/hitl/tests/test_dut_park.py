@@ -163,21 +163,25 @@ SCRIPT = json.loads(os.environ["FAKE_SERIAL_SCRIPT"])
 
 
 class Serial:
-    def __init__(self):
-        self.port = None
-        self.baudrate = None
-        self.timeout = None
-        self.dtr = True
-        self.rts = True
+    # A UART bridge with the auto-reset pair: EN is low while RTS is up and DTR is not.
+    def __init__(self, port, baudrate, timeout=None):
         self._out = b""
         self._n = 0
+        self._dtr = self._rts = True  # as the kernel leaves them at open
+        self._log({"open": port})
+
+    def _lines(self, dtr, rts):
+        was = self._rts and not self._dtr
+        self._dtr, self._rts = dtr, rts
+        if rts and not dtr and not was:
+            self._log({"reset": True})
+
+    dtr = property(lambda s: s._dtr, lambda s, v: s._lines(v, s._rts))
+    rts = property(lambda s: s._rts, lambda s, v: s._lines(s._dtr, v))
 
     def _log(self, what):
         with open(LOG, "a") as f:
             f.write(json.dumps(what) + "\n")
-
-    def open(self):
-        self._log({"open": self.port, "dtr": self.dtr, "rts": self.rts})
 
     def write(self, data):
         self._log({"write": data.decode()})
@@ -227,15 +231,16 @@ class ConsoleParkerTests(unittest.TestCase):
                     events = [json.loads(x) for x in f.read().splitlines()]
         return p, dut_park.parse(p.stdout), events
 
-    def test_sends_until_the_c6_confirms_without_resetting_the_board(self) -> None:
+    def test_sends_until_the_c6_confirms_then_restarts_the_board_once(self) -> None:
+        # Offline is saved first: only the boot after it has the radio off and doesn't listen.
         # The first copy lands in the P4's own console hook (not the C6): sent again.
         p, lines, events = self._run(
             [["[wifi] policy -> offline (saved)"], ["[c6] [wifi] mode=offline cap=60s state=6"]]
         )
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(lines, ["park: dut0 /dev/ttyFAKE0 offline"])
-        self.assertEqual(events[0], {"open": "/dev/ttyFAKE0", "dtr": False, "rts": False})
-        self.assertEqual([e.get("write") for e in events[1:]], ["WIFI MODE offline\n"] * 2)
+        line = {"write": "WIFI MODE offline\n"}
+        self.assertEqual(events, [{"open": "/dev/ttyFAKE0"}, line, line, {"reset": True}])
 
     def test_no_confirmation_is_reported_after_the_last_try(self) -> None:
         # Stats lines that merely contain the words never count.
@@ -243,6 +248,7 @@ class ConsoleParkerTests(unittest.TestCase):
         _, lines, events = self._run([noise, noise, noise], tries=3)
         self.assertEqual(lines, ["park: dut0 /dev/ttyFAKE0 no confirmation"])
         self.assertEqual(len([e for e in events if "write" in e]), 3)
+        self.assertNotIn({"reset": True}, events)  # still online: a restart would only rejoin
 
     def test_a_refusal_is_reported(self) -> None:
         _, lines, _ = self._run([["[c6] [wifi] refused: an update is unconfirmed"]])

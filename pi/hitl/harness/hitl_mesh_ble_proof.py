@@ -182,6 +182,8 @@ def run(args: argparse.Namespace) -> int:
             mesh_f = colliding_id(mesh_a)
             assert mesh_tag(mesh_f) == mesh_tag(mesh_a) and mesh_f != mesh_a
             site_a, site_f = secrets.token_hex(32), secrets.token_hex(32)
+            for d in duts:
+                d.alone()
 
             def key(d: TimeDut, mesh_id: int, site: str, air: bool) -> None:
                 m = d.mark()
@@ -189,6 +191,7 @@ def run(args: argparse.Namespace) -> int:
                 d.mesh("ok", m, 10.0)
                 # Off as shipped (ble_leg.rs LASTING_LINKS): a fresh mesh starts without them.
                 d.cmd("MESH BLE lasting", "ok", 5.0)
+                d.paths_on()
                 if not air:
                     d.cmd("MESH AIR off", "ok", 5.0)
                     d.cmd("MESH IP off", "ok", 5.0)

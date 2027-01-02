@@ -60,6 +60,7 @@ from mesh_smoke_core import (
     lease_ip,
     markdown,
     neighbours,
+    paths,
     render,
     rx_counters,
     stats_complete,
@@ -91,6 +92,27 @@ class MeshDut(Dut):
 
     def lines_since(self, i: int) -> list[str]:
         return self.since(i)
+
+    def paths_on(self) -> None:
+        """The start condition of every mesh test: the mesh on the air and its IP path on, set
+        and read back. Call it once the lamp's mesh is up. A test for a lamp without one of them
+        turns that off afterwards, and only on that lamp (a step taken from another test has
+        left a lamp off the air three times)."""
+        self.cmd("MESH AIR on", "ok", 5.0)
+        self.cmd("MESH IP on", "ok", 5.0)
+        self.need_paths()
+
+    def need_paths(self) -> None:
+        """Raise unless both are on: before a step that needs them."""
+
+        def read(lines: list[str]) -> dict | None:
+            got = paths(lines)
+            return None if None in got.values() else got
+
+        got = console_ask.ask(self, "MESH INFO", read, second_s=5.0)
+        off = [k for k, on in got.items() if not on]
+        if off:
+            raise RuntimeError(f"{self.label}: bench: its mesh has {' and '.join(off)} off")
 
     def nb(self) -> dict:
         def read(lines: list[str]) -> dict | None:
@@ -298,7 +320,7 @@ def run(args: argparse.Namespace) -> int:
                 d.ip = _wait_lease(d, m0, args.lease_timeout)
         # A fresh boot listens for an open mesh (#721): stop it so the baseline is mesh off
         # and MESH ON makes a fresh mesh (no reset follows from here: off holds).
-        record["discovery_at_entry"] = {d.label: d.discovery_off() for d in duts}
+        record["discovery_at_entry"] = {d.label: d.alone() for d in duts}
         _log(f"discovery at entry (now off): {record['discovery_at_entry']}")
         time.sleep(args.settle)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
@@ -334,6 +356,7 @@ def run(args: argparse.Namespace) -> int:
                 d.send(f"MESH KEY {mesh_id} {site}", secret=True)
                 key_t[d.label] = time.monotonic()
                 d.mesh("ok", m, 5.0, mesh_id=mesh_id)
+                d.paths_on()
             for d in duts:
                 d.info3()
             ids = {d.label: d.node_id for d in duts}

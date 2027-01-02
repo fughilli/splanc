@@ -287,6 +287,8 @@ def run(args: argparse.Namespace) -> int:
                 lease(d, m0)
         time.sleep(args.settle)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+        for d in duts:
+            d.alone()
 
         site = tool.new["site_secret"]
         akey = tool.new["admin_key"]
@@ -359,6 +361,8 @@ def run(args: argparse.Namespace) -> int:
                 p["a"], p["b"] = ma, mb
                 ids = {d.label: int(m.get("id", "0"), 16) for d, m in ((a, ma), (b, mb))}
                 st["ids"] = ids
+                a.paths_on()
+                b.paths_on()
                 gw = await ws(a)
                 end = time.monotonic() + args.form_timeout
                 s = {}

@@ -296,6 +296,8 @@ def run(args: argparse.Namespace) -> int:
                 lease(d, m0)
         time.sleep(args.settle)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+        for d in duts:
+            d.alone()
         site, akey = tool.new["site_secret"], tool.new["admin_key"]
         st: dict = {"session": secrets.randbits(31) | 1}
 
@@ -762,6 +764,7 @@ def run(args: argparse.Namespace) -> int:
                     for d in duts:
                         mi = wait_info(d, lambda m: m.get("phase") == "member", args.form_timeout)
                         p[d.label] = mi.get("phase")
+                        d.paths_on()
                         st.setdefault("ids", {})[d.label] = int(mi.get("id", "0"), 16)
                 with phase("unlock") as p:
                     gw = Gw(await _hello(a.url))

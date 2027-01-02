@@ -15,8 +15,9 @@ native USB-Serial-JTAG reset are parked this way.
 
 A P4 (`esp32p4*` unit, a UART-bridge board: CH343, no USB reset into the ROM loop) is
 parked on its console instead: `WIFI MODE offline`, which the P4 forwards to its C6
-front end (the radio's owner). The C6 says goodbye to the AP, keeps the radio off and
-persists the mode (docs/design/wifi-rejoin-policy.md). The next reservation's Improv or
+front end (the radio's owner). The C6 says goodbye to the AP and persists the mode
+(docs/design/wifi-rejoin-policy.md); a restart then leaves the radio off and the lamp deaf
+to open meshes, also after a power cut. The next reservation's Improv or
 wired provision switches it back to `auto` ("provisioned while offline -> mode auto"),
 and every P4 test provisions. rig-1's AP took 8 stations, and two idle P4s held two of
 them for a day (2026-12-25: 662 minutes at the cap, a join refused).
@@ -160,9 +161,12 @@ def console_park_indexes(unit_env: Mapping[str, str], unit_name: str = "") -> li
     return [0]
 
 
-# The in-reservation console parker: same port resolution as REMOTE_PARKER. Opens the
-# port with DTR/RTS released (the auto-reset pair stays idle: no reset), sends the line
-# until the C6 confirms, and prints one `park:` line per DUT.
+# The in-reservation console parker: same port resolution as REMOTE_PARKER. Opens the port
+# as serial_capture does (RTS dropped before DTR: the other order resets the board), sends
+# the line until the C6 confirms, then restarts the board: only a boot in offline mode
+# leaves the radio off and the mesh silent. Without the restart a lamp in no mesh goes on
+# listening and joins the first open mesh it hears, and a P4 that restarted before the line
+# does too. Prints one `park:` line per DUT.
 REMOTE_CONSOLE_PARKER = r"""
 import sys, time
 
@@ -176,14 +180,12 @@ def offline(port):
         import serial
     except ImportError:
         return "no pyserial"
-    s = serial.Serial()
-    s.port, s.baudrate, s.timeout = port, 115200, 0.2
-    s.dtr = False
-    s.rts = False
     try:
-        s.open()
+        s = serial.Serial(port, 115200, timeout=0.2)
     except Exception as e:
         return "open failed: %s" % str(e)[:120]
+    s.rts = False
+    s.dtr = False
     buf = b""
     try:
         for _ in range(TRIES):
@@ -196,6 +198,9 @@ def offline(port):
                     raw, buf = buf.split(b"\n", 1)
                     t = raw.decode("utf-8", "replace")
                     if CONFIRM in t:
+                        s.rts = True  # EN low
+                        time.sleep(0.1)
+                        s.rts = False
                         return "offline"
                     if t.startswith("[c6] [wifi]") and "refused:" in t:
                         return "refused: " + t.strip()[:120]

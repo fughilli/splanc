@@ -152,6 +152,17 @@ def stats_complete(lines: list[str]) -> bool:
     return all(kv_line(lines, k) for k in STATS_LINES)
 
 
+def paths(lines: list[str]) -> dict[str, bool | None]:
+    """From one MESH INFO: is the mesh on the air (`air`), is its IP path on (`ip`)? None: its
+    line is missing."""
+
+    def flag(head: str, key: str) -> bool | None:
+        rx = re.compile(rf"{head} .*?\b{key}=(\d)")
+        return next((m[1] == "1" for t in lines if (m := rx.search(t))), None)
+
+    return {"air": flag(r"\[ble\] on=\d", "air"), "ip": flag(r"\[mesh\] ip", "on")}
+
+
 def ints(kv: dict[str, str]) -> dict[str, int]:
     out = {}
     for k, v in kv.items():
