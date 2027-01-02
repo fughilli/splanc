@@ -20,6 +20,17 @@
 { config, pkgs, lib, ... }:
 
 let
+  # Alloy from a pinned nixos-unstable, not the host's nixpkgs: the 25.05 build
+  # (1.8.3) SIGSEGVs at process init on Apple M6 (hitl-rig-mac-2, 2026-12-14) —
+  # cgo crash in github.com/shoenig/go-m1cpu's init, so even `alloy --version`
+  # dies. 1.22.0 runs there and validates alloy-darwin.alloy unchanged. Pinned by
+  # sha256 (pure-eval safe); it is the exact rev mac-2 already built, so the switch
+  # reuses that store path. Drop this once the hosts' nixpkgs carries Alloy >= 1.22.
+  alloyPkgs = import (builtins.fetchTarball {
+    url = "https://github.com/NixOS/nixpkgs/archive/a349d4b3ce421fa2a68b233bf13609665ebf0884.tar.gz";
+    sha256 = "1xmp76sdbga06xqd9vallq5d8jscg8hsrqnfiyk6qpl2jz47a8qa";
+  }) { system = pkgs.stdenv.hostPlatform.system; };
+  alloy = alloyPkgs.grafana-alloy;
   envFile = "/var/lib/hitl/grafana.env";
   rig = config.networking.hostName or "mac-mini";
   run = pkgs.writeShellScript "hitl-alloy-darwin" ''
@@ -33,7 +44,7 @@ let
     set +a
     export HITL_RIG=${lib.escapeShellArg rig}
     mkdir -p /var/lib/hitl-alloy
-    exec ${pkgs.grafana-alloy}/bin/alloy run ${./alloy-darwin.alloy} \
+    exec ${alloy}/bin/alloy run ${./alloy-darwin.alloy} \
       --storage.path=/var/lib/hitl-alloy \
       --server.http.listen-addr=127.0.0.1:12345
   '';
