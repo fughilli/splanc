@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Board check for the mesh group broker (job 2 step 1; .github/workflows/hitl.yaml job
-# mesh_group_check, label `hitl-mesh-group-check`, dev class). Not part of any gate.
+# mesh_group_check, label `hitl-mesh-group-check`, PR class: coordinator 2027-01-02). Not part of any gate.
 #
 # Run A: three short three-C6 mesh tests through ONE broker group (one booking): the
 #   middle one is made to crash mid-test (serve --force-crash), so its group must get a
@@ -18,7 +18,7 @@ TESTS=(
   //pi/hitl/harness:mesh_scene
 )
 CRASH=//pi/hitl/harness:mesh_ble_relay
-export HITL_PRIORITY=dev HITL_BACKOFF=0
+export HITL_PRIORITY=pr-ci HITL_BACKOFF=0
 export HITL_EXCLUDE_HOSTS=${HITL_EXCLUDE_HOSTS:-hitl-rig-3}
 export HITL_DEADLINE=$(($(date +%s) + 150 * 60))
 
@@ -59,7 +59,7 @@ expect="$OUT/expect.txt"
 # Longest first is the broker's order: this makes it agent_tools, ble_relay (crash), scene.
 printf '%s 300\n%s 200\n%s 100\n' "${TESTS[0]}" "${TESTS[1]}" "${TESTS[2]}" >"$expect"
 (cd pi/hitl/harness && exec python3 mesh_group_broker.py serve --socket "$sock" --groups 1 \
-  --exact --priority dev --expect "$expect" --rebook-min 25 --max-hold-min 30 \
+  --exact --priority pr-ci --expect "$expect" --rebook-min 25 --max-hold-min 30 \
   --force-crash "$CRASH=60") >"$OUT/broker.log" 2>&1 &
 bpid=$!
 for _ in $(seq 1 30); do [ -S "$sock" ] && break; sleep 1; done

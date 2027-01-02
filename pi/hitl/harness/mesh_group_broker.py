@@ -751,6 +751,10 @@ with tempfile.TemporaryDirectory(prefix="mesh-reset-") as d:
         except subprocess.TimeoutExpired:
             up = False
         say("boot: " + ("app up, unprovisioned (advertising)" if up else "not up"))
+        # Off the air until the next test flashes it (every test does): an unprovisioned
+        # app listens for an open mesh (#721). The ROM download loop, as dut_park does.
+        parked = esptool(sub("chip_id")) == 0
+        say("park: " + ("rom loop, off the air" if parked else "failed"))
         sys.exit(0 if up else 3)
     if esptool(sub("erase_flash"), timeout=300):
         say("erase chip: failed")
@@ -768,6 +772,7 @@ _RESET_LINE = re.compile(
     r"|erase (chip|0x[0-9a-f]+\+0x[0-9a-f]+ [A-Za-z0-9_]{1,16}): failed"
     r"|no partition table: not clean"
     r"|boot: (app up, unprovisioned \(advertising\)|not up)"
+    r"|park: (rom loop, off the air|failed)"
     r"|health: (rom answers, chip blank|rom does not answer)"
     r")$"
 )

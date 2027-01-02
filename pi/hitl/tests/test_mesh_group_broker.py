@@ -508,8 +508,11 @@ def test_the_reset_script_erases_data_partitions_but_not_otadata():
             "region 0x160000+0x60000 spiffs: clean",
             "region 0x3f0000+0x10000 coredump: clean",
             "boot: app up, unprovisioned (advertising)",
+            "park: rom loop, off the air",
         ]
         calls = open(log).read()
+        # Parked in the ROM loop afterwards: an unprovisioned app listens for an open mesh.
+        assert "--after no_reset chip_id" in calls
         assert "erase_region 0x9000 0x5000" in calls and "erase_region 0x160000 0x60000" in calls
         assert "0xe000" not in calls and "0x10000 0x150000" not in calls  # otadata, the app
         assert "--before usb_reset" in calls
