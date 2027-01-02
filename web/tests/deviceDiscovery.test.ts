@@ -137,6 +137,35 @@ test("a lamp whose update was interrupted stays in view, with the way back [rr:P
   button("How to bring it back", openSummary("Hallway"));
 });
 
+test("the way back is there while the app still tries the lamp's old address [rr:PR-13]", async () => {
+  const id = known("10.0.0.149", "AA:BB:CC:00:01:49", "Landing"); // off the LAN
+  known("10.0.0.150", "AA:BB:CC:00:01:50", "Cellar"); // off the LAN too, but no update
+  deviceStore.setUnfinishedUpdate(id, { version: "9.9.9", ssid: "Old network", at: Date.now() });
+  appState.connect("wss://10.0.0.149/ws", "Landing"); // as after reopening the app
+  await settle();
+  assert.notEqual(appState.status.state, "connected");
+  openDeviceSheet();
+  const landing = openSummary("Landing");
+  button("How to bring it back", landing);
+  button("Cancel connection", landing); // it keeps trying
+  assert.match(landing.textContent, /update to 9\.9\.9 didn't finish/);
+
+  // It answers from its updater: the page moves on by itself.
+  const player = lan.add("10.0.0.149", { mac: "AA:BB:CC:00:01:49", deviceName: "Landing" });
+  const welcome = player.welcome.bind(player);
+  player.welcome = () => ({ ...welcome(), ota: { mode: "MODE_LOADER" } }) as unknown as ReturnType<typeof welcome>;
+  await advance(60_000);
+  button("Finish the update", landing);
+  assert.doesNotMatch(landing.textContent, /How to bring it back/);
+
+  // Without an unfinished update nothing changes.
+  appState.connect("wss://10.0.0.150/ws", "Cellar");
+  await settle();
+  const cellar = openSummary("Cellar");
+  button("Cancel connection", cellar);
+  assert.doesNotMatch(cellar.textContent, /How to bring it back/);
+});
+
 test("a lamp that said it would update its Wi-Fi chip isn't called unreachable while it's away [rr:PR-13]", async () => {
   known("10.0.0.147", "AA:BB:CC:00:01:47", "Stairs");
   known("10.0.0.148", "AA:BB:CC:00:01:48", "Shelf");

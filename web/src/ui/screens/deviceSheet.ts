@@ -51,7 +51,7 @@ import type { Screen } from "../app/router";
 import { setTabMenuItems } from "../app/tabMenu";
 import { appendGrouped, openFolderPicker } from "./folders";
 import { deviceImuAvailability, deviceSupportsImuCalibration, knownImuAvailability } from "../../store/deviceMap";
-import { canStartInstalled, inLoader } from "../../net/otaUpdate";
+import { BRING_BACK_LABEL, canStartInstalled, inLoader } from "../../net/otaUpdate";
 import { WifiPolicySection } from "./wifiPolicySection";
 import { KioskSection } from "./kioskSection";
 import { MeshSection, meshListenNoteEl } from "./meshSection";
@@ -1080,21 +1080,13 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
           }));
         }
       }
+      // Still trying its old address: the way back doesn't wait for "Cancel connection".
+      if (status.state !== "connected") appendUnfinishedUpdate();
       appendDisconnect(connectionActions);
       if (status.state !== "connected") appendLiveViaBridge(lamp);
       return;
     }
-    if (record.unfinishedUpdate) {
-      notices.append(unfinishedUpdateNote(record.unfinishedUpdate));
-      connectionActions.append(Button({
-        label: "How to bring it back",
-        block: true,
-        onClick: () => {
-          closeSummary();
-          void openScreen(() => import("./recoverLamp"), (m) => m.openRecoverLamp(record.id));
-        },
-      }));
-    }
+    appendUnfinishedUpdate();
     const bluetooth = isBleUrl(record.wssUrl);
     // A Wi-Fi fixture not heard lately still gets a way in: the background probe can miss a
     // busy or just-restarted fixture, and a summary with nothing to tap was a dead end
@@ -1120,6 +1112,20 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
       }));
     }
     appendLiveViaBridge(lamp);
+  }
+  /** The app handed the lamp to its updater and hasn't seen it run its firmware since. */
+  function appendUnfinishedUpdate(): void {
+    if (record.unfinishedUpdate) {
+      notices.append(unfinishedUpdateNote(record.unfinishedUpdate));
+      connectionActions.append(Button({
+        label: BRING_BACK_LABEL,
+        block: true,
+        onClick: () => {
+          closeSummary();
+          void openScreen(() => import("./recoverLamp"), (m) => m.openRecoverLamp(record.id));
+        },
+      }));
+    }
   }
   /** Behind an older bridge, this fixture may only work on that page. */
   function appendLiveViaBridge(lamp: LivePlayer | undefined): void {
