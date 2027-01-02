@@ -224,6 +224,13 @@ class Prober {
     bool cut = false;     // dropped early, the generation runs unlocked (kCutFrames)
     bool recheck = false;   // a recheck's relock was probed: keep = done, retry = a bad relock
     bool repaired = false;  // the recheck found the kept lock to be a bad one
+    bool unquiet = false;   // a cut's retry gave up waiting for quiet: see last_quiet()
+  };
+  // The quiet check when a retry gave up (#2550: so a case explains itself): frames in the
+  // last stretch, its lightest and heaviest frame, and whether a flash write was running.
+  struct Quiet {
+    uint32_t frames = 0, qmin = 0, qmax = 0;
+    bool busy = false;
   };
 
   // What the render loop knows each frame: a flash write is in progress (`busy`), and the
@@ -385,6 +392,8 @@ class Prober {
             retry_wait_ = 0;  // never quiet: this generation stays unlocked
             retried_ = true;
             unquiet_++;
+            last_quiet_ = {quiet_, qmin_, qmax_, busy_};
+            if (v) v->unquiet = true;
           }
         }
         return kNone;
@@ -406,6 +415,7 @@ class Prober {
   uint32_t kept() const { return kept_; }
   uint32_t rejected() const { return rejected_; }
   uint32_t reprobed() const { return reprobed_; }
+  Quiet last_quiet() const { return last_quiet_; }
   uint32_t cut() const { return cut_; }  // locks dropped early (kCutFrames)
   uint32_t retries() const { return retries_; }  // probed again after a cut
   uint32_t unquiet() const { return unquiet_; }  // retries given up: no quiet stretch came
@@ -497,7 +507,8 @@ class Prober {
   bool refreshed_ = false;   // this generation already measured u again
   bool resume_ = false;      // relocks are left when that u holds
   bool busy_ = false;
-  bool relocking_ = false;  // begin() ran this frame's relock (not deferred by a write)
+  bool relocking_ = false;
+  Quiet last_quiet_;  // begin() ran this frame's relock (not deferred by a write)
   uint32_t budget_ = 0;
   bool checking_ = false;  // the relock under way is a recheck of a kept lock
   uint32_t check_wait_ = 0;   // frames until the recheck (1: waiting for the quiet stretch, 0: none)

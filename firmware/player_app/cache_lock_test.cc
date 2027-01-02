@@ -576,8 +576,12 @@ void a_heavy_cut_waits_for_quiet_only_so_long() {
   p.set_context(false, kBudget30);
   cut_grp_helper(p, &acts);
   p.set_context(true, kBudget30);  // then the writer never goes idle
-  frames(p, 4, Prober::kRetryFrames + Prober::kQuietMaxFrames, kGrpU, &acts);
+  auto v = frames(p, 4, Prober::kRetryFrames + Prober::kQuietMaxFrames - 2, kGrpU, &acts);
+  assert(!v.unquiet && p.unquiet() == 0);
+  v = frames(p, 4, 1, kGrpU, &acts);
+  assert(v.unquiet && "the give-up is logged");
   assert(p.state() == Prober::kOff && p.retries() == 0 && p.unquiet() == 1);
+  assert(p.last_quiet().busy && p.last_quiet().frames == 0 && "why: a write ran");
   p.set_context(false, kBudget30);
   frames(p, 4, 10 * Prober::kRetryFrames, kGrpU, &acts);
   assert(p.state() == Prober::kOff && p.retries() == 0 && "given up for this generation");
