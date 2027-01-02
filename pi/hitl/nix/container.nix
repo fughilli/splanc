@@ -531,6 +531,13 @@ let
     AuthorizedKeysFile /home/${sshUser}/.ssh/authorized_keys
     Subsystem sftp ${p.openssh}/libexec/sftp-server
     PidFile /run/sshd.pid
+    # Every holder reaches this sshd through the daemon's port forward, so every
+    # connection has the same source address. OpenSSH's per-source penalties
+    # (9.8+) then punish everyone for one client's failed logins: a client still
+    # retrying with an old reservation's key on this unit's port locked the next
+    # holder out ("Connection reset by peer"). Keys are per reservation, so a
+    # failed login is harmless; don't penalise the shared source.
+    PerSourcePenalties no
     SetEnv PATH=${toolPath}:/bin:/usr/bin DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
     # The daemon injects per-reservation HITL_* env (HITL_UNIT, HITL_BROKER_URL,
     # HITL_ADAPTER_SERIAL, …) via `podman -e`; that reaches sshd's process but not the
