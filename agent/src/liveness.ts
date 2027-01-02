@@ -46,6 +46,10 @@ export class Liveness {
   private readonly o: Required<Omit<LivenessOptions, "now">>;
   private readonly now: () => number;
   private readonly onDeath = new Set<(why: string) => void>();
+  /** While this returns true the silence is expected (the player said it is restarting
+   * and a caller is waiting for it to come back): no pings, no death. The waiter's own
+   * deadline bounds it. */
+  suspendWhile: (() => boolean) | null = null;
 
   constructor(
     private readonly ping: (timeoutMs: number) => Promise<unknown>,
@@ -126,6 +130,10 @@ export class Liveness {
 
   private check(): void {
     if (this.dead || this.stopped || this.beating) return;
+    if (this.suspendWhile?.()) {
+      this.rx();
+      return;
+    }
     if (this.silentMs < (this.inflight > 0 ? this.o.busyMs : this.o.idleMs)) return;
     this.beating = true;
     void (async () => {

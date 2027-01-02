@@ -518,10 +518,20 @@ export class Hub {
       if (grace || !cur || cur.dead || s.released) return;
       const ms = this.opts.reconnectGraceMs ?? 10_000;
       const downAt = performance.now();
-      grace = setTimeout(() => {
+      const expire = (): void => {
         grace = null;
         const now = this.liveness.get(s);
         if (!now || s.released || s.client.isConnected) return;
+        // The player said it is restarting and a caller waits for it (an OTA handoff into
+        // the updater, or the reboot after an install): a reboot + Wi-Fi join + TLS often
+        // outlasts the grace, and calling that lost closed the client under the waiting
+        // update (handoff_timeout / reboot_timeout with the player back). The client keeps
+        // reconnecting until the waiter's deadline: re-arm instead.
+        if (s.client.awaitingWelcome) {
+          grace = setTimeout(expire, ms);
+          grace.unref?.();
+          return;
+        }
         // Its reconnects were refused: the player is there, and another client is using it
         // (it handed our session over and the close frame was lost, or we were cut off and
         // someone else got in). Busy, not lost: let it go until the next call, like a
@@ -536,7 +546,8 @@ export class Hub {
           return;
         }
         now.kill(`the connection closed and didn't come back within ${ms / 1000} s`);
-      }, ms);
+      };
+      grace = setTimeout(expire, ms);
       grace.unref?.();
     };
     ev.onConnected = (w) => {
@@ -621,6 +632,7 @@ export class Hub {
       }
     }
     const live = new Liveness((t) => s.client.ping(t), (why) => this.lost(s, why), this.opts.liveness);
+    live.suspendWhile = () => s.client.awaitingWelcome;
     this.watchSession(s, host, live);
     return s;
   }
@@ -748,6 +760,7 @@ export class Hub {
       if (fp) tls.pinSha256 ??= fp;
       progress(`${w.deviceName || name}: connected ${ms(t0)}${w.fwVersion ? ` (firmware ${w.fwVersion})` : ""}`);
       live = new Liveness((t) => s.client.ping(t), (why) => this.lost(s, why), this.opts.liveness);
+      live.suspendWhile = () => s.client.awaitingWelcome;
       this.watchSession(s, host, live);
       return { s, w, ...(fp ? { fp } : {}) };
     } catch (e) {
