@@ -1,0 +1,5 @@
+# Mesh group broker in merge trains' HITL runs (job 2, #2549). One word below: on or off.
+# Only trains read it (not the scheduled full runs, the unchanged reference). The next
+# train built after this file changes on main follows it: turning it off is a one-line
+# PR (nohitl). The repo token can't set Actions variables, so the switch lives here.
+off

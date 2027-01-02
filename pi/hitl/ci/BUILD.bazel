@@ -135,6 +135,14 @@ py_library(
     deps = [":verdict_core"],
 )
 
+# Which selected targets the mesh group broker serves (hitl.yaml, trains with
+# mesh_groups_switch on).
+py_library(
+    name = "mesh_group_expect",
+    srcs = ["mesh_group_expect.py"],
+    imports = ["."],
+)
+
 # Merge trains in hitl.yaml: what a train's diff is taken against, and the post-merge gate
 # (did a train already test this main commit's tree?).
 py_library(
