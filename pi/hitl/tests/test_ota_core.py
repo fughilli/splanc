@@ -47,6 +47,7 @@ class FakeDevice:
         self.legacy = legacy
         self.reason = ""
         self.boots = 0
+        self.lingers = 0  # reconnects that still find the loader after an install
         self.prove_first = 0  # app offers answered "proving_loader" (#1989), then as usual
 
     # -- what a reconnect finds --------------------------------------------------
@@ -56,6 +57,8 @@ class FakeDevice:
             self.mode, self.reason = "loader", "update"
         elif self.mode == "probe":
             self.mode = "app"  # the proving visit returns to the app by itself
+        elif self.mode == "installed" and self.lingers:
+            self.lingers -= 1
         elif self.mode == "installed":
             version, image = self.pending
             if b"CRASH" in image:
@@ -76,12 +79,13 @@ class FakeDevice:
 
     def status(self, state=oc.IDLE, error="") -> bytes:
         st = pb.OtaStatus(state=state, error=error, max_chunk=4096, slot_size=self.slot_size)
-        st.mode = oc.MODE_LOADER if self.mode == "loader" else oc.MODE_APP
+        in_loader = self.mode in ("loader", "installed")
+        st.mode = oc.MODE_LOADER if in_loader else oc.MODE_APP
         if self.legacy:
             st.error = "legacy_layout"
         st.last_result = self.last
         st.app_version = self.app_version
-        st.loader_reason = self.reason if self.mode == "loader" else ""
+        st.loader_reason = self.reason if in_loader else ""
         if self.session:
             st.version = struct.unpack_from("<I", self.session[0])[0]
             st.size = struct.unpack_from("<I", self.session[0], 4)[0]
@@ -238,6 +242,22 @@ def test_a_reset_mid_transfer_resumes_from_the_persisted_offset():
     assert r.outcome == "ok" and r.resumes == 1
     assert r.resumed_from == [196608], "the last 64 KiB boundary at or below the cut"
     assert bytes(dev.slot[: len(img)]) == img
+
+
+@pytest.mark.parametrize("lingers", [1, 2])
+def test_the_loader_still_up_after_an_install_is_not_an_incomplete_update(lingers):
+    dev = FakeDevice()
+    dev.mode, dev.reason, dev.lingers = "loader", "incomplete", lingers
+    r = run(oc.push(FakeLink(dev), package(bytes(50_000), 1_009_000)))
+    assert r.outcome == "ok" and dev.app_version == 1_009_000
+
+
+def test_a_loader_that_never_leaves_after_an_install_still_fails():
+    dev = FakeDevice()
+    dev.mode, dev.reason, dev.lingers = "loader", "incomplete", 10**9
+    with pytest.raises(oc.OtaError) as e:
+        run(oc.push(FakeLink(dev), package(bytes(50_000), 1_009_000), health_s=0.05))
+    assert e.value.code == "timeout"
 
 
 def test_a_rolled_back_image_is_reported_not_retried():
