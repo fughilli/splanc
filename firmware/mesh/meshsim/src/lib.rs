@@ -1160,6 +1160,9 @@ pub struct BleSim {
     /// Links up: (central, peripheral, connection-event phase µs).
     pub links: Vec<(usize, usize, i64)>,
     pending: Vec<(i64, usize, usize)>,
+    /// Who is connecting, since when: as in the lamp's Bluetooth host, it goes on until the link
+    /// is up or it is cancelled, refuses any other attempt, and the lamp does not advertise.
+    pub connecting: std::collections::HashMap<usize, i64>,
     inflight: Vec<(i64, i64, usize, Vec<u8>)>,
     busy_until: Vec<i64>,
     /// Who asked for a BLE parent at the last plan (its beacon says so, and it scans).
@@ -1332,7 +1335,12 @@ impl World {
                 self.ble.wants_parent[k] = self.nodes[k].stack.plan_ble(local, session);
                 while let Some(o) = self.nodes[k].stack.node.backhaul.ble.take_order() {
                     match o {
+                        Order::Connect { .. } if self.ble.connecting.contains_key(&k) => {
+                            self.ble.stats.links_refused += 1;
+                            self.nodes[k].stack.node.backhaul.ble.link_down(local);
+                        }
                         Order::Connect { addr, .. } => {
+                            self.ble.connecting.insert(k, now);
                             let t = ((addr[4] as usize) << 8) | addr[5] as usize;
                             let ok = t < n && online[t] && self.ble.rssi(k, t).is_some() && self.nodes[t].stack.node.backhaul.ble.linkable() && self.ble.peer_of(t).is_none();
                             if ok {
@@ -1343,6 +1351,9 @@ impl World {
                         }
                         Order::Disconnect => {
                             self.ble.pending.retain(|p| p.1 != k);
+                            if self.ble.connecting.remove(&k).is_some() {
+                                self.nodes[k].stack.node.backhaul.ble.link_down(local);
+                            }
                             if self.ble.peer_of(k).is_some() {
                                 self.ble_drop(k);
                             }
@@ -1351,11 +1362,15 @@ impl World {
                 }
             }
         }
+        // No attempt outlives the mesh's own limit: a lamp that connects can't be found by a phone.
+        for (k, since) in &self.ble.connecting {
+            assert!(!online[*k] || now - since <= splanc_mesh::ble_leg::CONNECT_TIMEOUT_US + 300_000, "lamp {k} has been connecting for {} ms", (now - since) / 1_000);
+        }
         // Links coming up.
         let due: Vec<_> = self.ble.pending.iter().copied().filter(|p| p.0 <= now).collect();
         self.ble.pending.retain(|p| p.0 > now);
         for (_, c, p) in due {
-            let free = self.ble.peer_of(c).is_none() && self.ble.peer_of(p).is_none() && self.nodes[c].stack.node.backhaul.ble.connecting.is_some() && self.nodes[p].stack.node.backhaul.ble.linkable();
+            let free = self.ble.peer_of(c).is_none() && self.ble.peer_of(p).is_none() && self.nodes[c].stack.node.backhaul.ble.connecting.is_some() && self.nodes[p].stack.node.backhaul.ble.linkable() && online[p] && self.ble.rssi(c, p).is_some();
             if !free {
                 self.ble.stats.links_refused += 1;
                 continue;
@@ -1363,6 +1378,7 @@ impl World {
             let rssi = self.ble.rssi(c, p).unwrap_or(-70);
             let phase = (self.ble.rand() % self.ble.interval_us as u64) as i64;
             self.ble.links.push((c, p, phase));
+            self.ble.connecting.remove(&c);
             self.ble.stats.links_made += 1;
             let (lc, lp) = (self.local(c), self.local(p));
             self.nodes[c].stack.node.backhaul.ble.link_up(lc, LinkRole::Central, ble_addr(p), rssi);
@@ -1537,6 +1553,7 @@ impl World {
     /// mark and its mesh state), as firmware would.
     pub fn reboot(&mut self, i: usize) {
         self.power_off(i);
+        self.ble.connecting.remove(&i);
         let (id, class, mark) = (self.nodes[i].id, self.nodes[i].class(), self.nodes[i].counter_mark);
         // Through the bytes the firmware writes to littlefs (mesh M7), not the struct.
         let saved = self.nodes[i].stack.membership.state.and_then(|s| MeshState::decode(&s.encode()));

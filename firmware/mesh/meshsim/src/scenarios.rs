@@ -4722,6 +4722,70 @@ fn an_invite_over_the_discovery_link_keeps_the_link() {
     assert_eq!(w.nodes[2].stack.node.backhaul.ble.stats.connects, connects, "one link all the way");
 }
 
+/// A lamp goes away while a member connects to it, and the invite for it waits. When the attempt
+/// runs out, the invite's own attempt is due in the same pass: the cancel must still reach the
+/// Bluetooth host, or the member goes on connecting, and can't be found by a phone, for as long
+/// as the lamp stays away (HITL, 2027-01-02: 59 s, until it came back). `first`: what the member
+/// was connecting for; an invite's attempt listens with the whole radio.
+#[test]
+fn a_lamp_that_goes_away_while_a_member_connects_to_it_does_not_keep_the_member_busy() {
+    use splanc_mesh::ble_leg::Why;
+    for first in [Why::Discover, Why::Deliver] {
+        let mut w = ble_world_of(5, 61);
+        for i in 0..4 {
+            w.air.link(i, 4, None);
+        }
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+        w.run_until(5_000, |w| !w.ble_linked(2, 3)).expect("discovery link closed");
+        let trying = |w: &World, why: Why| w.nodes[2].stack.node.backhaul.ble.connecting.is_some_and(|c| c.1 == why);
+        let invite = |w: &mut World| {
+            let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+            let cmd = sign_invite(w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+            let t = w.local(GW);
+            w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+        };
+        // Only the member is near the lamp.
+        w.ble.range.remove(&(1, 3));
+        w.ble_range(1, 2, -50);
+        if first == Why::Discover {
+            // The app keeps its list open until the member reads the hello again.
+            let mut again = false;
+            for _ in 0..1_500 {
+                let t = w.local(GW);
+                w.nodes[GW].stack.watch_nearby(t, true);
+                w.run_ms(100);
+                if trying(&w, first) {
+                    again = true;
+                    break;
+                }
+            }
+            assert!(again, "the hello is read again");
+            w.ble.range.remove(&(2, 3));
+            invite(&mut w);
+        } else {
+            invite(&mut w);
+            w.run_until(20_000, |w| trying(w, first)).expect("the invite's attempt");
+            w.ble.range.remove(&(2, 3));
+            // Another lamp, in no mesh, for the list: read as soon as the radio is free.
+            w.nodes[4].stack.disco.hello = true;
+            w.power_on(4, None);
+            w.ble_range(2, 4, -40);
+            let (t, b) = (w.local(2), w.nodes[4].stack.beacon(false, false, false, true));
+            w.nodes[2].stack.hear_beacon(t, ble_addr(4), -40, &b);
+        }
+        assert!(w.ble.connecting.contains_key(&2), "{first:?}");
+        let before = w.nodes[2].stack.node.backhaul.ble.stats.connects;
+        // BleSim asserts that no attempt outlives its limit; here also: the next one is made.
+        w.run_until(6_000, |w| w.nodes[2].stack.node.backhaul.ble.stats.connects > before).unwrap_or_else(|| panic!("{first:?}: no next attempt"));
+        w.run_until(40_000, |w| !w.ble.connecting.contains_key(&2)).expect("over");
+        for _ in 0..600 {
+            w.run_ms(100);
+        }
+    }
+}
+
 /// A lamp the members heard on Wi-Fi a moment ago, then only by its BLE beacon (it moved
 /// to another channel, or out of Wi-Fi range): an invite must not go out over the air to
 /// the stale hearing (three tries into the void, then given up) but over a BLE link.
