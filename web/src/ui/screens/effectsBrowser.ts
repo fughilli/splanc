@@ -56,6 +56,7 @@ interface Fixture {
   loadingLayout: boolean;
   playback: Playback | null;
   reading: boolean;
+  askedAt: number;
 }
 
 interface EffectCard {
@@ -167,6 +168,7 @@ export function EffectsBrowserScreen(
   async function readPlayback(target: Fixture): Promise<void> {
     if (target.reading || document.hidden) return;
     target.reading = true;
+    target.askedAt = Date.now();
     const previousId = playingId();
     try {
       const result = await target.client.getEffectUniforms(undefined, 0, PLAYBACK_TIMEOUT_MS).catch((err: unknown) => {
@@ -191,7 +193,9 @@ export function EffectsBrowserScreen(
     const target = fixture;
     if (!target || document.hidden) return;
     void readPlayback(target);
-    pollTimer = setInterval(() => void readPlayback(target), PLAYBACK_POLL_MS);
+    pollTimer = setInterval(() => {
+      if (appState.mayAskInBackground(target.askedAt)) void readPlayback(target);
+    }, PLAYBACK_POLL_MS);
   }
 
   async function loadLayout(target: Fixture): Promise<void> {
@@ -225,6 +229,7 @@ export function EffectsBrowserScreen(
         loadingLayout: deviceSupportsStoredMap(client.welcome),
         playback: null,
         reading: false,
+        askedAt: -Infinity,
       };
       fixture = target;
       syncPolling();

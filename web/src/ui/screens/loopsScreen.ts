@@ -226,6 +226,9 @@ export function LoopEditScreen(_router: Router, idParam: string | undefined): Sc
   const el = document.createElement("div");
   el.className = "screen screen--pw";
   let builder: { el: HTMLElement; destroy: () => void } | null = null;
+  /** Keeps the lamp's session while the loop is edited: it is saved over this connection. */
+  let releaseHold: (() => void) | null = null;
+  let gone = false;
   const done = (): void => {
     location.hash = "#/device/loops";
   };
@@ -248,6 +251,8 @@ export function LoopEditScreen(_router: Router, idParam: string | undefined): Sc
         done();
         return;
       }
+      if (gone) return;
+      releaseHold = appState.holdFlow("loop");
       builder = LoopBuilder({
         client: c as unknown as LoopBuilderClient,
         loop,
@@ -270,6 +275,10 @@ export function LoopEditScreen(_router: Router, idParam: string | undefined): Sc
   return {
     el,
     onMount: () => void open(),
-    onUnmount: () => builder?.destroy(),
+    onUnmount: () => {
+      gone = true;
+      builder?.destroy();
+      releaseHold?.();
+    },
   };
 }

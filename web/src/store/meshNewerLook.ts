@@ -32,6 +32,10 @@ export const NEWER_LOOK_EVERY_MS = 10_000;
 export const UNUSED_EVERY_MS = 5 * 60_000;
 /** Nobody touched the app for this long: unused. */
 export const IN_USE_MS = 15_000;
+/** May a question nobody is waiting for go to the lamp now? */
+export function backgroundAskDue(now: number, usedAt: number, askedAt: number): boolean {
+  return now - usedAt < IN_USE_MS || now - askedAt >= UNUSED_EVERY_MS;
+}
 /** The same look has to be missing this long: an app on that lamp settles it at this one's next
  * announcement (every 45-60 s), and must not lose its connection to this one. */
 export const SETTLE_MS = 70_000;
@@ -82,7 +86,7 @@ export class MeshNewerLook {
   private due(): boolean {
     const now = this.now();
     const waiting = this.seen !== null && this.seen.tries === 0 && now - this.seen.since < SETTLE_MS + 2 * NEWER_LOOK_EVERY_MS;
-    return waiting || now - this.usedAt() < IN_USE_MS || now - this.askedAt >= UNUSED_EVERY_MS;
+    return waiting || backgroundAskDue(now, this.usedAt(), this.askedAt);
   }
 
   async tick(): Promise<void> {

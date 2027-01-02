@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { deviceEvents } from "../src/store/deviceEvents";
-import { MAX_TRIES, MeshNewerLook, OWN_WAIT_MS, PASS_ON_MS, SETTLE_MS, TRY_AGAIN_MS, UNUSED_EVERY_MS, type LookClient, type LookPeer } from "../src/store/meshNewerLook";
+import { backgroundAskDue, IN_USE_MS, MAX_TRIES, MeshNewerLook, OWN_WAIT_MS, PASS_ON_MS, SETTLE_MS, TRY_AGAIN_MS, UNUSED_EVERY_MS, type LookClient, type LookPeer } from "../src/store/meshNewerLook";
 import { MemoryMeshBackend, meshStore } from "../src/store/meshStore";
 
 let meshId = 0;
@@ -203,4 +203,13 @@ test("an app nobody uses leaves the lamp free for others", async () => {
   for (const to = t + SETTLE_MS + 30_000; t < to; t += 10_000) await look.tick();
   assert.equal(s.opened.length, 1);
   assert.equal(s.behind, false);
+});
+
+test("a page's background questions stop when nobody uses the app, and go on at the next touch", () => {
+  const used = 1_000_000;
+  assert.ok(backgroundAskDue(used + IN_USE_MS - 1, used, used + IN_USE_MS - 2_000));
+  assert.ok(!backgroundAskDue(used + IN_USE_MS, used, used + IN_USE_MS - 2_000));
+  assert.ok(!backgroundAskDue(used + UNUSED_EVERY_MS, used, used + IN_USE_MS));
+  assert.ok(backgroundAskDue(used + IN_USE_MS + UNUSED_EVERY_MS, used, used + IN_USE_MS));
+  assert.ok(backgroundAskDue(used + 60_000, used + 59_000, used + IN_USE_MS));
 });

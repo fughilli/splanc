@@ -153,8 +153,11 @@ export async function openSceneEditor(opts: SceneEditorOpts): Promise<void> {
     ctx.lamps.find((l) => l.node === node)?.name || book.names[String(node)] || nodeLabel(node);
   const effectName = (id: string): string | undefined => fxById.get(id)?.name;
 
+  // Keeps the lamp's session while the scene is edited: it is saved over this connection.
+  const releaseHold = ctx.client ? appState.holdFlow("scene") : null;
   const sheet = Sheet(editing ? "Edit scene" : "New scene", {
     onClose: () => {
+      releaseHold?.();
       if (!finished) {
         finished = true;
         opts.onDone?.(null);
