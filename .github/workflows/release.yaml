@@ -39,6 +39,11 @@ permissions:
   contents: write # create GitHub Releases + push gh-pages-next (webapp)
 
 jobs:
+  # Caches: every job here restores and none saves. A cache saved by a tag run can be
+  # restored by that tag's own runs only, so the next release never sees it. On
+  # firmware-v1.20.0 the three it saved (bazel-disk, bazel-disk-pi, nix-Linux-pi: 2.8 GB)
+  # had no hit anywhere and took 28% of the repo's 10 GB cache budget, pushing main's
+  # caches out.
   # --- agent-vX.Y.Z : the agent bundle alone (MCP hub, bridge, CLI, skill) ------
   # The agent's host code ships on its own line, between firmware releases. Its
   # bundle still carries a compiler + VM (built from this commit), and bundle.json
@@ -86,8 +91,9 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
 
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only (see the note at the top of the jobs): a tag run's cache serves that tag alone.
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
           key: bazel-disk-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
@@ -213,8 +219,9 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
 
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only (see the note at the top of the jobs): a tag run's cache serves that tag alone.
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
           key: bazel-disk-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
@@ -410,10 +417,8 @@ jobs:
           primary-key: nix-${{ runner.os }}-pi-${{ hashFiles('MODULE.bazel.lock', 'pi/provisioning/nix/flake.lock') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-pi-
           gc-max-store-size-linux: 8G
-          purge: true
-          purge-prefixes: nix-${{ runner.os }}-pi-
-          purge-created: 0
-          purge-primary-key: never
+          # Restore-only (see the note at the top of the jobs).
+          save: false
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
@@ -421,8 +426,9 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
 
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only (see the note at the top of the jobs).
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
           key: bazel-disk-pi-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
@@ -502,10 +508,8 @@ jobs:
           primary-key: nix-${{ runner.os }}-pi-${{ hashFiles('MODULE.bazel.lock', 'pi/provisioning/nix/flake.lock') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-pi-
           gc-max-store-size-linux: 8G
-          purge: true
-          purge-prefixes: nix-${{ runner.os }}-pi-
-          purge-created: 0
-          purge-primary-key: never
+          # Restore-only (see the note at the top of the jobs).
+          save: false
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
@@ -513,8 +517,9 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
 
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only (see the note at the top of the jobs).
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
           key: bazel-disk-pi-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
