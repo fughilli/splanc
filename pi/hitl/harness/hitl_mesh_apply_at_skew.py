@@ -503,6 +503,7 @@ def run(args: argparse.Namespace) -> int:
                 d.send(f"MESH KEY {mesh_id} {site}", secret=True)
                 t = time.monotonic()
                 d.mesh("ok", m, 5.0, mesh_id=mesh_id)
+                d.paths_on()
                 return t
 
             def wait_synced(ds: list[TimeDut], since: dict, timeout: float) -> dict:

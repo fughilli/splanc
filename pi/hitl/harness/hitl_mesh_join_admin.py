@@ -359,6 +359,8 @@ def run(args: argparse.Namespace) -> int:
                 p["a"], p["b"] = ma, mb
                 ids = {d.label: int(m.get("id", "0"), 16) for d, m in ((a, ma), (b, mb))}
                 st["ids"] = ids
+                a.paths_on()
+                b.paths_on()
                 gw = await ws(a)
                 end = time.monotonic() + args.form_timeout
                 s = {}

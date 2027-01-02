@@ -189,6 +189,7 @@ def run(args: argparse.Namespace) -> int:
                 d.mesh("ok", m, 10.0)
                 # Off as shipped (ble_leg.rs LASTING_LINKS): a fresh mesh starts without them.
                 d.cmd("MESH BLE lasting", "ok", 5.0)
+                d.paths_on()
                 if not air:
                     d.cmd("MESH AIR off", "ok", 5.0)
                     d.cmd("MESH IP off", "ok", 5.0)
