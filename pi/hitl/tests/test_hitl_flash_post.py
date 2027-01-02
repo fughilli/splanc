@@ -242,9 +242,60 @@ def test_a_plain_bundle_returns_once_its_steps_are_done(monkeypatch):
     assert dut.opens == 1 and clock.t - t0 < 5
 
 
+class _P4(_Dut):
+    """A P4 whose front end is up only after `up_s`; it passes MESH lines on from then."""
+
+    def __init__(self, clock, up_s):
+        super().__init__(clock)
+        self.up_at, self.in_mesh = clock.t + up_s, True
+
+    def serial_module(self):
+        dut, base = self, super().serial_module().Serial
+
+        class Serial(base):
+            def write(self, b):
+                super().write(b)
+                if b == b"MESH LEAVE\n" and dut.clock.t >= dut.up_at:
+                    dut.in_mesh = False
+                    dut.pending_out.append("[link] console -> front end: MESH LEAVE\n")
+
+        return types.SimpleNamespace(Serial=Serial)
+
+
+def test_an_erased_p4_takes_its_front_end_out_of_an_old_mesh(monkeypatch):
+    # Rig run 2026-12-29: the membership survived --erase-fs, MESH_ADMIN_LOCKED.
+    clock = _Clock()
+    dut = _P4(clock, up_s=12)
+    monkeypatch.setitem(sys.modules, "serial", dut.serial_module())
+    monkeypatch.setitem(sys.modules, "time", clock)
+    _toolbox()["post_flash"]("/dev/ttyACM0", "", 20, False, leave_mesh=True)
+    assert not dut.in_mesh and dut.opens == 1
+    assert dut.writes[-1] == b"WIFI TXATTEN 20\n"  # the next step still runs
+
+
+def test_a_front_end_that_stays_down_only_warns(monkeypatch, capsys):
+    clock = _Clock()
+    dut = _P4(clock, up_s=1e9)
+    monkeypatch.setitem(sys.modules, "serial", dut.serial_module())
+    monkeypatch.setitem(sys.modules, "time", clock)
+    t0 = clock.t
+    _toolbox()["post_flash"]("/dev/ttyACM0", "", 0, False, leave_mesh=True)
+    assert clock.t - t0 < 45
+    assert "WARNING: DUT did not confirm front end out of any mesh" in capsys.readouterr().err
+
+
+def test_only_a_full_erase_of_a_p4_with_a_front_end_leaves_the_mesh():
+    leave = _toolbox()["leave_old_mesh"]
+    p4 = {"chip": "esp32p4", "images": [{"offset": "0x700000", "file": "c6_bundle.bin"}]}
+    c6 = {"chip": "esp32c6", "images": [{"offset": "0x10000", "file": "esp32c6_netstack.bin"}]}
+    assert leave(p4, True)
+    assert not leave(p4, False)  # an update keeps the lamp's mesh
+    assert not leave(c6, True)
+
+
 def test_the_main_flow_fails_as_rig_trouble_on_the_loader():
     src = _hitl_flash_src()
-    assert "post_flash(a.port, board, att, wait_valid, out=seen, watch_boot=one_boot)" in src
+    assert "leave_mesh=leave_old_mesh(m, a.erase_fs)," in src
     assert "came up in its update loader after the flash" in src
     assert "sys.exit(4)" in src and "sys.exit(5)" in src
     # the old per-step opens are gone
