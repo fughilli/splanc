@@ -3,7 +3,7 @@
 
 Walks every DUT on a rig (or just one via --device): reserves it, flashes the
 minimal `dut_id` firmware — which breathes the board's ONBOARD WS2812 (GPIO8) in
-cyan — and pauses so you can match the `c6-<serial>` name to a physical board
+blue — and pauses so you can match the `c6-<serial>` name to a physical board
 (hence to an analyzer channel). On continue it sends '0' over the DUT's serial to
 stop that blink, so only the DUT under inspection is ever breathing.
 
@@ -100,7 +100,7 @@ def main() -> int:
             continue
         try:
             flash_blink(res, args.bundle)
-            _log(f">>> {name} is now BREATHING cyan on its onboard LED (GPIO8). Find that board.")
+            _log(f">>> {name} is now BREATHING blue on its onboard LED (GPIO8). Find that board.")
             try:
                 input(f"    press Enter to stop {name} and continue… ")
             except EOFError:
