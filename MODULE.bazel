@@ -689,6 +689,7 @@ archive_override(
         # __register_frame_info reads the zero and stops, and a crash decodes with the ELF.
         # Upstream next.
         "//patches:embedded-image-zero-sections.patch",
+        "//patches:embedded-littlefs-src.patch",
     ],
     strip_prefix = "embedded-ef9ba302d1c2def669eed62e42664945e7514cf2",
     urls = ["https://github.com/fughilli/embedded/archive/ef9ba302d1c2def669eed62e42664945e7514cf2.tar.gz"],
@@ -861,9 +862,10 @@ http_archive(
     urls = ["https://github.com/TouchDesigner/CustomOperatorSamples/archive/refs/heads/main.tar.gz"],
 )
 
-# littlefs (BSD-3-Clause), for HOST tests only: the device's comes with its SDK, and this is the
-# same version (joltwallet/littlefs 1.22.1's submodule). Bump the two together.
-# //firmware/player_app:look_storage_test.
+# littlefs (BSD-3-Clause), for HOST tests only: the device's comes from source with the storage
+# library (patches/embedded-littlefs-src.patch), the same version (esp_littlefs 1.22.1's
+# submodule). Bump the two together. //firmware/player_app:look_storage_test,
+# //firmware/player_app:littlefs_mtime_compat_test.
 http_archive(
     name = "littlefs_host",
     build_file = "//third_party/littlefs:littlefs.BUILD",
