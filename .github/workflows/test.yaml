@@ -693,7 +693,11 @@ jobs:
   # artifact — so the (heavy) Bazel/wasm build runs a single time per pipeline.
   # Gated on the tests passing.
   build-site:
-    if: github.event.action != 'closed'
+    # A skipped `settle` (every pull request) would skip this job too under the default
+    # success() condition, which looks at the whole chain: so name the results needed.
+    if: >-
+      ${{ !cancelled() && github.event.action != 'closed' &&
+      needs.test.result == 'success' && needs.firmware.result == 'success' }}
     # Also needs `firmware`: the site bundles that job's same-revision flash
     # bundle under /firmware/ for in-browser USB flashing (FUG-60).
     needs: [test, firmware]
@@ -824,8 +828,9 @@ jobs:
   # no-op), and that red check blocked fork PRs in the merge queue. Skip it there.
   deploy-preview:
     if: >-
+      ${{ !cancelled() && needs.build-site.result == 'success' &&
       github.event_name == 'pull_request' && github.event.action != 'closed' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.pull_request.head.repo.full_name == github.repository }}
     needs: build-site
     runs-on: ubuntu-latest
     permissions:
