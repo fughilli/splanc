@@ -150,6 +150,7 @@ def _effect(duts: list[RangeDut], args: argparse.Namespace) -> bool:
 
 def _key(duts: list[RangeDut], args: argparse.Namespace, mesh_id: str, site: str) -> dict:
     for d in duts:
+        d.alone()
         console_ask.ask(d, "MESH ON", first_s=10.0)
         m = d.mark()
         d.send(f"MESH KEY {mesh_id} {site}", secret=True)
@@ -319,6 +320,7 @@ def run_truth(args: argparse.Namespace) -> int:
                     b.send(f"PROV {args.wifi[0]} {args.wifi[1]}", secret=True)
                     b.ip = _wait_lease(b, m, args.lease_timeout)
                     time.sleep(args.settle)
+                    b.alone()
                     m = b.mark()
                     b.send("MESH ON")
                     b.mesh("ok", m, 10.0)

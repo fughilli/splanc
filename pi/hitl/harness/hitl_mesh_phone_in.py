@@ -118,6 +118,7 @@ def run(args: argparse.Namespace) -> int:
                 d.mesh("ok", m, 10.0)
             except TimeoutError:
                 pass  # it was off
+            d.alone()
             m = d.mark()
             d.send("MESH ON")
             d.mesh("ok", m, 10.0)

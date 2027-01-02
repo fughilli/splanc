@@ -703,6 +703,8 @@ def run(args: argparse.Namespace) -> int:
         time.sleep(args.settle)  # the harness's own connections closed; slots re-listening
         phase_timer.record("setup/effect", t_fx, time.monotonic())
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+        for d in duts:
+            d.alone()
 
         def app_url(d: TimeDut) -> str:
             # A host name per fixture: the app keys connections and saved devices by host.

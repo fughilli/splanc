@@ -369,6 +369,15 @@ def run(args: argparse.Namespace) -> int:
                     air_off(d)
         time.sleep(args.settle)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+        for d in duts:
+            d.alone()
+        # The lamp to invite listens again, which is when it says hello. One that is to be heard
+        # over Bluetooth only takes its mesh off the air before that: on, not yet listening.
+        if off_air:
+            c.cmd("MESH ON", "ok", 8.0)
+            air_off(c)
+        else:
+            c.send("MESH DISCOVER on")
         start = {d.label: d.mark() for d in duts}
         st: dict = {"session": secrets.randbits(31) | 1}
 

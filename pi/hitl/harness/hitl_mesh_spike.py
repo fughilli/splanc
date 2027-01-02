@@ -200,25 +200,34 @@ class Dut:
         p = parse_line(console_ask.ask(self, line))
         return p[1] if p else {}
 
-    def discovery_off(self, timeout: float = 10.0) -> dict[str, bool]:
-        """Stop open-mesh discovery for this boot; returns the state it found.
+    def alone(self, timeout: float = 10.0) -> dict[str, bool]:
+        """Out of every mesh and not listening for one, set and read back; returns the
+        discovery state it found. The first step of every mesh test, before its own mesh.
 
-        Since #721 a mainline C6 in no mesh turns its mesh on at every boot to listen for an
-        open mesh (mesh.md §7.3a, `MESH DISCOVER`): the expected state of a fresh boot, so a
-        `MESH ON` then answers `ok on (already)` (no fresh block, no `heap after_on`) and a
-        "mesh off" baseline is not off. `MESH DISCOVER off` turns a listener's mesh off and
-        holds until the next boot only: call this again after every reset, before the
-        baseline / `MESH ON`. A DUT latched onto an open mesh (still listening) is turned off.
-        """
+        A lamp in no mesh turns its mesh on at every boot and joins the first open mesh it
+        hears (#721, mesh.md §7.3a). One such test mesh once spread to five idle bench boards,
+        which passed it on to the boards of the next test. It also means that `MESH ON` after a
+        fresh boot answers `ok on (already)`, and that a "mesh off" baseline is not off.
+
+        The mesh is off afterwards: `MESH ON`, or a provision by the app, turns it on. It holds
+        until the next boot, so call it again after a reset. A test about open meshes or
+        invitations turns the listening on itself, on the lamp that needs it."""
         m = self.mark()
         self.send("MESH DISCOVER")
         found = discovery_state(self.wait_raw(DISCOVERY_ANSWER, timeout, m))
+        self.cmd("MESH LEAVE", "ok", timeout)
+        time.sleep(1.0)  # the lamp's next pass erases the state and turns the mesh off
         m = self.mark()
         self.send("MESH DISCOVER off")
         now = discovery_state(self.wait_raw(DISCOVERY_ANSWER, timeout, m))
         if now and now["listening"]:
             self.cmd("MESH OFF", "ok", timeout)
-        self.log.write(f"#! discovery at entry: {found}; now off\n")
+        m = self.mark()
+        self.send("MESH DISCOVER")
+        now = discovery_state(self.wait_raw(DISCOVERY_ANSWER, timeout, m))
+        if now != {"on": False, "listening": False}:
+            raise RuntimeError(f"{self.label}: bench: still listening for a mesh: {now}")
+        self.log.write(f"#! discovery at entry: {found}; now off, in no mesh\n")
         return found or {}
 
     def since(self, i: int) -> list[str]:

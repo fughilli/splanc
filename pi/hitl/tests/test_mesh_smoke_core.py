@@ -195,3 +195,23 @@ def test_every_mesh_test_starts_on_the_air():
                 without.add(p.name)
     assert len(seen) >= 15, seen
     assert without == set(NO_PATHS_ON)
+
+
+# Mesh tests that don't take their lamps out of other meshes first, and why.
+NOT_ALONE = {
+    "hitl_mesh_driver_ram.py": "measures the memory of a lamp as shipped: one that listens",
+    "hitl_mesh_reform_heap.py": "about the listening itself",
+}
+
+
+def test_every_mesh_test_starts_alone():
+    """A test that opens a lamp's mesh console first takes the lamp out of any mesh and stops
+    its listening (Dut.alone): left alone, a bench lamp joins whatever open mesh is near."""
+    own = re.compile(r"= (?:Time|Mesh|Range)Dut\(")
+    shared = re.compile(r"\b(?:alone|setup_pair|_bring_up)\(")
+    without = set()
+    for p in Path(mesh_smoke_core.__file__).parent.glob("hitl_*.py"):
+        text = p.read_text()
+        if own.search(text) and not shared.search(text):
+            without.add(p.name)
+    assert without == set(NOT_ALONE)

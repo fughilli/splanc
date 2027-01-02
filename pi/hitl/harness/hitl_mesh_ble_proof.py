@@ -182,6 +182,8 @@ def run(args: argparse.Namespace) -> int:
             mesh_f = colliding_id(mesh_a)
             assert mesh_tag(mesh_f) == mesh_tag(mesh_a) and mesh_f != mesh_a
             site_a, site_f = secrets.token_hex(32), secrets.token_hex(32)
+            for d in duts:
+                d.alone()
 
             def key(d: TimeDut, mesh_id: int, site: str, air: bool) -> None:
                 m = d.mark()
