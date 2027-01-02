@@ -500,7 +500,7 @@ class AcquireTest(unittest.TestCase):
 
             def ssh(self, cmd, **kw):
                 sent.append(cmd)
-                raise OSError("gone")  # never fails a test
+                raise OSError("gone")  # require_kept_out decides
 
         logged: list[str] = []
         phone_pool.keep_out_of_open_meshes(Res("ios-16e+second"), logged.append)
@@ -508,6 +508,32 @@ class AcquireTest(unittest.TestCase):
         phone_pool.keep_out_of_open_meshes(Res("ios-16e"), logged.append)
         self.assertEqual((len(sent), len(logged)), (1, 1))
         self.assertIn("/tmp/hitl-serial-1/keep-out-of-open-meshes", sent[0])
+
+    def test_the_setup_fails_unless_the_lamp_confirmed(self) -> None:
+        class Res:
+            keeps_out = True
+            answer = "off"
+
+            def _serial_dir(self):
+                return "/tmp/hitl-serial-1"
+
+            def ssh(self, cmd, **kw):
+                return mock.Mock(stdout=self.answer + "\n", stderr="")
+
+        res, logged = Res(), []
+        phone_pool.require_kept_out(res, logged.append)
+        self.assertEqual(logged, ["[pool] the lamp joins no open mesh"])
+        for answer, says in (
+            ("no answer", r"didn't confirm .*\(no answer\)"),
+            ("", "nothing read"),
+            ("in a mesh", "joined a mesh that isn't the test's"),
+        ):
+            res.answer = answer
+            with self.assertRaisesRegex(SystemExit, says):
+                phone_pool.require_kept_out(res, logged.append)
+        # Not asked (a second board, no serial log): nothing to check.
+        res.keeps_out = False
+        phone_pool.require_kept_out(res, logged.append)
 
     def test_routes_away_from_an_unfit_rig_to_a_fit_one(self) -> None:
         plan = {self.MAC2: ("ios-16e", MAC2_IOS), self.MINI: ("ios-phone", MINI_IOS)}

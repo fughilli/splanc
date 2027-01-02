@@ -267,15 +267,37 @@ def sibling_unit(lane: Lane, status: dict, skip: set[str]) -> str:
 def keep_out_of_open_meshes(res, log: Callable[[str], None]) -> None:
     """The lamp of a phone test is erased first, and a lamp in no mesh joins any open mesh in
     range. Keep it out: such a mesh isn't the test's. Units with a second board (`+`) are
-    left alone: that board isn't ours to command. Never fails a test."""
+    left alone: that board isn't ours to command. `require_kept_out` checks it, once the
+    test's firmware runs."""
     if "+" in (res._unit or "") or not getattr(res, "_serial_on", False):
         return
     import serial_capture
 
+    res.keeps_out = True
     try:
         res.ssh(serial_capture.keep_out_cmd(res._serial_dir()), capture=True, timeout=30)
     except Exception as e:  # noqa: BLE001
         log(f"[pool] the lamp may join an open mesh in range: {e}")
+
+
+def require_kept_out(res, log: Callable[[str], None]) -> None:
+    """Call after flashing an erased lamp: it has confirmed that it joins no open mesh, else
+    the test ends here."""
+    if not getattr(res, "keeps_out", False):
+        return
+    import serial_capture
+
+    p = res.ssh(serial_capture.kept_out_cmd(res._serial_dir()), capture=True, timeout=70)
+    answer = (p.stdout or "").strip()
+    if answer == serial_capture.KEPT_OUT:
+        log("[pool] the lamp joins no open mesh")
+    else:
+        raise SystemExit(
+            "setup: the lamp joined a mesh that isn't the test's (an open mesh is in range)"
+            if answer == "in a mesh"
+            else "setup: the lamp didn't confirm that it joins no open mesh "
+            f"({answer or (p.stderr or '').strip()[-200:] or 'nothing read'})"
+        )
 
 
 def acquire(

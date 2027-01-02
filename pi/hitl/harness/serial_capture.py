@@ -74,15 +74,27 @@ def needs_port(cmd: str) -> bool:
 
 
 # A lamp in no mesh listens for an open mesh and joins it (docs/design/mesh.md, 7.3a), and a
-# test's lamp is freshly erased. With KEEP_OUT_FILE in the logger's dir, the logger answers
-# the lamp's "listening" line with `MESH DISCOVER off`, so that the lamp stays out of a mesh that
-# isn't the test's. It lasts until the lamp's next start, where the line comes again.
+# test's lamp is freshly erased. With KEEP_OUT_FILE in the logger's dir, the logger sends
+# `MESH DISCOVER off`, so that the lamp stays out of a mesh that isn't the test's. That lasts
+# until the lamp's next start, so the logger sends it each time it opens the port (the lamp may
+# have started while another tool held it, e.g. hitl-flash --monitor) and each time the lamp
+# says that it listens, and repeats it until the lamp confirms.
 KEEP_OUT_FILE = "keep-out-of-open-meshes"
 
 
 def keep_out_cmd(remote_dir: str = REMOTE_DIR) -> str:
     """Shell command: from now on this reservation's lamps join no open mesh."""
     return f"mkdir -p {remote_dir} && : > {remote_dir}/{KEEP_OUT_FILE}"
+
+
+KEPT_OUT = "off"  # kept_out_cmd's answer when the lamp confirmed
+
+
+def kept_out_cmd(remote_dir: str = REMOTE_DIR, wait_s: int = 40) -> str:
+    """Shell command: print what the reservation's first lamp said to `MESH DISCOVER off`
+    since the port was last opened, waiting up to `wait_s` for it: KEPT_OUT, `in a mesh` (it
+    joined one already), or `no answer`."""
+    return PY_SELECT + f'"$PY" {remote_dir}/logger.py kept-out {remote_dir} {int(wait_s)}'
 
 
 def _logger(action: str, remote_dir: str, *extra: str) -> str:
@@ -232,11 +244,63 @@ class Log:
             self.f.write(b"[capture] log size cap reached; capture truncated\n")
 
 
+class KeepOut:
+    """Tells the lamp to join no open mesh until it answers, and notes the answer in
+    <log>.kept-out (kept_out_cmd). Does nothing without the keep-out file."""
+
+    EVERY_S, TRIES = 1.0, 30  # per opening of the port: a start takes a few seconds
+    SETTLE_S = 0.5  # the two lines of an answer come together
+
+    def __init__(self, log):
+        self.log, self.note = log, log.f.name + ".kept-out"
+        self.wanted = os.path.join(os.path.dirname(log.f.name), "keep-out-of-open-meshes")
+        self.again()
+
+    def again(self):
+        """The port was opened or the lamp listens: an earlier answer no longer counts."""
+        self.tries, self.next, self.half = self.TRIES, 0.0, 0.0
+        try:
+            os.unlink(self.note)
+        except OSError:
+            pass
+
+    def done(self, answer, text):
+        self.tries, self.half = 0, 0.0
+        with open(self.note + ".new", "w") as f:
+            f.write(answer)
+        os.replace(self.note + ".new", self.note)
+        self.log.line("[capture] " + text)
+
+    def tick(self, ser):
+        now = time.monotonic()
+        if self.half and now > self.half:
+            self.done("in a mesh", "the lamp is in a mesh already")
+        if not self.tries or self.half or now < self.next or not os.path.exists(self.wanted):
+            return
+        self.tries, self.next = self.tries - 1, now + self.EVERY_S
+        try:
+            ser.write(b"MESH DISCOVER off\n")
+        except Exception as e:  # the log stays the witness; the read below sees a lost port
+            self.log.line("[capture] could not tell the lamp to join no open mesh: %s" % e)
+
+    def line(self, line):
+        if b"[mesh] discovery: in no mesh" in line and b"listening" in line:
+            self.again()
+        elif not os.path.exists(self.wanted):
+            return
+        elif b"[mesh] discovery: off (MESH DISCOVER off)" in line:
+            if self.tries or self.half:
+                self.done("off", "the lamp joins no open mesh")
+        elif b"[mesh] discovery off" in line and self.tries:
+            # Only a lamp in no mesh adds the line above.
+            self.half = time.monotonic() + self.SETTLE_S
+
+
 def capture(port, log, stop):
     import serial
 
     ser, buf, last, waiting = None, b"", time.time(), False
-    keep_out = os.path.join(os.path.dirname(log.f.name), "keep-out-of-open-meshes")
+    keep_out = KeepOut(log)
     log.line("[capture] started on %s (non-resetting)" % port)
     while not stop.is_set():
         if ser is None:
@@ -254,6 +318,7 @@ def capture(port, log, stop):
                 except Exception:  # no modem lines (e.g. a pty): nothing to reset
                     pass
                 ser = s
+                keep_out.again()
                 if waiting:
                     log.line("[capture] %s is back" % port)
                 waiting = False
@@ -263,6 +328,7 @@ def capture(port, log, stop):
                 waiting = True
                 stop.wait(0.2)
                 continue
+        keep_out.tick(ser)
         try:
             chunk = ser.read(4096)
         except Exception as e:
@@ -279,12 +345,7 @@ def capture(port, log, stop):
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
                 log.line(line.decode("utf-8", "replace"))
-                if b"[mesh] discovery: in no mesh" in line and b"listening" in line and os.path.exists(keep_out):
-                    try:
-                        ser.write(b"MESH DISCOVER off\n")
-                        log.line("[capture] told the lamp to join no open mesh")
-                    except Exception as e:  # the log stays the witness
-                        log.line("[capture] could not tell the lamp to join no open mesh: %s" % e)
+                keep_out.line(line)
         elif buf and time.time() - last > 0.5:
             log.line(buf.decode("utf-8", "replace"))  # flush a partial line
             buf = b""
@@ -373,6 +434,11 @@ def start(d):
     mine = set(p for _, p in ports())
     if mine:
         reap_orphans(d, mine)
+        for n, _ in ports():  # before the caller can ask: an answer from before doesn't count
+            try:
+                os.unlink(os.path.join(d, "dut%d.log.kept-out" % n))
+            except OSError:
+                pass
         with open(os.path.join(d, "ports"), "w") as f:
             f.write("\n".join(sorted(mine)) + "\n")
     if os.fork():
@@ -423,6 +489,14 @@ if __name__ == "__main__":
         print("serial-capture: " + (", ".join(p for _, p in ports()) or "none"))
     elif action == "stop":
         stop(d, " ".join(sys.argv[3:]))
+    elif action == "kept-out":
+        end, answer = time.monotonic() + float(sys.argv[3]), ""
+        while not answer and time.monotonic() < end:
+            try:
+                answer = open(os.path.join(d, "dut0.log.kept-out")).read()
+            except OSError:
+                time.sleep(0.2)
+        print(answer or "no answer")
     elif action == "dump":
         stop(d, "capture stopped at release")
         for name in sorted(os.listdir(d)):

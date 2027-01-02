@@ -23,6 +23,7 @@ import { applyAtOf, DEFAULT_LEAD_MS, needsAlign, planSchedule, type ScheduleCand
 import { createServer } from "../src/server";
 import { DECKS_IN_PROTO } from "../src/session";
 import { FakePlayer, yFixture } from "./fakePlayer";
+import { HeldClock } from "./heldClock";
 
 const WASM_ROOT = resolve(process.env["AGENT_WASM_ROOT"] ?? "wasm");
 const SCRATCH = mkdtempSync(join(tmpdir(), "splanc-schedule-test-"));
@@ -43,17 +44,21 @@ vec3 shade(Led led) { return vec3(rain, rain, 1.0); }
 
 type Text = { type: string; text?: string };
 
+// The tool tests run on a HeldClock; waiting for a frame still takes real time.
+const realNow = performance.now.bind(performance);
+const realTimeout = globalThis.setTimeout;
+
 /** set_uniforms is fire-and-forget: give the fake player a moment to receive it. */
 // For asserting that nothing (more) arrived: there is no event to wait for.
-const settle = () => new Promise((r) => setTimeout(r, 60));
+const settle = () => new Promise((r) => realTimeout(r, 60));
 // For asserting that something arrived: poll until it has. Some sends are
 // fire-and-forget (a tool can return before the fake has read the frame) and a
 // loaded CI box can take well over a fixed sleep to deliver them.
 async function until(what: string, ok: () => boolean, timeoutMs = 5000): Promise<void> {
-  const end = performance.now() + timeoutMs;
+  const end = realNow() + timeoutMs;
   while (!ok()) {
-    if (performance.now() > end) assert.fail(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 5));
+    if (realNow() > end) assert.fail(`timed out waiting for ${what}`);
+    await new Promise((r) => realTimeout(r, 5));
   }
 }
 
@@ -110,6 +115,7 @@ describe("scheduled tools (MCP, several players)", { skip: DECKS_IN_PROTO ? fals
   let players: FakePlayer[] = [];
   let hub: Hub;
   let client: Client;
+  let clock: HeldClock;
 
   before(async () => {
     await loadFxHost(WASM_ROOT);
@@ -147,11 +153,14 @@ describe("scheduled tools (MCP, several players)", { skip: DECKS_IN_PROTO ? fals
 
   beforeEach(() => {
     players = [];
+    clock = new HeldClock();
   });
   afterEach(async () => {
+    clock.run();
     await client?.close();
     hub?.close();
     for (const p of players) await p.stop();
+    clock.restore();
   });
 
   async function call(name: string, args: Record<string, unknown> = {}) {
@@ -164,6 +173,12 @@ describe("scheduled tools (MCP, several players)", { skip: DECKS_IN_PROTO ? fals
       /* error text */
     }
     return { isError: r.isError === true, text, json };
+  }
+
+  /** Before a change that takes time: measure the players' clocks while this one stands still. */
+  async function align() {
+    const a = await call("align_time", { players: "all" });
+    assert.equal(a.isError, false, a.text);
   }
 
   const dues = (type: string) => players.map((p) => p.scheduled.filter((s) => s.type === type));
@@ -242,6 +257,8 @@ describe("scheduled tools (MCP, several players)", { skip: DECKS_IN_PROTO ? fals
   test("ramp_uniforms: every step scheduled on one timeline; the final commit lands together", async () => {
     await open([SCHED, SCHED]);
     await call("deploy_effect", { effect_id: "calm", source: CALM, players: "all" });
+    await align();
+    clock.runByTimers();
     const t0 = performance.now();
     const r = await call("ramp_uniforms", { targets: { level: 1 }, seconds: 0.5, players: "all" });
     assert.equal(r.isError, false, r.text);
@@ -269,6 +286,8 @@ describe("scheduled tools (MCP, several players)", { skip: DECKS_IN_PROTO ? fals
   test("crossfade_to: each step and the landing are scheduled on the shared base", async () => {
     await open([SCHED, SCHED]);
     await call("deploy_effect", { effect_id: "calm", source: CALM, players: "all" });
+    await align();
+    clock.run();
     const r = await call("crossfade_to", { effect_id: "storm", source: STORM, seconds: 0.5, curve: "linear", players: "all" });
     assert.equal(r.isError, false, r.text);
     assert.equal(r.json.schedule.lead_ms, DEFAULT_LEAD_MS);

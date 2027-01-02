@@ -136,38 +136,135 @@ class LoggerTests(unittest.TestCase):
             self.assertRegex(ln, r"^\d\d:\d\d:\d\d\.\d{3}Z ")
 
 
-class KeepOutOfOpenMeshesTests(unittest.TestCase):
-    """The logger tells a lamp that listens for an open mesh to stop, only where asked to."""
+class KeepOutTests(unittest.TestCase):
+    """The logger's KeepOut against a scripted lamp, on a clock of its own."""
 
-    LISTENS = b"[mesh] discovery: in no mesh (boot); listening for an open mesh to join\r\n"
+    LISTENS = b"[mesh] discovery: in no mesh (boot); listening for an open mesh to join"
+    ANSWER = (b"[mesh] discovery off", b"[mesh] discovery: off (MESH DISCOVER off)")
 
-    def _said(self, keep_out: bool) -> bytes:
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir, self.now = tmp.name, 100.0
+        ns: dict = {"__name__": "logger"}
+        exec(sc.REMOTE_LOGGER, ns)  # noqa: S102 - our own module
+        ns["time"] = mock.Mock(wraps=time, monotonic=lambda: self.now)
+        self.log = ns["Log"](os.path.join(self.dir, "dut0.log"))
+        self.make = lambda: ns["KeepOut"](self.log)
+        self.port = mock.Mock()
+
+    def ask(self) -> None:
+        subprocess.run(["sh", "-c", sc.keep_out_cmd(self.dir)], check=True)
+
+    def sent(self) -> int:
+        for c in self.port.write.call_args_list:
+            self.assertEqual(c.args, (b"MESH DISCOVER off\n",))
+        return self.port.write.call_count
+
+    def run_for(self, k, seconds: float) -> None:
+        for _ in range(round(seconds / 0.2)):
+            k.tick(self.port)
+            self.now += 0.2
+
+    def noted(self) -> str:
+        try:
+            with open(os.path.join(self.dir, "dut0.log.kept-out")) as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+
+    def test_asks_on_opening_the_port_without_waiting_for_a_line(self) -> None:
+        # hitl-flash --monitor held the port while the lamp said that it listens.
+        self.ask()
+        k = self.make()
+        k.tick(self.port)
+        self.assertEqual((self.sent(), self.noted()), (1, ""))
+        for line in self.ANSWER:
+            k.line(line)
+        self.run_for(k, 5)
+        self.assertEqual((self.sent(), self.noted()), (1, "off"))
+
+    def test_repeats_until_the_lamp_answers_and_gives_up_in_the_end(self) -> None:
+        self.ask()
+        k = self.make()
+        self.run_for(k, 3)
+        self.assertEqual(self.sent(), 3)
+        self.run_for(k, 60)
+        self.assertEqual((self.sent(), self.noted()), (30, ""))
+
+    def test_a_new_start_or_opening_needs_a_new_answer(self) -> None:
+        self.ask()
+        k = self.make()
+        for again in (lambda: k.line(self.LISTENS), k.again):
+            k.tick(self.port)
+            for line in self.ANSWER:
+                k.line(line)
+            self.assertEqual(self.noted(), "off")
+            before = self.sent()
+            again()
+            self.assertEqual(self.noted(), "")
+            k.tick(self.port)
+            self.assertEqual(self.sent(), before + 1)
+
+    def test_a_lamp_that_joined_already_is_noted_as_such(self) -> None:
+        self.ask()
+        k = self.make()
+        k.tick(self.port)
+        k.line(self.ANSWER[0])  # a lamp in a mesh says no more than this
+        self.run_for(k, 5)
+        self.assertEqual((self.sent(), self.noted()), (1, "in a mesh"))
+
+    def test_other_lines_between_the_two_halves_change_nothing(self) -> None:
+        self.ask()
+        k = self.make()
+        k.tick(self.port)
+        k.line(self.ANSWER[0])
+        k.line(b"[wifi] up")
+        k.line(self.ANSWER[1])
+        self.run_for(k, 5)
+        self.assertEqual(self.noted(), "off")
+
+    def test_says_nothing_unless_asked_to(self) -> None:
+        k = self.make()
+        k.line(self.LISTENS)
+        self.run_for(k, 5)
+        self.assertEqual((self.sent(), self.noted()), (0, ""))
+
+
+class KeptOutCommandTests(unittest.TestCase):
+    """The whole path on a pty: the lamp said that it listens before the logger opened the port."""
+
+    def _answer(self, lamp_says: bytes) -> str:
         master, slave = pty.openpty()
         tty.setraw(slave)
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "logger.py")
-            with open(path, "w") as f:
+            with open(os.path.join(d, "logger.py"), "w") as f:
                 f.write(sc.REMOTE_LOGGER)
-            if keep_out:
-                subprocess.run(["sh", "-c", sc.keep_out_cmd(d)], check=True)
+            subprocess.run(["sh", "-c", sc.keep_out_cmd(d)], check=True)
             env = dict(os.environ, HITL_TTY=os.ttyname(slave), PYTHONPATH=os.pathsep.join(sys.path))
             env.pop("HITL_ESP_PORT", None)
-            subprocess.run([sys.executable, path, "start", d], env=env, capture_output=True)
-            log = os.path.join(d, "dut0.log")
-            self.assertTrue(_logged(log, "[probe]", 30, lambda: os.write(master, b"[probe]\r\n")))
-            os.write(master, b"[mesh] discovery: heard nothing\r\n" + self.LISTENS + b"[end]\r\n")
-            self.assertTrue(_logged(log, "[end]", 30))  # the answer is sent before this line
-            subprocess.run([sys.executable, path, "stop", d, "done"], env=env, capture_output=True)
-        said = os.read(master, 200) if select.select([master], [], [], 0)[0] else b""
+            logger = [sys.executable, os.path.join(d, "logger.py")]
+            subprocess.run([*logger, "start", d], env=env, capture_output=True)
+            self.assertTrue(select.select([master], [], [], 30)[0], "nothing was sent")
+            self.assertEqual(os.read(master, 18), b"MESH DISCOVER off\n")
+            os.write(master, lamp_says)
+            r = subprocess.run(
+                [*logger, "kept-out", d, "30" if lamp_says else "0.1"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run([*logger, "stop", d, "done"], env=env, capture_output=True)
         os.close(master)
         os.close(slave)
-        return said
+        return r.stdout.strip()
 
-    def test_answers_the_listening_line_once(self) -> None:
-        self.assertEqual(self._said(True), b"MESH DISCOVER off\n")
+    def test_the_answer_reaches_the_test(self) -> None:
+        both = b"[mesh] discovery off\r\n[mesh] discovery: off (MESH DISCOVER off)\r\n"
+        self.assertEqual(self._answer(both), sc.KEPT_OUT)
 
-    def test_says_nothing_unless_asked_to(self) -> None:
-        self.assertEqual(self._said(False), b"")
+    def test_no_answer_is_said_so(self) -> None:
+        self.assertEqual(self._answer(b""), "no answer")
 
 
 class AdapterSerialTests(unittest.TestCase):
