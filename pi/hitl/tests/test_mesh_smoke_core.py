@@ -1,6 +1,10 @@
 """The mesh M3 smoke test's console parsing and verdict (mesh_smoke_core): the lines below
 are the formats mesh_glue.h / mesh_ffi.rs / main.cpp print."""
 
+import re
+from pathlib import Path
+
+import mesh_smoke_core
 from mesh_smoke_core import (
     DELIVERY_MIN,
     Delivery,
@@ -10,6 +14,7 @@ from mesh_smoke_core import (
     kv_line,
     lease_ip,
     neighbours,
+    paths,
     render,
     rx_counters,
     stats_complete,
@@ -155,3 +160,38 @@ def test_stats_reply_needs_every_counter_line():
     assert not stats_complete([link, meshst, end])
     assert not stats_complete([env, meshst, end])
     assert not stats_complete([link, env, end])
+
+
+def test_paths_of_a_lamp():
+    """Each of the two paths by itself; a lost line is no answer, not "on"."""
+    ip = "[mesh] ip on={} peers=0 rx=0 taken=0 off=0 not_splanc=0"
+    ble = "[ble] on=1 air={} orphan=0 link=None pending=0 rx=0"
+    assert paths([ip.format(1), ble.format(1)]) == {"air": True, "ip": True}
+    assert paths([ip.format(1), ble.format(0)]) == {"air": False, "ip": True}
+    assert paths([ip.format(0), ble.format(1)]) == {"air": True, "ip": False}
+    assert paths(["[mesh] ok ip=on", ble.format(1)]) == {"air": True, "ip": None}
+
+
+# Mesh tests that don't set the start condition themselves, and why.
+NO_PATHS_ON = {
+    "hitl_bridge_app_e2e.py": "the app itself sets up the mesh",
+    "hitl_mesh_app_e2e.py": "the app itself sets up the mesh",
+    "hitl_mesh_driver_ram.py": "one lamp, memory only: no other lamp has to hear it",
+    "hitl_mesh_reform_heap.py": "one lamp, memory only: no other lamp has to hear it",
+}
+
+
+def test_every_mesh_test_starts_on_the_air():
+    """A test that opens a lamp's mesh console sets "on the air, IP path on" and reads it back
+    (MeshDut.paths_on), itself or in the setup it takes from another test."""
+    own = re.compile(r"= (?:Time|Mesh|Range)Dut\(")
+    shared = re.compile(r"\b(?:paths_on|setup_pair|_bring_up)\(")
+    seen, without = set(), set()
+    for p in Path(mesh_smoke_core.__file__).parent.glob("hitl_*.py"):
+        text = p.read_text()
+        if own.search(text):
+            seen.add(p.name)
+            if not shared.search(text):
+                without.add(p.name)
+    assert len(seen) >= 15, seen
+    assert without == set(NO_PATHS_ON)
