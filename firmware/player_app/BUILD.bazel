@@ -4430,12 +4430,14 @@ py_test(
     data = [
         "boot_heap_budget.json",
         "main.cpp",
+        "sensor_bus.cpp",
         ":esp32c6_netstack_elf",
     ],
     env = {
         "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
         "MAIN_CPP": "$(rlocationpath main.cpp)",
         "MANIFEST": "$(rlocationpath boot_heap_budget.json)",
+        "SENSOR_BUS_CPP": "$(rlocationpath sensor_bus.cpp)",
     },
     main = "tests/test_boot_heap_budget.py",
     # Builds the firmware image, like stack_bound_test (Linux CI).
