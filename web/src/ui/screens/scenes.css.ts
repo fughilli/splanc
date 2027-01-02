@@ -125,6 +125,8 @@ const CSS = `
   color: var(--text-dim);
   line-height: 1.5;
 }
+.show-scene-result { margin: 0; padding: 0 var(--sp-3); font-size: var(--f-caption); color: var(--text-dim); }
+.show-scene-result.is-error { color: var(--danger, var(--text)); }
 .show-scene-now strong { color: var(--text); }
 .show-scene-row {
   display: flex;

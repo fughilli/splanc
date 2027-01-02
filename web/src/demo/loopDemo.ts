@@ -124,7 +124,14 @@ export function setupLoopDemo(group: boolean, kiosk = false, memberDown = false,
   c["getLoops"] = async (id = 0, off = 0) => loopState(id, off);
   c["setLoop"] = async () => loopState();
   c["deleteLoop"] = async () => loopState();
-  c["loopControl"] = async () => loopState();
+  /** Play, or stop, takes the lamps a moment. */
+  const control = async (m: { action?: unknown; loopId?: number }): Promise<void> => {
+    await new Promise((r) => setTimeout(r, 900));
+    const l = m.loopId ? loops.find((x) => x.id === m.loopId) : undefined;
+    if (l) Object.assign(now, { loopId: l.id, entryIndex: 0, nEntries: l.entries.length, effectId: l.entries[0]!.effectId, endsInMs: 60_000, source: "LOOP_SOURCE_CONTROL" });
+    else if (String(m.action).includes("STOP")) now.loopId = 0;
+  };
+  c["loopControl"] = async (m: object) => (await control(m), loopState());
   if (kiosk) setupKiosk(c, kioskLocked, kioskOld);
   if (group) {
     c["meshState_"] = { on: true, member: true, node: 0x3a41, meshId: 0x5e1f00d1, members: [{ node: 0x3a41 }, { node: 0x7c02 }, { node: 0x91e4 }] };
@@ -137,7 +144,10 @@ export function setupLoopDemo(group: boolean, kiosk = false, memberDown = false,
         full ? { node: 0x91e4, status: "MESH_MEMBER_FAILED", code: 0xb021 } : { node: 0x91e4, status: "MESH_MEMBER_OK", latencyMs: 240 },
       ],
     });
-    c["meshSend"] = async () => result(false);
+    c["meshSend"] = async (inner: { type?: string; action?: unknown; loopId?: number }) => {
+      if (inner.type === "loop_control") await control(inner);
+      return result(false);
+    };
     // `kiosk-down`: one member misses the first group kiosk write (D-742's per-lamp answers).
     if (memberDown) {
       let missed = false;
