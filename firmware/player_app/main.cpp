@@ -6270,6 +6270,14 @@ static void fx_cache_lock_end(uint32_t c) {
     s_fxl_boosted = false;
     vTaskPrioritySet(nullptr, s_fxl_prio);
   }
+  if (v.unquiet) {
+    // A cut's retry gave up: the last quiet check, so the case explains itself (#2550).
+    const lm_cache_lock::Prober::Quiet q = s_fxl.last_quiet();
+    Log().printf("[cachelock] gen=%u unquiet u=%u quiet=%u/%u qmin=%u qmax=%u busy=%u cut=%u retries=%u unquiet=%u\n",
+                 (unsigned)s_fxl.gen(), (unsigned)s_fxl.u(), (unsigned)q.frames,
+                 (unsigned)lm_cache_lock::Prober::kQuietFrames, (unsigned)q.qmin, (unsigned)q.qmax, (unsigned)q.busy,
+                 (unsigned)s_fxl.cut(), (unsigned)s_fxl.retries(), (unsigned)s_fxl.unquiet());
+  }
   if (v.decided) {
     // keep = enough relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
     // A kept lock's later recheck: u= is what it ran at, l= the new lock (cache_lock.h).
