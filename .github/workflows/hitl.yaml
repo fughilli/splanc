@@ -1113,7 +1113,7 @@ jobs:
       # attempts of retried tests, merged by rr, and the lane's own verdict cases),
       # the same files the published combined report gets. `--lane hitl`: members
       # of software targets read "out of lane" here, not missing.
-      # The software-suite report comes from test.yaml's traceability-report job.
+      # The software-suite report comes from test.yaml's `test` job.
       - name: HITL traceability report
         if: always() && env.HITL_TESTLOGS != ''
         run: |

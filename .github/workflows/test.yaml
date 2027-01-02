@@ -8,11 +8,72 @@ on:
   push:
     branches:
       - main
+# One Test run at a time on main, and on a pull request only its newest head's.
+# - main: a running run is never cancelled, so one run per train always finishes
+#   (caches saved, RAM attribution, a site to deploy). A newer push takes the one
+#   waiting slot and cancels the older waiting run, and `settle` below cancels a run
+#   whose commit a train's next commit supersedes. `cancelled` is never red for the
+#   merge runner; the run that goes ahead is the train's last commit, the tree it tested.
+#   Before this, a train of 7 started 7 runs at once (2027-01-02 14:37Z), ~48 min each.
+# - pull request: a new head cancels the older head's run. `closed` only tears down the
+#   preview and gets a group of its own, so it never cancels the head's run.
+concurrency:
+  group: >-
+    test-${{ github.event_name == 'push' && 'main'
+    || (github.event.action == 'closed' && format('closed-{0}', github.run_id))
+    || format('pr-{0}', github.event.pull_request.number) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
 jobs:
+  # main only: the merge runner lands a train's PRs one by one, 8-12 s apart, and
+  # every one of those commits pushes. Wait until main has been quiet for 90 s; if a
+  # newer commit that runs this workflow lands first, cancel this run (the whole
+  # run, through the API: `cancelled` has no verdict, a failed job would read red).
+  # Any error here lets the run go ahead (continue-on-error), as before this job.
+  settle:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: write # cancel this run
+    steps:
+      - name: Wait for the train's last commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          quiet=0
+          for _ in $(seq 1 40); do
+            sleep 15
+            head=$(git ls-remote "https://github.com/$REPO" refs/heads/main | cut -f1)
+            if [ -n "$head" ] && [ "$head" != "$GITHUB_SHA" ]; then
+              # Commits marked [skip ci] (bot data refreshes) start no Test run: they
+              # don't supersede this one.
+              n=$(gh api "repos/$REPO/compare/$GITHUB_SHA...$head" \
+                    --jq '.commits[].commit.message | split("\n")[0]' \
+                  | grep -c -v -i -E '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]') || true
+              if [ "${n:-0}" -gt 0 ]; then
+                echo "main moved on to $head ($n newer commit(s) that run Test): cancelling this run"
+                gh run cancel "$GITHUB_RUN_ID" -R "$REPO"
+                sleep 300
+                exit 0
+              fi
+            fi
+            quiet=$((quiet + 15))
+            if [ "$quiet" -ge 90 ]; then
+              echo "main quiet for ${quiet}s at $GITHUB_SHA: testing it"
+              exit 0
+            fi
+          done
+          echo "main still busy after 10 min: testing $GITHUB_SHA anyway"
+
   test:
     # Don't run the (heavy) build on a PR-close event — that only tears down the
     # preview (cleanup-preview job).
-    if: github.event.action != 'closed'
+    needs: settle # main only; skipped on pull requests
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -118,13 +179,131 @@ jobs:
           python3 tools/ci/gha_cache_prune.py --prefix "bazel-disk-test-${{ runner.os }}-"
           --keep "bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}"
 
+      # ---------------------------------------------------------------------------
+      # Requirements traceability report (FUG-89, via rules_requirements). Part of this job
+      # since 2027-01-02: a job of its own ran the same `bazel test //...` a second time
+      # (905 tests, ~15 min of a runner per run). The steps below read this job's
+      # bazel-testlogs (JUnit XML with per-testcase requirement properties) and also run
+      # when a test failed, so the report shows the FAIL. check_annotations (an unknown id
+      # anywhere) and the report (an invalid model, a quarantined case) fail this job as they
+      # failed the old one; lock drift never turns main red (the attribution step).
+      # HITL tests are not in this report: hitl.yaml publishes its own
+      # hitl-traceability-report from the on-hardware run.
+      # ---------------------------------------------------------------------------
+      # Fail if any source/test/module references an undefined PR id, and confirm the
+      # committed requirements model itself is valid (model_test: a cache hit by now).
+      - name: Check requirement annotations + model
+        if: ${{ !cancelled() }}
+        run: |
+          bazel test //requirements:model_test \
+            --disk_cache="$HOME/.cache/bazel-disk" --test_output=errors
+          bazel run //requirements:check_annotations \
+            --disk_cache="$HOME/.cache/bazel-disk"
+
+      # The targets this (software) lane runs: a verification-set member in a
+      # HITL target reads "out of lane" in this report instead of missing.
+      - name: List the software lane's targets
+        if: ${{ !cancelled() }}
+        run: |
+          bazel query 'tests(//...)' > "$RUNNER_TEMP/targets.txt"
+          bazel query 'tests(//...) except attr(tags, "\bmanual\b", tests(//...))' \
+            > "$RUNNER_TEMP/lane.txt"
+
+      # Exits 3 (after writing the reports) if any test case is quarantined: one
+      # case naming two requirements, or selected by two claims (FUG-89).
+      - name: Aggregate JUnit XML into the traceability report
+        if: ${{ !cancelled() }}
+        run: |
+          bazel run @rules_requirements//python:rr \
+            --disk_cache="$HOME/.cache/bazel-disk" -- report \
+            --model "$GITHUB_WORKSPACE/requirements" \
+            --evidence "$(readlink -f bazel-testlogs)" \
+            --current-build dut_git_sha="$GITHUB_SHA" \
+            --lane software --lane-targets "$RUNNER_TEMP/lane.txt" \
+            --scan --root "$GITHUB_WORKSPACE" \
+            --queue-out "$GITHUB_WORKSPACE/traceability-queue.json" \
+            --json "$GITHUB_WORKSPACE/traceability-report.json" \
+            --md "$GITHUB_WORKSPACE/traceability-report.md" \
+            --html "$GITHUB_WORKSPACE/traceability-report.html"
+          cat "$GITHUB_WORKSPACE/traceability-report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload traceability report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: traceability-report
+          path: |
+            traceability-report.html
+            traceability-report.json
+            traceability-report.md
+            traceability-queue.json
+          retention-days: 14
+
+      # The raw JUnit evidence behind the report: traceability-site.yaml renders
+      # the published combined report (software + the HITL run's hardware
+      # evidence) from it.
+      - name: Collect JUnit evidence
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$(readlink -f bazel-testlogs)"
+          # test.xml is each test's final attempt; test_attempts/attempt_N.xml are the
+          # earlier ones a --flaky_test_attempts retry kept (rr merges them, so a
+          # retry-recovered pass reads flaky rather than clean; FUG-89 S9).
+          find . \( -name test.xml -o -path '*/test_attempts/attempt_*.xml' \) \
+            -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/traceability-evidence/{}" \;
+
+      - name: Upload JUnit evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: traceability-evidence
+          path: traceability-evidence
+          retention-days: 14
+          if-no-files-found: error
+
+      # One test case, one requirement (FUG-89): the published JSON re-proves that
+      # no case has two owners (always a failure), every claim names a real target,
+      # and the verification sets match the lock (requirements/verification.rrlock).
+      #
+      # Lock drift (a claimed test renamed or deleted, a new case joining a
+      # `cases: ['*']` set, a claimed target removed) is fixed by re-locking, not by
+      # the test author's code. It never turns main red: main red pauses the merge
+      # queue for every PR. On pull requests it fails this (non-required) job so the
+      # author sees it, except during the adoption grace period below, when it only
+      # warns everywhere (in-flight PRs that add tests were written before the lock).
+      - name: Attribution checks (one test case, one requirement)
+        if: ${{ !cancelled() }}
+        env:
+          RR_LOCK_GRACE_UNTIL: '2027-01-04' # FUG-89 S7 adoption grace (UTC date, inclusive)
+        run: |
+          rr() { bazel run @rules_requirements//python:rr --disk_cache="$HOME/.cache/bazel-disk" -- "$@"; }
+          rr check-report "$GITHUB_WORKSPACE/traceability-report.json"
+          drift=0
+          rr validate "$GITHUB_WORKSPACE/requirements" --known-targets "$RUNNER_TEMP/targets.txt" \
+            > "$RUNNER_TEMP/validate.txt" 2>&1 || drift=1
+          rr sets check --model "$GITHUB_WORKSPACE/requirements" \
+            --evidence "$(readlink -f bazel-testlogs)" > "$RUNNER_TEMP/sets.txt" 2>&1 || drift=1
+          cat "$RUNNER_TEMP/validate.txt" "$RUNNER_TEMP/sets.txt"
+          [ "$drift" = 0 ] && exit 0
+          {
+            echo "### Verification-set drift (re-lock needed)"
+            echo '```'; cat "$RUNNER_TEMP/validate.txt" "$RUNNER_TEMP/sets.txt" | tail -40; echo '```'
+            echo "Re-lock: docs/requirements-driven-development.md (One test case, one requirement)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$(date -u +%F)" \> "$RR_LOCK_GRACE_UNTIL" ]; then
+            echo "::error::the verification sets drifted from requirements/verification.rrlock; re-lock (see the job summary)"
+            exit 1
+          fi
+          echo "::warning::the verification sets drifted from requirements/verification.rrlock; re-lock (see the job summary)"
+
   # The ESP32-C6 firmware image is tags=manual (kept out of the `//...` wildcard
   # so the `test` job above — and dev on small containers — stays light: it
   # compiles mbedtls + the Arduino core from source). Build it explicitly here so
   # firmware compile/link breakage is still caught in CI. Needs the same Nix
   # toolchains as the test job.
   firmware:
-    if: github.event.action != 'closed'
+    needs: settle # main only; skipped on pull requests
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -442,7 +621,8 @@ jobs:
           --keep "bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}"
 
   lint:
-    if: github.event.action != 'closed'
+    needs: settle # main only; skipped on pull requests
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     steps:
       - name: Setup repository
@@ -492,184 +672,6 @@ jobs:
         run: python3 tools/privacy/privacy_check.py --warn --base origin/main "$HEAD_SHA"
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-
-  # Requirements traceability report (FUG-89, via rules_requirements).
-  #
-  # The final action in the requirements-driven-development workflow: run the
-  # software test suites (which emit JUnit XML with per-testcase requirement
-  # properties), then aggregate every JUnit XML in bazel-testlogs into a report
-  # that shows validation (user needs) + verification (requirements) + risk
-  # control (mitigations, risks) for the whole model. Uploaded as an artifact.
-  #
-  # Self-contained (its own runner ⇒ can't reuse the test job's testlogs): it
-  # re-runs the suites, but with the `test` job's disk cache as a restore key so
-  # the test actions are warm cache hits and only the report is computed. Tests
-  # run with `|| true` so a genuine failure still yields a report that shows it —
-  # the `test` / `hitl-tests` jobs remain the pass/fail gate. `check_annotations`
-  # DOES gate: it fails if any source/test/module references an unknown id.
-  # ---------------------------------------------------------------------------
-  traceability-report:
-    if: github.event.action != 'closed'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Setup repository
-        uses: actions/checkout@v4
-
-      - name: Free runner disk space (background)
-        uses: ./.github/actions/free-disk
-        with:
-          mode: start
-
-      - name: Install Nix
-        uses: ./.github/actions/install-nix
-
-      - name: Cache /nix store
-        uses: nix-community/cache-nix-action@v6
-        with:
-          primary-key: nix-${{ runner.os }}-test-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-test-
-          gc-max-store-size-linux: 5G
-          save: false # restore-only: the test job's main pushes save this store
-
-      - name: Setup Bazel
-        uses: bazel-contrib/setup-bazel@0.15.0
-        with:
-          bazelisk-cache: true
-          repository-cache: true
-          # The repo .bazelrc caps --jobs=3 and a 1.5 GB JVM heap for small dev
-          # containers; a runner has 4 vCPUs and 16 GB, and the cold builds here are
-          # throughput-bound (`bazel test //...`: critical path 4.3 of 24-28 min).
-          bazelrc: |
-            startup --host_jvm_args=-Xmx4g
-            build --jobs=4 --local_resources=memory=HOST_RAM*.67
-
-      # Restore-only, from the test job's main saves (its own cache restored on 23% of runs).
-      - name: Restore Bazel disk cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/bazel-disk
-          key: bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
-          restore-keys: |
-            bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
-            bazel-disk-test-${{ runner.os }}-
-
-      - name: Wait for the disk cleanup
-        uses: ./.github/actions/free-disk
-        with:
-          mode: wait
-
-      # Fail early if any source/test/module references an undefined PR id, and
-      # confirm the committed requirements model itself is valid.
-      - name: Check requirement annotations + model
-        run: |
-          bazel test //requirements:model_test \
-            --disk_cache="$HOME/.cache/bazel-disk" --test_output=errors
-          bazel run //requirements:check_annotations \
-            --disk_cache="$HOME/.cache/bazel-disk"
-
-      # Run the software suites to populate bazel-testlogs with tagged JUnit XML.
-      # `|| true`: a failing test must still produce a report (it shows the FAIL),
-      # the dedicated test jobs are the gate.
-      # HITL tests are NOT run here: they need the rigs on the tailnet, which only
-      # the HITL workflow joins (hitl.yaml publishes its own hitl-traceability-report
-      # from the real on-hardware run). Run here they could only error.
-      - name: Run test suites (populate jUnit)
-        run: |
-          bazel test //... --disk_cache="$HOME/.cache/bazel-disk" \
-            --test_output=errors || true
-
-      # The targets this (software) lane runs: a verification-set member in a
-      # HITL target reads "out of lane" in this report instead of missing.
-      - name: List the software lane's targets
-        run: |
-          bazel query 'tests(//...)' > "$RUNNER_TEMP/targets.txt"
-          bazel query 'tests(//...) except attr(tags, "\bmanual\b", tests(//...))' \
-            > "$RUNNER_TEMP/lane.txt"
-
-      # Exits 3 (after writing the reports) if any test case is quarantined: one
-      # case naming two requirements, or selected by two claims (FUG-89).
-      - name: Aggregate JUnit XML into the traceability report
-        run: |
-          bazel run @rules_requirements//python:rr \
-            --disk_cache="$HOME/.cache/bazel-disk" -- report \
-            --model "$GITHUB_WORKSPACE/requirements" \
-            --evidence "$(readlink -f bazel-testlogs)" \
-            --current-build dut_git_sha="$GITHUB_SHA" \
-            --lane software --lane-targets "$RUNNER_TEMP/lane.txt" \
-            --scan --root "$GITHUB_WORKSPACE" \
-            --queue-out "$GITHUB_WORKSPACE/traceability-queue.json" \
-            --json "$GITHUB_WORKSPACE/traceability-report.json" \
-            --md "$GITHUB_WORKSPACE/traceability-report.md" \
-            --html "$GITHUB_WORKSPACE/traceability-report.html"
-          cat "$GITHUB_WORKSPACE/traceability-report.md" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload traceability report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: traceability-report
-          path: |
-            traceability-report.html
-            traceability-report.json
-            traceability-report.md
-            traceability-queue.json
-          retention-days: 14
-
-      # The raw JUnit evidence behind the report: traceability-site.yaml renders
-      # the published combined report (software + the HITL run's hardware
-      # evidence) from it.
-      - name: Collect JUnit evidence
-        if: always()
-        run: |
-          cd "$(readlink -f bazel-testlogs)"
-          # test.xml is each test's final attempt; test_attempts/attempt_N.xml are the
-          # earlier ones a --flaky_test_attempts retry kept (rr merges them, so a
-          # retry-recovered pass reads flaky rather than clean; FUG-89 S9).
-          find . \( -name test.xml -o -path '*/test_attempts/attempt_*.xml' \) \
-            -exec install -D -m 0644 {} "$GITHUB_WORKSPACE/traceability-evidence/{}" \;
-
-      - name: Upload JUnit evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: traceability-evidence
-          path: traceability-evidence
-          retention-days: 14
-          if-no-files-found: error
-
-      # One test case, one requirement (FUG-89): the published JSON re-proves that
-      # no case has two owners (always a failure), every claim names a real target,
-      # and the verification sets match the lock (requirements/verification.rrlock).
-      #
-      # Lock drift (a claimed test renamed or deleted, a new case joining a
-      # `cases: ['*']` set, a claimed target removed) is fixed by re-locking, not by
-      # the test author's code. It never turns main red: main red pauses the merge
-      # queue for every PR. On pull requests it fails this (non-required) job so the
-      # author sees it, except during the adoption grace period below, when it only
-      # warns everywhere (in-flight PRs that add tests were written before the lock).
-      - name: Attribution checks (one test case, one requirement)
-        env:
-          RR_LOCK_GRACE_UNTIL: '2027-01-04' # FUG-89 S7 adoption grace (UTC date, inclusive)
-        run: |
-          rr() { bazel run @rules_requirements//python:rr --disk_cache="$HOME/.cache/bazel-disk" -- "$@"; }
-          rr check-report "$GITHUB_WORKSPACE/traceability-report.json"
-          drift=0
-          rr validate "$GITHUB_WORKSPACE/requirements" --known-targets "$RUNNER_TEMP/targets.txt" \
-            > "$RUNNER_TEMP/validate.txt" 2>&1 || drift=1
-          rr sets check --model "$GITHUB_WORKSPACE/requirements" \
-            --evidence "$(readlink -f bazel-testlogs)" > "$RUNNER_TEMP/sets.txt" 2>&1 || drift=1
-          cat "$RUNNER_TEMP/validate.txt" "$RUNNER_TEMP/sets.txt"
-          [ "$drift" = 0 ] && exit 0
-          {
-            echo "### Verification-set drift (re-lock needed)"
-            echo '```'; cat "$RUNNER_TEMP/validate.txt" "$RUNNER_TEMP/sets.txt" | tail -40; echo '```'
-            echo "Re-lock: docs/requirements-driven-development.md (One test case, one requirement)."
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$(date -u +%F)" \> "$RR_LOCK_GRACE_UNTIL" ]; then
-            echo "::error::the verification sets drifted from requirements/verification.rrlock; re-lock (see the job summary)"
-            exit 1
-          fi
-          echo "::warning::the verification sets drifted from requirements/verification.rrlock; re-lock (see the job summary)"
 
   # ---------------------------------------------------------------------------
   # Deploy the PWA to GitHub Pages (FUG-26).
