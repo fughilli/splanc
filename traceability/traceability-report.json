@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 6919,
+    "test_cases": 6932,
     "test_cases_owned": 1159,
-    "test_cases_unowned": 5760,
+    "test_cases_unowned": 5773,
     "test_cases_quarantined": 0,
     "gaps": 184
   },
@@ -4447,7 +4447,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1997,
+        "cases": 2000,
         "owned": 238,
         "quarantined": 0,
         "owners": [
@@ -5723,6 +5723,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//web:curvesToShow_test": {
+        "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//web:debugServerConnect_test": {
         "cases": 20,
         "owned": 0,
@@ -6767,7 +6775,7 @@
         "ran": true
       },
       "//web:loopScreens_test": {
-        "cases": 6,
+        "cases": 7,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6916,6 +6924,14 @@
       },
       "//web:meshInvite_test": {
         "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:meshKeyChangeWarning_test": {
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -38445,6 +38461,16 @@
       "file": "pi/hitl/tests/test_ota_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_a_loader_that_never_leaves_after_an_install_still_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ota_core::test_a_loader_that_never_leaves_after_an_install_still_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ota_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_a_reset_mid_transfer_resumes_from_the_persisted_offset",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ota_core::test_a_reset_mid_transfer_resumes_from_the_persisted_offset",
@@ -38528,6 +38554,26 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_the_loader_refuses_a_bad_signature",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ota_core::test_the_loader_refuses_a_bad_signature",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ota_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_the_loader_still_up_after_an_install_is_not_an_incomplete_update[1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ota_core::test_the_loader_still_up_after_an_install_is_not_an_incomplete_update[1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ota_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ota_core::test_the_loader_still_up_after_an_install_is_not_an_incomplete_update[2]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ota_core::test_the_loader_still_up_after_an_install_is_not_an_incomplete_update[2]",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -56845,6 +56891,36 @@
       "file": "web/dist-test/tests/creditsSignin.test.js"
     },
     {
+      "case": "//web:curvesToShow_test#curvesToShow::curves of its own are shown as they are",
+      "target": "//web:curvesToShow_test",
+      "path": "curvesToShow::curves of its own are shown as they are",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/curvesToShow.test.js"
+    },
+    {
+      "case": "//web:curvesToShow_test#curvesToShow::the defaults, and this app knows no others: the defaults, with a warning",
+      "target": "//web:curvesToShow_test",
+      "path": "curvesToShow::the defaults, and this app knows no others: the defaults, with a warning",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/curvesToShow.test.js"
+    },
+    {
+      "case": "//web:curvesToShow_test#curvesToShow::the defaults, and this app set others: those, with a warning",
+      "target": "//web:curvesToShow_test",
+      "path": "curvesToShow::the defaults, and this app set others: those, with a warning",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/curvesToShow.test.js"
+    },
+    {
       "case": "//web:debugServerConnect_test#debugServerConnect::Change URL opens the drawer prefilled with the failed URL",
       "target": "//web:debugServerConnect_test",
       "path": "debugServerConnect::Change URL opens the drawer prefilled with the failed URL",
@@ -67657,6 +67733,16 @@
       "file": "web/dist-test/tests/localizeBundle.test.js"
     },
     {
+      "case": "//web:loopScreens_test#loopScreens::Loops: Play says Starting, then how many lamps took it and who didn't; no toast",
+      "target": "//web:loopScreens_test",
+      "path": "loopScreens::Loops: Play says Starting, then how many lamps took it and who didn't; no toast",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loopScreens.test.js"
+    },
+    {
       "case": "//web:loopScreens_test#loopScreens::Play a loop: one decision per screen, then Save writes a start and a stop sharing a block",
       "target": "//web:loopScreens_test",
       "path": "loopScreens::Play a loop: one decision per screen, then Save writes a start and a stop sharing a block",
@@ -69139,6 +69225,66 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/meshInvite.test.js"
+    },
+    {
+      "case": "//web:meshKeyChangeWarning_test#meshKeyChangeWarning::blocking: the lamp to be blocked isn't among them",
+      "target": "//web:meshKeyChangeWarning_test",
+      "path": "meshKeyChangeWarning::blocking: the lamp to be blocked isn't among them",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshKeyChangeWarning.test.js"
+    },
+    {
+      "case": "//web:meshKeyChangeWarning_test#meshKeyChangeWarning::every lamp answers: no extra warning",
+      "target": "//web:meshKeyChangeWarning_test",
+      "path": "meshKeyChangeWarning::every lamp answers: no extra warning",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshKeyChangeWarning.test.js"
+    },
+    {
+      "case": "//web:meshKeyChangeWarning_test#meshKeyChangeWarning::many silent lamps: two names and how many more",
+      "target": "//web:meshKeyChangeWarning_test",
+      "path": "meshKeyChangeWarning::many silent lamps: two names and how many more",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshKeyChangeWarning.test.js"
+    },
+    {
+      "case": "//web:meshKeyChangeWarning_test#meshKeyChangeWarning::revoking: the lamps that don't answer are named, and nothing is done yet",
+      "target": "//web:meshKeyChangeWarning_test",
+      "path": "meshKeyChangeWarning::revoking: the lamps that don't answer are named, and nothing is done yet",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshKeyChangeWarning.test.js"
+    },
+    {
+      "case": "//web:meshKeyChangeWarning_test#meshKeyChangeWarning::the connected lamp doesn't say: the app names nobody, but says what a missed change means",
+      "target": "//web:meshKeyChangeWarning_test",
+      "path": "meshKeyChangeWarning::the connected lamp doesn't say: the app names nobody, but says what a missed change means",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshKeyChangeWarning.test.js"
+    },
+    {
+      "case": "//web:meshKeyChangeWarning_test#meshKeyChangeWarning::the open question follows the mesh: a lamp that is back is no longer named",
+      "target": "//web:meshKeyChangeWarning_test",
+      "path": "meshKeyChangeWarning::the open question follows the mesh: a lamp that is back is no longer named",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshKeyChangeWarning.test.js"
     },
     {
       "case": "//web:meshLost_test#meshLost::alone from the start: its own time is the mesh's, so nothing is wrong",
