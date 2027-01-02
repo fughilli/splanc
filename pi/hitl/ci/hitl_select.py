@@ -5,7 +5,7 @@ Run by .github/workflows/hitl.yaml before the bench is touched:
 
   hitl_select.py --pool pool.txt --changed-files changed.txt \
       --impacted td.txt [--impact-error td.err] --impact-universe universe.txt \
-      [--force-all "push to main: full suite"] \
+      [--force-all "workflow_dispatch: the full suite"] \
       --out-json selection.json --out-pool selected.txt --github-output "$GITHUB_OUTPUT"
 
 Any error in here falls back to running every pool test (exit 0 with mode=all), so
