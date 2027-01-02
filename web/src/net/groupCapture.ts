@@ -9,7 +9,7 @@
  *     multiplexer, #317) — the bridge already holds every player's one socket,
  *     so arming is a single `group_capture` query and the bridge aligns the
  *     epoch with its own LAN clock syncs;
- *   - {@link DirectGroupTransport}: no bridge — connect to each fixture IN TURN
+ *   - {@link DirectGroupTransport}: not all of them on a bridge — connect to each fixture IN TURN
  *     (each serves one TLS socket; the app holds one at a time), sync its clock,
  *     start its pattern on the shared epoch expressed in that fixture's clock,
  *     disconnect. The pattern keeps running without the socket (firmware
@@ -20,7 +20,7 @@
  */
 
 import type { CodeParams, OutputMap } from "@ledmapper/protocol";
-import type { LedMapperClient } from "./client";
+import { ServerErrorReply, type LedMapperClient } from "./client";
 import type { FixturePoseFlat, MappingBundle } from "./proto";
 import type { BridgeLiveClient } from "./bridgeLive";
 import { profileForMap } from "../capture/captureProfile";
@@ -60,7 +60,9 @@ export interface GroupTransport {
   readonly kind: "bridge" | "direct";
   prepare(onProgress?: (done: number, total: number, name: string) => void): Promise<GroupMemberInfo[]>;
   start(plans: MemberPlan[], onProgress?: (done: number, total: number) => void): Promise<ArmResult>;
-  stop(): Promise<void>;
+  /** Ends the pattern on all of them; the ids of those that couldn't be told. They go on until
+   * their own limit (geom/groupCode.ts GROUP_AUTO_STOP_MS). */
+  stop(): Promise<string[]>;
   setPoses(poses: { id: string; pose: FixturePoseFlat | null }[]): Promise<{ id: string; ok: boolean; error?: string }[]>;
 }
 
@@ -74,7 +76,7 @@ export function sameCode(a: CodeParams, b: CodeParams): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Direct (no bridge): one fixture at a time
+// Direct: one fixture at a time
 // ---------------------------------------------------------------------------
 
 export interface DirectDevice {
@@ -146,10 +148,15 @@ export class DirectGroupTransport implements GroupTransport {
     return res;
   }
 
-  async stop(): Promise<void> {
+  async stop(): Promise<string[]> {
+    const left: string[] = [];
     for (const dev of this.devices) {
-      await this.with(dev, (c) => c.stopMappingNoSolve().then(() => undefined)).catch(() => undefined);
+      await this.with(dev, (c) => c.stopMappingNoSolve().then(() => undefined)).catch((e: unknown) => {
+        // An error it answered with: it has no pattern to stop.
+        if (!(e instanceof ServerErrorReply)) left.push(dev.id);
+      });
     }
+    return left;
   }
 
   async setPoses(poses: { id: string; pose: FixturePoseFlat | null }[]) {
@@ -274,8 +281,10 @@ export class BridgeGroupTransport implements GroupTransport {
     return { epochLocalMs, codeParams, members };
   }
 
-  async stop(): Promise<void> {
-    await this.bridge.query("group_capture", { action: "stop" }, [...this.ids]).catch(() => undefined);
+  async stop(): Promise<string[]> {
+    const r = await this.bridge.query("group_capture", { action: "stop" }, [...this.ids]).catch(() => null);
+    if (!r?.ok) return [...this.ids];
+    return (r.results ?? []).filter((p) => !p.ok).map((p) => p.player.id);
   }
 
   async setPoses(poses: { id: string; pose: FixturePoseFlat | null }[]) {

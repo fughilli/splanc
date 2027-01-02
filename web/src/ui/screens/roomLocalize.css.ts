@@ -14,11 +14,16 @@ export function installRoomLocalizeStyles(): void {
 
 const CSS = `
 .room-screen { display:flex; flex-direction:column; gap:var(--sp-3); padding:var(--sp-3); }
+.room-screen [hidden] { display:none; }
 .room-dim { color:var(--text-dim); font-size:13px; margin:0; }
 .room-warn { color:var(--err); font-size:13px; margin:0; }
 .room-sub { font-weight:600; }
 .room-pick { display:flex; flex-direction:column; gap:var(--sp-2); }
 .room-pick-row { display:flex; align-items:center; gap:var(--sp-2); font-size:15px; }
+.room-pick-row { justify-content:space-between; min-height:44px; }
+.room-pick-main { display:flex; align-items:center; gap:var(--sp-3); flex:1; min-width:0; }
+.room-pick-words { display:flex; flex-direction:column; min-width:0; }
+.room-pick-origin { display:flex; align-items:center; gap:var(--sp-2); min-height:44px; }
 .room-pick-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .room-actions { display:flex; flex-wrap:wrap; gap:var(--sp-2); }
 .room-member { display:flex; align-items:center; gap:var(--sp-2); padding:6px 0; }
