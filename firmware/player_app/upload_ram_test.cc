@@ -209,6 +209,38 @@ static void test_stage_first() {
   assert(!g_stage_taken);
 }
 
+// #2405: the transport gate sees the whole effect the last window completes, before it is taken;
+// taking it afterwards gives the same frame.
+static void test_peek_last() {
+  std::vector<uint8_t> f(1500);
+  f[0] = 0x0a;  // field 1, length-delimited
+  f[1] = 0xd9;  // length 1497 (varint 0xd9 0x0b)
+  f[2] = 0x0b;
+  for (size_t i = 3; i < f.size(); i++) f[i] = (uint8_t)(i * 7);
+  State s;
+  size_t n = 0;
+  // A single-window upload: the window itself.
+  assert(lm_upload_ram::peek_last(s, 0, 2, f.data(), f.size(), &n) == f.data() && n == f.size());
+  assert(window(s, H, 40, 0, false, 2, f.data(), 1000, 4608) == Out::kAck);
+  // Not the next window, another kind: nothing.
+  assert(lm_upload_ram::peek_last(s, 2, 2, f.data() + 1000, 500, &n) == nullptr);
+  assert(lm_upload_ram::peek_last(s, 1, 3, f.data() + 1000, 500, &n) == nullptr);
+  const uint8_t *w = lm_upload_ram::peek_last(s, 1, 2, f.data() + 1000, 500, &n);
+  assert(w != nullptr && n == f.size() && memcmp(w, f.data(), n) == 0);
+  // Peeked twice (held, offered again): the same; then taken: the same frame.
+  assert(lm_upload_ram::peek_last(s, 1, 2, f.data() + 1000, 500, &n) == w && n == f.size());
+  assert(window(s, H, 40, 1, true, 2, f.data() + 1000, 500, 4608) == Out::kDone);
+  assert(s.total == f.size() && memcmp(s.buf, f.data(), f.size()) == 0);
+  // No room for it (a window past the frame's size): nothing.
+  State t;
+  assert(window(t, H, 41, 0, false, 2, f.data(), 1000, 4608) == Out::kAck);
+  std::vector<uint8_t> big(600, 1);
+  assert(lm_upload_ram::peek_last(t, 1, 2, big.data(), big.size(), &n) == nullptr);
+  lm_upload_ram::release(s, H);
+  lm_upload_ram::release(t, H);
+  assert(g_live == 0);
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "upload_ram",
                       {
@@ -218,5 +250,6 @@ int main(int argc, char **argv) {
                           {"no_memory_is_answered", test_no_memory_is_answered},
                           {"too_large_and_out_of_order", test_too_large_and_out_of_order},
                           {"stage_first", test_stage_first},
+                          {"peek_last", test_peek_last},
                       });
 }
