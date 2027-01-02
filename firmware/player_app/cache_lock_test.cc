@@ -573,8 +573,9 @@ void a_heavy_cut_is_probed_once_more_after_a_quiet_stretch() {
 void a_heavy_cut_waits_for_quiet_only_so_long() {
   Prober p;
   std::vector<A> acts;
-  p.set_context(true, kBudget30);  // the writer never goes idle
+  p.set_context(false, kBudget30);
   cut_grp_helper(p, &acts);
+  p.set_context(true, kBudget30);  // then the writer never goes idle
   frames(p, 4, Prober::kRetryFrames + Prober::kQuietMaxFrames, kGrpU, &acts);
   assert(p.state() == Prober::kOff && p.retries() == 0 && p.unquiet() == 1);
   p.set_context(false, kBudget30);
@@ -768,6 +769,90 @@ void a_kept_lock_that_turns_slow_is_reprobed() {
   assert(p.state() == Prober::kProbeU && !p.locked() && p.reprobed() == 1);
 }
 
+// #2550, train 0102-747 `empty` on c6-11f914: u=154.6k; the load's fx.pb and its mesh record
+// were written during the first relock and its locked frames (235k), which cut the lock; the
+// retry then never came, and the effect ran unlocked 15 % slower until the next load.
+void a_lock_is_not_judged_while_the_flash_is_written() {
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 2, Prober::kProbe, 154648, &acts);
+  p.set_context(true, 0);  // the load's pair write
+  acts.clear();
+  frames(p, 2, 1, 161964, &acts);
+  auto v = frames(p, 2, Prober::kCutFrames, 234965, &acts);
+  assert(!v.decided && p.cut() == 0 && p.tries() == 0 && !p.locked() && "no relock, no verdict");
+  for (A a : acts) assert(a != Prober::kUnlockInvalidate && a != Prober::kLock);
+  assert(p.state() == Prober::kRelock);
+  p.set_context(false, 0);
+  for (uint32_t i = 0; i < Prober::kConfirm; i++) v = relock(p, 2, 161964, 134008, &acts);
+  assert(v.keep && v.agreed && p.locked() && p.cut() == 0 && p.tries() == Prober::kConfirm);
+
+  // A write that starts after the relock: that probe is void and relocks after it.
+  Prober q;
+  frames(q, 2, Prober::kProbe, 154648, &acts);
+  frames(q, 2, 1, 161964, &acts);
+  assert(q.locked() && q.tries() == 1);
+  q.set_context(true, 0);
+  acts.clear();
+  v = frames(q, 2, 1, 234965, &acts);
+  assert(!v.decided && !q.locked() && q.tries() == 0 && acts.back() == Prober::kUnlock);
+  frames(q, 2, 20, 234965, &acts);
+  assert(q.state() == Prober::kRelock && q.cut() == 0 && q.rejected() == 0);
+  q.set_context(false, 0);
+  for (uint32_t i = 0; i < Prober::kConfirm; i++) v = relock(q, 2, 161964, 134008, &acts);
+  assert(v.keep && q.locked() && q.cut() == 0);
+}
+
+// The same effect's retry with frames that never agree within 1/kSteady (one Wi-Fi burst is
+// more than 1/8 of a ~1 ms frame): a light retry waits kQuietLightFrames for quiet at most.
+void a_light_retry_does_not_wait_for_quiet_forever() {
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 2, Prober::kProbe, 154648, &acts);
+  frames(p, 2, 1, 161964, &acts);
+  auto v = frames(p, 2, Prober::kCutFrames, 234965, &acts);  // cut with no write running
+  assert(v.cut && p.state() == Prober::kOff);
+  const uint32_t most = Prober::kRetryFrames + Prober::kQuietLightFrames + 1;
+  for (uint32_t i = 0; i < most && p.retries() == 0; i++) frames(p, 2, 1, i % 2 ? 180000 : 155000, &acts);
+  assert(p.retries() == 1 && p.state() == Prober::kProbeU && p.unquiet() == 0);
+  // Not while the flash is written, though, however long it waited.
+  Prober q;
+  frames(q, 2, Prober::kProbe, 154648, &acts);
+  frames(q, 2, 1, 161964, &acts);
+  frames(q, 2, Prober::kCutFrames, 234965, &acts);
+  q.set_context(true, 0);
+  frames(q, 2, Prober::kRetryFrames + 2 * Prober::kQuietLightFrames, 155000, &acts);
+  assert(q.retries() == 0 && q.state() == Prober::kOff);
+  q.set_context(false, 0);
+  frames(q, 2, 1, 155000, &acts);
+  assert(q.retries() == 1 && q.state() == Prober::kProbeU);
+}
+
+// led_latch_gate, 0102-747 on c6-fa0324 (gen 4): cut, retried and kept; the lock turned slow
+// and was reprobed, and that probe was cut again. The retry was spent, so the effect ran
+// unlocked 41 s, until the next load. A reprobe is a new start: it gets a retry of its own.
+void a_reprobed_lock_gets_its_own_retry() {
+  Prober p;
+  std::vector<A> acts;
+  frames(p, 4, Prober::kProbe, 197400, &acts);
+  frames(p, 4, 1, 198156, &acts);
+  auto v = frames(p, 4, Prober::kCutFrames, 319806, &acts);
+  assert(v.cut);
+  frames(p, 4, Prober::kRetryFrames + Prober::kQuietFrames - 1, 210134, &acts);
+  assert(p.retries() == 1 && p.state() == Prober::kProbeU);
+  frames(p, 4, Prober::kProbe, 210134, &acts);
+  for (uint32_t i = 0; i < Prober::kConfirm; i++) v = relock(p, 4, 198000, 158200, &acts);
+  assert(v.keep && p.locked());
+  frames(p, 4, Prober::kProbe, 287641, &acts);  // the kept lock turned slow: reprobed
+  assert(p.state() == Prober::kProbeU && p.reprobed() == 1);
+  frames(p, 4, Prober::kProbe, 210108, &acts);
+  frames(p, 4, 1, 197558, &acts);
+  v = frames(p, 4, Prober::kCutFrames, 319392, &acts);
+  assert(v.cut && p.cut() == 2);
+  frames(p, 4, Prober::kRetryFrames + Prober::kQuietFrames - 1, 210108, &acts);
+  assert(p.retries() == 2 && p.state() == Prober::kProbeU && "the reprobe's cut is retried too");
+}
+
 void the_first_frame_starts_a_probe() {
   Prober p;
   assert(p.begin(0) == Prober::kNone && p.state() == Prober::kProbeU && "gen 0 still counts");
@@ -807,6 +892,9 @@ int main() {
   bad_relocks_are_rarely_kept();
   a_new_generation_unlocks_and_probes_again();
   a_kept_lock_that_turns_slow_is_reprobed();
+  a_lock_is_not_judged_while_the_flash_is_written();
+  a_light_retry_does_not_wait_for_quiet_forever();
+  a_reprobed_lock_gets_its_own_retry();
   the_first_frame_starts_a_probe();
   std::printf("cache_lock_test: ok\n");
   return 0;

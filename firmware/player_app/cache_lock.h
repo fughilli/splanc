@@ -158,6 +158,23 @@ int lock_range(Regs &r, uint32_t start, uint32_t end, bool unlock) {
 //  - slower by more than that: this relock was a bad one. Its lock stays until the next quiet
 //    stretch and the recheck runs again; after kRecheckTries the generation is probed afresh.
 // kRechecks per generation, the second kRecheckAgain frames after the first.
+//
+// No relock frame and no verdict while the flash is written (set_context busy: the littlefs
+// writer task). A load writes its effect and the mesh record as a pair (76-460 ms) right when
+// the first relock runs, and frames that share the CPU and the flash with those writes run
+// slower than any lock: they cut good locks (#2550: all 5 light cuts in 179 fx_bench_netstack
+// and fx_bench_jit_netstack logs, 12-29 to 01-02, fell in the load's writes; train 0102-747's
+// `empty`: u=154.6k, its first lock 235k while fx.pb and its record were written, cut, then
+// unlocked 15 % slower). A relock waits for the write to end; a probe of a lock that a write
+// overlaps is void and relocks after it, without counting as a try.
+//
+// A light effect's retry waits for a quiet stretch at most kQuietLightFrames, then runs
+// anyway with no write in progress: 1/kSteady of a light frame is ~100 us, less than one Wi-Fi
+// burst, and in 0102-747 the stretch never came in the 2.8 s to the next load. Its relock
+// frame runs above every task and its u is the lowest of kProbe frames, so a disturbed frame
+// can't mislead it. A kept lock probed afresh (reprobed, or after its rechecks) is a new start:
+// its cut gets its retry again (led_latch_gate, 0102-747: a reprobed lock cut once more ran
+// unlocked for 41 s).
 class Prober {
  public:
   static constexpr uint32_t kProbe = 8;
@@ -184,6 +201,8 @@ class Prober {
   static constexpr uint32_t kQuietFrames = 8;
   static constexpr uint32_t kSteady = 8;
   static constexpr uint32_t kQuietMaxFrames = 300;
+  // A light effect's retry waits for the quiet stretch this long at most (~1 s at 30 fps).
+  static constexpr uint32_t kQuietLightFrames = 30;
   // Rechecks of a light effect's kept lock: frames until the first, from there to the next,
   // how many per generation, and relock frames in each.
   static constexpr uint32_t kRecheckFrames = 240;
@@ -224,11 +243,12 @@ class Prober {
       rechecks_left_ = kRechecks;
       start_probe();
     }
-    if (state_ == kRelock) {
+    if (state_ == kRelock && !busy_) {
       locked_ = false;
+      relocking_ = true;
       return kUnlockInvalidate;
     }
-    return a;
+    return a;  // (a relock waits while the flash is written)
   }
 
   // After the frame, with its cycle count: what to do, and the probe verdict if one ended.
@@ -244,12 +264,26 @@ class Prober {
         }
         return kNone;
       case kRelock:
+        if (!relocking_) return kNone;  // deferred (begin: a flash write)
+        relocking_ = false;
         r_ = cycles;
         if (!checking_) tries_++;
         locked_ = true;
         state_ = kProbeL, k_ = 0, l_ = UINT32_MAX;
         return kLock;
       case kProbeL: {
+        if (busy_) {
+          // A flash write overlaps this lock's frames: they say nothing about it. Relock after
+          // the write, and this one is no try.
+          if (checking_) {
+            check_tries_--;
+          } else {
+            tries_--;
+          }
+          locked_ = false;
+          state_ = kRelock;
+          return kUnlock;
+        }
         if (cycles < l_) l_ = cycles;
         ++k_;
         if (checking_) return end_recheck(v);
@@ -315,6 +349,7 @@ class Prober {
         }
         reprobed_++;
         locked_ = false;
+        retried_ = false;  // a new start: its cut gets the retry again
         start_probe();
         return kUnlock;
       case kOff:
@@ -339,7 +374,9 @@ class Prober {
         if (retry_wait_ > 1) {
           retry_wait_--;
         } else if (retry_wait_ == 1) {
-          if (quiet_frame(cycles) && retry_fits()) {
+          const bool quiet = quiet_frame(cycles);
+          const bool light_due = u_ <= kBoostMaxCycles && !busy_ && quiet_waited_ >= kQuietLightFrames;
+          if ((quiet || light_due) && retry_fits()) {
             retry_wait_ = 0;
             retried_ = true, in_retry_ = true;
             retries_++;
@@ -434,6 +471,7 @@ class Prober {
     rechecks_++;
     rechecks_left_--;
     locked_ = false;
+    retried_ = false;  // probed afresh: a new start
     start_probe();
     return kUnlock;
   }
@@ -459,6 +497,7 @@ class Prober {
   bool refreshed_ = false;   // this generation already measured u again
   bool resume_ = false;      // relocks are left when that u holds
   bool busy_ = false;
+  bool relocking_ = false;  // begin() ran this frame's relock (not deferred by a write)
   uint32_t budget_ = 0;
   bool checking_ = false;  // the relock under way is a recheck of a kept lock
   uint32_t check_wait_ = 0;   // frames until the recheck (1: waiting for the quiet stretch, 0: none)
