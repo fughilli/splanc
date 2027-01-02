@@ -90,7 +90,7 @@ from hitl_mesh_gateway import Gw, mesh_send
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_apply_at_skew_core import agreement, ap_pairs
-from mesh_ble_proof_core import link_spans
+from mesh_ble_proof_core import ble_address, link_spans
 from mesh_gang import acquire_gang
 from mesh_invite_core import (
     CAMP_RE,
@@ -99,6 +99,7 @@ from mesh_invite_core import (
     V2_W,
     VIA_BLE,
     ble_links,
+    ble_stats,
     camp_channel,
     camp_home,
     drops_delta,
@@ -106,13 +107,15 @@ from mesh_invite_core import (
     inv_stats,
     invitable,
     joined_ap,
+    listed,
     mesh_info,
     near_rtts,
-    nearby_entry,
+    put_back,
     rtt_summary,
     split_windows,
     stat_delta,
     t3_v2,
+    touch_phase,
     uplink_writes,
     verdict,
     verdict_ble,
@@ -297,9 +300,11 @@ def run(args: argparse.Namespace) -> int:
 
         # ---- flash (littlefs erased: no mesh state) + boot + the rig AP + the effect -------
         boot: dict[str, str] = {}
+        addr: dict[str, str] = {}  # each board's Bluetooth address
 
         def flash(d: TimeDut) -> None:
             boot[d.label] = _flash(d.res, bundle, d.label)
+            addr[d.label] = ble_address(boot[d.label])
 
         ts = [threading.Thread(target=flash, args=(d,)) for d in duts]
         for t in ts:
@@ -307,7 +312,7 @@ def run(args: argparse.Namespace) -> int:
         for t in ts:
             t.join()
         for d in duts:
-            if d.label not in boot:
+            if d.label not in addr:
                 raise SystemExit(f"[mesh_invite] {d.label}: flash did not complete")
             if not ble_advertising(boot[d.label]):
                 p = d.res.ssh("hitl-monitor --reset --seconds 12", capture=True, timeout=90)
@@ -441,17 +446,15 @@ def run(args: argparse.Namespace) -> int:
         # ---- Nearby: c (no mesh, window open) listed by the gateway -----------------------
         async def wait_listed(p: dict, timeout: float, via: int | None = None) -> dict | None:
             gw: Gw = st["gw"]
-            _, rep = await gw.request(admin_msg("nearby", on=True))
-            p["watch_error"] = admin_error(rep)
-            t0, e, s = time.monotonic(), None, {}
-            while time.monotonic() - t0 < timeout:
-                s = await get_state(gw)
-                e = nearby_entry(s, st["ids"]["c"])
-                if invitable(e) and (via is None or e["via"] == via):
-                    p["listed_s"] = round(time.monotonic() - t0, 1)
-                    p["nearby_meshes"] = s.get("nearbyMeshes", [])
-                    break
-                await asyncio.sleep(2.0)
+
+            async def watch() -> None:
+                _, rep = await gw.request(admin_msg("nearby", on=True))
+                p["watch_error"] = admin_error(rep)
+
+            e, secs, s = await listed(lambda: get_state(gw), watch, st["ids"]["c"], timeout, via)
+            if secs is not None:
+                p["listed_s"] = secs
+                p["nearby_meshes"] = s.get("nearbyMeshes", [])
             p["entry"] = e
             if not invitable(e):
                 # What the gateway listed instead (node, rssi, heard by, key?), and every
@@ -874,62 +877,100 @@ def run(args: argparse.Namespace) -> int:
             return link_spans(d.since_timed(start[d.label]))
 
         async def short(p: dict) -> None:
-            """Links between lamps end by themselves, and none comes later."""
+            """Links between the test's lamps end by themselves, and none comes later. Lamps of
+            other tests are in Bluetooth range: a short look at one may come at any time."""
             await asyncio.sleep(SHORT_LINK_S + 5.0)
             first = {d.label: spans(d) for d in duts}
             await asyncio.sleep(args.short_quiet_s)
             p["links"] = {d.label: spans(d) for d in duts}
-            p["later"] = {d.label: len(p["links"][d.label]) - len(first[d.label]) for d in duts}
+            p["now"] = {
+                d.label: max(
+                    (t for t, _ in d.since_timed(start[d.label]) if t is not None), default=0
+                )
+                for d in duts
+            }
+            p["own"] = sorted(addr.values())
+            p["later"] = {
+                d.label: [x["peer"] for x in p["links"][d.label][len(first[d.label]) :]]
+                for d in duts
+            }
+
+        class TouchLamp:
+            """c and the gateway for touch_phase (mesh_invite_core.py)."""
+
+            join_timeout = args.join_timeout
+
+            def leave(self) -> None:
+                c.cmd("MESH LEAVE", "ok", 6.0)
+                c.wait_raw(r"\[mesh\] ok off", 6.0, self.mark)
+
+            def bluetooth_only(self) -> bool:
+                try:
+                    c.cmd("MESH ON", "ok", 8.0)
+                    c.cmd("MESH AIR off", "ok", 5.0)
+                    c.cmd("MESH IP off", "ok", 5.0)
+                except TimeoutError as e:
+                    _log(f"c: not Bluetooth-only ({e!r})")
+                    return False
+                c.send("MESH DISCOVER on")
+                return True
+
+            def close_window(self) -> None:
+                c.cmd("MESH FORGE WINDOW 0", "ok", 5.0)
+                self.before = info(c)[2]
+
+            async def invite(self, p: dict) -> None:
+                gw: Gw = st["gw"]
+                s = st["state"]
+                for _ in range(2):  # again with its number of now, as the app does
+                    e = await wait_listed(p, args.listed_timeout)
+                    if not invitable(e):
+                        raise RuntimeError("c not listed again after leaving")
+                    sig = tool.invite(
+                        int(s.get("channel", 0)),
+                        _mode_name(s.get("mode")),
+                        e["node"],
+                        e["key_hash"],
+                        e["nonce"],
+                    )["sig"]
+                    _, rep = await gw.request(
+                        admin_msg(
+                            "invite",
+                            node=e["node"],
+                            key_hash=_b64(e["key_hash"]),
+                            nonce=e["nonce"],
+                            not_after=0,
+                            sig=_b64(sig),
+                        )
+                    )
+                    p["error"] = admin_error(rep)
+                    if p["error"] != "MESH_ADMIN_STALE_NONCE":
+                        break
+
+            def look(self) -> dict:
+                m = c.mark()
+                mm, mi, inv = info(c)
+                ble = ble_stats(c.since(m))
+                return {
+                    "held": stat_delta(self.before, inv, "held"),
+                    "member": mm.get("phase") == "member" and mi.get("mesh_id") == tool.mesh_id,
+                    "air": ble.get("air"),
+                    "ble_taken": ble.get("taken"),
+                }
+
+            def links(self) -> list[dict]:
+                return link_spans(c.since_timed(self.mark))
+
+            def air_on(self) -> None:
+                c.cmd("MESH AIR on", "ok", 5.0)
+
+            def confirm(self) -> None:
+                c.cmd("MESH CONFIRM", "ok", 5.0)
 
         async def touch_short(p: dict) -> None:
-            """An invite outside the pairing window, over a short link: held until the touch."""
-            gw: Gw = st["gw"]
-            c.cmd("MESH LEAVE", "ok", 6.0)
-            await asyncio.sleep(3.0)
-            air_off(c)
-            c.cmd("MESH FORGE WINDOW 0", "ok", 5.0)
-            e = await wait_listed(p, args.listed_timeout, VIA_BLE)
-            if not invitable(e):
-                raise RuntimeError("c not listed again after leaving")
-            s, before = st["state"], info(c)[2]
-            for _ in range(2):  # again with its number of now, as the app does
-                sig = tool.invite(
-                    int(s.get("channel", 0)),
-                    _mode_name(s.get("mode")),
-                    e["node"],
-                    e["key_hash"],
-                    e["nonce"],
-                )["sig"]
-                _, rep = await gw.request(
-                    admin_msg(
-                        "invite",
-                        node=e["node"],
-                        key_hash=_b64(e["key_hash"]),
-                        nonce=e["nonce"],
-                        not_after=0,
-                        sig=_b64(sig),
-                    )
-                )
-                p["error"] = admin_error(rep)
-                if p["error"] != "MESH_ADMIN_STALE_NONCE":
-                    break
-                e = await wait_listed(p, args.listed_timeout, VIA_BLE)
-            t0 = time.monotonic()
-            while time.monotonic() - t0 < 30.0:
-                mm, mi, inv = info(c)
-                p["held"] = stat_delta(before, inv, "held")
-                if p["held"]:
-                    break
-                await asyncio.sleep(1.0)
-            p["joined_untouched"] = mm.get("phase") == "member"
-            c.cmd("MESH AIR on", "ok", 5.0)  # it joins on the mesh's channel
-            c.cmd("MESH CONFIRM", "ok", 5.0)
-            t0, p["joined"] = time.monotonic(), False
-            while not p["joined"] and time.monotonic() - t0 < args.join_timeout:
-                mm, mi, _ = info(c)
-                p["joined"] = mm.get("phase") == "member" and mi.get("mesh_id") == tool.mesh_id
-                await asyncio.sleep(0.5)
-            p["join_s"] = round(time.monotonic() - t0, 1)
+            lamp = TouchLamp()
+            lamp.mark = c.mark()
+            await touch_phase(p, lamp)
 
         async def flow_short() -> None:
             try:
@@ -1081,12 +1122,8 @@ def run(args: argparse.Namespace) -> int:
             asyncio.run(flow())
         finally:
             for d in duts:
-                try:
-                    d.cmd("MESH SCAN auto", "ok", 5.0)
-                    d.cmd("MESH AIR on", "ok", 5.0)
-                    d.cmd("MESH LEAVE", "ok", 6.0)
-                except Exception as e:  # noqa: BLE001
-                    _log(f"{d.label}: cleanup {e!r}")
+                for err in put_back(d.cmd):
+                    _log(f"{d.label}: cleanup {err}")
 
         resets = {d.label: [t for t in d.since(start[d.label]) if is_reset(t)] for d in duts}
         if args.camp:  # c's planned reboot (the reboot phase) is not a crash
