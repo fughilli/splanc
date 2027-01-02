@@ -19,6 +19,7 @@ from mesh_invite_core import (
     mesh_info,
     near_rtts,
     nearby_entry,
+    put_back,
     rtt_summary,
     signflip_p,
     split_windows,
@@ -580,3 +581,24 @@ def test_verdict_camp():
     assert not ok and "control_sweep" in why[0]
     ok, why = verdict_camp(_camp_phases(sweep={"found_ch": None}), {}, {})
     assert not ok and "sweep" in why[0]
+
+
+def test_put_back_goes_on_after_a_refused_command():
+    """A try that broke off with the mesh off (`MESH AIR on` refused), or the radio still cut."""
+
+    def refusing(*refused):
+        took = []
+
+        def cmd(line, want, secs):
+            if line in refused:
+                raise TimeoutError(line)
+            took.append(line)
+
+        return cmd, took
+
+    cmd, took = refusing()
+    assert put_back(cmd) == []
+    assert took == ["MESH AIR on", "MESH IP on", "MESH SCAN auto", "MESH LEAVE"]
+    cmd, took = refusing("MESH AIR on", "MESH SCAN auto")
+    assert len(put_back(cmd)) == 2
+    assert took == ["MESH IP on", "MESH LEAVE"]

@@ -160,6 +160,24 @@ async def touch_phase(p: dict, c, now=time.monotonic, sleep=None) -> None:
     p["join_s"] = round(now() - t0, 1)
 
 
+def put_back(cmd) -> list[str]:
+    """Undo what a try switched on a lamp, wherever it broke off: each command on its own, for one
+    is refused while the mesh is off. Leaving ends the mesh, and its next start begins with the air,
+    the IP leg and the pairing window as shipped. Returns what was not taken."""
+    bad = []
+    for line, secs in (
+        ("MESH AIR on", 5.0),
+        ("MESH IP on", 5.0),
+        ("MESH SCAN auto", 5.0),
+        ("MESH LEAVE", 6.0),
+    ):
+        try:
+            cmd(line, "ok", secs)
+        except Exception as e:  # noqa: BLE001
+            bad.append(f"{line}: {e!r}")
+    return bad
+
+
 def touch_problems(t: dict, own: set[str]) -> list[str]:
     """What is missing for: c got the invite over a Bluetooth link from one of the test's lamps,
     held it until it was touched, and joined only then."""

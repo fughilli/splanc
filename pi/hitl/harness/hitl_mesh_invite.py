@@ -110,6 +110,7 @@ from mesh_invite_core import (
     listed,
     mesh_info,
     near_rtts,
+    put_back,
     rtt_summary,
     split_windows,
     stat_delta,
@@ -1121,12 +1122,8 @@ def run(args: argparse.Namespace) -> int:
             asyncio.run(flow())
         finally:
             for d in duts:
-                try:
-                    d.cmd("MESH SCAN auto", "ok", 5.0)
-                    d.cmd("MESH AIR on", "ok", 5.0)
-                    d.cmd("MESH LEAVE", "ok", 6.0)
-                except Exception as e:  # noqa: BLE001
-                    _log(f"{d.label}: cleanup {e!r}")
+                for err in put_back(d.cmd):
+                    _log(f"{d.label}: cleanup {err}")
 
         resets = {d.label: [t for t in d.since(start[d.label]) if is_reset(t)] for d in duts}
         if args.camp:  # c's planned reboot (the reboot phase) is not a crash
