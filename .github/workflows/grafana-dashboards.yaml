@@ -63,14 +63,17 @@ jobs:
             #   - folderUid as resolved above.
             #   - __GITHUB_REPOSITORY__ becomes this repo (owner/name), for dashboards
             #     that read release assets (hitl-capacity), so no JSON names the owner.
-            payload=$(sed "s#__GITHUB_REPOSITORY__#${GITHUB_REPOSITORY}#g" "$f" | jq \
+            # In a file, not an argument: Linux limits one argument to 128 KiB, and
+            # ram-attribution.json is over that ("Argument list too long").
+            sed "s#__GITHUB_REPOSITORY__#${GITHUB_REPOSITORY}#g" "$f" | jq \
               --arg folder "$folder" \
-              '{dashboard: (.id = null), overwrite: true, folderUid: $folder, message: "synced from repo by CI"}')
+              '{dashboard: (.id = null), overwrite: true, folderUid: $folder, message: "synced from repo by CI"}' \
+              > /tmp/payload.json
             code=$(curl -s -o /tmp/resp.json -w '%{http_code}' \
               -H "Authorization: Bearer ${GRAFANA_TOKEN}" \
               -H "Content-Type: application/json" \
               -X POST "${GRAFANA_URL%/}/api/dashboards/db" \
-              --data-binary "$payload")
+              --data-binary @/tmp/payload.json)
             echo "HTTP $code"; cat /tmp/resp.json; echo
             if [ "$code" != "200" ]; then
               echo "dashboard sync for $f failed (HTTP $code)" >&2
