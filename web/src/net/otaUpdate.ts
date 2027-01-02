@@ -383,6 +383,14 @@ export function keepPoweredText(board: DeviceBoard): string {
   return `Keep the lamp switched on until the update is done. It usually takes ${takes}.`;
 }
 
+/** The button on the page of a lamp with an unfinished update (deviceSheet.ts). */
+export const BRING_BACK_LABEL = "How to bring it back";
+
+/** Before the update: what to do if the lamp doesn't come back, and where. */
+export const IF_LOST_TEXT =
+  `If the lamp doesn't come back, open it under Devices and choose “${BRING_BACK_LABEL}”. Have the name and password ` +
+  "of its Wi-Fi network at hand: without them, a lamp whose Wi-Fi is gone may need a USB cable.";
+
 /**
  * Why an update must not start on this link, or null when it may.
  *
