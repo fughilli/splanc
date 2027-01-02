@@ -123,7 +123,7 @@
     {
       "type": "timeseries",
       "title": "Merge-train gate: BUILT → verdict → MERGED, and the HITL job (daily p50)",
-      "description": "Per merge train (draft PR `mergetrain <id>`): BUILT = PR opened; verdict = the last gating job of its runs; MERGED = the last member merged. The HITL job is that train's `hitl_tests` job wall time.",
+      "description": "Per merge train (draft PR `mergetrain <id>`): BUILT = PR opened; verdict = the last gating job of its runs; MERGED = the last member merged. The HITL job is that train's `hitl_tests` job wall time. Boards green → MERGED = from the train's passing `hitl_tests` to its merge: the other checks, their runner queues and the runner's merge.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "grafanacloud-infinity"
@@ -144,7 +144,7 @@
             "method": "GET",
             "data": ""
           },
-          "root_selector": "( $r := $[kind='pipeline' and (metric='Train BUILT→MERGED' or metric='Train BUILT→verdict' or metric='HITL job (train)')]; $exists($r) ? $r : [] )",
+          "root_selector": "( $r := $[kind='pipeline' and (metric='Train BUILT→MERGED' or metric='Train BUILT→verdict' or metric='HITL job (train)' or metric='Train boards green→MERGED')]; $exists($r) ? $r : [] )",
           "columns": [
             {
               "selector": "t",
@@ -304,7 +304,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Each run: HITL job (train), Train BUILT→MERGED, Test gate (PR)",
+      "title": "Each run: HITL job (train), Train BUILT→MERGED, boards green→MERGED, Test gate (PR)",
       "description": "One point per run, to see the spread behind the daily p50.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -326,7 +326,7 @@
             "method": "GET",
             "data": ""
           },
-          "root_selector": "( $r := $[pipeline='HITL job (train)' or pipeline='Train BUILT→MERGED' or pipeline='Test gate (pr)']; $exists($r) ? $r : [] )",
+          "root_selector": "( $r := $[pipeline='HITL job (train)' or pipeline='Train BUILT→MERGED' or pipeline='Test gate (pr)' or pipeline='Train boards green→MERGED']; $exists($r) ? $r : [] )",
           "columns": [
             {
               "selector": "t",
@@ -417,7 +417,7 @@
             "method": "GET",
             "data": ""
           },
-          "root_selector": "( $r := $[kind='pipeline' and (metric='Train BUILT→MERGED' or metric='HITL job (train)' or metric='Test gate (pr)')]; $exists($r) ? $r : [] )",
+          "root_selector": "( $r := $[kind='pipeline' and (metric='Train BUILT→MERGED' or metric='HITL job (train)' or metric='Test gate (pr)' or metric='Train boards green→MERGED')]; $exists($r) ? $r : [] )",
           "columns": [
             {
               "selector": "t",
