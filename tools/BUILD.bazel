@@ -220,6 +220,22 @@ py_test(
     imports = ["."],
 )
 
+# An agent or bridge tag offers nothing to users; opening the release is a step of its own
+# (docs/agent-bridge-release.md). Against stand-ins for GitHub's API and `gh`.
+py_test(
+    name = "release_open_test",
+    size = "small",
+    srcs = [
+        "firmware_release.py",
+        "release_open.py",
+        "release_open_test.py",
+    ],
+    data = ["//:github_workflows"],
+    env = {"WORKFLOWS": ".github/workflows"},
+    imports = ["."],
+    deps = ["//pi/bridge/image:splanc_image"],
+)
+
 # The signed C6 bundle: the app's package, and the two loader packages the app writes onto
 # lamps in use (docs/design/ota.md). With the real signer and the TEST key.
 py_test(

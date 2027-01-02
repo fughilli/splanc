@@ -1,0 +1,55 @@
+# Offer a tested agent or bridge release to users (docs/agent-bridge-release.md).
+#
+# agent-v* and pi-bridge-v* tags only make a prerelease that nobody is offered. After the
+# tests and the owner's yes, run this by hand with the tag and the fingerprint written down
+# at the test. It changes no release file. Nothing starts it automatically.
+#
+# Opening an older pi-bridge version points the update channel back at it.
+name: Open a release
+run-name: "${{ inputs.dry_run && 'Check' || 'Open' }} ${{ inputs.tag }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'agent-vX.Y.Z or pi-bridge-vX.Y.Z'
+        required: true
+      fingerprint:
+        description: 'The fingerprint of the tested files (release_open.py show)'
+        required: true
+      dry_run:
+        description: 'Only check, change nothing'
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: open-release # one at a time: two runs would race for the channel
+  cancel-in-progress: false
+
+jobs:
+  open:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # clears the prerelease mark, replaces the channel's files
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            pi/bridge/image
+      - name: Check the release, then open it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=(open --tag "$TAG" --fingerprint "$FINGERPRINT")
+          if [ "$DRY_RUN" != false ]; then args+=(--dry-run); fi
+          python3 tools/release_open.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
