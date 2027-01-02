@@ -1206,6 +1206,92 @@ jobs:
           SHA: ${{ github.sha }}
         run: python3 pi/hitl/ci/train_gate.py
 
+  # Board check of the mesh group broker (pi/hitl/harness/mesh_group_broker.py), on demand
+  # only: a same-repo PR labelled `hitl-mesh-group-check`. Dev class (nobody waits on it;
+  # the 30-min dev-hold rule holds: three short three-C6 tests in one group, then the same
+  # three booked one by one). Never a gate. See pi/hitl/ci/mesh_group_check.sh.
+  mesh_group_check:
+    name: Mesh group board check
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'hitl-mesh-group-check') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'hitl-mesh-group-check')
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    environment: HITL
+    permissions:
+      contents: read
+    env:
+      HITL_SERVERS: ${{ vars.HITL_SERVERS }}
+      HITL_WIFI_SSID: ${{ secrets.HITL_WIFI_SSID }}
+      HITL_WIFI_PASS: ${{ secrets.HITL_WIFI_PASS }}
+      HITL_SERIAL_LOG_DIR: ${{ github.workspace }}/hitl-serial-logs
+      HITL_HOLD_MAX: '1800'
+      HITL_OWNER: mesh-group-check@${{ github.run_id }}
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+      - name: Free runner disk space (background)
+        uses: ./.github/actions/free-disk
+        with:
+          mode: start
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+      - name: Cache /nix store
+        uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-firmware-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-firmware-
+          gc-max-store-size-linux: 5G
+          save: false
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.15.0
+        with:
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
+            bazel-disk-fw-${{ runner.os }}-
+      - name: Join the tailnet
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          args: --accept-routes
+      - name: Wait for the disk cleanup
+        uses: ./.github/actions/free-disk
+        with:
+          mode: wait
+      - name: Run the board check
+        run: bash pi/hitl/ci/mesh_group_check.sh
+        env:
+          OUT: ${{ runner.temp }}/mesh-group-check
+      - name: Upload the board check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesh-group-check
+          path: |
+            ${{ runner.temp }}/mesh-group-check/summary.*
+            ${{ runner.temp }}/mesh-group-check/broker*
+            ${{ runner.temp }}/mesh-group-check/runs.txt
+            ${{ runner.temp }}/mesh-group-check/*.log
+          retention-days: 14
+      - name: Upload DUT serial logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesh-group-check-serial-logs
+          path: ${{ github.workspace }}/hitl-serial-logs
+          retention-days: 14
+          if-no-files-found: ignore
+
   # (Kept AFTER hitl_tests: test_ci_orchestration parses the first job's steps.)
   # An unlabelled PR's marker: a ~5 s job whose check is named "HITL not requested",
   # so the PR's checks say plainly that HITL was skipped because nobody asked (the

@@ -284,7 +284,18 @@ def acquire_gang(
     """Hold len(units) DUTs of one rig (each a unit name, or None for any free one).
 
     Returns the active reservations in `units` order; each is released when `stack`
-    unwinds (register DUT console callbacks after this call, so they close first)."""
+    unwinds (register DUT console callbacks after this call, so they close first).
+
+    With $HITL_MESH_BROKER set (a CI job's mesh_group_broker socket), the boards come
+    from one of the job's held groups instead and go back to the broker, reset and read
+    back clean, when `stack` unwinds; if the broker can't serve the request, the gang is
+    booked as below (the reason is logged). Unset, nothing here changes."""
+    if os.environ.get("HITL_MESH_BROKER"):
+        from mesh_group_broker import brokered_gang
+
+        got = brokered_gang(stack, units, server, owner, sku, log)
+        if got is not None:
+            return got
     n = len(units)
     gather = GATHER_S if gather_s is None else gather_s
     deadline = _deadline()
