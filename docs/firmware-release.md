@@ -52,6 +52,11 @@ press **Publish release**. The tick matters: `update_firmware` asks GitHub for t
 release and expects a firmware release there. No workflow, timer or script publishes a
 firmware release; `//tools:firmware_release_test` fails if a workflow starts to.
 
+Publishing starts the workflow **Site deploy**. It starts the deploy of splanc.io, which
+serves the agent bundle of the newest release, and waits until the site serves this one
+(usually 2 to 5 minutes). If that run is red, `npx` and the bridges still get the version
+before. Run it again under **Actions → Site deploy → Run workflow**.
+
 ## What a draft can't show
 
 - A Splanc MAX downloads its image itself from the release's public address, which exists

@@ -220,6 +220,20 @@ py_test(
     imports = ["."],
 )
 
+# Opening a release starts the deploy of splanc.io (site_deploy.py), and the run fails if the
+# site doesn't serve it. Against a made-up site; also checks the workflows that call it.
+py_test(
+    name = "site_deploy_test",
+    size = "small",
+    srcs = [
+        "site_deploy.py",
+        "site_deploy_test.py",
+    ],
+    data = ["//:github_workflows"],
+    env = {"WORKFLOWS": ".github/workflows"},
+    imports = ["."],
+)
+
 # An agent or bridge tag offers nothing to users; opening the release is a step of its own
 # (docs/agent-bridge-release.md). Against stand-ins for GitHub's API and `gh`.
 py_test(
