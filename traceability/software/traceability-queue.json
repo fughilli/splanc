@@ -376,6 +376,12 @@
     },
     {
       "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:deviceDiscovery_test#deviceDiscovery::the way back is there while the app still tries the lamp's old address declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
       "entity": "PR-5",
       "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
       "route": "autonomous"

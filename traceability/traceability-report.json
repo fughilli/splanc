@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 54,
-    "requirements_verified": 22,
-    "requirements_under_verified": 5,
+    "requirements_verified": 19,
+    "requirements_under_verified": 8,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 8,
     "requirements_incomplete": 19,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 5,
+    "risks_mitigated": 4,
     "mitigations": 16,
-    "mitigations_verified": 5,
-    "test_cases": 6909,
+    "mitigations_verified": 4,
+    "test_cases": 6919,
     "test_cases_owned": 1159,
-    "test_cases_unowned": 5750,
+    "test_cases_unowned": 5760,
     "test_cases_quarantined": 0,
-    "gaps": 180
+    "gaps": 184
   },
   "attribution": {
     "mode": "model",
@@ -4447,7 +4447,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1988,
+        "cases": 1997,
         "owned": 238,
         "quarantined": 0,
         "owners": [
@@ -5806,7 +5806,7 @@
         "ran": true
       },
       "//web:deviceDiscovery_test": {
-        "cases": 16,
+        "cases": 17,
         "owned": 8,
         "quarantined": 0,
         "owners": [
@@ -8323,6 +8323,18 @@
         "severity": "warning",
         "message": "//web:deviceDiscovery_test#deviceDiscovery::a lamp whose update was interrupted stays in view, with the way back declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
         "case": "//web:deviceDiscovery_test#deviceDiscovery::a lamp whose update was interrupted stays in view, with the way back",
+        "entities": [
+          "PR-13"
+        ],
+        "declared": [
+          "PR-13"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//web:deviceDiscovery_test#deviceDiscovery::the way back is there while the app still tries the lamp's old address declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+        "case": "//web:deviceDiscovery_test#deviceDiscovery::the way back is there while the app still tries the lamp's old address",
         "entities": [
           "PR-13"
         ],
@@ -26029,6 +26041,56 @@
       "file": "pi/hitl/tests/test_bridge_update_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_update_core::test_cut_now_during_the_download",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_update_core::test_cut_now_during_the_download",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_update_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_update_core::test_cut_now_during_the_first_boot",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_update_core::test_cut_now_during_the_first_boot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_update_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_update_core::test_intact_verdict",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_update_core::test_intact_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_update_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_update_core::test_refused_verdict",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_update_core::test_refused_verdict",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_update_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_update_core::test_rollback_after_a_cut_needs_the_cut",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_update_core::test_rollback_after_a_cut_needs_the_cut",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_update_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_update_core::test_rollback_verdict",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_bridge_update_core::test_rollback_verdict",
@@ -36387,6 +36449,16 @@
       "file": "pi/hitl/tests/test_mesh_invite_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_ble_stats",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_ble_stats",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_camp_lines",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_invite_core::test_camp_lines",
@@ -36417,6 +36489,16 @@
       "file": "pi/hitl/tests/test_mesh_invite_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_listed_keeps_the_list_open",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_listed_keeps_the_list_open",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_near_rtts",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_invite_core::test_near_rtts",
@@ -36430,6 +36512,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_nearby_entry",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_invite_core::test_nearby_entry",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_put_back_goes_on_after_a_refused_command",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_put_back_goes_on_after_a_refused_command",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -36470,6 +36562,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_t3_v2_null_passes",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_invite_core::test_t3_v2_null_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_touch_phase",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_touch_phase",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -57623,6 +57725,18 @@
       "via": "model",
       "status": "passed",
       "level": "simulation",
+      "declared": [
+        "PR-13"
+      ],
+      "file": "web/dist-test/tests/deviceDiscovery.test.js"
+    },
+    {
+      "case": "//web:deviceDiscovery_test#deviceDiscovery::the way back is there while the app still tries the lamp's old address",
+      "target": "//web:deviceDiscovery_test",
+      "path": "deviceDiscovery::the way back is there while the app still tries the lamp's old address",
+      "owner": null,
+      "via": null,
+      "status": "passed",
       "declared": [
         "PR-13"
       ],
@@ -85400,7 +85514,7 @@
     {
       "id": "PR-13",
       "title": "Browser provisioning, rename, discovery, LAN and direct connection",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "The browser experience shall support device provisioning, rename, discovery, LAN connection, and direct connection by available connection modes.",
       "basis": "own",
       "set": {
@@ -85513,7 +85627,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.improv_provision::provisioned",
@@ -85522,7 +85637,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::agent_manifest",
@@ -85531,7 +85647,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::cert_page",
@@ -85540,7 +85657,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::rename",
@@ -85549,7 +85667,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::time_sync",
@@ -85558,7 +85677,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::ws_connect",
@@ -85567,7 +85687,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:improv_e2e_led-mapper-pi#[target]",
@@ -85989,6 +86110,7 @@
         "pi/hitl",
         "web"
       ],
+      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -88207,7 +88329,7 @@
     {
       "id": "PR-23",
       "title": "HITL + CI infrastructure validates representative operational flows",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "HITL and CI infrastructure shall validate provisioning, flashing, connectivity, mapping, and representative operational flows.",
       "basis": "own",
       "set": {
@@ -88230,7 +88352,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
@@ -88677,6 +88800,7 @@
         "pi/hitl",
         "requirements"
       ],
+      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -92667,7 +92791,7 @@
     {
       "id": "PR-35",
       "title": "Reconcile device identity on stable attributes",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "Reconcile identity on stable hardware attributes where possible, keep naming surfaces consistent, and refresh network-facing identity correctly after changes so IP/hostname/AP/device-record confusion is avoided.",
       "category": "risk-control",
       "basis": "own",
@@ -92691,7 +92815,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::build_info",
@@ -92700,7 +92825,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//web:deviceIdentity_test#deviceIdentity::a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry",
@@ -93086,6 +93212,7 @@
         "firmware",
         "web"
       ],
+      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -97087,7 +97214,7 @@
     {
       "id": "MIT-10",
       "title": "Reconcile device identity on stable attributes",
-      "status": "VERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-10 (Device identity inconsistencies across IP/hostname/AP/records); FUG-88 prose mitigation, specified as PR-35.",
       "basis": "derived",
       "derived_from": [
@@ -97477,7 +97604,7 @@
     {
       "id": "RISK-10",
       "title": "Device identity inconsistencies across IP/hostname/AP/records",
-      "status": "MITIGATED",
+      "status": "PARTIAL",
       "description": "Cause connection confusion, harming UN-5.",
       "basis": "derived",
       "derived_from": [
@@ -97674,6 +97801,14 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "stale",
+      "entity": "PR-13",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "incomplete",
       "entity": "PR-14",
       "message": "6/8 passed; 2 not run (//pi/hitl/harness:mdns_rename)",
@@ -97718,6 +97853,14 @@
       "message": "10/12 passed; 2 not run (//pi/hitl/harness:tls_churn_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "stale",
+      "entity": "PR-23",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
+      "route": "human-gate",
+      "demanded_level": "hitl",
       "provided_level": "hitl"
     },
     {
@@ -97767,6 +97910,14 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
+    },
+    {
+      "kind": "stale",
+      "entity": "PR-35",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -98147,6 +98298,12 @@
       "kind": "unclaimed-tag",
       "entity": "PR-13",
       "message": "//web:deviceDiscovery_test#deviceDiscovery::a lamp whose update was interrupted stays in view, with the way back declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:deviceDiscovery_test#deviceDiscovery::the way back is there while the app still tries the lamp's old address declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
       "route": "autonomous"
     },
     {
