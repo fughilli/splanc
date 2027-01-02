@@ -346,8 +346,10 @@ describe("fan-out", () => {
     await call(c, "set_brightness", { level: 0.6, players: "Fixture A" });
     const r = await call(c, "identify_player", { players: "Fixture A" });
     assert.equal(r.isError, false, r.text);
-    const levels = ps[0]!.received.filter((m) => m.type === "set_brightness").slice(-7).map((m) => m["brightness"]);
-    assert.deepEqual(levels, [0.05, 0.6, 0.05, 0.6, 0.05, 0.6, 0.6]);
+    const sets = ps[0]!.received.filter((m) => m.type === "set_brightness").slice(-8);
+    assert.deepEqual(sets.map((m) => m["brightness"]), [0.6, 0.05, 0.6, 0.05, 0.6, 0.05, 0.6, 0.6]);
+    // The user's level is the lamp's to keep; the blink is only for now.
+    assert.deepEqual(sets.map((m) => m["commit"]), [undefined, ...Array(7).fill(false)]);
     assert.equal(ps[0]!.brightness, 0.6);
   });
 });

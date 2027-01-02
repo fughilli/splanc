@@ -4738,6 +4738,19 @@ rust_test(
     ],
 )
 
+# The brightness a restart comes back with (#2256), its flash writes counted. Own binary.
+rust_test(
+    name = "kept_brightness_test",
+    srcs = ["tests/kept_brightness.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 rust_test(
     name = "held_lock_test",
     srcs = ["tests/held_lock.rs"],

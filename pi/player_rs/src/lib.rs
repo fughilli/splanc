@@ -19,6 +19,7 @@ pub mod fx;
 pub mod gpio_cdev;
 pub mod health;
 pub mod http;
+pub mod kept;
 pub mod ota;
 pub mod output;
 #[cfg(target_os = "linux")]

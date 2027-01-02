@@ -24,6 +24,7 @@ rust_library(
         "src/gpio_cdev.rs",
         "src/health.rs",
         "src/http.rs",
+        "src/kept.rs",
         "src/lib.rs",
         "src/ota.rs",
         "src/output.rs",

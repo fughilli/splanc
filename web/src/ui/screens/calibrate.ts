@@ -12,7 +12,7 @@ import { appState } from "../app/state";
 import type { Router, Screen } from "../app/router";
 import { clientDevice, runCalibration } from "../../effects/calibration";
 import { deviceStore } from "../../store/deviceStore";
-import { loadBrightness } from "../../store/brightnessSetpoint";
+import { deviceBrightness, loadBrightness } from "../../store/brightnessSetpoint";
 import { compileScript } from "../../fx/preview";
 import { HELDOUT } from "../../effects/calibrationBenchmarks";
 import { estimateFrameTime, parseFxb, walkEntry } from "../../effects/costModel";
@@ -125,9 +125,9 @@ export function CalibrateScreen(router: Router): Screen {
     // can't brown out a low-ampacity supply (e.g. a fixture on USB from the
     // phone) and drop the device's wireless link mid-run. Restored to the user's
     // brightness setpoint in the `finally`, no matter how the run ends.
-    const setpoint = loadBrightness(deviceStore.activeId());
+    const setpoint = deviceBrightness(client.welcome) ?? loadBrightness(deviceStore.activeId());
     try {
-      await client.setBrightness(0).catch(() => undefined);
+      await client.setBrightness(0, undefined, false).catch(() => undefined);
 
       // before-accuracy (default table)
       appendLog("Measuring held-out benchmark with the default model…");
@@ -173,7 +173,7 @@ export function CalibrateScreen(router: Router): Screen {
     } finally {
       // Unblank: restore the user's brightness setpoint (default full) whether
       // the run finished, failed, or threw.
-      await client.setBrightness(setpoint).catch(() => undefined);
+      await client.setBrightness(setpoint, undefined, false).catch(() => undefined);
       running = false;
       startBtn.disabled = false;
     }

@@ -21,7 +21,7 @@ use ledmapper_player_ffi::sched_ffi::{
     lm_sched_ramping, lm_sched_resolve, lm_sched_status_line, lm_sched_tick, FILE_CAP,
     TICK_NEED_FILE,
 };
-use ledmapper_player_ffi::{lm_brightness_u8, lm_player_handle, lm_player_init, lm_sched_apply};
+use ledmapper_player_ffi::{lm_brightness_due, lm_brightness_u8, lm_player_handle, lm_player_init, lm_sched_apply};
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
 use pb::ServerMessage_::Msg as SMsg;
@@ -361,6 +361,7 @@ fn schedules_end_to_end() {
         (127..=128).contains(&unsafe { lm_brightness_u8() }),
         "a catch-up brightness lands at once"
     );
+    assert_eq!(unsafe { lm_brightness_due(10_000) }, 0, "a schedule's level is not what a restart comes back with");
     // The stored effect loaded onto the hidden deck B, then crossfades in over 2 s.
     assert!(
         decks(1016).contains(&("night".to_string(), 1, true)),
@@ -417,6 +418,7 @@ fn schedules_end_to_end() {
     for t in (61_250..=183_000).step_by(250) {
         poll(t);
         frame(t);
+        assert_eq!(unsafe { lm_brightness_due(t + 10_000) }, 0, "nor one on the way of its fade");
     }
     // 07:01 power (already on), then 07:02 the brightness ramp ran to 0 over 1 s.
     assert_eq!(unsafe { lm_brightness_u8() }, 0);

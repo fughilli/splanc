@@ -36,13 +36,13 @@ async function blink(c: LedMapperClient): Promise<void> {
   const wait = (): Promise<void> => new Promise((r) => setTimeout(r, BLINK_MS));
   try {
     for (let i = 0; i < BLINKS; i++) {
-      await c.setBrightness(0.05);
+      await c.setBrightness(0.05, undefined, false);
       await wait();
-      await c.setBrightness(Math.max(before, 0.6));
+      await c.setBrightness(Math.max(before, 0.6), undefined, false);
       await wait();
     }
   } finally {
-    await c.setBrightness(before).catch(() => undefined);
+    await c.setBrightness(before, undefined, false).catch(() => undefined);
   }
 }
 

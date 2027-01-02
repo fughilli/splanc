@@ -2482,6 +2482,35 @@ pub unsafe extern "C" fn lm_brightness_u8() -> u8 {
     (b * 255.0 + 0.5) as u8
 }
 
+/// The brightness stored before the restart (0: none), at boot before the first frame and
+/// before a kiosk's own. False: nothing usable stored; the output brightness stays as it is.
+///
+/// # Safety
+/// As [`lm_brightness_gen`].
+#[no_mangle]
+pub unsafe extern "C" fn lm_brightness_restore(stored: u8) -> bool {
+    player().restore_brightness(stored)
+}
+
+/// The brightness to store now (1..=255), 0 = nothing to do. It stays due until
+/// [`lm_brightness_stored`]. A few compares: every loop pass.
+///
+/// # Safety
+/// The task that handles messages.
+#[no_mangle]
+pub unsafe extern "C" fn lm_brightness_due(now_ms: i64) -> u8 {
+    player().kept_brightness.due(now_ms).unwrap_or(0)
+}
+
+/// `v` is stored (or on its way to the flash).
+///
+/// # Safety
+/// As [`lm_brightness_due`].
+#[no_mangle]
+pub unsafe extern "C" fn lm_brightness_stored(v: u8) {
+    player().kept_brightness.wrote(v);
+}
+
 /// Seed a hardware channel's config at boot with the GPIO the firmware actually
 /// initialized and its wire color order (a NUL-free name like "GRB"; an unknown
 /// or null name falls back to the WS2812B default). Call once per wired channel
@@ -3694,7 +3723,7 @@ pub unsafe extern "C" fn lm_fx_scene_frames(out: *mut u8, cap: usize) -> i32 {
             return -1;
         }
     }
-    // set_brightness = 31 {brightness = 1 (double)}; set_crossfade = 39 {position = 1}.
+    // set_brightness = 31 {brightness = 1 (double), commit = 3}; set_crossfade = 39 {position = 1}.
     let b = player().output_brightness() as f64;
     let x = player().crossfade() as f64;
     for (field, v) in [(31u32, b), (39, x)] {
@@ -3702,6 +3731,12 @@ pub unsafe extern "C" fn lm_fx_scene_frames(out: *mut u8, cap: usize) -> i32 {
             w.key(1, 1);
             for byte in v.to_le_bytes() {
                 w.byte(byte);
+            }
+            // commit = 3 (false): this lamp's brightness is only for now (a fade, a blink);
+            // the one catching up must not keep it.
+            if field == 31 && !player().kept_brightness.is_users(v) {
+                w.key(3, 0);
+                w.byte(0);
             }
         });
         if !ok {
@@ -3828,6 +3863,11 @@ unsafe fn note_live_control(frame: &[u8], now_ms: i64) {
             }
         }
         Some(CArm::BlendKeypoints(_)) => LIVE_CONTROL = true,
+        // What a user sets is what a restart comes back with (#2256): not a value marked as
+        // only for now, not a kiosk visitor's. (One scheduled a moment ahead counts from now.)
+        Some(CArm::SetBrightness(m)) if m.commit().unwrap_or(true) && !REPLAYING && !kiosk_ffi::msg_locked() => {
+            player().kept_brightness.note(m.brightness(), now_ms);
+        }
         _ => {}
     }
     // A seq'd control is the live channel: a live show holds the schedule (D-567).
@@ -5314,6 +5354,9 @@ macro_rules! features {
         // retained log text and the wss session-close records + counters, answered by the
         // firmware's C++ (devlog.h) ahead of this core.
         "device_log",
+        // The brightness a user set outlives a restart, and set_brightness{commit: false} is
+        // only for now (kept_brightness.rs): the app leaves the level to such a lamp.
+        "brightness_kept",
         // The biggest `.fxb` this player holds (FX_MAX_BYTES, led_caps.bzl): the app
         // refuses a bigger effect before uploading it instead of learning it from the
         // device (web/src/fx/groupLink.ts maxEffectBytesFor).
@@ -5409,6 +5452,7 @@ pub const FEATURES: &[&str] = &[
     // modules kept in RAM too and linked (gm.rs).
     "led_groups",
     "fx_link",
+    "brightness_kept",
     FX_MAX_FEATURE,
 ];
 
