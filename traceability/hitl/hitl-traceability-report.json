@@ -9,8 +9,8 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 54,
-    "requirements_verified": 4,
-    "requirements_under_verified": 1,
+    "requirements_verified": 5,
+    "requirements_under_verified": 0,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 30,
@@ -24,7 +24,7 @@
     "test_cases_owned": 61,
     "test_cases_unowned": 138,
     "test_cases_quarantined": 0,
-    "gaps": 173
+    "gaps": 172
   },
   "attribution": {
     "mode": "model",
@@ -4860,8 +4860,7 @@
       "status": "passed",
       "level": "hitl",
       "declared": [],
-      "synthetic": true,
-      "flaky": true
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/harness:mesh_gateway#[target]",
@@ -5021,7 +5020,8 @@
       "via": null,
       "status": "passed",
       "declared": [],
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/harness:mesh_topic_pub#[target]",
@@ -20472,7 +20472,7 @@
     {
       "id": "PR-52",
       "title": "A mesh changes together",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "When a change is sent to a whole mesh (an effect, a slider, brightness or a scheduled rule), every member present shall start it within 10 ms of the others, on the same frame of the show clock. This shall hold while a member serves a Bluetooth client, after a member rejoins Wi-Fi and after one restarts. A member that joins or restarts later shall catch up with the current effect and its settings within 60 s. Verified on HITL against the access point's beacons, never against a member's own error estimate.",
       "basis": "own",
       "set": {
@@ -20513,8 +20513,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "flaky": true
+          "level": "hitl"
         }
       ],
       "demanded_level": "hitl",
@@ -22169,14 +22168,6 @@
       "route": "autonomous",
       "demanded_level": "hitl",
       "lane_hint": "out of lane"
-    },
-    {
-      "kind": "flaky",
-      "entity": "PR-52",
-      "message": "passed only on a retry: [target]",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
     },
     {
       "kind": "pyramid",
