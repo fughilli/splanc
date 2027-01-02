@@ -48,4 +48,12 @@ def hitl_test(name, srcs, main, requires, data = [], deps = [], args = [], exclu
             tags = ["hitl", "manual"],
             **kwargs
         )
-    hitl_import_check(name, srcs, main, deps, ["."])
+    hitl_import_check(
+        name,
+        srcs,
+        main,
+        deps,
+        ["."],
+        args + ["--sku=" + skus[0], caps_arg],
+        kwargs.get("env", {}),
+    )
