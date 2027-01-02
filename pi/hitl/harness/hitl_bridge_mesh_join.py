@@ -283,6 +283,7 @@ def run(args: argparse.Namespace) -> int:
             lease(m0)
         time.sleep(args.settle)
         record["unit"] = {"unit": r._unit, "ip": d.ip, "bridge": rb._unit}
+        d.alone()
         st: dict = {"session": secrets.randbits(31) | 1}
 
         async def ws() -> Gw:

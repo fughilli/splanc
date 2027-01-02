@@ -320,7 +320,7 @@ def run(args: argparse.Namespace) -> int:
                 d.ip = _wait_lease(d, m0, args.lease_timeout)
         # A fresh boot listens for an open mesh (#721): stop it so the baseline is mesh off
         # and MESH ON makes a fresh mesh (no reset follows from here: off holds).
-        record["discovery_at_entry"] = {d.label: d.discovery_off() for d in duts}
+        record["discovery_at_entry"] = {d.label: d.alone() for d in duts}
         _log(f"discovery at entry (now off): {record['discovery_at_entry']}")
         time.sleep(args.settle)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}

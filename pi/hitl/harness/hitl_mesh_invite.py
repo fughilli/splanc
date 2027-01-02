@@ -369,6 +369,11 @@ def run(args: argparse.Namespace) -> int:
                     air_off(d)
         time.sleep(args.settle)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+        for d in duts:
+            d.alone()
+        if off_air:
+            air_off(c)
+        c.send("MESH DISCOVER on")  # the lamp to invite: a listening one says hello
         start = {d.label: d.mark() for d in duts}
         st: dict = {"session": secrets.randbits(31) | 1}
 

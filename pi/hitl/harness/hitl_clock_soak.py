@@ -129,6 +129,7 @@ def run(args: argparse.Namespace) -> int:
             mesh_id = f"{secrets.randbits(31) | 1:08x}"
             site = secrets.token_hex(32)
             for d in duts:
+                d.alone()
                 m = d.mark()
                 d.send("MESH ON")
                 d.mesh("ok", m, 10.0)

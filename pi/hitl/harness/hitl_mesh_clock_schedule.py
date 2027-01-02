@@ -461,6 +461,8 @@ def setup_pair(
         stack.callback(ntp_back_on)  # before the wss forward closes (LIFO)
     time.sleep(4.0)
     record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+    for d in duts:
+        d.alone()
     start = {d.label: d.mark() for d in duts}
 
     if tool is None:

@@ -230,6 +230,17 @@ class Unit(rg.Gate):
         redirect = provision_dut(self.res, creds[0], creds[1], 120, address=addr)
         self.host, _ = dut_target(redirect, "wss")
         ph.note(f"{self.label}: provisioned, bound to {self.identity}")
+        self.alone()
+
+    def alone(self) -> None:
+        """Out of every mesh and not listening for one (Dut.alone, for a unit without a mesh
+        console of its own: a P4 passes the lines on, and only its state answers)."""
+        for line in ("MESH LEAVE", "MESH DISCOVER off"):
+            self.console_line(line)
+        s = asyncio.run(self.mesh_state())
+        mesh_id = int(s.get("meshId") or s.get("mesh_id") or 0)
+        if mesh_id:
+            raise RuntimeError(f"{self.label}: bench: still in mesh {mesh_id:08x}")
 
 
 class MeshGate:

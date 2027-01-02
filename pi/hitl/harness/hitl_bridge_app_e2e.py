@@ -434,6 +434,8 @@ def run(args: argparse.Namespace) -> int:
             asyncio.run(_load_effect(d.url, fxb, args.leds))
         time.sleep(args.settle)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+        for d in duts:
+            d.alone()
 
         # -- the bridge as a user's: agent up, our relay, our players, the rig AP ------------
         relay = Relay(tmp, os.path.join(args.out, "relay.log"))

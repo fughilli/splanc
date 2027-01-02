@@ -117,6 +117,7 @@ def run(args: argparse.Namespace) -> int:
         mesh, site = secrets.randbits(31) | 1, secrets.token_hex(32)
 
         def key(x: TimeDut) -> None:
+            x.alone()
             m = x.mark()
             x.send("MESH ON")
             x.mesh("ok", m, 10.0)
