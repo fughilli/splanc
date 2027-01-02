@@ -24,6 +24,20 @@ import unittest
 # Lost across a loader stay they read invalid: the radio's sequence carry falls back to a
 # random start (lm_join::carry_unpack), WIFI DEAF (a bench fault injection) is not armed.
 ALLOW_PAST = ("g_keep_store", "s_seq_carryE", "s_deaf_next_bootE")
+# Where the kept records and the retained device log sit (offset, size into .rtc_noinit) in
+# 1.20.0. Safe start's g_kept (#1880) took the place of 1.19.5's OTA crash counter at +0x3E8,
+# and grew to 16 B with #2456, which moved the clock carry and the device log after it (each
+# has a magic and a check: across that update they read empty, never wrong). A device that
+# updates reads what the old version left at these offsets, so nothing may move them without
+# a reviewed edit here.
+PINNED = {
+    "_ZL11g_boot_mark": (0x000, 0x18),
+    "_ZN12_GLOBAL__N_17g_storeE": (0x018, 0x3D0),
+    "_ZN12_GLOBAL__N_16g_keptE": (0x3E8, 0x10),
+    "_ZL13g_clock_carry": (0x3F8, 0x1C),
+    "_ZN9lm_devlogL13g_close_storeE": (0x414, 0xB0),
+    "_ZN9lm_devlogL12g_keep_storeE": (0x4D8, 0xC18),
+}
 # Objects the C6 player must keep (mangled-name substrings).
 MUST_KEEP = ("g_boot_mark", "N12_GLOBAL__N_17g_storeE", "N12_GLOBAL__N_16g_keptE")
 
@@ -109,6 +123,15 @@ class RtcKeepTest(unittest.TestCase):
         names = [n for n, _, _ in self.objs]
         for want in MUST_KEEP:
             self.assertTrue(any(want in n for n in names), "%s not in .rtc_noinit" % want)
+
+    def test_kept_records_do_not_move(self):
+        at = {n: (a - self.base, s) for n, a, s in self.objs}
+        moved = {
+            n: "at +0x%x size 0x%x, was +0x%x size 0x%x" % (at[n] + want) if n in at else "missing"
+            for n, want in PINNED.items()
+            if at.get(n) != want
+        }
+        self.assertEqual(moved, {}, "a kept RTC record moved: an update would misread it")
 
     def test_boot_mark_at_offset_0(self):
         mark = [a for n, a, _ in self.objs if "g_boot_mark" in n]
