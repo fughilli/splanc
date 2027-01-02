@@ -504,6 +504,83 @@ def test_migrates_off_a_host_cordoned_while_waiting(monkeypatch, clock):
     assert clock.t - t0 >= 120  # waited the cordon grace first
 
 
+def test_moves_off_a_hot_host_at_once(monkeypatch, clock):
+    # hitl-reserve's thermal guard: a host too hot to start work keeps its waiters
+    # (blocked "hot") and fails them as rig-down only after its limit. A waiter that
+    # can go elsewhere moves right away, with no cordon-style grace period.
+    monkeypatch.setenv("HITL_HOSTS", "hitl-rig-1 hitl-rig-2")
+    rig1, rig2 = "http://hitl-rig-1:8087", "http://hitl-rig-2:8087"
+    unit = {"name": "c6-b", "type": "esp32c6", "capabilities": [], "active": None}
+
+    def fake_get(url, timeout=10.0):
+        if url == rig2 + "/status":
+            return {"units": [unit]}
+        if url == rig1 + "/reservation/res-1":
+            return _queued(blocked="hot", eta=None, since=int(clock.t))
+        if url == rig2 + "/reservation/new-1":
+            return ACTIVE
+        raise AssertionError(url)
+
+    monkeypatch.setattr(hitl_client, "_get", fake_get)
+    posts = _record_posts(monkeypatch, {rig2 + "/reserve": {"id": "new-1"}})
+    r = Reservation()
+    r.server, r.id = rig1, "res-1"
+    r._reserve_body = {"owner": "t", "ssh_public_key": "k"}
+    t0 = clock.t
+    r._await_active()
+    assert [u for u, _ in posts] == [rig2 + "/reserve", rig1 + "/reservation/res-1/release"]
+    assert r.server == rig2 and r.id == "new-1"
+    assert clock.t - t0 < 10  # no grace period
+
+
+def test_short_hot_spell_with_nowhere_to_go_just_waits(monkeypatch, clock):
+    # The only other host is hot too: the waiter stays put (re-trying to move at a
+    # modest pace, never moving onto another hot host) and starts when its host
+    # cools. Nothing fails.
+    monkeypatch.setenv("HITL_HOSTS", "hitl-rig-1 hitl-rig-2")
+    rig1, rig2 = "http://hitl-rig-1:8087", "http://hitl-rig-2:8087"
+    unit = {"name": "c6-b", "type": "esp32c6", "capabilities": [], "active": None}
+    surveys = []
+    t0 = clock.t
+
+    def fake_get(url, timeout=10.0):
+        if url == rig2 + "/status":
+            surveys.append(clock.t)
+            return {"units": [unit], "thermal": {"state": "hot"}}
+        if url.startswith(rig2 + "/queue"):
+            return {"types": []}
+        if url == rig1 + "/reservation/res-1":
+            if clock.t - t0 < 300:  # five minutes hot, then cool
+                return _queued(blocked="hot", eta=None, since=int(clock.t))
+            return ACTIVE
+        raise AssertionError(url)
+
+    monkeypatch.setattr(hitl_client, "_get", fake_get)
+    monkeypatch.setenv("HITL_REBALANCE_EVERY", "0")
+    posts = _record_posts(monkeypatch)
+    r = Reservation()
+    r.server, r.id = rig1, "res-1"
+    r._reserve_body = {"owner": "t", "ssh_public_key": "k"}
+    r._await_active()
+    assert r.server == rig1 and r.id == "res-1" and r.port == 2222
+    assert not any(u.endswith("/reserve") or u.endswith("/release") for u, _ in posts)
+    assert 0 < len(surveys) <= 300 / hitl_client.HOT_MIGRATE_EVERY_S + 2
+
+
+def test_pick_skips_a_hot_host(monkeypatch):
+    st_hot = {
+        "units": [{"name": "a", "type": "esp32c6", "capabilities": [], "active": None}],
+        "thermal": {"state": "hot"},
+    }
+    st_busy = {
+        "units": [{"name": "b", "type": "esp32c6", "capabilities": [], "active": {"id": "x"}}]
+    }
+    assert hitl_client.host_slot("h1", st_hot, None, lambda u: True).cordoned
+    assert not hitl_client.host_slot("h2", st_busy, None, lambda u: True).cordoned
+    warm = dict(st_hot, thermal={"state": "warm"})
+    assert not hitl_client.host_slot("h1", warm, None, lambda u: True).cordoned
+
+
 def test_pinned_server_never_migrates(monkeypatch, clock):
     monkeypatch.setenv("HITL_HOSTS", "hitl-rig-1 hitl-rig-2")
     monkeypatch.setenv("HITL_QUEUE_STALL_TIMEOUT", "600")
