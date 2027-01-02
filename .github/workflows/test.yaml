@@ -82,14 +82,13 @@ jobs:
             bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
             bazel-disk-test-${{ runner.os }}-
 
-      # main only: a disk cache that has grown past 3 GB (each main push adds its new
-      # outputs) starts over, so this run rebuilds cold and saves a lean one.
-      - name: Reset an oversized disk cache (main)
+      # main only: Bazel never drops disk-cache entries, so each main push adds its new outputs.
+      # Trim to the limit, least recently used first (Bazel touches an entry on every hit):
+      # never a complete wipe, which made the next run cold. Also done before the save below,
+      # so the stored cache stays inside its share of the 10 GB repo budget.
+      - name: Trim the disk cache (main)
         if: github.event_name == 'push'
-        run: |
-          kb=$(du -sk ~/.cache/bazel-disk 2>/dev/null | cut -f1 || echo 0)
-          echo "disk cache: $(( ${kb:-0} / 1024 )) MB"
-          if [ "${kb:-0}" -gt $(( 3 * 1024 * 1024 )) ]; then rm -rf ~/.cache/bazel-disk; echo "reset"; fi
+        run: python3 tools/ci/disk_cache_trim.py ~/.cache/bazel-disk --max-gib 3
 
       - name: Wait for the disk cleanup
         uses: ./.github/actions/free-disk
@@ -101,6 +100,16 @@ jobs:
         # execution and suppresses caching of test actions; errors still surfaces
         # failing-test logs.
         run: bazel test //... --disk_cache="$HOME/.cache/bazel-disk" --test_output=errors
+
+      # Keep the stored cache inside its share of the repo's 10 GB cache budget. The Bazel
+      # server is stopped first: the trim never deletes under a live build (it checks, and
+      # refuses). Not fatal: an untrimmed save is trimmed on the next restore.
+      - name: Trim the disk cache before saving (main)
+        if: github.event_name == 'push' && !cancelled()
+        continue-on-error: true
+        run: |
+          bazel shutdown || true
+          python3 tools/ci/disk_cache_trim.py ~/.cache/bazel-disk --max-gib 3
 
       # One generation per main push; PRs and trains only restore (see the restore step).
       - name: Save Bazel disk cache (main)
@@ -188,18 +197,12 @@ jobs:
             bazel-disk-fw-${{ runner.os }}-
             bazel-disk-${{ runner.os }}-
 
-      # main only: a disk cache that has grown past 7 GB (each main push adds its new
-      # outputs) starts over, so this run rebuilds cold and saves a lean one. With the
-      # HITL lanes' targets in it a fresh cache is about 5.6 GB (1.5 GB as stored); the
-      # old 2 GB limit sat below the size it restored at (2.3 GB), so every other main
-      # push started cold.
-      - name: Reset an oversized disk cache (main)
+      # main only: trim to the limit, least recently used first, instead of wiping (a wipe at
+      # 7 GB made that push's job 34 min instead of ~10). With the HITL lanes' targets a fresh
+      # cache is about 5.6 GB (1.5 GB as stored). Also done before the save below.
+      - name: Trim the disk cache (main)
         if: github.event_name == 'push'
-        run: |
-          kb=$(du -sk ~/.cache/bazel-disk 2>/dev/null | cut -f1 || echo 0)
-          echo "disk cache: $(( ${kb:-0} / 1024 )) MB"
-          if [ "${kb:-0}" -gt $(( 7 * 1024 * 1024 )) ]; then rm -rf ~/.cache/bazel-disk; echo "reset"; fi
-
+        run: python3 tools/ci/disk_cache_trim.py ~/.cache/bazel-disk --max-gib 5
       - name: Wait for the disk cleanup
         uses: ./.github/actions/free-disk
         with:
@@ -424,6 +427,16 @@ jobs:
             --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
             $targets \
             || { echo "::warning title=HITL cache fill failed::the HITL lanes' targets did not all build; the cache is saved with what did"; exit 1; }
+
+      # Keep the stored cache inside its share of the repo's 10 GB cache budget. The Bazel
+      # server is stopped first: the trim never deletes under a live build (it checks, and
+      # refuses). Not fatal: an untrimmed save is trimmed on the next restore.
+      - name: Trim the disk cache before saving (main)
+        if: github.event_name == 'push' && !cancelled()
+        continue-on-error: true
+        run: |
+          bazel shutdown || true
+          python3 tools/ci/disk_cache_trim.py ~/.cache/bazel-disk --max-gib 5
 
       # One generation per main push; PRs and trains only restore (see the restore step).
       - name: Save Bazel disk cache (main)
