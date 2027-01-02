@@ -1,7 +1,7 @@
 /**
  * Lightweight syntax highlighter for the GLSL-ish effect language — no heavy
  * editor dependency (no CodeMirror; it complicates the pnpm/bazel build). The
- * editor screen layers a transparent <textarea> над a <pre><code> backdrop and
+ * editor screen layers a transparent <textarea> over a <pre><code> backdrop and
  * feeds this tokenizer on every input, keeping the two scroll-synced.
  *
  * The vocabulary (keywords, types, built-ins) is derived from lang-spec.ts so it
@@ -35,7 +35,7 @@ function span(cls: string, text: string): string {
 
 /**
  * Tokenize `src` to highlighted HTML. A single left-to-right scan handles line
- * (`//`) and block (`/* *\/`) comments, strings, numbers, identifiers (routed to
+ * (`//`) comments, strings, numbers, identifiers (routed to
  * keyword/type/builtin/context/plain), and passes punctuation/whitespace through
  * escaped. A trailing newline is preserved so the backdrop's last line matches
  * the textarea's height exactly.
@@ -58,22 +58,13 @@ export function highlight(src: string): string {
       i = j;
       continue;
     }
-    // block comment
-    if (c === "/" && src[i + 1] === "*") {
-      let j = i + 2;
-      while (j < n && !(src[j] === "*" && src[j + 1] === "/")) j++;
-      j = Math.min(n, j + 2);
-      out += span("comment", src.slice(i, j));
-      i = j;
-      continue;
-    }
+    // (No block comments: the compiler has only `//` ones, so `/* */` stays plain
+    // text rather than looking like a comment that compiles.)
     // string
     if (c === '"') {
       let j = i + 1;
-      while (j < n && src[j] !== '"') {
-        if (src[j] === "\\") j++;
-        j++;
-      }
+      // The compiler has no escapes: a string runs to the next `"`.
+      while (j < n && src[j] !== '"') j++;
       j = Math.min(n, j + 1);
       out += span("str", src.slice(i, j));
       i = j;
