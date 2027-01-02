@@ -111,11 +111,13 @@ is no evidence and stays red. The runner names what was covered in the later tra
 `Extra-run: #M`), and the gate then asks for no passing run of N, but for one of the later train and
 one of M on its tree.
 
-**After a `nohitl` train** main runs the suite itself, since no train tried that tree on hardware. That
-run reserves boards in the `pr-ci` class, so it uses spare capacity instead of slowing the trains; a
-failure is still main's and pauses merges. The next push to main cancels it if it is still going
+**After a `nohitl` train** main's own run tests what no train has: the gate looks back for the newest
+commit of main that the trains cover, and the run selects its tests by the diff since then. Usually
+that is none, and no board is booked. If there is no such commit within the last 40, or on any error,
+every test runs. The run reserves boards in the `dev` class, so trains and PRs go first; a failure is
+still main's and pauses merges. The next push to main cancels it if it is still going
 (all pushes share one concurrency group). Nothing is lost: the next hardware train's base stays
-behind the `nohitl` change (3. above), so its selection covers it, and any other push runs the suite.
+behind the `nohitl` change (3. above), so its selection covers it, and so does the next push's.
 
 **A repeated job runs only what is open** (`repeat_run.py`, pull requests only). "Re-run failed
 jobs" tests the same commit again, so a test that an earlier attempt of the run passed (PASS or

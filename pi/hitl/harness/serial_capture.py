@@ -73,6 +73,18 @@ def needs_port(cmd: str) -> bool:
     return bool(PORT_USER.search(cmd) or (_ENV_PORT.search(cmd) and _READS.search(cmd)))
 
 
+# A lamp in no mesh listens for an open mesh and joins it (docs/design/mesh.md, 7.3a), and a
+# test's lamp is freshly erased. With KEEP_OUT_FILE in the logger's dir, the logger answers
+# the lamp's "listening" line with `MESH DISCOVER off`, so that the lamp stays out of a mesh that
+# isn't the test's. It lasts until the lamp's next start, where the line comes again.
+KEEP_OUT_FILE = "keep-out-of-open-meshes"
+
+
+def keep_out_cmd(remote_dir: str = REMOTE_DIR) -> str:
+    """Shell command: from now on this reservation's lamps join no open mesh."""
+    return f"mkdir -p {remote_dir} && : > {remote_dir}/{KEEP_OUT_FILE}"
+
+
 def _logger(action: str, remote_dir: str, *extra: str) -> str:
     args = " ".join(shlex.quote(a) for a in extra)
     return (
@@ -224,6 +236,7 @@ def capture(port, log, stop):
     import serial
 
     ser, buf, last, waiting = None, b"", time.time(), False
+    keep_out = os.path.join(os.path.dirname(log.f.name), "keep-out-of-open-meshes")
     log.line("[capture] started on %s (non-resetting)" % port)
     while not stop.is_set():
         if ser is None:
@@ -266,6 +279,12 @@ def capture(port, log, stop):
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
                 log.line(line.decode("utf-8", "replace"))
+                if b"[mesh] discovery: in no mesh" in line and b"listening" in line and os.path.exists(keep_out):
+                    try:
+                        ser.write(b"MESH DISCOVER off\n")
+                        log.line("[capture] told the lamp to join no open mesh")
+                    except Exception as e:  # the log stays the witness
+                        log.line("[capture] could not tell the lamp to join no open mesh: %s" % e)
         elif buf and time.time() - last > 0.5:
             log.line(buf.decode("utf-8", "replace"))  # flush a partial line
             buf = b""

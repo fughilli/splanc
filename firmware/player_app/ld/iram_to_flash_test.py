@@ -108,7 +108,7 @@ class RewriteTest(unittest.TestCase):
 
     def test_rtc_first_pins_open_rtc_noinit(self):
         # Rule kind 6: each `rtc-first:` rule is one `*(...)` statement right after
-        # `_rtc_noinit_start`, ahead of the SDK's `*(.rtc_noinit .rtc_noinit.*)` catch-all, so
+        # `_rtc_noinit_start`, then `_lm_rtc_kept_end`, ahead of the SDK's `*(.rtc_noinit .rtc_noinit.*)` catch-all, so
         # the loader-kept records sit at the start of the block (tests/test_rtc_keep.py).
         pins = [r for r in self.rules if r[0] == "rtc-first:"]
         self.assertTrue(pins)
@@ -122,7 +122,9 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(
                 [i for i, ln in enumerate(lines) if ln.strip() == stmt], [start + 1 + k], stmt
             )
-        self.assertEqual(catch_all, start + 1 + len(pins))
+        # Then the marker where the kept records end, still ahead of the catch-all.
+        self.assertEqual(lines[start + 1 + len(pins)], iram_to_flash.RTC_KEPT_END.rstrip("\n"))
+        self.assertEqual(catch_all, start + 2 + len(pins))
 
     def test_rodata_pins_open_flash_rodata(self):
         # Rule kind 7: the `rodata-first:` statements follow `_flash_rodata_start`, in rule

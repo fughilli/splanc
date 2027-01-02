@@ -57,12 +57,14 @@ def _git(*args: str, ok=(0,)) -> subprocess.CompletedProcess:
 
 
 def fetch(ref: str, *shallow: str) -> None:
-    """Fetch ref with DEPTH commits of history. In a full clone (a developer's, maybe shared by
-    many worktrees) a depth would cut its history off, so there the fetch is a plain one."""
-    if _git("rev-parse", "--is-shallow-repository").stdout.strip() != "true":
-        shallow = ()
-    else:
+    """Fetch ref with DEPTH commits of history. A depth cuts the history of the whole repo off, for
+    every worktree of it, so only CI's own shallow checkout gets one. A developer's clone can count
+    as shallow too, through a single branch fetched that way: there the fetch is a plain one."""
+    ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    if ci and _git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
         shallow = (f"--depth={DEPTH}", *shallow)
+    else:
+        shallow = ()
     _git("fetch", "-q", "--no-tags", *shallow, "origin", ref)
 
 

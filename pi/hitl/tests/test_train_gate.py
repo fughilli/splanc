@@ -66,16 +66,33 @@ class World:
     def landed(self, commit):
         return commit in self.main
 
+    def before(self, commit, n):
+        assert commit == SHA
+        return self.give(self.back)[:n]
+
+    back: list = (
+        []
+    )  # main's commits before SHA, newest first; `changed` says which train is on each
+
     def run(self):
+        return self.decide()[:2]
+
+    def base(self):
+        """What the run's tests are selected against (None: every test runs)."""
+        run, why, base = self.decide()
+        assert run, why
+        return base
+
+    def decide(self):
         world = self
 
         class Git:
             fetch = staticmethod(world.fetch)
             changed = staticmethod(world.changed_files)
             landed = staticmethod(world.landed)
+            before = staticmethod(world.before)
 
-        run, why = g.decide(SHA, REPO, self.api, Git)
-        return run, why
+        return g.decide(SHA, REPO, self.api, Git)
 
 
 def test_skips_when_a_train_passed_on_this_tree():
@@ -269,6 +286,52 @@ def test_an_error_below_runs_the_suite():
     assert "HTTP 502" in why
 
 
+def after_nohitl(checks=None, **kw):
+    """Main: SHA landed by nohitl train 8, before it c1 (also nohitl) and c2, which train 7 tested."""
+    c1, c2 = "1" * 40, "2" * 40
+    w = World(
+        [pr(8, labels=()), pr(7)],
+        {7: [check()]} if checks is None else checks,
+        {8: [], 7: ["docs/a.md"], (7, c2): [DATA]},
+        **kw,
+    )
+    w.back = [c1, c2, "3" * 40]
+    return w, c2
+
+
+def test_after_a_nohitl_train_only_what_no_train_tested_is_selected():
+    w, c2 = after_nohitl()
+    assert w.base() == c2  # past c1, which no train tested either
+    assert f"anything since {c2} can affect" in w.run()[1]
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
+def test_a_commit_whose_train_did_not_pass_is_no_base(result):
+    w, _ = after_nohitl({7: [check(result)]})
+    assert w.base() is None
+    assert "Running every test" in w.run()[1]
+
+
+def test_without_a_tested_commit_on_main_every_test_runs():
+    w, _ = after_nohitl()
+    w.back = ["1" * 40, "3" * 40]
+    assert w.base() is None
+
+
+def test_an_error_while_looking_back_runs_every_test():
+    w, _ = after_nohitl()
+    w.back = RuntimeError("shallow")
+    assert w.base() is None
+    assert "shallow" in w.run()[1]
+    w, c2 = after_nohitl()
+    w.changed[7, c2] = RuntimeError("gone")
+    assert w.base() is None
+
+
+def test_a_skipped_run_names_no_base():
+    assert World([pr(7)], {7: [check()]}, {7: []}).decide()[2] is None
+
+
 def test_a_gate_that_cannot_start_runs_the_suite(monkeypatch, tmp_path):
     out = tmp_path / "out"
     env = dict(SHA=SHA, REPO=REPO, GITHUB_OUTPUT=out, GITHUB_STEP_SUMMARY=tmp_path / "s")
@@ -280,7 +343,7 @@ def test_a_gate_that_cannot_start_runs_the_suite(monkeypatch, tmp_path):
 
     monkeypatch.setattr(g, "Git", boom)
     assert g.main() == 0
-    assert out.read_text() == "run=true\n"
+    assert out.read_text() == "run=true\nbase=\n"
 
 
 def test_main_writes_the_decision(monkeypatch, tmp_path):
@@ -288,11 +351,11 @@ def test_main_writes_the_decision(monkeypatch, tmp_path):
     for k, v in dict(SHA=SHA, REPO=REPO, GITHUB_OUTPUT=out, GITHUB_STEP_SUMMARY=summary).items():
         monkeypatch.setenv(k, str(v))
     monkeypatch.setattr(g, "Git", lambda sha: None)
-    for run, text in (
-        (True, "run=true\n"),
-        (False, "run=true\nrun=false\n"),
+    for run, base, text in (
+        (True, "abc", "run=true\nbase=abc\n"),
+        (False, None, "run=true\nbase=abc\nrun=false\nbase=\n"),
     ):
-        monkeypatch.setattr(g, "decide", lambda *a, run=run: (run, "why"))
+        monkeypatch.setattr(g, "decide", lambda *a, got=(run, "why", base): got)
         assert g.main() == 0
         assert out.read_text() == text
     assert "why" in summary.read_text()
@@ -337,6 +400,9 @@ class TreeGit:
     def landed(self, commit):
         return self.tree_of[commit] in self.main_trees
 
+    def before(self, commit, n):
+        return []
+
 
 def december_26(failed=(), unlanded=()):
     tree_of, pulls, last = {SHA: f"t{CHAIN[-1]}"}, [], D788
@@ -358,7 +424,7 @@ def december_26(failed=(), unlanded=()):
             return {"check_runs": [check(result)]}
         return {"sha": SHA, "commit": {"message": "m"}}
 
-    return g.decide(SHA, REPO, api, TreeGit(tree_of, main_trees))
+    return g.decide(SHA, REPO, api, TreeGit(tree_of, main_trees))[:2]
 
 
 def test_replay_main_at_767501c0_is_covered_by_its_trains():
