@@ -1,6 +1,6 @@
 {
   "schema": "rules_requirements/report/v2",
-  "title": "splanc requirements traceability (software + hardware)",
+  "title": "splanc requirements traceability (software; no HITL run yet)",
   "project": {
     "name": "splanc",
     "source": "FUG-88 \"Draft requirements and risk assessment for Splanc\" baseline (UN-1..8, PR-1..25, RISK-1..12), verbatim. The per-risk mitigations FUG-88 states as prose are mitigations MIT-1..12, each implemented by a risk-control requirement PR-26..37 (FUG-89). PR-38+ and UN-9+ are later product requirements and user needs."
@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 54,
-    "requirements_verified": 19,
-    "requirements_under_verified": 8,
+    "requirements_verified": 15,
+    "requirements_under_verified": 5,
     "requirements_partial": 0,
     "requirements_failed": 0,
-    "requirements_unverified": 8,
-    "requirements_incomplete": 19,
+    "requirements_unverified": 9,
+    "requirements_incomplete": 25,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 4,
+    "risks_mitigated": 3,
     "mitigations": 16,
-    "mitigations_verified": 4,
-    "test_cases": 6959,
-    "test_cases_owned": 1163,
-    "test_cases_unowned": 5796,
+    "mitigations_verified": 3,
+    "test_cases": 6910,
+    "test_cases_owned": 1133,
+    "test_cases_unowned": 5777,
     "test_cases_quarantined": 0,
-    "gaps": 188
+    "gaps": 192
   },
   "attribution": {
     "mode": "model",
@@ -2970,23 +2970,7 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:ble_capture_e2e_netstack": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/harness:ble_capture_e2e_netstack_imports": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:ble_player_e2e_netstack": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3003,24 +2987,14 @@
         "ran": true
       },
       "//pi/hitl/harness:ble_rename": {
-        "cases": 1,
-        "owned": 1,
-        "quarantined": 0,
-        "owners": [
-          "PR-38"
-        ],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:ble_rename_imports": {
-        "cases": 1,
+        "cases": 0,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
-        "synthetic": true,
-        "ran": true
+        "synthetic": false,
+        "ran": false
       },
-      "//pi/hitl/harness:board_apply_gate": {
+      "//pi/hitl/harness:ble_rename_imports": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3044,14 +3018,6 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:c3_boot": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/harness:c3_boot_imports": {
         "cases": 1,
         "owned": 0,
@@ -3061,14 +3027,6 @@
         "ran": true
       },
       "//pi/hitl/harness:clock_app_netstack_imports": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:clock_rtc_absent_netstack": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3117,16 +3075,12 @@
         "ran": true
       },
       "//pi/hitl/harness:e2e_netstack": {
-        "cases": 10,
-        "owned": 10,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-13",
-          "PR-23",
-          "PR-35"
-        ],
+        "owners": [],
         "synthetic": false,
-        "ran": true
+        "ran": false
       },
       "//pi/hitl/harness:e2e_netstack_imports": {
         "cases": 1,
@@ -3153,14 +3107,12 @@
         "ran": true
       },
       "//pi/hitl/harness:fast_rejoin": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-29"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:fast_rejoin_imports": {
         "cases": 1,
@@ -3171,14 +3123,12 @@
         "ran": true
       },
       "//pi/hitl/harness:flash_render_netstack": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-41"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:flash_render_netstack_imports": {
         "cases": 1,
@@ -3196,23 +3146,13 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:fpga_ws281x_led-mapper-pi": {
-        "cases": 1,
+      "//pi/hitl/harness:fx_bench_groups_netstack": {
+        "cases": 0,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:fx_bench_groups_netstack": {
-        "cases": 1,
-        "owned": 1,
-        "quarantined": 0,
-        "owners": [
-          "PR-27"
-        ],
-        "synthetic": true,
-        "ran": true
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:fx_bench_groups_netstack_imports": {
         "cases": 1,
@@ -3255,14 +3195,12 @@
         "ran": true
       },
       "//pi/hitl/harness:fx_debug_netstack": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-17"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:fx_debug_netstack_imports": {
         "cases": 1,
@@ -3305,14 +3243,12 @@
         "ran": true
       },
       "//pi/hitl/harness:improv_e2e_led-mapper-pi": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-13"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:improv_fresh_join": {
         "cases": 0,
@@ -3331,14 +3267,12 @@
         "ran": true
       },
       "//pi/hitl/harness:improv_wrong_password": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-29"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:improv_wrong_password_imports": {
         "cases": 1,
@@ -3357,14 +3291,6 @@
         "ran": true
       },
       "//pi/hitl/harness:kiosk_visitor_netstack_imports": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:lamp_power_netstack": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3397,24 +3323,14 @@
         "ran": true
       },
       "//pi/hitl/harness:led_capture_netstack": {
-        "cases": 1,
-        "owned": 1,
-        "quarantined": 0,
-        "owners": [
-          "PR-20"
-        ],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:led_capture_netstack_imports": {
-        "cases": 1,
+        "cases": 0,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
-        "synthetic": true,
-        "ran": true
+        "synthetic": false,
+        "ran": false
       },
-      "//pi/hitl/harness:led_groups_netstack": {
+      "//pi/hitl/harness:led_capture_netstack_imports": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3767,14 +3683,12 @@
         "ran": true
       },
       "//pi/hitl/harness:mesh_reform_heap": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-26"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:mesh_reform_heap_imports": {
         "cases": 1,
@@ -3801,14 +3715,6 @@
         "ran": false
       },
       "//pi/hitl/harness:mesh_smoke_imports": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:mesh_spike": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3856,23 +3762,7 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:netstack_c5_5ghz": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/harness:netstack_c5_5ghz_imports": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:netstack_c5_rx_sniff": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3888,14 +3778,6 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:netstack_c5_sta": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/harness:netstack_c5_sta_imports": {
         "cases": 1,
         "owned": 0,
@@ -3904,23 +3786,7 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:netstack_c5_txrx": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/harness:netstack_c5_txrx_imports": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:netstack_examples": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3953,14 +3819,12 @@
         "ran": true
       },
       "//pi/hitl/harness:osc_deck_follow": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-10"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:osc_deck_follow_imports": {
         "cases": 1,
@@ -3987,24 +3851,14 @@
         "ran": true
       },
       "//pi/hitl/harness:p4_big_lamp": {
-        "cases": 1,
-        "owned": 1,
-        "quarantined": 0,
-        "owners": [
-          "PR-21"
-        ],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:p4_big_lamp_imports": {
-        "cases": 1,
+        "cases": 0,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
-        "synthetic": true,
-        "ran": true
+        "synthetic": false,
+        "ran": false
       },
-      "//pi/hitl/harness:p4_eth_ddp": {
+      "//pi/hitl/harness:p4_big_lamp_imports": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4021,14 +3875,12 @@
         "ran": true
       },
       "//pi/hitl/harness:p4_eth_runtime": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-55"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:p4_eth_runtime_imports": {
         "cases": 1,
@@ -4038,23 +3890,7 @@
         "synthetic": true,
         "ran": true
       },
-      "//pi/hitl/harness:p4_reserve_faults": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
       "//pi/hitl/harness:p4_reserve_faults_imports": {
-        "cases": 1,
-        "owned": 0,
-        "quarantined": 0,
-        "owners": [],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:p4_tracker_start": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4071,14 +3907,12 @@
         "ran": true
       },
       "//pi/hitl/harness:preconnect_netstack": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-21"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:preconnect_netstack_imports": {
         "cases": 1,
@@ -4089,14 +3923,12 @@
         "ran": true
       },
       "//pi/hitl/harness:rejoin_loop": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-29"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:rejoin_loop_imports": {
         "cases": 1,
@@ -4107,14 +3939,12 @@
         "ran": true
       },
       "//pi/hitl/harness:relock_force_netstack": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-41"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:relock_force_netstack_imports": {
         "cases": 1,
@@ -4125,14 +3955,12 @@
         "ran": true
       },
       "//pi/hitl/harness:rig_isolation": {
-        "cases": 3,
-        "owned": 2,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-30"
-        ],
+        "owners": [],
         "synthetic": false,
-        "ran": true
+        "ran": false
       },
       "//pi/hitl/harness:rig_isolation_imports": {
         "cases": 1,
@@ -4151,14 +3979,12 @@
         "ran": true
       },
       "//pi/hitl/harness:save_freeze_netstack": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-41"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:save_freeze_netstack_imports": {
         "cases": 1,
@@ -4177,24 +4003,14 @@
         "ran": true
       },
       "//pi/hitl/harness:stable_identity": {
-        "cases": 1,
-        "owned": 1,
-        "quarantined": 0,
-        "owners": [
-          "PR-14"
-        ],
-        "synthetic": true,
-        "ran": true
-      },
-      "//pi/hitl/harness:stable_identity_imports": {
-        "cases": 1,
+        "cases": 0,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
-        "synthetic": true,
-        "ran": true
+        "synthetic": false,
+        "ran": false
       },
-      "//pi/hitl/harness:stored_map_whole_netstack": {
+      "//pi/hitl/harness:stable_identity_imports": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4211,14 +4027,12 @@
         "ran": true
       },
       "//pi/hitl/harness:tls_badmac_netstack": {
-        "cases": 1,
-        "owned": 1,
+        "cases": 0,
+        "owned": 0,
         "quarantined": 0,
-        "owners": [
-          "PR-21"
-        ],
-        "synthetic": true,
-        "ran": true
+        "owners": [],
+        "synthetic": false,
+        "ran": false
       },
       "//pi/hitl/harness:tls_badmac_netstack_imports": {
         "cases": 1,
@@ -9321,9 +9135,9 @@
       }
     ],
     "granularity": {
-      "owned_by_literal": 263,
+      "owned_by_literal": 251,
       "owned_by_pattern": 874,
-      "owned_by_whole": 26,
+      "owned_by_whole": 8,
       "owned_by_tag": 0,
       "coarse_claims": 0
     }
@@ -22047,28 +21861,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:ble_capture_e2e_netstack#[target]",
-      "target": "//pi/hitl/harness:ble_capture_e2e_netstack",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:ble_capture_e2e_netstack_imports#[target]",
       "target": "//pi/hitl/harness:ble_capture_e2e_netstack_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:ble_player_e2e_netstack#[target]",
-      "target": "//pi/hitl/harness:ble_player_e2e_netstack",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -22087,29 +21881,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:ble_rename#[target]",
-      "target": "//pi/hitl/harness:ble_rename",
-      "path": "[target]",
-      "owner": "PR-38",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:ble_rename_imports#[target]",
       "target": "//pi/hitl/harness:ble_rename_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:board_apply_gate#[target]",
-      "target": "//pi/hitl/harness:board_apply_gate",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -22138,16 +21911,6 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:c3_boot#[target]",
-      "target": "//pi/hitl/harness:c3_boot",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:c3_boot_imports#[target]",
       "target": "//pi/hitl/harness:c3_boot_imports",
       "path": "[target]",
@@ -22160,16 +21923,6 @@
     {
       "case": "//pi/hitl/harness:clock_app_netstack_imports#[target]",
       "target": "//pi/hitl/harness:clock_app_netstack_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:clock_rtc_absent_netstack#[target]",
-      "target": "//pi/hitl/harness:clock_rtc_absent_netstack",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -22218,136 +21971,6 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.flash_boot::ble_advertising",
-      "target": "//pi/hitl/harness:e2e_netstack",
-      "path": "hitl_e2e.flash_boot::ble_advertising",
-      "owner": "PR-13",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-13"
-      ],
-      "file": "pi/hitl/harness/hitl_e2e.py"
-    },
-    {
-      "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.improv_provision::provisioned",
-      "target": "//pi/hitl/harness:e2e_netstack",
-      "path": "hitl_e2e.improv_provision::provisioned",
-      "owner": "PR-13",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-13"
-      ],
-      "file": "pi/hitl/harness/hitl_e2e.py"
-    },
-    {
-      "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.run::completed",
-      "target": "//pi/hitl/harness:e2e_netstack",
-      "path": "hitl_e2e.run::completed",
-      "owner": "PR-23",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-23"
-      ],
-      "file": "pi/hitl/harness/hitl_e2e.py"
-    },
-    {
-      "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::agent_manifest",
-      "target": "//pi/hitl/harness:e2e_netstack",
-      "path": "hitl_e2e.websocket_checks::agent_manifest",
-      "owner": "PR-13",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-13"
-      ],
-      "file": "pi/hitl/harness/hitl_e2e.py"
-    },
-    {
-      "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::board_caps",
-      "target": "//pi/hitl/harness:e2e_netstack",
-      "path": "hitl_e2e.websocket_checks::board_caps",
-      "owner": "PR-35",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-35"
-      ],
-      "file": "pi/hitl/harness/hitl_e2e.py"
-    },
-    {
-      "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::build_info",
-      "target": "//pi/hitl/harness:e2e_netstack",
-      "path": "hitl_e2e.websocket_checks::build_info",
-      "owner": "PR-35",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-35"
-      ],
-      "file": "pi/hitl/harness/hitl_e2e.py"
-    },
-    {
-      "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::cert_page",
-      "target": "//pi/hitl/harness:e2e_netstack",
-      "path": "hitl_e2e.websocket_checks::cert_page",
-      "owner": "PR-13",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-13"
-      ],
-      "file": "pi/hitl/harness/hitl_e2e.py"
-    },
-    {
-      "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::rename",
-      "target": "//pi/hitl/harness:e2e_netstack",
-      "path": "hitl_e2e.websocket_checks::rename",
-      "owner": "PR-13",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-13"
-      ],
-      "file": "pi/hitl/harness/hitl_e2e.py"
-    },
-    {
-      "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::time_sync",
-      "target": "//pi/hitl/harness:e2e_netstack",
-      "path": "hitl_e2e.websocket_checks::time_sync",
-      "owner": "PR-13",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-13"
-      ],
-      "file": "pi/hitl/harness/hitl_e2e.py"
-    },
-    {
-      "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::ws_connect",
-      "target": "//pi/hitl/harness:e2e_netstack",
-      "path": "hitl_e2e.websocket_checks::ws_connect",
-      "owner": "PR-13",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-13"
-      ],
-      "file": "pi/hitl/harness/hitl_e2e.py"
-    },
-    {
       "case": "//pi/hitl/harness:e2e_netstack_imports#[target]",
       "target": "//pi/hitl/harness:e2e_netstack_imports",
       "path": "[target]",
@@ -22368,34 +21991,12 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:fast_rejoin#[target]",
-      "target": "//pi/hitl/harness:fast_rejoin",
-      "path": "[target]",
-      "owner": "PR-29",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:fast_rejoin_imports#[target]",
       "target": "//pi/hitl/harness:fast_rejoin_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
       "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:flash_render_netstack#[target]",
-      "target": "//pi/hitl/harness:flash_render_netstack",
-      "path": "[target]",
-      "owner": "PR-41",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
       "declared": [],
       "synthetic": true
     },
@@ -22416,27 +22017,6 @@
       "owner": null,
       "via": null,
       "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:fpga_ws281x_led-mapper-pi#[target]",
-      "target": "//pi/hitl/harness:fpga_ws281x_led-mapper-pi",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:fx_bench_groups_netstack#[target]",
-      "target": "//pi/hitl/harness:fx_bench_groups_netstack",
-      "path": "[target]",
-      "owner": "PR-27",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
       "declared": [],
       "synthetic": true
     },
@@ -22467,17 +22047,6 @@
       "owner": null,
       "via": null,
       "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:fx_debug_netstack#[target]",
-      "target": "//pi/hitl/harness:fx_debug_netstack",
-      "path": "[target]",
-      "owner": "PR-17",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
       "declared": [],
       "synthetic": true
     },
@@ -22522,34 +22091,12 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:improv_e2e_led-mapper-pi#[target]",
-      "target": "//pi/hitl/harness:improv_e2e_led-mapper-pi",
-      "path": "[target]",
-      "owner": "PR-13",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:improv_fresh_join_imports#[target]",
       "target": "//pi/hitl/harness:improv_fresh_join_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
       "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:improv_wrong_password#[target]",
-      "target": "//pi/hitl/harness:improv_wrong_password",
-      "path": "[target]",
-      "owner": "PR-29",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
       "declared": [],
       "synthetic": true
     },
@@ -22584,16 +22131,6 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:lamp_power_netstack#[target]",
-      "target": "//pi/hitl/harness:lamp_power_netstack",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:lamp_power_netstack_imports#[target]",
       "target": "//pi/hitl/harness:lamp_power_netstack_imports",
       "path": "[target]",
@@ -22614,29 +22151,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:led_capture_netstack#[target]",
-      "target": "//pi/hitl/harness:led_capture_netstack",
-      "path": "[target]",
-      "owner": "PR-20",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:led_capture_netstack_imports#[target]",
       "target": "//pi/hitl/harness:led_capture_netstack_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:led_groups_netstack#[target]",
-      "target": "//pi/hitl/harness:led_groups_netstack",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -22905,17 +22421,6 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:mesh_reform_heap#[target]",
-      "target": "//pi/hitl/harness:mesh_reform_heap",
-      "path": "[target]",
-      "owner": "PR-26",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:mesh_reform_heap_imports#[target]",
       "target": "//pi/hitl/harness:mesh_reform_heap_imports",
       "path": "[target]",
@@ -22938,16 +22443,6 @@
     {
       "case": "//pi/hitl/harness:mesh_smoke_imports#[target]",
       "target": "//pi/hitl/harness:mesh_smoke_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:mesh_spike#[target]",
-      "target": "//pi/hitl/harness:mesh_spike",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -22986,28 +22481,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:netstack_c5_5ghz#[target]",
-      "target": "//pi/hitl/harness:netstack_c5_5ghz",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:netstack_c5_5ghz_imports#[target]",
       "target": "//pi/hitl/harness:netstack_c5_5ghz_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:netstack_c5_rx_sniff#[target]",
-      "target": "//pi/hitl/harness:netstack_c5_rx_sniff",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -23026,16 +22501,6 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:netstack_c5_sta#[target]",
-      "target": "//pi/hitl/harness:netstack_c5_sta",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:netstack_c5_sta_imports#[target]",
       "target": "//pi/hitl/harness:netstack_c5_sta_imports",
       "path": "[target]",
@@ -23046,28 +22511,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:netstack_c5_txrx#[target]",
-      "target": "//pi/hitl/harness:netstack_c5_txrx",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:netstack_c5_txrx_imports#[target]",
       "target": "//pi/hitl/harness:netstack_c5_txrx_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:netstack_examples#[target]",
-      "target": "//pi/hitl/harness:netstack_examples",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -23096,17 +22541,6 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:osc_deck_follow#[target]",
-      "target": "//pi/hitl/harness:osc_deck_follow",
-      "path": "[target]",
-      "owner": "PR-10",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:osc_deck_follow_imports#[target]",
       "target": "//pi/hitl/harness:osc_deck_follow_imports",
       "path": "[target]",
@@ -23127,29 +22561,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:p4_big_lamp#[target]",
-      "target": "//pi/hitl/harness:p4_big_lamp",
-      "path": "[target]",
-      "owner": "PR-21",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:p4_big_lamp_imports#[target]",
       "target": "//pi/hitl/harness:p4_big_lamp_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:p4_eth_ddp#[target]",
-      "target": "//pi/hitl/harness:p4_eth_ddp",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -23168,29 +22581,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:p4_eth_runtime#[target]",
-      "target": "//pi/hitl/harness:p4_eth_runtime",
-      "path": "[target]",
-      "owner": "PR-55",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:p4_eth_runtime_imports#[target]",
       "target": "//pi/hitl/harness:p4_eth_runtime_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:p4_reserve_faults#[target]",
-      "target": "//pi/hitl/harness:p4_reserve_faults",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -23209,33 +22601,12 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:p4_tracker_start#[target]",
-      "target": "//pi/hitl/harness:p4_tracker_start",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:p4_tracker_start_imports#[target]",
       "target": "//pi/hitl/harness:p4_tracker_start_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
       "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:preconnect_netstack#[target]",
-      "target": "//pi/hitl/harness:preconnect_netstack",
-      "path": "[target]",
-      "owner": "PR-21",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
       "declared": [],
       "synthetic": true
     },
@@ -23250,34 +22621,12 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:rejoin_loop#[target]",
-      "target": "//pi/hitl/harness:rejoin_loop",
-      "path": "[target]",
-      "owner": "PR-29",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:rejoin_loop_imports#[target]",
       "target": "//pi/hitl/harness:rejoin_loop_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
       "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:relock_force_netstack#[target]",
-      "target": "//pi/hitl/harness:relock_force_netstack",
-      "path": "[target]",
-      "owner": "PR-41",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
       "declared": [],
       "synthetic": true
     },
@@ -23290,43 +22639,6 @@
       "status": "passed",
       "declared": [],
       "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:rig_isolation#hitl_rig_isolation::no_other_board_reachable_from_the_reservation",
-      "target": "//pi/hitl/harness:rig_isolation",
-      "path": "hitl_rig_isolation::no_other_board_reachable_from_the_reservation",
-      "owner": "PR-30",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-30"
-      ],
-      "file": "pi/hitl/harness/hitl_rig_isolation.py"
-    },
-    {
-      "case": "//pi/hitl/harness:rig_isolation#hitl_rig_isolation::reserved_board_is_the_catalog_unit",
-      "target": "//pi/hitl/harness:rig_isolation",
-      "path": "hitl_rig_isolation::reserved_board_is_the_catalog_unit",
-      "owner": "PR-30",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [
-        "PR-30"
-      ],
-      "file": "pi/hitl/harness/hitl_rig_isolation.py"
-    },
-    {
-      "case": "//pi/hitl/harness:rig_isolation#hitl_rig_isolation::usb_duts_have_distinct_advertised_identities",
-      "target": "//pi/hitl/harness:rig_isolation",
-      "path": "hitl_rig_isolation::usb_duts_have_distinct_advertised_identities",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "file": "pi/hitl/harness/hitl_rig_isolation.py"
     },
     {
       "case": "//pi/hitl/harness:rig_isolation_imports#[target]",
@@ -23345,17 +22657,6 @@
       "owner": null,
       "via": null,
       "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:save_freeze_netstack#[target]",
-      "target": "//pi/hitl/harness:save_freeze_netstack",
-      "path": "[target]",
-      "owner": "PR-41",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
       "declared": [],
       "synthetic": true
     },
@@ -23380,29 +22681,8 @@
       "synthetic": true
     },
     {
-      "case": "//pi/hitl/harness:stable_identity#[target]",
-      "target": "//pi/hitl/harness:stable_identity",
-      "path": "[target]",
-      "owner": "PR-14",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
-      "declared": [],
-      "synthetic": true
-    },
-    {
       "case": "//pi/hitl/harness:stable_identity_imports#[target]",
       "target": "//pi/hitl/harness:stable_identity_imports",
-      "path": "[target]",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:stored_map_whole_netstack#[target]",
-      "target": "//pi/hitl/harness:stored_map_whole_netstack",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -23417,17 +22697,6 @@
       "owner": null,
       "via": null,
       "status": "passed",
-      "declared": [],
-      "synthetic": true
-    },
-    {
-      "case": "//pi/hitl/harness:tls_badmac_netstack#[target]",
-      "target": "//pi/hitl/harness:tls_badmac_netstack",
-      "path": "[target]",
-      "owner": "PR-21",
-      "via": "model",
-      "status": "passed",
-      "level": "hitl",
       "declared": [],
       "synthetic": true
     },
@@ -82969,25 +82238,36 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 18,
-        "passed": 16,
+        "members": 19,
+        "passed": 15,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 2,
+        "not_run": 4,
         "moved": 0,
         "quarantined": 0
       },
       "members": [
         {
-          "case": "//pi/hitl/harness:osc_deck_follow#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:osc_deck_follow",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:osc_deck_follow has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:osc_deck_follow#[target]",
+          "target": "//pi/hitl/harness:osc_deck_follow",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:osc_deck_follow has no evidence in this report"
         },
         {
           "case": null,
@@ -83146,7 +82426,7 @@
         }
       ],
       "demanded_level": "simulation",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-3"
       ],
@@ -86004,18 +85284,18 @@
     {
       "id": "PR-13",
       "title": "Browser provisioning, rename, discovery, LAN and direct connection",
-      "status": "UNDER-VERIFIED",
+      "status": "INCOMPLETE",
       "description": "The browser experience shall support device provisioning, rename, discovery, LAN connection, and direct connection by available connection modes.",
       "basis": "own",
       "set": {
-        "complete": true,
-        "members": 62,
-        "passed": 62,
+        "complete": false,
+        "members": 63,
+        "passed": 54,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 0,
+        "not_run": 9,
         "moved": 0,
         "quarantined": 0
       },
@@ -86115,79 +85395,90 @@
           "target": "//pi/hitl/harness:e2e_netstack",
           "selector": "hitl_e2e.flash_boot::ble_advertising",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl",
-          "stale": true
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:e2e_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.improv_provision::provisioned",
           "target": "//pi/hitl/harness:e2e_netstack",
           "selector": "hitl_e2e.improv_provision::provisioned",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl",
-          "stale": true
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:e2e_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::agent_manifest",
           "target": "//pi/hitl/harness:e2e_netstack",
           "selector": "hitl_e2e.websocket_checks::agent_manifest",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl",
-          "stale": true
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:e2e_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::cert_page",
           "target": "//pi/hitl/harness:e2e_netstack",
           "selector": "hitl_e2e.websocket_checks::cert_page",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl",
-          "stale": true
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:e2e_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::rename",
           "target": "//pi/hitl/harness:e2e_netstack",
           "selector": "hitl_e2e.websocket_checks::rename",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl",
-          "stale": true
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:e2e_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::time_sync",
           "target": "//pi/hitl/harness:e2e_netstack",
           "selector": "hitl_e2e.websocket_checks::time_sync",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl",
-          "stale": true
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:e2e_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::ws_connect",
           "target": "//pi/hitl/harness:e2e_netstack",
           "selector": "hitl_e2e.websocket_checks::ws_connect",
           "via": "model",
-          "state": "passed",
-          "owned": true,
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:e2e_netstack has no evidence in this report"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:improv_e2e_led-mapper-pi",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
           "level": "hitl",
-          "stale": true
+          "reason": "//pi/hitl/harness:improv_e2e_led-mapper-pi has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:improv_e2e_led-mapper-pi#[target]",
           "target": "//pi/hitl/harness:improv_e2e_led-mapper-pi",
-          "selector": "*whole*",
-          "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:improv_e2e_led-mapper-pi has no evidence in this report"
         },
         {
           "case": "//pi/server:server_test#pi.server.tests.test_handler::test_hello_returns_welcome",
@@ -86587,7 +85878,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-5"
       ],
@@ -86600,7 +85891,6 @@
         "pi/hitl",
         "web"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -86716,13 +86006,13 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 8,
-        "passed": 6,
+        "members": 9,
+        "passed": 5,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 2,
+        "not_run": 4,
         "moved": 0,
         "quarantined": 0
       },
@@ -86793,17 +86083,28 @@
           "reason": "//pi/hitl/harness:mdns_rename has no evidence in this report"
         },
         {
-          "case": "//pi/hitl/harness:stable_identity#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:stable_identity",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:stable_identity has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:stable_identity#[target]",
+          "target": "//pi/hitl/harness:stable_identity",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:stable_identity has no evidence in this report"
         }
       ],
       "demanded_level": "hil",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-5"
       ],
@@ -87216,13 +86517,13 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 29,
-        "passed": 23,
+        "members": 30,
+        "passed": 22,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 6,
+        "not_run": 8,
         "moved": 0,
         "quarantined": 0
       },
@@ -87273,13 +86574,24 @@
           "level": "simulation"
         },
         {
-          "case": "//pi/hitl/harness:fx_debug_netstack#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:fx_debug_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:fx_debug_netstack has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:fx_debug_netstack#[target]",
+          "target": "//pi/hitl/harness:fx_debug_netstack",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:fx_debug_netstack has no evidence in this report"
         },
         {
           "case": null,
@@ -87496,7 +86808,7 @@
         }
       ],
       "demanded_level": "hil",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-6"
       ],
@@ -88013,13 +87325,13 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 33,
-        "passed": 31,
+        "members": 34,
+        "passed": 30,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 2,
+        "not_run": 4,
         "moved": 0,
         "quarantined": 0
       },
@@ -88108,13 +87420,24 @@
           "reason": "//pi/hitl/harness:led_capture_jit_netstack has no evidence in this report"
         },
         {
-          "case": "//pi/hitl/harness:led_capture_netstack#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:led_capture_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:led_capture_netstack has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:led_capture_netstack#[target]",
+          "target": "//pi/hitl/harness:led_capture_netstack",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:led_capture_netstack has no evidence in this report"
         },
         {
           "case": "//web:colorCalibration_test#colorCalibration::Save commits the curves to the device and stays green until the next edit",
@@ -88325,7 +87648,7 @@
         }
       ],
       "demanded_level": "hil",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-6"
       ],
@@ -88430,13 +87753,13 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 12,
-        "passed": 10,
+        "members": 15,
+        "passed": 7,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 2,
+        "not_run": 8,
         "moved": 0,
         "quarantined": 0
       },
@@ -88505,31 +87828,64 @@
           "level": "simulation"
         },
         {
-          "case": "//pi/hitl/harness:p4_big_lamp#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:p4_big_lamp",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:p4_big_lamp has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:p4_big_lamp#[target]",
+          "target": "//pi/hitl/harness:p4_big_lamp",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:p4_big_lamp has no evidence in this report"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:preconnect_netstack",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:preconnect_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:preconnect_netstack#[target]",
           "target": "//pi/hitl/harness:preconnect_netstack",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:preconnect_netstack has no evidence in this report"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:tls_badmac_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:tls_badmac_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:tls_badmac_netstack#[target]",
           "target": "//pi/hitl/harness:tls_badmac_netstack",
-          "selector": "*whole*",
-          "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:tls_badmac_netstack has no evidence in this report"
         },
         {
           "case": null,
@@ -88553,7 +87909,7 @@
         }
       ],
       "demanded_level": "hil",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-7"
       ],
@@ -88828,18 +88184,18 @@
     {
       "id": "PR-23",
       "title": "HITL + CI infrastructure validates representative operational flows",
-      "status": "UNDER-VERIFIED",
+      "status": "INCOMPLETE",
       "description": "HITL and CI infrastructure shall validate provisioning, flashing, connectivity, mapping, and representative operational flows.",
       "basis": "own",
       "set": {
-        "complete": true,
+        "complete": false,
         "members": 49,
-        "passed": 49,
+        "passed": 48,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 0,
+        "not_run": 1,
         "moved": 0,
         "quarantined": 0
       },
@@ -88849,10 +88205,10 @@
           "target": "//pi/hitl/harness:e2e_netstack",
           "selector": "hitl_e2e.run::completed",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl",
-          "stale": true
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:e2e_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
@@ -89288,7 +88644,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-8"
       ],
@@ -89299,7 +88655,6 @@
         "pi/hitl",
         "requirements"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -89605,13 +88960,13 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 13,
-        "passed": 9,
+        "members": 14,
+        "passed": 8,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 4,
+        "not_run": 6,
         "moved": 0,
         "quarantined": 0
       },
@@ -89729,17 +89084,28 @@
           "reason": "//pi/hitl/harness:loaded_tls_netstack has no evidence in this report"
         },
         {
-          "case": "//pi/hitl/harness:mesh_reform_heap#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:mesh_reform_heap",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:mesh_reform_heap has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:mesh_reform_heap#[target]",
+          "target": "//pi/hitl/harness:mesh_reform_heap",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:mesh_reform_heap has no evidence in this report"
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-7"
       ],
@@ -89857,13 +89223,13 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 67,
-        "passed": 63,
+        "members": 68,
+        "passed": 62,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 4,
+        "not_run": 6,
         "moved": 0,
         "quarantined": 0
       },
@@ -89896,13 +89262,24 @@
           "level": "simulation"
         },
         {
-          "case": "//pi/hitl/harness:fx_bench_groups_netstack#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:fx_bench_groups_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:fx_bench_groups_netstack has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:fx_bench_groups_netstack#[target]",
+          "target": "//pi/hitl/harness:fx_bench_groups_netstack",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:fx_bench_groups_netstack has no evidence in this report"
         },
         {
           "case": null,
@@ -90477,7 +89854,7 @@
         }
       ],
       "demanded_level": "hil",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-6"
       ],
@@ -91018,25 +90395,36 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 35,
-        "passed": 31,
+        "members": 38,
+        "passed": 28,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 4,
+        "not_run": 10,
         "moved": 0,
         "quarantined": 0
       },
       "members": [
         {
-          "case": "//pi/hitl/harness:fast_rejoin#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:fast_rejoin",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:fast_rejoin has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:fast_rejoin#[target]",
+          "target": "//pi/hitl/harness:fast_rejoin",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:fast_rejoin has no evidence in this report"
         },
         {
           "case": null,
@@ -91059,22 +90447,44 @@
           "reason": "//pi/hitl/harness:improv_fresh_join has no evidence in this report"
         },
         {
-          "case": "//pi/hitl/harness:improv_wrong_password#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:improv_wrong_password",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:improv_wrong_password has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:improv_wrong_password#[target]",
+          "target": "//pi/hitl/harness:improv_wrong_password",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:improv_wrong_password has no evidence in this report"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:rejoin_loop",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:rejoin_loop has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:rejoin_loop#[target]",
           "target": "//pi/hitl/harness:rejoin_loop",
-          "selector": "*whole*",
-          "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:rejoin_loop has no evidence in this report"
         },
         {
           "case": null,
@@ -91350,7 +90760,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-5"
       ],
@@ -91441,19 +90851,19 @@
     {
       "id": "PR-30",
       "title": "Isolate per-DUT USB/serial/debug by stable physical identity",
-      "status": "VERIFIED",
+      "status": "INCOMPLETE",
       "description": "Isolate USB/serial/debug resources by stable physical identity while preserving compatibility, so multi-DUT runs never flash/reset/inspect the wrong board.",
       "category": "risk-control",
       "basis": "own",
       "set": {
-        "complete": true,
+        "complete": false,
         "members": 27,
-        "passed": 27,
+        "passed": 25,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 0,
+        "not_run": 2,
         "moved": 0,
         "quarantined": 0
       },
@@ -91463,18 +90873,20 @@
           "target": "//pi/hitl/harness:rig_isolation",
           "selector": "hitl_rig_isolation::no_other_board_reachable_from_the_reservation",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:rig_isolation has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:rig_isolation#hitl_rig_isolation::reserved_board_is_the_catalog_unit",
           "target": "//pi/hitl/harness:rig_isolation",
           "selector": "hitl_rig_isolation::reserved_board_is_the_catalog_unit",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:rig_isolation has no evidence in this report"
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_catalog_stable_identity::test_esp_duts_address_boards_by_stable_identity",
@@ -91703,7 +91115,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-8"
       ],
@@ -93299,19 +92711,19 @@
     {
       "id": "PR-35",
       "title": "Reconcile device identity on stable attributes",
-      "status": "UNDER-VERIFIED",
+      "status": "INCOMPLETE",
       "description": "Reconcile identity on stable hardware attributes where possible, keep naming surfaces consistent, and refresh network-facing identity correctly after changes so IP/hostname/AP/device-record confusion is avoided.",
       "category": "risk-control",
       "basis": "own",
       "set": {
-        "complete": true,
+        "complete": false,
         "members": 43,
-        "passed": 43,
+        "passed": 41,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 0,
+        "not_run": 2,
         "moved": 0,
         "quarantined": 0
       },
@@ -93321,20 +92733,20 @@
           "target": "//pi/hitl/harness:e2e_netstack",
           "selector": "hitl_e2e.websocket_checks::board_caps",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl",
-          "stale": true
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:e2e_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::build_info",
           "target": "//pi/hitl/harness:e2e_netstack",
           "selector": "hitl_e2e.websocket_checks::build_info",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl",
-          "stale": true
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:e2e_netstack has no evidence in this report"
         },
         {
           "case": "//web:deviceIdentity_test#deviceIdentity::a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry",
@@ -93707,7 +93119,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-5"
       ],
@@ -93720,7 +93132,6 @@
         "firmware",
         "web"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -94969,18 +94380,18 @@
     {
       "id": "PR-38",
       "title": "BLE and Wi-Fi (wss) transports coexist",
-      "status": "VERIFIED",
+      "status": "INCOMPLETE",
       "description": "The device shall keep its BLE service (Improv provisioning and the BLE player transport) advertising and connectable while a wss session is live, and shall serve a BLE central and a wss client concurrently. Memory budgets shall hold both at once: making the radios mutually exclusive (tearing down the BLE controller for a wss session, or refusing wss while BLE is up) is not an allowed memory-reduction strategy. Dropping the vestigial post-provisioning BLE link when a wss client first appears is permitted, provided the device keeps advertising and accepts a new central during the session. Product decision, 2026-10-19.",
       "basis": "own",
       "set": {
-        "complete": true,
-        "members": 2,
-        "passed": 2,
+        "complete": false,
+        "members": 3,
+        "passed": 1,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 0,
+        "not_run": 2,
         "moved": 0,
         "quarantined": 0
       },
@@ -94995,17 +94406,28 @@
           "level": "simulation"
         },
         {
-          "case": "//pi/hitl/harness:ble_rename#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:ble_rename",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:ble_rename has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:ble_rename#[target]",
+          "target": "//pi/hitl/harness:ble_rename",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:ble_rename has no evidence in this report"
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-5",
         "UN-7"
@@ -96089,18 +95511,18 @@
     {
       "id": "PR-41",
       "title": "Flash writes never stall the render task",
-      "status": "VERIFIED",
+      "status": "INCOMPLETE",
       "description": "Persisting state (membership, maps, effects and their uniforms, the effect store, keypoints, color correction, settings) shall not delay a rendered frame: on flash that supports it, erase and program operations are auto-suspended so code keeps running from flash while they proceed, and no message handler holds the lock the render task takes per frame while it writes the flash. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) while those writers run (//pi/hitl/harness:flash_render_netstack, mesh_join_admin). Desk D-459, 2026-11-22. The render task's flash-cache lock, which keeps those frames on time, never keeps a disturbed relock (relock_force_netstack). On the C6 player no frame waits for more than one pause of an erase (#867, save_freeze_netstack).",
       "basis": "own",
       "set": {
-        "complete": true,
-        "members": 15,
-        "passed": 15,
+        "complete": false,
+        "members": 18,
+        "passed": 12,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 0,
+        "not_run": 6,
         "moved": 0,
         "quarantined": 0
       },
@@ -96124,31 +95546,64 @@
           "level": "simulation"
         },
         {
-          "case": "//pi/hitl/harness:flash_render_netstack#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:flash_render_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:flash_render_netstack has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:flash_render_netstack#[target]",
+          "target": "//pi/hitl/harness:flash_render_netstack",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:flash_render_netstack has no evidence in this report"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:relock_force_netstack",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:relock_force_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:relock_force_netstack#[target]",
           "target": "//pi/hitl/harness:relock_force_netstack",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:relock_force_netstack has no evidence in this report"
+        },
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:save_freeze_netstack",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:save_freeze_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/harness:save_freeze_netstack#[target]",
           "target": "//pi/hitl/harness:save_freeze_netstack",
-          "selector": "*whole*",
-          "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:save_freeze_netstack has no evidence in this report"
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_render_core.FlashRenderTest::test_loop_gap",
@@ -96242,7 +95697,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-9",
         "UN-6"
@@ -97275,34 +96730,45 @@
     {
       "id": "PR-55",
       "title": "Ethernet can be switched on without losing the fixture",
-      "status": "VERIFIED",
+      "status": "UNVERIFIED",
       "description": "On a fixture with Ethernet (an ESP32-P4 board with an ESP32-C6 for its radio), switching Ethernet off or on from the app shall take effect while the fixture runs. The fixture shall answer every request on the open connection throughout, and its link to the radio chip shall stay up. Ethernet shall then get a DHCP address that answers on the local network.",
       "basis": "own",
       "set": {
-        "complete": true,
-        "members": 1,
-        "passed": 1,
+        "complete": false,
+        "members": 2,
+        "passed": 0,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 0,
+        "not_run": 2,
         "moved": 0,
         "quarantined": 0
       },
       "members": [
         {
-          "case": "//pi/hitl/harness:p4_eth_runtime#[target]",
+          "case": null,
           "target": "//pi/hitl/harness:p4_eth_runtime",
           "selector": "*whole*",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "hitl"
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:p4_eth_runtime has no evidence in this report"
+        },
+        {
+          "case": "//pi/hitl/harness:p4_eth_runtime#[target]",
+          "target": "//pi/hitl/harness:p4_eth_runtime",
+          "selector": "lock",
+          "via": "lock",
+          "state": "not-run",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//pi/hitl/harness:p4_eth_runtime has no evidence in this report"
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": null,
       "satisfies": [
         "UN-5",
         "UN-7"
@@ -97315,7 +96781,6 @@
         "web",
         "pi/hitl"
       ],
-      "pyramid_violation": true,
       "implemented_in": [],
       "verified_in": []
     },
@@ -97580,7 +97045,7 @@
     {
       "id": "MIT-5",
       "title": "Isolate per-DUT USB/serial/debug by stable physical identity",
-      "status": "VERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-5 (Cross-device interference in multi-DUT environments); FUG-88 prose mitigation, specified as PR-30.",
       "basis": "derived",
       "derived_from": [
@@ -98043,7 +97508,7 @@
     {
       "id": "RISK-5",
       "title": "Cross-device interference in multi-DUT environments",
-      "status": "MITIGATED",
+      "status": "PARTIAL",
       "description": "The wrong board is flashed, reset, or inspected, harming UN-8 and invalidating automation confidence.",
       "basis": "derived",
       "derived_from": [
@@ -98280,12 +97745,11 @@
     "RISK-2",
     "RISK-3",
     "RISK-4",
+    "RISK-5",
     "RISK-13",
     "RISK-14"
   ],
-  "pyramid_violations": [
-    "PR-55"
-  ],
+  "pyramid_violations": [],
   "unknown_evidence": {},
   "gaps": [
     {
@@ -98313,10 +97777,10 @@
     {
       "kind": "incomplete",
       "entity": "PR-10",
-      "message": "16/18 passed; 2 not run (//pi/hitl/harness:video_stream_netstack)",
+      "message": "15/19 passed; 4 not run (//pi/hitl/harness:osc_deck_follow, //pi/hitl/harness:video_stream_netstack)",
       "route": "human-gate",
       "demanded_level": "simulation",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "incomplete",
@@ -98327,28 +97791,28 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
+      "kind": "incomplete",
       "entity": "PR-13",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
+      "message": "54/63 passed; 9 not run (//pi/hitl/harness:e2e_netstack, //pi/hitl/harness:improv_e2e_led-mapper-pi)",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "incomplete",
       "entity": "PR-14",
-      "message": "6/8 passed; 2 not run (//pi/hitl/harness:mdns_rename)",
+      "message": "5/9 passed; 4 not run (//pi/hitl/harness:mdns_rename, //pi/hitl/harness:stable_identity)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "incomplete",
       "entity": "PR-17",
-      "message": "23/29 passed; 6 not run (//pi/hitl/harness:mesh_imu_share, //pi/hitl/harness:mesh_neighbour, //pi/hitl/harness:mesh_topic_pub)",
+      "message": "22/30 passed; 8 not run (//pi/hitl/harness:fx_debug_netstack, //pi/hitl/harness:mesh_imu_share, //pi/hitl/harness:mesh_neighbour, //pi/hitl/harness:mesh_topic_pub)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -98368,26 +97832,26 @@
     {
       "kind": "incomplete",
       "entity": "PR-20",
-      "message": "31/33 passed; 2 not run (//pi/hitl/harness:led_capture_jit_netstack)",
+      "message": "30/34 passed; 4 not run (//pi/hitl/harness:led_capture_jit_netstack, //pi/hitl/harness:led_capture_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "incomplete",
       "entity": "PR-21",
-      "message": "10/12 passed; 2 not run (//pi/hitl/harness:tls_churn_netstack)",
+      "message": "7/15 passed; 8 not run (//pi/hitl/harness:p4_big_lamp, //pi/hitl/harness:preconnect_netstack, //pi/hitl/harness:tls_badmac_netstack, //pi/hitl/harness:tls_churn_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
-      "kind": "stale",
+      "kind": "incomplete",
       "entity": "PR-23",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
-      "route": "human-gate",
+      "message": "48/49 passed; 1 not run (//pi/hitl/harness:e2e_netstack)",
+      "route": "autonomous",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -98400,18 +97864,18 @@
     {
       "kind": "incomplete",
       "entity": "PR-26",
-      "message": "9/13 passed; 4 not run (//pi/hitl/harness:effect_store_netstack, //pi/hitl/harness:loaded_tls_netstack)",
+      "message": "8/14 passed; 6 not run (//pi/hitl/harness:effect_store_netstack, //pi/hitl/harness:loaded_tls_netstack, //pi/hitl/harness:mesh_reform_heap)",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "incomplete",
       "entity": "PR-27",
-      "message": "63/67 passed; 4 not run (//pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
+      "message": "62/68 passed; 6 not run (//pi/hitl/harness:fx_bench_groups_netstack, //pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "incomplete",
@@ -98424,10 +97888,18 @@
     {
       "kind": "incomplete",
       "entity": "PR-29",
-      "message": "31/35 passed; 4 not run (//pi/hitl/harness:improv_fresh_join, //pi/hitl/harness:upgrade_keeps_wifi)",
+      "message": "28/38 passed; 10 not run (//pi/hitl/harness:fast_rejoin, //pi/hitl/harness:improv_fresh_join, //pi/hitl/harness:improv_wrong_password, //pi/hitl/harness:rejoin_loop, //pi/hitl/harness:upgrade_keeps_wifi)",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-30",
+      "message": "25/27 passed; 2 not run (//pi/hitl/harness:rig_isolation)",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
     },
     {
       "kind": "under-verified",
@@ -98438,12 +97910,12 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
+      "kind": "incomplete",
       "entity": "PR-35",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
-      "route": "human-gate",
+      "message": "41/43 passed; 2 not run (//pi/hitl/harness:e2e_netstack)",
+      "route": "autonomous",
       "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "provided_level": "simulation"
     },
     {
       "kind": "incomplete",
@@ -98478,6 +97950,14 @@
       "entity": "PR-37",
       "message": "lock entry \"appearance::default render settings match MapView's original constants\" of //web:appearance_test matched no case (//web:appearance_test ran without it); nearest existing case: \"appearance::default render settings match MapView's original constants, with a small glow\"",
       "route": "autonomous"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-38",
+      "message": "1/3 passed; 2 not run (//pi/hitl/harness:ble_rename)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
     },
     {
       "kind": "no-implementation",
@@ -98536,6 +98016,14 @@
       "entity": "PR-40",
       "message": "no source annotation implements it",
       "route": "autonomous"
+    },
+    {
+      "kind": "incomplete",
+      "entity": "PR-41",
+      "message": "12/18 passed; 6 not run (//pi/hitl/harness:flash_render_netstack, //pi/hitl/harness:relock_force_netstack, //pi/hitl/harness:save_freeze_netstack)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
     },
     {
       "kind": "no-implementation",
@@ -98691,12 +98179,11 @@
       "route": "autonomous"
     },
     {
-      "kind": "pyramid",
+      "kind": "unverified",
       "entity": "PR-55",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "message": "not run: //pi/hitl/harness:p4_eth_runtime",
+      "route": "human-gate",
+      "demanded_level": "hitl"
     },
     {
       "kind": "no-implementation",
@@ -99465,6 +98952,12 @@
     {
       "kind": "high-risk-open",
       "entity": "RISK-4",
+      "message": "high risk; mitigation is PARTIAL",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-5",
       "message": "high risk; mitigation is PARTIAL",
       "route": "human-gate"
     },
