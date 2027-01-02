@@ -17,6 +17,7 @@
 
 import { Button, Slider, toast } from "../kit";
 import type { Router, Screen } from "../app/router";
+import { editorLamp } from "../app/editorLamp";
 import { appState } from "../app/state";
 import { effectStore, type StoredEffect } from "../../store/effectStore";
 import { FxCompilerWorker } from "../../effects/editor/compiler";
@@ -81,6 +82,8 @@ export function PowerTransitionsScreen(_router: Router): Screen {
   let pendingSave = false;
   /** A flow step is open (not the overview): keep the lamp's session (appState.holdFlow). */
   let releaseHold: (() => void) | null = null;
+  /** The flow's lamp again, when it was lost meanwhile. */
+  let lampAgain: (() => Promise<unknown>) | null = null;
 
   const client = () => {
     const c = appState.client;
@@ -428,6 +431,7 @@ export function PowerTransitionsScreen(_router: Router): Screen {
       releaseHold = null;
     } else if (!releaseHold) {
       releaseHold = appState.holdFlow("power transition");
+      lampAgain = client() ? editorLamp() : null;
     }
   }
 
@@ -489,6 +493,15 @@ export function PowerTransitionsScreen(_router: Router): Screen {
       pendingSave = true; // runs when the lamp is back (bind)
       toast("The lamp is reconnecting: this will be saved as soon as it's back");
       render();
+      // Another phone has it, or the user disconnected: nothing else would ask for it.
+      if (appState.client === null && appState.status.state !== "connecting") {
+        void lampAgain?.().catch((e: unknown) => {
+          if (!pendingSave) return;
+          pendingSave = false;
+          toast(`Couldn't save: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+          render();
+        });
+      }
       return;
     }
     pendingSave = false;

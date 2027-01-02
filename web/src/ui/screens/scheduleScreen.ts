@@ -31,6 +31,7 @@
 
 import { Button, Field, Sheet, Slider, Switch, confirmDialog, toast } from "../kit";
 import type { Router, Screen } from "../app/router";
+import { editorLamp } from "../app/editorLamp";
 import { appState } from "../app/state";
 import { effectStore } from "../../store/effectStore";
 import type { StoredEffectInfoFlat } from "../../net/proto";
@@ -969,6 +970,7 @@ export function ScheduleScreen(_router: Router): Screen {
     if (!c) return;
     openLoopBuilderSheet({
       client: c as unknown as LoopBuilderClient,
+      lamp: editorLamp() as unknown as () => Promise<LoopBuilderClient>,
       loop: null,
       usedIds: (loops ?? []).map((x) => x.id),
       memberName,

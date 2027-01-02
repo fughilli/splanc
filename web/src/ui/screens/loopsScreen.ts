@@ -24,6 +24,7 @@ import type { ClientMessage } from "@ledmapper/protocol";
 import type { MeshStateInfo } from "../../net/mesh";
 import { meshMemberName } from "../../store/meshSession";
 import { nodeLabel } from "./meshModel";
+import { editorLamp } from "../app/editorLamp";
 import { LoopBuilder, type LoopBuilderClient } from "./loopBuilder";
 import { installPowerStyles } from "./power.css";
 import { installScheduleStyles } from "./schedule.css";
@@ -255,6 +256,7 @@ export function LoopEditScreen(_router: Router, idParam: string | undefined): Sc
       releaseHold = appState.holdFlow("loop");
       builder = LoopBuilder({
         client: c as unknown as LoopBuilderClient,
+        lamp: editorLamp() as unknown as () => Promise<LoopBuilderClient>,
         loop,
         usedIds: list.loops.map((l) => l.id),
         onDone: () => done(),
