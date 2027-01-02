@@ -417,6 +417,10 @@ def run(args: argparse.Namespace) -> int:
             d.res.scp_to([os.path.join(_HERE, "mesh_serial_bridge.py")])
             d.proc = None
             d.start(args.bridge_seconds)
+            # An erased lamp joins any open mesh in range. This run's are in none until the
+            # app makes theirs (the command holds until the lamp's next start).
+            d.send("MESH DISCOVER off")
+            d.cmd("MESH LEAVE", "ok", 6.0)
 
         ports: dict[str, int] = {}
 
