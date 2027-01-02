@@ -34,6 +34,11 @@ import type {
 } from "../../net/proto";
 import { CONTROLS_UNAVAILABLE_TEXT } from "../../net/uniformsGate";
 import { SocketClosedError } from "../../net/client";
+import { isReplaced, type EffectProgress } from "../../net/effectLane";
+import type { MeshStateInfo } from "../../net/mesh";
+import { meshMemberName } from "../../store/meshSession";
+import { progressWords } from "../effectProgress";
+import { nodeLabel } from "./meshModel";
 import { controlsFromSource } from "../../effects/controlsFromSource";
 import { installStoredEffectsStyles } from "./storedEffects.css";
 
@@ -50,6 +55,10 @@ export interface StoredEffectsClient {
   /** A committed set (persisted on the device: the opened effect boots with it). */
   setUniforms(values: UniformValueFlat[], commit?: boolean, deck?: number): boolean;
   readonly live: { setUniform(slot: number, value: number[], deck?: number): void };
+  /** How what was put on the lights is getting on (net/effectLane.ts). */
+  onEffectProgress?(fn: (p: EffectProgress) => void): () => void;
+  /** With the last mesh state read, for the other lamps' names. */
+  readonly meshState?: MeshStateInfo | null;
 }
 
 /** Quiet time after the last control move before the values are committed. */
@@ -139,6 +148,27 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
     let commitTimer: ReturnType<typeof setTimeout> | null = null;
     let busy = false;
     let controls = false;
+    /** How Play is getting on. */
+    let progress: string | null = null;
+    const unfollow = client.onEffectProgress?.((p) => {
+      if (p.effectId !== effectId || p.deck !== 0) {
+        // Something else took the lights.
+        if (p.deck === 0 && p.phase === "sent" && progress !== null) {
+          progress = null;
+          controls = false;
+          draw();
+        }
+        return;
+      }
+      if (p.phase === "failed" || p.phase === "replaced") progress = null;
+      else {
+        progress = progressWords(p, {
+          effect: displayName(find() ?? { name: "", effectId }), lamp: "this device",
+          nameOf: (n) => meshMemberName({ meshState: client.meshState ?? null }, n) ?? nodeLabel(n),
+        });
+      }
+      draw();
+    });
     /** A line in place of, or over, the controls. */
     let note = "";
     /** Only the controls moved here are known: save those, never the starting values. */
@@ -147,6 +177,7 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
     const toSave = (): UniformValueFlat[] => panel.values().filter((v) => !partial || moved.has(v.slot));
     const sheet = Sheet(displayName(first), {
       onClose: () => {
+        unfollow?.();
         if (commitTimer !== null) {
           clearTimeout(commitTimer);
           commitTimer = null;
@@ -181,9 +212,11 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
       if (!e) return;
       sheet.subtitle.textContent = storedEffectDetail(e);
       const isPlaying = playing(e) && controls;
+      // Who didn't take it has a line of its own, under the button.
+      const [label, ...missed] = (progress ?? (isPlaying ? "Playing on this device" : "Play on this device")).split(" · ");
       sheet.body.append(
         Button({
-          label: isPlaying ? "Playing on this device" : "Play on this device",
+          label: label!,
           variant: isPlaying ? "quiet" : "primary",
           block: true,
           icon: "play",
@@ -191,6 +224,13 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
           onClick: () => void play(),
         }),
       );
+      if (missed.length > 0) {
+        const p = document.createElement("p");
+        p.className = "muted stored-effect-note";
+        p.setAttribute("role", "status");
+        p.textContent = missed.join(" · ");
+        sheet.body.append(p);
+      }
       if (controls) {
         const cap = document.createElement("div");
         cap.className = "device-detail-cap stored-effect-controls-cap";
@@ -213,7 +253,7 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
       try {
         await what();
       } catch (e) {
-        toast(storeErrorText(e), { error: true });
+        if (!isReplaced(e)) toast(storeErrorText(e), { error: true });
       } finally {
         busy = false;
         draw();
@@ -247,7 +287,6 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
         panel.hydrate(u.current.map((x) => ({ slot: x.slot, value: x.value })));
         controls = true;
         store = normalizeStoredEffects(await client.listStoredEffects());
-        toast(`Playing ${displayName(find() ?? { name: "", effectId })}`);
       });
 
     const remove = async (): Promise<void> => {

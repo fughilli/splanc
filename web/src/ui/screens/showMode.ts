@@ -93,9 +93,11 @@ import type { UniformValueFlat } from "../../net/proto";
 import type { FixtureLayout } from "./effectFixturePreview";
 import { meshSectionModel, nodeLabel, type MeshSectionModel } from "./meshModel";
 import { deviceCanGateway, deviceHasMesh, isBridgeFirmware, MESH_TARGET_NODES_MAX } from "../../net/mesh";
-import { ServerErrorReply, UPLOAD_HELP_TOAST_MS, UploadUnansweredError, type LedMapperClient } from "../../net/client";
+import { ServerErrorReply, SocketClosedError, UPLOAD_HELP_TOAST_MS, UploadUnansweredError, type LedMapperClient } from "../../net/client";
+import { EffectNotPlayed, isReplaced, type EffectChoice } from "../../net/effectLane";
+import { progressWords } from "../effectProgress";
 import { ensureUnlocked, isMemberOf, type MeshAdminClient } from "../../net/meshAdmin";
-import { meshAllPref, meshSignerLookup } from "../../store/meshSession";
+import { meshAllPref, meshMemberName, meshSignerLookup } from "../../store/meshSession";
 import { meshStore } from "../../store/meshStore";
 import { mapStore } from "../../store/mapStore";
 import { deviceMap, learnDeviceMap, loadSceneLayout } from "../../store/previewMap";
@@ -113,6 +115,16 @@ interface DeckState {
   playing: boolean;
   /** Its program, for the preview; null when this library doesn't have it. */
   source: string | null;
+}
+
+/** How a cue is getting on, for its deck and its button. */
+interface CueState {
+  id: string;
+  name: string;
+  text: string;
+  busy: boolean;
+  error?: boolean;
+  choice: EffectChoice;
 }
 
 const EMPTY_DECK: DeckState = { effectId: null, name: "", playing: false, source: null };
@@ -180,7 +192,7 @@ export function ShowModeScreen(_router: Router): Screen {
       if (id !== null) throw new Error("the deck isn't empty");
       // The position on screen may not have been sent yet (see restFader).
       c.sendCrossfade(crossfade, mode);
-      await c.submitEffect(BLACK_ID, r.bytecode, true, deck);
+      await c.submitEffect(BLACK_ID, r.bytecode, true, deck, false, { choice: c.effectBackground(deck) });
     },
     onChange: () => {
       showBlack();
@@ -743,6 +755,10 @@ export function ShowModeScreen(_router: Router): Screen {
       previews.setFader(crossfade, mode);
     }
     peers.hold(true);
+    for (const d of [0, 1] as const) {
+      const s = cueing_[d];
+      showCue(d, s?.busy ? { ...s, text: `${s.name} didn't play: the connection was lost`, busy: false, error: true } : null);
+    }
     empties.reset();
     showBlack();
     unread.fill(true);
@@ -754,6 +770,38 @@ export function ShowModeScreen(_router: Router): Screen {
   ) as [ReturnType<typeof KeypointStrip>, ReturnType<typeof KeypointStrip>];
 
   const cueSeq: [number, number] = [0, 0];
+  /** How the last cue to each deck is getting on. */
+  const cueing_: [CueState | null, CueState | null] = [null, null];
+  const cueButtons = new Map<HTMLButtonElement, { deck: 0 | 1; id: string }>();
+  function showCue(deck: 0 | 1, s: CueState | null): void {
+    cueing_[deck] = s;
+    deckCards[deck]!.update();
+    for (const b of cueButtons.keys()) paintCue(b);
+  }
+  function paintCue(b: HTMLButtonElement): void {
+    const { deck, id } = cueButtons.get(b)!;
+    const s = cueing_[deck];
+    const busy = s?.busy === true && s.id === id;
+    b.classList.toggle("is-busy", busy);
+    b.setAttribute("aria-busy", String(busy));
+  }
+  /** The client whose progress shows here. */
+  let following: LedMapperClient | null = null;
+  let unfollow: (() => void) | null = null;
+  function followProgress(c: LedMapperClient): void {
+    if (following === c) return;
+    unfollow?.();
+    following = c;
+    unfollow = c.onEffectProgress((p) => {
+      const s = cueing_[p.deck];
+      if (!s || s.choice !== p.choice || p.phase === "failed" || p.phase === "replaced") return;
+      const text = progressWords(p, {
+        effect: s.name, lamp: c.welcome?.deviceName || "this lamp",
+        nameOf: (n) => meshMemberName(c, n) ?? nodeLabel(n), on: "On",
+      });
+      showCue(p.deck, { ...s, text, busy: p.phase !== "sent" });
+    });
+  }
   /** The open question about cueing to a deck that is on the lights. */
   let asking: { deck: 0 | 1; id: string; answer: (ok: boolean) => void } | null = null;
   async function sureToCue(deck: 0 | 1, e: StoredEffect): Promise<boolean> {
@@ -783,13 +831,24 @@ export function ShowModeScreen(_router: Router): Screen {
 
   async function cueDeck(deck: 0 | 1, e: StoredEffect): Promise<boolean> {
     if (!(await sureToCue(deck, e))) return false;
+    const c = appState.client;
+    // The tap counts from here: a newer one takes its place, however long this one takes.
+    const choice = c?.isConnected ? c.chooseEffect(deck) : null;
+    const show = (text: string, more: Partial<CueState> = {}): void => {
+      if (choice?.current) showCue(deck, { id: e.id, name: e.name, text, busy: false, choice, ...more });
+    };
+    if (c && choice) {
+      followProgress(c);
+      show("Starting…", { busy: true });
+    }
     const r = await compiler.compile(e.source);
+    if (choice && !choice.current) return false;
     if (!r.ok) {
-      toast(`"${e.name}" has compile errors`, { error: true });
+      if (choice) show(`${e.name} has an error`, { error: true });
+      else toast(`"${e.name}" has compile errors`, { error: true });
       return false;
     }
-    const c = appState.client;
-    if (!c?.isConnected) {
+    if (!c?.isConnected || !choice) {
       setDeck(deck, { effectId: e.id, name: e.name, playing: true, source: e.source }, true, r.uniforms);
       return true;
     }
@@ -799,24 +858,31 @@ export function ShowModeScreen(_router: Router): Screen {
       if (groupWarns) toastGroupWarnings(groupWarns);
       deviceEffects.markSent(deviceStore.activeId(), e.id);
       setDeck(deck, { effectId: e.id, name: e.name, playing: true, source: e.source }, true, r.uniforms);
-      toast(`Cued "${e.name}" → Deck ${deck === 0 ? "A" : "B"}`);
       void strips[deck].refresh(); // this effect's keypoints, off the device
     };
     try {
       groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
       const other = deck === 0 ? 1 : 0;
       if (isEmpty(other) && canBlack(other)) await empties.fill(other); // or this deck shows at full until then
-      await empties.cue(deck, () => c.submitEffect(e.id, r.bytecode, true, deck));
+      await empties.cue(deck, () => c.submitEffect(e.id, r.bytecode, true, deck, false, { choice }));
+      if (appState.client !== c) return false;
       cued();
       return true;
     } catch (err) {
+      if (isReplaced(err)) return false;
       if (err instanceof UploadUnansweredError) {
+        show("No answer", { error: true });
         toast(err.message, { error: true, ms: UPLOAD_HELP_TOAST_MS, until: err.late });
         // The lamp loaded it after all: say so, unless a newer cue reports for itself.
         void err.late.then(() => {
-          if (cue === cueSeq[deck] && appState.client === c && c.isConnected) cued();
+          if (cue === cueSeq[deck] && appState.client === c && c.isConnected) {
+            cued();
+            show(`On ${c.welcome?.deviceName || "this lamp"}`);
+          }
         });
-      } else toast(`Cue failed: ${String(err)}`, { error: true });
+      } else if (!(err instanceof SocketClosedError)) {
+        show(err instanceof EffectNotPlayed ? `${e.name} didn't play: the lamps were busy` : `${e.name} didn't play: ${err instanceof Error ? err.message : String(err)}`, { error: true });
+      }
       return false;
     }
   }
@@ -1061,12 +1127,20 @@ export function ShowModeScreen(_router: Router): Screen {
     const title = document.createElement("div");
     title.className = "show-deck-title";
     title.append(label, name, adjust[deck].toggle);
-    card.append(title, previews.decks[deck]);
+    const state = document.createElement("div");
+    state.className = "show-deck-state";
+    state.setAttribute("role", "status");
+    card.append(title, previews.decks[deck], state);
     const update = (): void => {
       const d = decks[deck];
       name.textContent = d.effectId ? d.name : "Empty";
       name.title = d.effectId ? d.name : "";
       name.classList.toggle("show-deck-name--empty", !d.effectId);
+      const s = cueing_[deck];
+      state.hidden = !connected();
+      if (state.textContent !== (s?.text ?? "")) state.textContent = s?.text ?? "";
+      state.classList.toggle("is-busy", s?.busy === true);
+      state.classList.toggle("is-error", s?.error === true);
     };
     return { card, update };
   }
@@ -1242,6 +1316,8 @@ export function ShowModeScreen(_router: Router): Screen {
       ev.stopPropagation();
       void cueDeck(deck, e);
     });
+    cueButtons.set(b, { deck, id: e.id });
+    paintCue(b);
     return b;
   }
 
@@ -1250,6 +1326,7 @@ export function ShowModeScreen(_router: Router): Screen {
     const showing = listKind === "effects";
     if (showing) tiles.reset();
     listEl.replaceChildren();
+    cueButtons.clear();
     moveBtn.disabled = library.length === 0;
     rowEls = [];
     if (library.length === 0) {
@@ -1846,6 +1923,8 @@ export function ShowModeScreen(_router: Router): Screen {
           void appState.client?.setEffect("", deck).catch(() => undefined);
         }
       }
+      unfollow?.();
+      unfollow = following = null;
       releaseTargets();
       sheet?.close();
       const locked = fixtures.map((f) => f.lamp ? lampOf.get(f.lamp) : f.connected ? deviceStore.active() : undefined)
