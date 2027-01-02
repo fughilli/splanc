@@ -138,4 +138,20 @@ inline Out window(State &s, const Hooks &h, uint32_t id, uint32_t seq, bool last
   return Out::kDone;
 }
 
+// The whole frame the window `p`/`n` would complete as the last one, without taking it, or null
+// (not the next window of the open upload, or no room). A single-window upload is `p` itself;
+// otherwise the window is copied into the buffer's room after what it holds: window() writes the
+// same bytes there when it takes it, and nothing reads past `total` before that (#2405: the
+// transport gate looks at a whole effect before it decides to hold it).
+inline const uint8_t *peek_last(State &s, uint32_t seq, int kind, const uint8_t *p, size_t n, size_t *len) {
+  if (seq == 0) {
+    *len = n;
+    return p;
+  }
+  if (!s.active || seq != s.next_seq || kind != s.kind || s.buf == nullptr || s.total + n > s.cap) return nullptr;
+  if (n > 0) memcpy(s.buf + s.total, p, n);
+  *len = s.total + n;
+  return s.buf;
+}
+
 }  // namespace lm_upload_ram

@@ -547,6 +547,21 @@ pub unsafe extern "C" fn lm_gm_effect_import_hash(frame: *const u8, len: usize) 
     Program::parse(m.fxb()).map_or(0, |p| p.import_hash())
 }
 
+/// Whether `frame` is a submit_effect whose handling reads nothing from the flash: no store
+/// write (`store: true`), no power transition (`power_slot`). main.cpp's transport gate lets it
+/// through while the fs writer writes (#2405, fs_gate.h).
+///
+/// # Safety
+/// `frame` valid for `len` bytes, or null.
+#[no_mangle]
+pub unsafe extern "C" fn lm_submit_effect_plain(frame: *const u8, len: usize) -> bool {
+    if frame.is_null() {
+        return false;
+    }
+    matches!(client_arm(core::slice::from_raw_parts(frame, len)),
+             Some(CArm::SubmitEffect(m)) if !m.store() && m.power_slot() == 0)
+}
+
 /// The last bake: its time (us), the longest since boot, LEDs, lanes, live slots, region
 /// bytes and the bake count (the serial log after an upload, the HITL bake-time check).
 ///

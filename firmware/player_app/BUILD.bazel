@@ -1358,6 +1358,16 @@ cc_test(
 # When mesh discovery pauses for a BLE central (#1360; mesh_glue.h discovery_central).
 # The RAM upload reassembly (upload_ram.h): sized to the upload, refusals answered.
 cc_test(
+    name = "fs_gate_test",
+    srcs = [
+        "fs_gate.h",
+        "fs_gate_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
+)
+
+cc_test(
     name = "upload_ram_test",
     srcs = [
         "upload_ram.h",
@@ -2356,6 +2366,7 @@ cc_library(
         "safe_start.cpp",
         "safe_start.h",
         "safe_start_core.h",
+        "fs_gate.h",
         "upload_ram.h",
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
@@ -3091,6 +3102,7 @@ P4_PLAYER_MODULES = select({
         "devlog_wire.h",
         "eth_p4.cpp",
         "eth_p4.h",
+        "fs_gate.h",
         "fs_room.h",
         "fs_write_core.h",
         "fs_write_queue.h",
@@ -3409,6 +3421,7 @@ cc_binary(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "fs_gate.h",
         "fs_room.h",
         "fs_write_core.h",
         "fs_write_queue.h",
@@ -3520,6 +3533,7 @@ cc_binary(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "fs_gate.h",
         "fs_room.h",
         "fs_write_core.h",
         "fs_write_queue.h",
@@ -4631,6 +4645,7 @@ py_test(
         "devlog_keep.h",
         "devlog_wire.h",
         "eth_p4.cpp",
+        "fs_gate.h",
         "fs_room.h",
         "fs_write_core.h",
         "fs_write_queue.h",
@@ -4680,6 +4695,7 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "fs_gate.h",
         "fs_room.h",
         "fs_write_core.h",
         "fs_write_queue.h",
