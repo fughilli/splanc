@@ -706,8 +706,9 @@ export function confirmDialog(opts: {
   cancelLabel?: string;
   danger?: boolean;
   trippy?: boolean;
-  /** Hands out a way to answer it from elsewhere (a MIDI button, leaving the page). */
-  onOpen?: (answer: (result: boolean) => void) => void;
+  /** Hands out a way to answer it from elsewhere (a MIDI button, leaving the page), and one to
+   * change its message while it is open. */
+  onOpen?: (answer: (result: boolean) => void, say: (message: string) => void) => void;
 }): Promise<boolean> {
   return new Promise((resolve) => {
     const scrim = document.createElement("div");
@@ -779,7 +780,11 @@ export function confirmDialog(opts: {
     }
     document.addEventListener("keydown", onKey);
     scrim.addEventListener("click", () => done(false));
-    opts.onOpen?.(done);
+    opts.onOpen?.(done, (message) => {
+      // A shorter message keeps its height: the buttons stay where the finger is.
+      msg.style.minHeight = `${msg.offsetHeight}px`;
+      msg.textContent = message;
+    });
   });
 }
 

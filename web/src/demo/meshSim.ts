@@ -49,6 +49,8 @@ interface SimFixture {
   oldKey?: number;
   /** `meshrejoin`: it has no site secret, so someone has to let it in. */
   asks?: boolean;
+  /** `meshsilent`: the mesh doesn't hear it until then (Date.now()). */
+  silentUntil?: number;
   /** A Splanc bridge (BRIDGE_FIRMWARE); fixtures leave it out. */
   firmware?: number;
   /** Not heard by the gateway before this (ms; a join takes a moment to go out). */
@@ -117,7 +119,7 @@ function stateOf(f: SimFixture): MeshStateInfo {
     sync: member ? syncOf(f) : 0,
     timeErrUs: 38,
     members: member
-      ? peers.map((o) => ({ node: o.node, rssi: o.rssi, seenMsAgo: 400, ...(o.firmware ? { firmware: o.firmware } : { fps: 80, firmware: versionHash("1.20.0") }), sync: syncOf(o), timeErrUs: 41 }))
+      ? peers.map((o) => ({ node: o.node, rssi: o.rssi, seenMsAgo: (o.silentUntil ?? 0) > Date.now() ? 95_000 : 400, ...(o.firmware ? { firmware: o.firmware } : { fps: 80, firmware: versionHash("1.20.0") }), sync: syncOf(o), timeErrUs: 41 }))
       : [],
     ...(member && f.session && nearbyOn
       ? {
@@ -270,7 +272,7 @@ function simClient(f: SimFixture): MeshFlowClient {
  * connected fixture was off while the mesh changed its key ("oldkey": alone on the old one;
  * "joining": still asking to be let in again; "cantjoin": it doesn't get in, and nobody has to
  * let it in). `miss`: Kitchen doesn't answer an effect change. */
-export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; recheck?: boolean; lowMemory?: boolean; away?: "oldkey" | "joining" | "cantjoin" | null; miss?: boolean }): Promise<void> {
+export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; silent?: boolean; recheck?: boolean; lowMemory?: boolean; away?: "oldkey" | "joining" | "cantjoin" | null; miss?: boolean }): Promise<void> {
   const client = appState.client;
   if (!client) return;
   for (const [name, , node, rssi, at] of FIXTURES) sims.push(await makeSim(name, node, rssi, at));
@@ -355,7 +357,7 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
   const rec = await meshStore.create("Home mesh");
   // With whole-mesh control on (`meshall`), a bridge to add or fixtures nearby to invite
   // (`meshnearby`), nobody is waiting to join.
-  for (let i = 0; i < (opts.all || opts.bridge || opts.nearby || opts.away ? 3 : 4); i++) {
+  for (let i = 0; i < (opts.all || opts.bridge || opts.nearby || opts.silent || opts.away ? 3 : 4); i++) {
     const f = sims[i]!;
     const conn = i === 0 ? (client as unknown as MeshFlowClient) : simClient(f);
     // Stair Rail gets only the admin key: it asks to join and the gateway lists it.
@@ -391,6 +393,13 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
     });
     learn();
     mapStore.subscribe(learn); // the samples may still be seeding
+  }
+  if (opts.silent) {
+    // Porch Arch is switched off and comes back after 40 s; Ana holds access to revoke.
+    sims[2]!.silentUntil = Date.now() + 40_000;
+    const key = new Uint8Array(65).fill(9);
+    key[0] = 4;
+    await meshStore.certifyKey(rec.meshId, key, "Ana");
   }
   if (opts.nearby) {
     // Stair Rail is in no mesh, heard by Kitchen over Wi-Fi; two more fixtures nobody has

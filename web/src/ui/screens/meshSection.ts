@@ -20,7 +20,7 @@ import { deviceCanGateway, deviceHasWayOut, isBridgeFirmware, MESH_GATEWAY_LAMPS
 import { admitPending, canInvite, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, leaveMeshAsAdmin, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
-import { cantJoinLine, meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, checkAgain, CHECK_FOR_MS, inviteExpired, withInvites, OlderKeyWait, type InviteTry, type MeshListenNote, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
+import { cantJoinLine, keyChangeWarning, lampsNotAnswering, meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, checkAgain, CHECK_FOR_MS, inviteExpired, withInvites, OlderKeyWait, type InviteTry, type MeshListenNote, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
 import { installMeshStyles } from "./meshUi.css";
 import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
@@ -342,14 +342,54 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     return box;
   };
 
+  /** Ask before the mesh changes its keys, naming the lamps that would miss it. The list follows
+   * the mesh while the question is open, so it shows when a lamp is back. */
+  const confirmKeyChange = async (
+    rec: MeshRecord,
+    q: { title: string; message: string; confirmLabel: string },
+    except = 0,
+  ): Promise<boolean> => {
+    const silent = async (): Promise<string[] | null> => {
+      const s = await client.getMesh().catch(() => null);
+      return s && lampsNotAnswering(s, rec, except);
+    };
+    const first = await silent();
+    let warned = !first || first.length > 0;
+    const full = (names: string[] | null): string => {
+      warned ||= !names || names.length > 0;
+      const more = !names
+        ? "A lamp that is off now misses the new keys and has to be removed from the mesh and added again. Switch them all on first."
+        : keyChangeWarning(names) || (warned ? "Every lamp of this mesh answers now." : "");
+      return more ? `${q.message}\n\n${more}` : q.message;
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let open = true;
+    try {
+      return await confirmDialog({
+        ...q,
+        message: full(first),
+        danger: true,
+        onOpen: (_answer, say) => {
+          const again = async (): Promise<void> => {
+            const names = await silent();
+            if (!open) return;
+            if (names) say(full(names)); // no answer: what it said before stays
+            timer = setTimeout(() => void again(), POLL_MS);
+          };
+          timer = setTimeout(() => void again(), POLL_MS);
+        },
+      });
+    } finally {
+      open = false;
+      clearTimeout(timer);
+    }
+  };
+
   const revokePerson = async (btn: HTMLButtonElement, rec: MeshRecord, keyHash: string, label: string): Promise<void> => {
-    const ok = await confirmDialog({
+    const ok = await confirmKeyChange(rec, {
       title: `Revoke ${label}'s access?`,
-      message:
-        "The mesh changes its keys and every fixture stops taking their commands within a minute. " +
-        "Fixtures that are off right now miss the new keys and need adding again.",
+      message: "The mesh changes its keys and every fixture stops taking their commands within a minute.",
       confirmLabel: "Revoke",
-      danger: true,
     });
     if (!ok) return;
     await act(btn, async () => {
@@ -766,14 +806,17 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
         variant: "quiet",
         onClick: () =>
           void (async () => {
-            const ok = await confirmDialog({
-              title: `Block ${row.name} for good?`,
-              message:
-                "For a lost or given-away fixture. The mesh changes its keys and this fixture can never rejoin, even with a reset. " +
-                "Its mesh turns useless within a minute; the others keep playing.",
-              confirmLabel: "Block for good",
-              danger: true,
-            });
+            const ok = await confirmKeyChange(
+              rec,
+              {
+                title: `Block ${row.name} for good?`,
+                message:
+                  "For a lost or given-away fixture. The mesh changes its keys and this fixture can never rejoin, even with a reset. " +
+                  "Its mesh turns useless within a minute; the others keep playing.",
+                confirmLabel: "Block for good",
+              },
+              row.node,
+            );
             if (!ok) return;
             await act(block, async () => {
               const signer = await meshStore.signer(rec.meshId);
