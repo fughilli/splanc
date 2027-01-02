@@ -6,8 +6,9 @@
 #          and warms the fugstudio Cachix; publishes nothing.
 #   tag pi-bridge-vX.Y.Z
 #       -> images + flasher installers, attached to the GitHub Release
-#          pi-bridge-vX.Y.Z (created here, never marked "latest" so the repo's
-#          firmware/app releases keep that slot):
+#          pi-bridge-vX.Y.Z (created here as a PRERELEASE, which the flasher doesn't
+#          offer, and never marked "latest" so the repo's firmware/app releases keep
+#          that slot):
 #            splanc-bridge-<board>-X.Y.Z.img.zst (+ .sha256)   board: pi5 pi4 pi3 zero2w
 #            Splanc-Bridge-Flasher-X.Y.Z-{mac-arm64,mac-x64}.dmg, -win-x64.exe,
 #            -linux-x86_64.AppImage
@@ -17,9 +18,12 @@
 #          release`, the only job that sees BRIDGE_NIX_SIGNING_KEY) signs it and
 #          flattens it into release assets; `ota-publish` puts them in the
 #          prerelease pi-bridge-ota-vX.Y.Z (one asset per NAR +
-#          bridge-system-<board>-X.Y.Z.json) and re-points the channel pointers
-#          bridge-system-<board>.json in the prerelease `pi-bridge-ota` (what
-#          bridges poll). No secret: nothing is signed or published, nothing fails.
+#          bridge-system-<board>-X.Y.Z.json). No secret: nothing is signed or
+#          published, nothing fails.
+#          Nothing is offered to users yet: the channel bridges poll
+#          (bridge-system-<board>.json in the prerelease `pi-bridge-ota`) still names
+#          the version before. The workflow "Open a release" moves it after the tests
+#          and the owner's yes (docs/agent-bridge-release.md).
 #   workflow_dispatch
 #       -> the same builds on any branch, as run artifacts (pick boards; the
 #          flasher and VM test are optional). Give `tag` to attach to that
@@ -341,7 +345,7 @@ jobs:
 
           The flasher is not code-signed yet: on macOS, open it once via System Settings > Privacy & Security > Open Anyway; on Windows, SmartScreen > More info > Run anyway.
           EOF
-            gh release create "$TAG" -R "$REPO" --title "Splanc bridge $VERSION" --notes-file notes.md --latest=false --verify-tag
+            gh release create "$TAG" -R "$REPO" --title "Splanc bridge $VERSION" --notes-file notes.md --prerelease --latest=false --verify-tag
           fi
           for f in assets/*; do
             for attempt in 1 2 3 4 5; do
@@ -433,21 +437,18 @@ jobs:
 
   # The full-system OTA (pi/bridge/README.md, "System updates"): every board's
   # signed NARs (deduplicated: they're named by content hash) + manifests into
-  # the prerelease pi-bridge-ota-vX.Y.Z, then the channel pointers in
-  # `pi-bridge-ota` (which bridges poll) re-pointed at them. Only after the
-  # image release itself is out, and only for boards whose OTA was signed.
+  # the prerelease pi-bridge-ota-vX.Y.Z. Only after the image release itself is made,
+  # and only for boards whose OTA was signed. The channel bridges poll is left alone:
+  # open-release.yaml moves it.
   ota-publish:
     needs: [setup, ota-sign, publish]
     if: >-
       always() && needs.ota-sign.outputs.signed == 'true' && needs.publish.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          sparse-checkout: pi/bridge/image/splanc_image
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { path: ota, pattern: ota-signed, merge-multiple: true }
-      - name: Publish the OTA release + re-point the channel
+      - name: Publish the OTA release (not on the channel yet)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.setup.outputs.version }}
@@ -482,16 +483,4 @@ jobs:
           files=(ota/*.nar*)
           for ((i = 0; i < ${#files[@]}; i += 50)); do upload "$tag" "${files[@]:i:50}"; done
           upload "$tag" "${manifests[@]}"
-          # Channel: bridge-system-<board>.json -> this release's manifest.
-          if ! gh release view pi-bridge-ota -R "$REPO" >/dev/null 2>&1; then
-            gh release create pi-bridge-ota -R "$REPO" --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "Splanc bridge OTA channel" \
-              --notes "Pointers (bridge-system-<board>.json) to the current pi-bridge-ota-v* system release; bridges poll these. Re-pointing one is how a release is rolled back (pi/bridge/README.md)."
-          fi
-          mkdir -p ptr
-          for m in "${manifests[@]}"; do
-            b="$(basename "$m" "-$VERSION.json")"
-            PYTHONPATH=pi/bridge/image python3 -m splanc_image.sysrelease pointer --manifest "$m" \
-              --manifest-url "https://github.com/$REPO/releases/download/$tag/$(basename "$m")" --out "ptr/$b.json"
-          done
-          upload pi-bridge-ota ptr/*.json
+          echo "Bridges aren't offered $VERSION yet: docs/agent-bridge-release.md" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -295,6 +295,26 @@ class Workflows(unittest.TestCase):
             got = self.sh("release.yaml", name, there=there, GITHUB_REF_NAME="agent-v1.20.1")
             self.assertEqual(got[0], code, got)
 
+    def test_a_bridge_tag_makes_prereleases_and_leaves_the_channel_alone(self):
+        name = "Create the release (if needed) and upload, with retries"
+        env = {"TAG": "pi-bridge-v1.5.0", "VERSION": "1.5.0"}
+        code, calls, out = self.sh("pi-bridge-image.yml", name, ["assets/a.img.zst"], **env)
+        self.assertEqual(code, 0, out)
+        made = [c for c in calls if c.startswith("release create")]
+        self.assertEqual(len(made), 1)
+        self.assertIn("release create pi-bridge-v1.5.0 ", made[0])
+        self.assertIn(" --prerelease --latest=false ", made[0])
+
+        name = "Publish the OTA release (not on the channel yet)"
+        files = ["ota/1.nar.zst"] + [f"ota/bridge-system-{b}-1.5.0.json" for b in ro.BOARDS]
+        code, calls, out = self.sh("pi-bridge-image.yml", name, files, VERSION="1.5.0")
+        self.assertEqual(code, 0, out)
+        self.assertEqual({c.split()[2] for c in calls}, {"pi-bridge-ota-v1.5.0"})
+        self.assertIn(" --prerelease ", next(c for c in calls if "release create" in c))
+        sent = " ".join(c for c in calls if "release upload" in c)
+        for f in files:
+            self.assertIn(f, sent)
+
     def test_opening_is_started_by_hand_only(self):
         with open(os.path.join(WORKFLOWS, "open-release.yaml")) as f:
             text = f.read()
