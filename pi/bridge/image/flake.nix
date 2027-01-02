@@ -86,14 +86,18 @@
         };
 
       systems = lib.mapAttrs mkBridge boards;
+      # The released 1.4.0 pi3 system plus the HITL bridge DUT's module. Never released.
+      hitlSystems.pi3-hitl = systems.pi3.extendModules {
+        modules = [ ./nix/hitl.nix { splancBridge.hitl.enable = true; } ];
+      };
       bridgePkgs = pkgs.callPackage ./nix/packages.nix { };
     in
     {
-      nixosConfigurations = lib.mapAttrs' (k: v: lib.nameValuePair "splanc-bridge-${k}" v) systems;
+      nixosConfigurations = lib.mapAttrs' (k: v: lib.nameValuePair "splanc-bridge-${k}" v) (systems // hitlSystems);
 
       packages.${system} =
-        lib.mapAttrs' (k: v: lib.nameValuePair "image-${k}" v.config.system.build.sdImage) systems
-        // lib.mapAttrs' (k: v: lib.nameValuePair "toplevel-${k}" v.config.system.build.toplevel) systems
+        lib.mapAttrs' (k: v: lib.nameValuePair "image-${k}" v.config.system.build.sdImage) (systems // hitlSystems)
+        // lib.mapAttrs' (k: v: lib.nameValuePair "toplevel-${k}" v.config.system.build.toplevel) (systems // hitlSystems)
         // {
           inherit (bridgePkgs) agentBundle pyEnv splancPy splash lgpio luma-core luma-oled;
           default = systems.pi5.config.system.build.sdImage;
