@@ -481,6 +481,7 @@ def run(args: argparse.Namespace) -> int:
                     time.sleep(1.0)
                 ids = {}
                 for d in duts:
+                    d.paths_on()
                     d.info3()
                     ids[d.label] = d.node_id
                 pending = {d.label for d in duts}

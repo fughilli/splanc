@@ -238,6 +238,7 @@ def run(args: argparse.Namespace) -> int:
                 p["info"] = {k: m.get(k) for k in ("phase", "id", "epoch", "persist")}
                 p["formed"] = p["error"] == "MESH_ADMIN_OK" and m.get("phase") == "member"
                 st["gw_id"] = int(m.get("id", "0"), 16)
+                d.paths_on()
 
             with phase("form") as p:
                 asyncio.run(form(p))
