@@ -1083,6 +1083,14 @@ static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, co
   return ok;
 }
 
+// The resume copy of the running effect (fx.pb, written in the background: no reply can carry
+// it) not saved: a "storage lost" event (kNotSaved; code 1 = storage full), once while the ring
+// holds it. The ring is in RTC memory, never the storage, so a full storage can't lose it too.
+static void fs_write_failed(const char *path, int err) {
+  if (strcmp(path, kEffectPath) == 0 && lm_incident_storage_lost)
+    lm_incident_storage_lost("fx.pb", lm_incident::kNotSaved, err == ENOSPC ? 1 : 0);
+}
+
 static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                             size_t more_len, int64_t t0) {
   const uint32_t c0 = self_cpu_us();
@@ -1114,13 +1122,16 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
       return false;
     case lm_fswrite::kOpen:
       Log().printf("littlefs: open %s for write failed\n", r.tmp);
+      fs_write_failed(path, r.err);
       return false;
     case lm_fswrite::kWrite:
       Log().printf("littlefs: write %s failed (w=%u/%u sync=%d)\n", r.tmp, (unsigned)r.written, (unsigned)r.len,
                    (int)r.synced);
+      fs_write_failed(path, r.err);
       return false;
     case lm_fswrite::kRename:
       Log().printf("littlefs: rename %s -> %s failed\n", r.tmp, path);
+      fs_write_failed(path, r.err);
       return false;
   }
   len = r.len;
