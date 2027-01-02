@@ -113,6 +113,10 @@ pub const DELIVER_CONNECT_US: i64 = 1_000_000;
 pub const DISCOVER_LINK_US: i64 = 12_000_000;
 /// A device is not linked for discovery again for this long.
 pub const RETRY_US: i64 = 120_000_000;
+/// After an attempt was cancelled, no other is asked for until the firmware reports it over, or
+/// for this long at most: the Bluetooth host ends every attempt itself by then (netstack hci.rs
+/// `CONNECT_LIMIT_MS`).
+pub const CANCEL_WAIT_US: i64 = 12_000_000;
 /// An invite's target is asked for a link again after this, if the first attempt ran out: one
 /// must not cost the whole invite (rig-1: it waited [`RETRY_US`]).
 pub const DELIVER_RETRY_US: i64 = 20_000_000;
@@ -399,6 +403,8 @@ pub struct BleLeg {
     /// A connection attempt: to whom, why, since when.
     pub connecting: Option<(Order, Why, i64)>,
     order: Option<Order>,
+    /// The last attempt was cancelled at this time and has not ended yet ([`CANCEL_WAIT_US`]).
+    cancelled_us: Option<i64>,
     pub now_us: i64,
     /// The last time this lamp opened a mesh frame that came from the air (the stack).
     pub last_air_us: i64,
@@ -442,6 +448,7 @@ impl BleLeg {
             link: None,
             connecting: None,
             order: None,
+            cancelled_us: None,
             now_us: 0,
             last_air_us: 0,
             tried: [(0, Why::Discover, i64::MIN / 2, 0); 4],
@@ -528,7 +535,7 @@ impl BleLeg {
 
     /// Up, or being set up: no other link may be asked for.
     pub fn busy(&self) -> bool {
-        self.link.is_some() || self.connecting.is_some()
+        self.link.is_some() || self.connecting.is_some() || self.cancelled_us.is_some()
     }
 
     /// This lamp accepts a link as peripheral now (the beacon's *linkable* bit).
@@ -572,8 +579,23 @@ impl BleLeg {
 
     /// Ask the firmware to close the link (or stop connecting).
     pub fn close(&mut self) {
-        if self.busy() {
+        if self.link.is_some() {
             self.order = Some(Order::Disconnect);
+        } else if self.connecting.is_some() {
+            self.cancel();
+        }
+    }
+
+    /// Give up the connection attempt. Until the firmware reports it over, this lamp is
+    /// [`busy`](Self::busy): a new attempt's order would replace the cancel, and the host
+    /// connects (and does not advertise) until it is cancelled.
+    fn cancel(&mut self) {
+        self.connecting = None;
+        if matches!(self.order, Some(Order::Connect { .. })) {
+            self.order = None; // never taken: nothing to cancel
+        } else {
+            self.order = Some(Order::Disconnect);
+            self.cancelled_us = Some(self.now_us);
         }
     }
 
@@ -619,6 +641,7 @@ impl BleLeg {
             (LinkRole::Peripheral, _) => (Why::Child, None),
         };
         self.order = None;
+        self.cancelled_us = None;
         self.link = Some(BleLink { role, why, addr, node, mac: None, rssi, up_us: now_us, last_rx_us: now_us, last_tx_us: now_us, rx: 0, tx: 0, ours: false, wait_from_us: now_us, proven_us: None, opened_us: now_us, closing: None });
         self.tokens = BURST_B;
         self.refill_us = now_us;
@@ -647,6 +670,7 @@ impl BleLeg {
         }
         self.connecting = None;
         self.order = None;
+        self.cancelled_us = None;
         if let Some(m) = self.mem.as_deref_mut() {
             m.reset();
         }
@@ -688,10 +712,12 @@ impl BleLeg {
                 if why == Why::Discover {
                     self.pause_until_s = ((now_us + DISCOVER_PAUSE_US) / 1_000_000) as u32;
                 }
-                self.connecting = None;
-                self.order = Some(Order::Disconnect);
+                self.cancel();
                 self.stats.connect_timeouts += 1;
             }
+        }
+        if self.cancelled_us.is_some_and(|t| now_us - t > CANCEL_WAIT_US) {
+            self.cancelled_us = None;
         }
         if let Some(l) = self.link.as_mut().filter(|_| inviting) {
             // The invite goes over this link, whatever it was made for, and the lamp joins over
@@ -1601,6 +1627,52 @@ mod tests {
         assert_eq!(a.take_stamp(), None, "the link went first");
     }
 
+    /// An attempt that ran out (or was given up) is cancelled before any other is asked for, in
+    /// whatever order the reasons come: the cancel is the firmware's next order even if another
+    /// link is wanted in the same pass, and none is asked for until the old attempt is over.
+    #[test]
+    fn a_cancel_is_never_replaced_by_the_next_attempt() {
+        for first in [Why::Discover, Why::Deliver, Why::Parent] {
+            for second in [Why::Discover, Why::Deliver, Why::Parent] {
+                for (given_up, reported) in [(false, true), (false, false), (true, true), (true, false)] {
+                    let case = format!("{first:?} then {second:?}, given up {given_up}, reported {reported}");
+                    let mut a = lamp(A).ble;
+                    assert!(a.request(0, [9; 6], 0x2002, first));
+                    assert!(matches!(a.take_order(), Some(Order::Connect { .. })));
+                    let t = CONNECT_TIMEOUT_US + 1;
+                    if given_up {
+                        a.close();
+                    } else {
+                        a.poll(t, false, false, false);
+                    }
+                    assert!(!a.request(t, [7; 6], 0x3003, second), "{case}");
+                    assert_eq!(a.take_order(), Some(Order::Disconnect), "{case}");
+                    assert!(a.busy() && !a.linkable(), "{case}");
+                    a.poll(t + 1_000_000, false, false, false);
+                    assert!(!a.request(t + 1_000_000, [7; 6], 0x3003, second), "{case}");
+                    assert_eq!(a.take_order(), None, "{case}");
+                    // Over: as soon as the firmware says so, or after CANCEL_WAIT_US.
+                    let mut end = t + 1_000_001;
+                    if reported {
+                        a.link_down(end);
+                    } else {
+                        end = t + CANCEL_WAIT_US + 1;
+                        a.poll(end, false, false, false);
+                    }
+                    assert!(!a.busy(), "{case}");
+                    let end = end.max(a.pause_until_s as i64 * 1_000_000);
+                    assert!(a.request(end, [7; 6], 0x3003, second), "{case}");
+                    assert!(matches!(a.take_order(), Some(Order::Connect { addr: [7, ..], .. })), "{case}");
+                }
+            }
+        }
+        // Given up before the firmware took it: nothing to cancel.
+        let mut a = lamp(A).ble;
+        a.request(0, [9; 6], 0x2002, Why::Deliver);
+        a.close();
+        assert_eq!((a.take_order(), a.busy()), (None, false));
+    }
+
     #[test]
     fn links_time_out_and_close_when_done() {
         let mut a = lamp(A);
@@ -1609,6 +1681,7 @@ mod tests {
         assert!(matches!(a.ble.take_order(), Some(Order::Connect { gentle: true, .. })));
         a.ble.poll(CONNECT_TIMEOUT_US + 1, false, false, false);
         assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
+        a.ble.link_down(CONNECT_TIMEOUT_US + 1);
         assert!(!a.ble.busy());
         assert!(a.ble.tried_recently(0x2002, Why::Discover, CONNECT_TIMEOUT_US + 1));
         assert!(!a.ble.tried_recently(0x2002, Why::Deliver, CONNECT_TIMEOUT_US + 1), "per reason");
@@ -1622,6 +1695,7 @@ mod tests {
         assert_eq!(a.ble.take_order(), None);
         a.ble.poll(t + DELIVER_CONNECT_US + 1, false, false, false);
         assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
+        a.ble.link_down(t + DELIVER_CONNECT_US + 1);
         let copies: i64 = (0..crate::stack::RESEND_TRIES as u32).map(|k| crate::stack::RESEND_US << k).sum();
         assert!(DELIVER_CONNECT_US + 100_000 < copies);
         assert!(a.ble.tried_within(0x2002, Why::Deliver, t + DELIVER_CONNECT_US + 1, DELIVER_RETRY_US));

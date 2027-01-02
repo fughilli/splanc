@@ -11,7 +11,7 @@
 import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { Button, IconButton, Sheet, SheetField, confirmDialog, toast } from "../kit";
 import { UniformPanel } from "../../effects/editor/uniform-panel";
-import { withDeviceLock } from "../../effects/devicePerf";
+import { deviceGate } from "../../effects/devicePerf";
 import { friendlyUniformName } from "../../effects/quickPlay";
 import { deviceEffects } from "../../store/deviceEffects";
 import { deviceStore } from "../../store/deviceStore";
@@ -20,7 +20,10 @@ import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/eff
 import type { FxCompiled } from "../../fx/preview";
 import { appState } from "../app/state";
 import { UploadUnansweredError, type LedMapperClient } from "../../net/client";
-import { meshPeers } from "../../net/mesh";
+import { EffectNotPlayed, WAIT_MS } from "../../net/effectLane";
+import { meshMemberName } from "../../store/meshSession";
+import { progressWords } from "../effectProgress";
+import { nodeLabel } from "./meshModel";
 import { openDeviceSheet } from "./deviceSheet";
 import { openFolderPicker } from "./folders";
 import { installEffectsHomeStyles } from "./effectsHome.css";
@@ -56,6 +59,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
     desktop: "details",
     onClose: () => {
       disposed = true;
+      playback?.stop?.();
       unsub();
     },
   });
@@ -99,12 +103,12 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
     },
   );
 
-  let current = e;
+  let shown = e;
   const builtin = isBuiltinEffect(e.id);
   sheet.actions.append(
     IconButton("edit", {
       title: "Rename effect",
-      onClick: () => openLibraryTextEditor("Rename effect", "Effect name", current.name, (name) =>
+      onClick: () => openLibraryTextEditor("Rename effect", "Effect name", shown.name, (name) =>
         updateDetails(effectStore.rename(e.id, name || "Untitled effect")),
       ),
     }),
@@ -122,12 +126,12 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
     sheet.fields.replaceChildren(SheetField({
       label: "Folder",
       icon: "folder",
-      value: current.folder ?? "",
+      value: shown.folder ?? "",
       emptyLabel: "Add folder",
       onClick: () => void effectStore.folders().then((existing) => {
         if (disposed) return;
         openFolderPicker({
-          current: current.folder ?? "",
+          current: shown.folder ?? "",
           existing,
           onPick: (folder) => void updateDetails(effectStore.setFolder(e.id, folder))
             .catch(() => toast("Couldn’t move the effect", { error: true })),
@@ -138,9 +142,9 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
       sheet.fields.append(SheetField({
         label: "Tags",
         icon: "tag",
-        value: current.tags.map((tag) => `#${tag}`).join(" "),
+        value: shown.tags.map((tag) => `#${tag}`).join(" "),
         emptyLabel: "Add tags",
-        onClick: () => openLibraryTextEditor("Edit tags", "Tags (space-separated)", current.tags.join(" "), (tags) =>
+        onClick: () => openLibraryTextEditor("Edit tags", "Tags (space-separated)", shown.tags.join(" "), (tags) =>
           updateDetails(effectStore.setTags(e.id, tags.split(/\s+/))),
         ),
       }));
@@ -151,15 +155,15 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
     await onChange();
     const saved = await effectStore.get(e.id);
     if (!saved || disposed) return;
-    current = saved;
-    sheet.title.textContent = current.name;
+    shown = saved;
+    sheet.title.textContent = shown.name;
     renderFields();
   }
   renderFields();
   async function remove(): Promise<void> {
     const ok = await confirmDialog({
       title: "Delete effect",
-      message: `Delete “${current.name}”? This cannot be undone.`,
+      message: `Delete “${shown.name}”? This cannot be undone.`,
       confirmLabel: "Delete",
       danger: true,
     });
@@ -199,17 +203,32 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
     }));
   };
 
-  type Playback = { client: LedMapperClient; pending: boolean };
+  type Playback = { client: LedMapperClient; pending: boolean; played: boolean; at: number; stop?: () => void };
   let playback: Playback | undefined;
+  /** The lamp went before the effect played on it. */
+  let lost: Playback | undefined;
 
   async function play(attempt: Playback): Promise<void> {
     const c = attempt.client;
-    const current = (): boolean => !disposed && playback === attempt && appState.client === c && c.isConnected;
-    if (!current() || attempt.pending) return;
+    const here = (): boolean => appState.client === c && c.isConnected;
+    if (disposed || playback !== attempt || !here() || attempt.pending) return;
+    // The tap counts from here: a newer one takes its place, closing the sheet doesn't.
+    const choice = c.chooseEffect();
+    const current = (): boolean => choice.current && here();
     const devId = deviceStore.activeId();
     attempt.pending = true;
+    attempt.at = Date.now();
     actionSlot.replaceChildren();
     setStatus("connecting", `Starting on ${fixtureName()}…`);
+    attempt.stop?.();
+    attempt.stop = c.onEffectProgress((p) => {
+      if (p.choice !== choice || disposed) return;
+      const words = progressWords(p, {
+        effect: shown.name, lamp: fixtureName(), nameOf: (n) => meshMemberName(c, n) ?? nodeLabel(n),
+      });
+      if (p.phase === "sent") setStatus((p.missed?.length ?? 0) > 0 ? "connecting" : "connected", words);
+      else if (p.phase === "waiting" || p.phase === "starting") setStatus("connecting", words);
+    });
     let playing: (() => void) | undefined;
     let lateAnswer: (() => void) | undefined;
     try {
@@ -217,6 +236,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
       if (!current()) return;
       if (!r.ok) {
         setStatus("error", "This effect has an error. Open it in the editor to fix it.");
+        if (disposed) toast(`“${shown.name}” has an error`, { error: true });
         return;
       }
       panel.setManifest(r.uniforms);
@@ -230,11 +250,10 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
         nowPlaying.set(devId, e.id);
       };
       playing = (): void => {
+        attempt.played = true;
+        if (disposed) return;
         toastGroupWarnings(groupWarns);
         adjust.hidden = false;
-        // Whole-mesh control (mesh M6): every member switched with it.
-        const peers = c.meshRelays ? meshPeers(c.meshState).length : 0;
-        setStatus("connected", peers ? `Playing on ${fixtureName()} + ${peers} fixture${peers === 1 ? "" : "s"}` : `Playing on ${fixtureName()}`);
       };
       lateAnswer = (): void => {
         // The lamp loaded it after all. A second try under way reports for itself.
@@ -242,16 +261,19 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
         actionSlot.replaceChildren();
         loaded();
         playing?.();
+        setStatus("connected", `Playing on ${fixtureName()}`);
       };
-      await withDeviceLock(async () => {
-        if (!current()) return;
-        await c.submitEffect(e.id, r.bytecode, true);
-        if (current()) loaded();
-      });
+      await c.submitEffect(e.id, r.bytecode, true, undefined, false, { choice, gate: deviceGate });
       if (!current()) return;
+      loaded();
       playing();
     } catch (err) {
       if (!current()) return;
+      if (disposed) {
+        // Nobody sees this sheet any more.
+        toast(`“${shown.name}”: ${msg(err)}`, { error: true });
+        return;
+      }
       const help: HTMLElement[] = [];
       if (err instanceof UploadUnansweredError) {
         // The lamp stayed silent: a short status, and what to do right above the button.
@@ -261,12 +283,19 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
         p.textContent = err.message;
         help.push(p);
         void err.late.then(() => lateAnswer?.());
+      } else if (err instanceof EffectNotPlayed) {
+        setStatus("error", msg(err));
       } else {
         setStatus("error", `Couldn't start it on ${fixtureName()}: ${msg(err)}`);
       }
       actionSlot.replaceChildren(...help, Button({ label: "Try again", variant: "quiet", block: true, onClick: () => void play(attempt) }));
     } finally {
       attempt.pending = false;
+      // Something else was chosen, here or on another screen.
+      if (!choice.current && here() && !disposed && !attempt.played) {
+        setStatus("offline", "Not playing");
+        actionSlot.replaceChildren(Button({ label: "Play", variant: "quiet", block: true, onClick: () => void play(attempt) }));
+      }
     }
   }
 
@@ -276,11 +305,22 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
     if (client?.isConnected && appState.status.state === "connected") {
       if (playback?.client !== client) {
         adjust.hidden = true;
-        playback = { client, pending: false };
-        void play(playback);
+        const late = lost?.client === client && Date.now() - lost.at > WAIT_MS;
+        lost = undefined;
+        const next: Playback = { client, pending: false, played: false, at: Date.now() };
+        playback = next;
+        if (late) {
+          // It's back long after the tap: nothing starts by itself then.
+          setStatus("offline", "It didn't play: the connection was lost");
+          actionSlot.replaceChildren(Button({ label: "Try again", variant: "quiet", block: true, onClick: () => void play(next) }));
+          return;
+        }
+        void play(next);
       }
       return;
     }
+    if (playback && !playback.played) lost = playback;
+    playback?.stop?.();
     playback = undefined;
     adjust.hidden = true;
     if (appState.status.state === "connecting") {

@@ -254,17 +254,25 @@ so does putting the reference in the middle of the group.
 
 ## 6. App flow (`#/room`, Maps ▸ ⋯ ▸ Localize room…)
 
-1. **Pick**: fixtures (through the paired bridge when it answers, else the
-   known-devices list), the origin fixture, and the room name. Alternatively
-   "Adjust by hand", which skips straight to 4 with the stored poses.
+1. **Pick**: fixtures, the origin fixture, and the room name. The list has the fixtures
+   saved in the app and the paired bridge's, each once, and says how each is reached.
+   When every picked one is on the bridge, the capture goes through the bridge;
+   otherwise the app connects to one after the other (§2, (b)). A fixture the bridge has
+   in use is then reached through the bridge's own session, if the bridge passes lamp
+   messages on. Alternatively "Adjust by hand", which skips straight to 4 with the
+   stored poses.
 2. **Read**: each fixture's stored map, features, pose and capture profile.
    It blocks with the reason on: unreachable, no map, or firmware without
    `group_capture`.
+   A fixture that refuses the connection is tried for 25 s, because a lamp hands over
+   another app's idle session after 15 s.
 3. **Capture**:
    - it arms everyone on one epoch and opens the camera;
    - per-fixture chips count frames shared with a neighbour (goal 25);
    - a guide line names who still needs filming;
    - a live 3D inset re-solves every 2.5 s, warm-started.
+   - a fixture that couldn't be told to stop is named: it flashes on until
+     `stop_after_ms`.
 4. **Review**:
    - joint solve, re-anchored on the reference's stored pose if it has one;
    - per-fixture status / ±σ / px / warnings;
