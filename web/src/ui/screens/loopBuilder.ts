@@ -86,6 +86,8 @@ export interface LoopBuilderClient extends LoopClient {
 
 export interface LoopBuilderOpts {
   client: LoopBuilderClient;
+  /** The connection to save over (app/editorLamp.ts); default: `client`. */
+  lamp?: () => Promise<LoopBuilderClient>;
   /** The loop to edit; null for a new one. */
   loop: Loop | null;
   /** Loop ids already on the lamp (a new loop takes the lowest free). */
@@ -183,7 +185,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
   installPowerStyles();
   installScheduleStyles();
   installLoopStyles();
-  const c = opts.client;
+  let c = opts.client;
   const el = document.createElement("div");
   el.className = "lp-builder";
   const editing = opts.loop !== null;
@@ -877,6 +879,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     const o = isGroup() ? new GroupOutcome() : null;
     played = null;
     try {
+      if (opts.lamp) c = await opts.lamp();
       if (o) await readyForGroup(c);
       await storeMissing(o);
       await writeLoop(o);
@@ -904,6 +907,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     stopping = true;
     render();
     try {
+      if (opts.lamp) c = await opts.lamp();
       const msg = loopControlMessage("stop");
       let said = "Stopped. The lamp stays on the effect it was showing.";
       let missed = false;
@@ -939,6 +943,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     busy = true;
     render();
     try {
+      if (opts.lamp) c = await opts.lamp();
       const o = isGroup() ? new GroupOutcome() : null;
       if (o) await sendToGroup(c as GroupClient, { type: "delete_loop", id: draft.id } as unknown as ClientMessage, o);
       else {

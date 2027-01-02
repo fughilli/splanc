@@ -26,6 +26,16 @@ export interface LookPeer {
 export type OpenPeer = (dev: { id: string; wssUrl: string }) => LookPeer | null;
 
 export const NEWER_LOOK_EVERY_MS = 10_000;
+/** With nobody using the app, the lamp is asked only this often. Each question counts as use,
+ * and a lamp hands its one Wi-Fi session to a newcomer (another phone, the bridge) only after
+ * 15 s without any (firmware session_takeover.h). */
+export const UNUSED_EVERY_MS = 5 * 60_000;
+/** Nobody touched the app for this long: unused. */
+export const IN_USE_MS = 15_000;
+/** May a question nobody is waiting for go to the lamp now? */
+export function backgroundAskDue(now: number, usedAt: number, askedAt: number): boolean {
+  return now - usedAt < IN_USE_MS || now - askedAt >= UNUSED_EVERY_MS;
+}
 /** The same look has to be missing this long: an app on that lamp settles it at this one's next
  * announcement (every 45-60 s), and must not lose its connection to this one. */
 export const SETTLE_MS = 70_000;
@@ -52,24 +62,38 @@ export class MeshNewerLook {
   private client: LookClient | null = null;
   private seen: { id: string; atS: number; since: number; tried: number | null; tries: number; told: boolean } | null = null;
   private busy = false;
+  private askedAt = -Infinity;
 
   constructor(
     private readonly open: OpenPeer,
     private readonly now: () => number = () => Date.now(),
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
     private readonly unlock: (c: MeshAdminClient) => Promise<boolean> = (c) => ensureUnlocked(c, meshSignerLookup),
+    /** When the user last touched the app. */
+    private readonly usedAt: () => number = now,
   ) {}
 
   /** The connected lamp (null: none). */
   use(c: LookClient | null): void {
-    if (c !== this.client) this.seen = null;
+    if (c !== this.client) {
+      this.seen = null;
+      this.askedAt = -Infinity;
+    }
     this.client = c;
+  }
+
+  /** Ask now? At every tick while the app is used or a missed look is waited for. */
+  private due(): boolean {
+    const now = this.now();
+    const waiting = this.seen !== null && this.seen.tries === 0 && now - this.seen.since < SETTLE_MS + 2 * NEWER_LOOK_EVERY_MS;
+    return waiting || backgroundAskDue(now, this.usedAt(), this.askedAt);
   }
 
   async tick(): Promise<void> {
     const c = this.client;
-    if (this.busy || !c?.isConnected || !c.meshState?.member) return;
+    if (this.busy || !c?.isConnected || !c.meshState?.member || !this.due()) return;
     this.busy = true;
+    this.askedAt = this.now();
     try {
       const s = await c.getMesh();
       const rec = await meshStore.get((s.meshId ?? 0) >>> 0);

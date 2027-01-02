@@ -16,6 +16,7 @@
  */
 
 import { Button, Field, Sheet, Slider, confirmDialog } from "../kit";
+import { editorLamp } from "../app/editorLamp";
 import { appState } from "../app/state";
 import { effectStore, type StoredEffect } from "../../store/effectStore";
 import { deviceStore } from "../../store/deviceStore";
@@ -153,8 +154,12 @@ export async function openSceneEditor(opts: SceneEditorOpts): Promise<void> {
     ctx.lamps.find((l) => l.node === node)?.name || book.names[String(node)] || nodeLabel(node);
   const effectName = (id: string): string | undefined => fxById.get(id)?.name;
 
+  // Keeps the lamp's session while the scene is edited: it is saved over this connection.
+  const releaseHold = ctx.client ? appState.holdFlow("scene") : null;
+  const lamp = ctx.client && !opts.context ? (editorLamp() as unknown as () => Promise<NonNullable<SceneContext["client"]>>) : null;
   const sheet = Sheet(editing ? "Edit scene" : "New scene", {
     onClose: () => {
+      releaseHold?.();
       if (!finished) {
         finished = true;
         opts.onDone?.(null);
@@ -627,7 +632,8 @@ export async function openSceneEditor(opts: SceneEditorOpts): Promise<void> {
 
   // -- actions --------------------------------------------------------------------------
 
-  const deviceId = (): string | null => deviceStore.activeId();
+  const openedOn = deviceStore.activeId();
+  const deviceId = (): string | null => deviceStore.activeId() ?? openedOn;
   const unlock = (c: NonNullable<SceneContext["client"]>) => (): Promise<boolean> =>
     typeof c.getMesh === "function" && typeof c.meshAdmin === "function"
       ? ensureUnlocked(c as MeshAdminClient & object, meshSignerLookup)
@@ -647,8 +653,7 @@ export async function openSceneEditor(opts: SceneEditorOpts): Promise<void> {
     // Kept on this phone first: a lamp that refuses never loses the work.
     let rec = await sceneStore.put(draft);
     await sceneStore.putBook(book);
-    const c = ctx.client;
-    if (!c || otherMesh) {
+    if (!ctx.client || otherMesh) {
       busy = false;
       finished = true;
       opts.onDone?.(rec);
@@ -660,6 +665,7 @@ export async function openSceneEditor(opts: SceneEditorOpts): Promise<void> {
     render();
     const id = deviceId();
     try {
+      const c = lamp ? await lamp() : ctx.client;
       const failedSets =
         ctx.meshId && c.getMesh && c.meshAdmin
           ? await applyLampSets(c as MeshAdminClient, book, {
@@ -706,9 +712,9 @@ export async function openSceneEditor(opts: SceneEditorOpts): Promise<void> {
     if (!ok) return;
     busy = true;
     render();
-    const c = ctx.client;
     const id = deviceId();
     try {
+      const c = lamp && !otherMesh && draft.saved ? await lamp() : ctx.client;
       let o: GroupOutcome | null = null;
       if (c && !otherMesh && draft.saved) o = await deleteSceneOn(c, draft.id, sceneOnMesh(c) ? { unlock: unlock(c) } : {});
       if (c && !otherMesh && draft.saved) o = await noteMissed(c as Partial<GroupClient>, o, { item: "scene", itemId: draft.id, name: draft.name, deleted: true });
