@@ -252,6 +252,9 @@ pub struct Inviting {
     pub state: InviteState,
     /// How old its nonce was when it was sent (s).
     pub nonce_s: u8,
+    /// X was listed as being in no mesh: its entry in the gateway's session is from before it
+    /// left, and says nothing until X answers the grant anew (#2715).
+    pub old_entry: bool,
     pub since_ms: u32,
     pub next_ms: u32,
 }
@@ -259,7 +262,7 @@ pub struct Inviting {
 impl Inviting {
     pub fn new(target: NodeId, conn: usize, nonce_s: u8, now_us: i64, rnd: u32) -> Inviting {
         let now = ms(now_us);
-        let mut i = Inviting { target, conn: conn as u8, sends: 0, state: InviteState::Asking, nonce_s, since_ms: now, next_ms: now };
+        let mut i = Inviting { target, conn: conn as u8, sends: 0, state: InviteState::Asking, nonce_s, old_entry: false, since_ms: now, next_ms: now };
         i.sent(now_us, rnd);
         i
     }
@@ -285,7 +288,7 @@ impl Inviting {
 pub struct Delivery {
     pub cmd: InviteCmd,
     pub tries: u8,
-    /// When the command came, and the next try (ms of the local clock, wrapping).
+    /// When the command last came, and the next try (ms of the local clock, wrapping).
     since_ms: u32,
     next_ms: u32,
     /// Its tries went over a BLE link to the target (the air's tries may have gone to a
@@ -313,8 +316,10 @@ impl Delivery {
     }
 
     /// The gateway repeated the command: X is no member yet. Once its tries are used up, a few
-    /// more, over the air or a new link.
+    /// more, over the air or a new link. It may be the app's next invite with the same nonce, so
+    /// it is carried for its full time again.
     pub fn repeat(&mut self, now_us: i64, jitter_us: i64) {
+        self.since_ms = ms(now_us);
         if self.done() {
             self.tries = DELIVER_TRIES - REPEAT_TRIES;
             self.over_link = false;
@@ -446,10 +451,11 @@ mod tests {
         d.repeat(t, j);
         assert!(!d.due(t));
         assert_eq!((0..100).filter(|k| d.due(t + j + k * 100_000)).count(), REPEAT_TRIES as usize);
-        assert!(d.live(INVITE_FOR_US - 1_000, 0) && !d.live(INVITE_FOR_US, 0));
-        // Only what is heard after the command counts as the lamp having joined.
-        assert!(!d.heard_since(t, -1_000));
-        assert!(d.heard_since(t, 5_000_000));
+        // Carried for its full time from the last command on (#2715).
+        assert!(d.live(t + INVITE_FOR_US - 1_000, 0) && !d.live(t + INVITE_FOR_US, 0));
+        // Only what is heard after the last command counts as the lamp having joined.
+        assert!(!d.heard_since(t + 5_000_000, t - 1_000));
+        assert!(d.heard_since(t + 5_000_000, t + 1_000_000));
     }
 
     #[test]
