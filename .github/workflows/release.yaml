@@ -10,7 +10,8 @@
 #                       (docs/firmware-release.md).
 #   agent-vX.Y.Z     -> the agent bundle alone (splanc-agent-X.Y.Z.tgz), between
 #                       firmware releases; job `agent` says which firmware its
-#                       compiler matches. splanc.io then serves the newest bundle.
+#                       compiler matches. A PRERELEASE, offered to nobody, until the
+#                       workflow "Open a release" opens it (docs/agent-bridge-release.md).
 #   pi-vX.Y.Z        -> build the Pi 3 player SD image (.img.zst) + wiring README,
 #                       attach as Release assets.
 #   app-vX.Y.Z       -> record the release's feature-preview clips onto a draft
@@ -57,7 +58,8 @@ jobs:
   # Versions are one line shared with firmware-v*: an agent-v tag may not reuse a
   # firmware-v version (the firmware job refuses the reverse), and splanc.io stages
   # the newest bundle of either kind as /agent/latest.json (Studio-Fug/splanc.io
-  # scripts/stage-agent.mjs).
+  # scripts/stage-agent.mjs), prereleases left out: this job publishes one, so the bundle
+  # can be tested before anyone is offered it (docs/agent-bridge-release.md).
   agent:
     if: startsWith(github.ref, 'refs/tags/agent-v')
     runs-on: ubuntu-latest
@@ -173,10 +175,22 @@ jobs:
               echo "Its effect compiler and simulator are the same as firmware ${MATCH}'s."
             fi
             echo
-            echo "Bridges offer it once splanc.io republishes /agent/latest.json. Install anywhere: \`npx -y https://splanc.io/agent/splanc-agent.tgz\`."
+            echo "A prerelease is for testing and isn't offered to anyone. Once the release is open, splanc.io offers it within about half an hour. Install anywhere: \`npx -y https://splanc.io/agent/splanc-agent.tgz\`."
           } > _notes.md
 
-      - name: Publish Release
+      # A second run must not change files that were tested, or close an open release.
+      - name: Refuse a tag that already has a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -qxF "$GITHUB_REF_NAME" <<<"$tags"; then
+            echo "::error::$GITHUB_REF_NAME already has a release; its files don't change any more"
+            exit 1
+          fi
+
+      - name: Publish the prerelease
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -184,6 +198,7 @@ jobs:
             _assets/*.tgz.sha256
           body_path: _notes.md
           generate_release_notes: true
+          prerelease: true
           make_latest: false
           target_commitish: ${{ github.sha }}
 
