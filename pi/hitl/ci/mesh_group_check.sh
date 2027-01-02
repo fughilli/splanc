@@ -19,7 +19,8 @@ TESTS=(
 )
 CRASH=//pi/hitl/harness:mesh_ble_relay
 export HITL_PRIORITY=pr-ci HITL_BACKOFF=0
-export HITL_EXCLUDE_HOSTS=${HITL_EXCLUDE_HOSTS:-hitl-rig-3}
+# rig 4: ac58's #2772 P4 hold (one agent mesh hold per rig, main 16:30Z).
+export HITL_EXCLUDE_HOSTS=${HITL_EXCLUDE_HOSTS:-hitl-rig-3,hitl-rig-4}
 export HITL_DEADLINE=$(($(date +%s) + 150 * 60))
 
 run_set() { # $1 = label, rest = extra bazel flags
