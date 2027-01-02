@@ -125,8 +125,10 @@ def test_early_answer() -> None:
     other = {"type": "mesh", "result": {"opId": 8}}
     assert core.early_answer([{"type": "schedule_state"}, other], 7) is None
     assert core.early_answer([other, msg(460)], 7)["ok"]
-    assert not core.early_answer([msg(20)], 7)["ok"], "the window was missed"
-    assert not core.early_answer([msg(0, status="MESH_MEMBER_MISSING")], 7)["ok"]
+    missed = core.early_answer([msg(20)], 7)
+    assert not missed["ok"] and missed["late"], "the window was missed: worth another try"
+    lost = core.early_answer([msg(0, status="MESH_MEMBER_MISSING")], 7)
+    assert not lost["ok"] and not lost["late"], "a lamp without it fails at once"
     assert not core.early_answer([{"type": "mesh", "result": {"opId": 7}}], 7)["ok"]
     s = good()
     s["early"] = {"ok": False}

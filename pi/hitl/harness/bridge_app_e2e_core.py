@@ -171,7 +171,8 @@ KEPT_MS = 300  # a command kept for late members goes out after 400 ms (RESEND_U
 def early_answer(msgs: list[dict], op: int) -> dict | None:
     """The mesh's answer to command `op` among the messages (None: none yet). OK only when
     every member took it, and late enough that the lamp had to keep it: one sent at once
-    means the other lamp was in the session already, which proves nothing."""
+    means the other lamp was in the session already, which proves nothing (`late`: worth
+    another try; any other failure is the lamp's)."""
     for m in msgs:
         r = m.get("result") if m.get("type") == "mesh" else None
         if not r or int(r.get("opId") or 0) != op:
@@ -184,14 +185,15 @@ def early_answer(msgs: list[dict], op: int) -> dict | None:
             }
             for x in r.get("members", [])
         ]
-        why = ""
+        why, late = "", False
         if r.get("error", "MESH_SEND_OK") != "MESH_SEND_OK":
             why = str(r["error"])
         elif not mem or any(x["status"] != "MESH_MEMBER_OK" for x in mem):
             why = "not every lamp took it"
         elif max(x["ms"] for x in mem) < KEPT_MS:
             why = "sent at once: the other lamp was in the session already"
-        return {"ok": not why, "why": why, "members": mem}
+            late = True
+        return {"ok": not why, "why": why, "late": late, "members": mem}
     return None
 
 

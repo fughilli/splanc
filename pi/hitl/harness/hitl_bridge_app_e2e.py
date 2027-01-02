@@ -131,6 +131,7 @@ PILL_JS = (
     "() => { const p = document.querySelector('.desktop-connection.k-pill');"
     " return p ? p.dataset.state + ' ' + p.textContent : ''; }"
 )
+EARLY_TRIES = 3  # a save that reached the lamp too late to prove anything is sent again
 IDLE_S = 20  # over the 15 s of firmware/player_app/session_takeover.h
 BRIDGE_LABEL = "Splanc bridge"  # web/src/ui/screens/meshModel.ts
 STATUS = "/run/splanc-bridge/status.json"
@@ -742,9 +743,8 @@ def run(args: argparse.Namespace) -> int:
                     },
                 }
                 s["saves"] = {}
-                for n, (what, inner) in enumerate(saves.items()):
-                    # The loop's: a number lamps once kept for their own catch-ups (#2195).
-                    op = 0x0CEC3000 if what == "loop" else 0x0E00 + n
+
+                def save(inner: dict, op: int) -> dict:
                     frame = _enc(mesh_send(inner, op, timeout_ms=4000)).hex()
                     app.go(QUIET)
                     page.evaluate("(f) => sessionStorage.setItem('early', f)", frame)
@@ -761,8 +761,20 @@ def run(args: argparse.Namespace) -> int:
                             for h in page.evaluate("() => window.__early || []")
                         ]
                         got = early_answer(msgs, op)
-                    s["saves"][what] = got or {"ok": False, "why": "no answer in 7 s"}
-                    _log(f"early {what}: {json.dumps(s['saves'][what])}")
+                    return got or {"ok": False, "why": "no answer in 7 s"}
+
+                for n, (what, inner) in enumerate(saves.items()):
+                    # A lost packet can hold the command back until the other lamp is in the
+                    # session (seen: 0.5 s). That run proves nothing: connect and send again.
+                    # Any other failure counts at once.
+                    for turn in range(EARLY_TRIES):
+                        # The loop's: a number lamps once kept for their own catch-ups (#2195).
+                        op = (0x0CEC3000 if what == "loop" else 0x0E00 + n) + 0x10 * turn
+                        got = {**save(inner, op), "tries": turn + 1}
+                        s["saves"][what] = got
+                        _log(f"early {what}: {json.dumps(got)}")
+                        if not got.get("late"):
+                            break
 
                 async def held() -> dict:
                     sock = await _hello(duts[1].url)
