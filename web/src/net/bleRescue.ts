@@ -68,6 +68,8 @@ export function rescueErrorText(e: unknown): string {
       return "The lamp has no firmware it can start. Update it over Bluetooth; its settings are kept.";
     case "downgrade":
       return "The lamp had a newer version than the one this app offers, and it doesn't go back to an older one. Go online, so that the app finds the newest version, and try again.";
+    case "security_floor":
+      return "This app offers a version that is too old for the lamp. Go online, so that the app finds the newest version, and try again. An older one needs a USB cable.";
     case "bad_signature":
     case "verify_failed":
       return "The lamp couldn't confirm that the firmware is genuine and complete, so it didn't install it. Try again.";

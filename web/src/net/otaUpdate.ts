@@ -391,6 +391,16 @@ export const IF_LOST_TEXT =
   `If the lamp doesn't come back, open it under Devices and choose “${BRING_BACK_LABEL}”. Have the name and password ` +
   "of its Wi-Fi network at hand: without them, a lamp whose Wi-Fi is gone may need a USB cable.";
 
+/** A lamp that works on this version or a newer one takes nothing older over the air. */
+const ONE_WAY_SINCE = 1_020_000;
+
+/** Before the update: it can't be undone over the air (null: it can, or the lamp is past that). */
+export function oneWayText(installed: string, offered: string): string | null {
+  const from = versionNumber(installed);
+  if (from === null || from >= ONE_WAY_SINCE || (versionNumber(offered) ?? 0) < ONE_WAY_SINCE) return null;
+  return `There is no way back to ${installed} over Wi-Fi or Bluetooth afterwards, only with a USB cable.`;
+}
+
 /**
  * Why an update must not start on this link, or null when it may.
  *
@@ -552,8 +562,8 @@ export const OTA_REFUSALS: Readonly<Record<string, string>> = {
   // An ESP32-P4 lamp (firmware 1.20.0+) offered firmware that can't update its radio chip.
   radio_layout: "This lamp can't go back to a version before 1.19.4.",
   security_floor:
-    "This version is older than the lamp accepts. Since 1.20.0 " +
-    "a lamp takes only 1.20.0 or newer. Pick a newer version.",
+    "This version is too old for the lamp. Once a lamp works on 1.20.0 or newer, it takes nothing older than 1.20.0 " +
+    "over Wi-Fi or Bluetooth. Its firmware is unchanged. Pick 1.20.0 or newer, or install this version with a USB cable.",
 };
 
 /** The lamp didn't take the version. Newer firmware may refuse with a code this app doesn't

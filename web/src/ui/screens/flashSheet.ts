@@ -37,7 +37,7 @@ import { summarizeEnv } from "../../flash/env";
 import { identifyUsb, formatUsbId } from "../../flash/usb";
 import { getFlasher, type FlashHooks, type FlashRequest } from "../../flash/flasher";
 import { isNativePlatform } from "../../net/native";
-import { buildLabel, commitUrl } from "../../buildInfo";
+import { buildLabel, commitUrl, firmwareNotesUrl } from "../../buildInfo";
 import {
   BoardUnsupportedError,
   candidatesFor,
@@ -73,6 +73,7 @@ import {
   installedVersion,
   onlyUpdates,
   IF_LOST_TEXT,
+  oneWayText,
   keepPoweredText,
   maxManifestAsset,
   LOADER_UNPROVEN_TEXT,
@@ -373,9 +374,12 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
   card.append(
     kv("Chip", chipLabel(selected.chip)),
     kv("Version", selected.version || "dev (unversioned build)"),
+    ...(currentSource === "release" && versionNumber(selected.version ?? "") !== null
+      ? [kvLink("Changes", `What's new in ${selected.version}`, firmwareNotesUrl(selected.version!))]
+      : []),
     // The exact source: link the full commit when known, else the bundled short SHA.
     selected.commit
-      ? kvCommit("Build", selected.commit)
+      ? kvLink("Build", buildLabel(selected.commit, false), commitUrl(selected.commit), selected.commit)
       : kv("Built at", index.revision ? `revision ${index.revision}` : "unknown revision"),
   );
   if (cachedSet.has(selected.id)) card.append(kv("Offline", "cached — flashes without a network"));
@@ -396,11 +400,13 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
       );
     } else {
       const up = updateState(index.entries, board, installedVersion(w));
+      const oneWay = choose ? null : oneWayText(installedVersion(w), otaEntry.version ?? "");
       if (up.kind === "available") {
-        sheet.body.append(note(`Update available for ${name} (${boardLabel(board)}): ${up.running} → ${up.entry.version}.`));
+        sheet.body.append(note(`Update available for ${name} (${boardLabel(board)}): ${up.running} → ${up.entry.version}.${oneWay ? ` ${oneWay}` : ""}`));
       } else if (up.kind === "current" && otaEntry === up.entry && !waiting) {
         sheet.body.append(note(`${name} (${boardLabel(board)}) runs ${up.running}, the newest ${boardLabel(board)} firmware.`));
       }
+      if (oneWay && up.kind !== "available") sheet.body.append(note(oneWay));
       if (otaEntry !== selected) {
         sheet.body.append(note(`${selected.label} isn't for ${name}'s board; Wi-Fi updates use ${otaEntry.label}.`));
       }
@@ -1480,9 +1486,8 @@ function kv(cap: string, value: string): HTMLElement {
   return r;
 }
 
-/** Like kv, but the value links to the GitHub commit page (the exact source the
- * selected image was built from), matching the device card's build row. */
-function kvCommit(cap: string, commit: string): HTMLElement {
+/** Like kv, but the value links to a page on GitHub. */
+function kvLink(cap: string, label: string, url: string, title = ""): HTMLElement {
   const r = document.createElement("div");
   r.className = "flash-kv";
   const c = document.createElement("span");
@@ -1490,9 +1495,9 @@ function kvCommit(cap: string, commit: string): HTMLElement {
   c.textContent = cap;
   const a = document.createElement("a");
   a.className = "flash-kv-val metric about-link";
-  a.href = commitUrl(commit);
-  a.textContent = buildLabel(commit, false);
-  a.title = commit;
+  a.href = url;
+  a.textContent = label;
+  if (title) a.title = title;
   a.target = "_blank";
   a.rel = "noopener noreferrer";
   r.append(c, a);
