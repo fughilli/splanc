@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 7029,
+    "test_cases": 7032,
     "test_cases_owned": 1190,
-    "test_cases_unowned": 5839,
+    "test_cases_unowned": 5842,
     "test_cases_quarantined": 0,
     "gaps": 259
   },
@@ -7045,7 +7045,7 @@
         "ran": true
       },
       "//web:loop_test": {
-        "cases": 12,
+        "cases": 13,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7129,7 +7129,7 @@
         "ran": true
       },
       "//web:meshAdmin_test": {
-        "cases": 23,
+        "cases": 24,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7161,7 +7161,7 @@
         "ran": true
       },
       "//web:meshFallback_test": {
-        "cases": 7,
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -70627,6 +70627,16 @@
       "file": "web/dist-test/tests/loop.test.js"
     },
     {
+      "case": "//web:loop_test#loop::a whole-mesh save refused because the session is gone unlocks the mesh and goes again",
+      "target": "//web:loop_test",
+      "path": "loop::a whole-mesh save refused because the session is gone unlocks the mesh and goes again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/loop.test.js"
+    },
+    {
       "case": "//web:loop_test#loop::group writes: the mesh only with whole-mesh control on; the worst answer per fixture wins",
       "target": "//web:loop_test",
       "path": "loop::group writes: the mesh only with whole-mesh control on; the worst answer per fixture wins",
@@ -71411,6 +71421,16 @@
       "file": "web/dist-test/tests/meshAdmin.test.js"
     },
     {
+      "case": "//web:meshAdmin_test#meshAdmin::after unlocking, a write waits until the other fixtures have confirmed the session",
+      "target": "//web:meshAdmin_test",
+      "path": "meshAdmin::after unlocking, a write waits until the other fixtures have confirmed the session",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshAdmin.test.js"
+    },
+    {
       "case": "//web:meshAdmin_test#meshAdmin::grant: the Rust tool's signed bytes and signature verify under WebCrypto",
       "target": "//web:meshAdmin_test",
       "path": "meshAdmin::grant: the Rust tool's signed bytes and signature verify under WebCrypto",
@@ -71804,6 +71824,16 @@
       "case": "//web:meshFallback_test#meshFallback::a refused whole-mesh effect program loads on the connected fixture",
       "target": "//web:meshFallback_test",
       "path": "meshFallback::a refused whole-mesh effect program loads on the connected fixture",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshFallback.test.js"
+    },
+    {
+      "case": "//web:meshFallback_test#meshFallback::a whole-mesh save that is refused tells its caller only, not as a stray error too",
+      "target": "//web:meshFallback_test",
+      "path": "meshFallback::a whole-mesh save that is refused tells its caller only, not as a stray error too",
       "owner": null,
       "via": null,
       "status": "passed",
