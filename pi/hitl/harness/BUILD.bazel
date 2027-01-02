@@ -223,6 +223,7 @@ py_library(
         "mesh_effect_core.py",
         "mesh_gang.py",
         "mesh_gateway_core.py",
+        "mesh_group_broker.py",
         "mesh_host_member_core.py",
         "mesh_invite_core.py",
         "mesh_join_admin_core.py",
@@ -515,6 +516,19 @@ py_binary(
     deps = [
         requirement("pyserial"),
     ],
+)
+
+# The mesh group broker (job 2, step 1; off by default): one process per HITL job holds
+# a few 3-C6 groups and hands them to the job's mesh tests in turn, reset and read back
+# clean between tests. Tests use it only when $HITL_MESH_BROKER names its socket:
+# `bazel run //pi/hitl/harness:mesh_group_broker -- serve --socket PATH --groups K`.
+py_binary(
+    name = "mesh_group_broker",
+    srcs = ["mesh_group_broker.py"],
+    imports = ["."],
+    main = "mesh_group_broker.py",
+    tags = ["manual"],
+    deps = [":harness"],
 )
 
 # Visual DUT identification: map each c6-<serial> to a physical board (hence to an

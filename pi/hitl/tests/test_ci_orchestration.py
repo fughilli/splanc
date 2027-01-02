@@ -333,3 +333,22 @@ def test_a_later_push_to_main_cancels_the_run_before_it():
     group = re.search(r"(?ms)^concurrency:\n(.*?)^jobs:", _text()).group(1)
     assert "|| github.event.pull_request.number || github.ref }}" in group
     assert "cancel-in-progress: true" in group
+
+
+def test_the_mesh_group_broker_serves_trains_only_and_follows_the_switch():
+    # Job 2 trial (#2549): the scheduled full runs stay the unchanged reference.
+    run = next(
+        b for b, name, _ in _steps(_text()) if name == "Discover and run the HITL test suite"
+    )
+    start = run[run.index("start_mesh_broker() {") : run.index("stop_mesh_broker() {")]
+    assert '[ -n "$TRAIN_PR" ] || return 0' in start
+    assert "pi/hitl/ci/mesh_groups_switch" in start and "= on ] || return 0" in start
+    # The broker's socket reaches the tests, and only through the pool run's arguments.
+    assert '"${mesh_args[@]}"' in run and "--test_env=HITL_MESH_BROKER" in start
+    pool = run.index('run_hitl_set "$all"')
+    assert run.rindex("start_mesh_broker", 0, pool) < pool < run.index("stop_mesh_broker\n", pool)
+    switch = _repo_file("pi/hitl/ci/mesh_groups_switch")
+    if switch and os.path.exists(switch):
+        with open(switch) as f:
+            word = "".join(ln for ln in f if not ln.startswith("#")).strip()
+        assert word in ("on", "off")

@@ -671,6 +671,7 @@ jobs:
           # single bazel invocation.
           server_arg=()
           if [ -n "$SERVER" ]; then server_arg=("--test_arg=--server=$SERVER"); fi
+          mesh_args=()  # set for the pool run when the mesh group broker serves it
           run_hitl_set() {  # $1 = newline/space-separated bazel targets
             local t="$1" n
             n=$(echo "$t" | wc -w)
@@ -716,8 +717,44 @@ jobs:
               --test_env=BRIDGE_DEPLOY_KEY \
               --test_env=GITHUB_SHA \
               --build_event_json_file="$BEP" \
-              "${server_arg[@]}"
+              "${server_arg[@]}" "${mesh_args[@]}"
           }
+          # Mesh group broker (job 2, #2549): merge trains only, when
+          # pi/hitl/ci/mesh_groups_switch says on. The train's mesh tests (those booking C6
+          # through mesh_gang) share k shaped 3-C6 groups, one per rig, back to back, with a
+          # reset and read-back between tests, instead of each gathering its own boards.
+          # Any broker trouble: the tests book as today (mesh_gang falls back).
+          start_mesh_broker() {
+            local n k sock="$t/mesh-broker.sock"
+            [ -n "$TRAIN_PR" ] || return 0
+            [ "$(grep -v '^#' pi/hitl/ci/mesh_groups_switch | tr -d ' \n')" = on ] || return 0
+            mkdir -p "$t/mesh-broker"
+            n=$(python3 pi/hitl/ci/mesh_group_expect.py --targets "$all" --out "$t/mesh-broker/expect.txt") || return 0
+            [ "${n:-0}" -gt 0 ] || return 0
+            k=$(( (n + 3) / 4 )); [ "$k" -le 6 ] || k=6
+            (cd pi/hitl/harness && HITL_EXCLUDE_HOSTS="hitl-rig-3" exec python3 mesh_group_broker.py serve \
+              --socket "$sock" --groups "$k" --expect "$t/mesh-broker/expect.txt") \
+              > "$t/mesh-broker/broker.log" 2>&1 &
+            mesh_broker_pid=$!
+            for _ in $(seq 1 30); do [ -S "$sock" ] && break; sleep 1; done
+            if [ ! -S "$sock" ]; then
+              echo "::warning title=mesh group broker::did not start; the mesh tests book as today"
+              kill "$mesh_broker_pid" 2>/dev/null || true; mesh_broker_pid=""; return 0
+            fi
+            export HITL_MESH_BROKER="$sock"
+            mesh_args=(--test_env=HITL_MESH_BROKER "--sandbox_writable_path=$t")
+            echo "mesh group broker: $n mesh tests share up to $k groups (pid $mesh_broker_pid)"
+          }
+          stop_mesh_broker() {
+            [ -n "$mesh_broker_pid" ] || return 0
+            (cd pi/hitl/harness && python3 mesh_group_broker.py status --socket "$HITL_MESH_BROKER") \
+              > "$t/mesh-broker/status.json" 2>/dev/null || true
+            (cd pi/hitl/harness && python3 mesh_group_broker.py stop --socket "$HITL_MESH_BROKER") \
+              > /dev/null 2>&1 || kill "$mesh_broker_pid" 2>/dev/null || true
+            timeout 360 tail --pid="$mesh_broker_pid" -f /dev/null || kill -9 "$mesh_broker_pid" 2>/dev/null || true
+            unset HITL_MESH_BROKER; mesh_args=(); mesh_broker_pid=""
+          }
+          mesh_broker_pid=""
           # rig-3 is fenced fleet-wide (HITL_EXCLUDE_HOSTS): its Pi 3 onboard AP drops the
           # heapless netstack's protected UNICAST frames, so netstack e2e never gets a
           # SYN-ACK there (broadcast/DHCP works; a pre-existing firmware RX bug, tracked
@@ -919,7 +956,9 @@ jobs:
           fi
           echo "::group::HITL tests (GATING)"
           if [ -n "$all" ]; then
+            start_mesh_broker
             BEP="$t/hitl-bep-1.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$all" && e1=0 || e1=$?
+            stop_mesh_broker
             verdict_args=(--targets "$t/hitl-selected.txt" --bep "$t/hitl-bep-1.json" --bazel-exit "$e1")
           else
             echo "No pool test to run (see the step summary)."
@@ -1072,6 +1111,16 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # The mesh group broker's log and hand-overs (trains with pi/hitl/ci/mesh_groups_switch on).
+      - name: Upload the mesh group broker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesh-broker
+          path: ${{ runner.temp }}/mesh-broker
+          retention-days: 14
+          if-no-files-found: ignore
+
       # hitl-autochan (pi/hitl/autochan) weighs each rig's DUT link health in its
       # channel plan: push this run's per-rig duplicate-segment and retry rates,
       # parsed from the serial logs above, to every rig's agent (:8089). Main and
@@ -1205,6 +1254,97 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: python3 pi/hitl/ci/train_gate.py
+
+  # Board check of the mesh group broker (pi/hitl/harness/mesh_group_broker.py), on demand
+  # only: a same-repo PR labelled `hitl-mesh-group-check`. Dev class (nobody waits on it;
+  # the 30-min dev-hold rule holds: three short three-C6 tests in one group, then the same
+  # three booked one by one). Never a gate. See pi/hitl/ci/mesh_group_check.sh.
+  mesh_group_check:
+    name: Mesh group board check
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'hitl-mesh-group-check') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'hitl-mesh-group-check')
+    # One check per PR at a time: a push and the label a second apart started two
+    # (2027-01-02), and two would hold two groups. A later one waits for the running one.
+    concurrency:
+      group: mesh-group-check-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    environment: HITL
+    permissions:
+      contents: read
+    env:
+      HITL_SERVERS: ${{ vars.HITL_SERVERS }}
+      HITL_WIFI_SSID: ${{ secrets.HITL_WIFI_SSID }}
+      HITL_WIFI_PASS: ${{ secrets.HITL_WIFI_PASS }}
+      HITL_SERIAL_LOG_DIR: ${{ github.workspace }}/hitl-serial-logs
+      HITL_HOLD_MAX: '1800'
+      HITL_OWNER: mesh-group-check@${{ github.run_id }}
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+      - name: Free runner disk space (background)
+        uses: ./.github/actions/free-disk
+        with:
+          mode: start
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+      - name: Cache /nix store
+        uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-firmware-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-firmware-
+          gc-max-store-size-linux: 5G
+          save: false
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.15.0
+        with:
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
+            bazel-disk-fw-${{ runner.os }}-
+      - name: Join the tailnet
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          args: --accept-routes
+      - name: Wait for the disk cleanup
+        uses: ./.github/actions/free-disk
+        with:
+          mode: wait
+      - name: Run the board check
+        run: bash pi/hitl/ci/mesh_group_check.sh
+        env:
+          OUT: ${{ runner.temp }}/mesh-group-check
+      - name: Upload the board check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesh-group-check
+          path: |
+            ${{ runner.temp }}/mesh-group-check/summary.*
+            ${{ runner.temp }}/mesh-group-check/broker*
+            ${{ runner.temp }}/mesh-group-check/runs.txt
+            ${{ runner.temp }}/mesh-group-check/*.log
+          retention-days: 14
+      - name: Upload DUT serial logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesh-group-check-serial-logs
+          path: ${{ github.workspace }}/hitl-serial-logs
+          retention-days: 14
+          if-no-files-found: ignore
 
   # (Kept AFTER hitl_tests: test_ci_orchestration parses the first job's steps.)
   # An unlabelled PR's marker: a ~5 s job whose check is named "HITL not requested",
