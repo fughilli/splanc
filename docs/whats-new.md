@@ -7,20 +7,22 @@ it in depth. The full history is in the git log and [`WORKLOG.md`](../WORKLOG.md
 
 ### Firmware 1.20.0
 
-Scenes for a whole mesh, meshes that hold together better, and lamps that stay reachable
-when something goes wrong. Update the app first, then the lamps, and all lamps of a mesh
-together.
+Scenes for a whole mesh, meshes that hold together better, and lamps that stay reachable when
+something goes wrong. Update the app first, then the lamps, and all lamps of a mesh together.
+
+**This version contains important security fixes. Please update every lamp, whatever version it
+has now.** What was possible, and what to check, is at the end of this entry.
 
 **There is no way back over the air.** Once a lamp works on 1.20.0, it takes no older version
 over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
 
 #### New
 
-- **Scenes.** One cue switches every lamp of a mesh at the same moment, each to its own
-  effect and brightness. Make them in the effects library and start them from Show mode, a
-  loop, a schedule or an AI agent. (#1571)
-- **One lamp moves the others.** Effects on every lamp can follow the motion sensor of one
-  lamp in the mesh. Tilt a rock, and the lamps around it react. (#1543)
+- **Scenes.** One cue switches every lamp of a mesh at the same moment, each to its own effect
+  and brightness. Make them in the effects library and start them from Show mode, a loop, a
+  schedule or an AI agent. (#1571)
+- **One lamp moves the others.** Effects on every lamp can follow the motion sensor of one lamp
+  in the mesh. Tilt a rock, and the lamps around it react. (#1543)
 - **Connect to any lamp of your mesh,** also one this phone has never saved. (#1552)
 - **Lamps without your Wi-Fi.** A lamp you invited can stay in the mesh without knowing your
   Wi-Fi password. (#1217)
@@ -35,8 +37,8 @@ over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
 
 - **Lost messages are sent again,** for changes and for shared effects. Until now a shared
   effect could start 12 seconds late because one message got lost. (#1709 #2340)
-- **A lamp that was off catches up** with the effect or scene it missed, the next time the app is
-  connected to its mesh. (#1958)
+- **A lamp that was off catches up** with the effect or scene it missed, the next time the app
+  is connected to its mesh. (#1958)
 - **What you choose last stays.** An older share or a waiting scene no longer replaces it.
   (#2329)
 - **Lamps find their mesh again** when they have lost the router or are on another Wi-Fi
@@ -69,8 +71,8 @@ over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
 - **Changing an effect no longer freezes the animation.** Very heavy effects can still slow
   down a little while the lamp saves. (#2583)
 - **ESP32-P4 lamps keep playing smoothly** while they save or receive an update. (#2082)
-- **Strips with WS2812B-V5, WS2813 or WS2815 chips** no longer skip a frame now and then.
-  This was a known issue in 1.19.5. (#1708)
+- **Strips with WS2812B-V5, WS2813 or WS2815 chips** no longer skip a frame now and then. This
+  was a known issue in 1.19.5. (#1708)
 
 #### Splanc bridge
 
@@ -78,11 +80,45 @@ over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
   fixtures like any other. (#2053)
 - **It finds a lamp that joins your network later.** (#2252)
 - **A slider's last move** still arrives when a lamp reconnects at that moment. (#2568)
+- **This update doesn't close the bridge's own security gaps.** Its fix comes later; see the
+  end of this entry.
+
+#### Before you update
+
+- Update the app first, then the lamps. Update all lamps of a mesh together.
+- **Keep the lamp and your Wi-Fi switched on until the update is done.** If either goes off
+  during this update, an ESP32-C6 lamp can stay in its old updater, which only knows your
+  stored Wi-Fi and has no Bluetooth.
+- **If a lamp doesn't come back and its old Wi-Fi is gone,** set up a 2.4 GHz network with WPA2
+  and exactly the same name and password, and give the lamp about two minutes to join. Then
+  open the lamp's page in the app. If it keeps trying to connect, tap "Cancel connection". Then
+  choose "How to bring it back" and follow the steps there, or connect to the lamp's address,
+  which the router or the phone's hotspot settings show. An Android phone's hotspot worked in
+  our tests, on one test lamp; we haven't tried an iPhone's. Without the old name and password,
+  the lamp needs a USB cable.
+- **ESP32-P4 lamps on 1.19.3 or older that have the direct connection to their Wi-Fi chip (a
+  wire inside the lamp).** Update one lamp that you can reach first, and leave its power on
+  until it is back and the app no longer shows an update pending for its Wi-Fi chip. Then
+  update the others. In the last step, the lamp writes its Wi-Fi chip's program through that
+  wire. If the wire doesn't respond at all, nothing is changed and the lamp keeps working. If
+  it fails during the write, the lamp has no Wi-Fi and no Bluetooth until someone opens it. We
+  tested this step with earlier builds, not with the final files.
+- Your Wi-Fi, map, effect, slider settings, LED setup, mesh and lamp name are kept. As with any
+  restart, master brightness goes back to full.
 
 #### Known issues
 
 - **Update all lamps of a mesh together.** Until then, a lamp on 1.19.5 can ignore a newly set
   time for up to about 10 minutes, and in rooms with more than nine lamps effects can jump.
+- If an ESP32-P4 lamp has no direct connection to its Wi-Fi chip (ESP32-C6) and runs 1.19.3 or
+  older, the Wi-Fi chip stays on its old program after this update. The lamp keeps working and
+  the app tells you, but the chip needs one update over USB; later updates work over the air
+  again. We know this from the code and a simulator; it hasn't been tried on a lamp.
+- If you try to install a version older than 1.20.0, app 1.25.1 shows a code instead of a
+  sentence. The lamp is unchanged and keeps working. A clearer text comes with the next app.
+- After a restart, the lamp keeps using your color correction, but the app's color correction
+  page shows the default curves. If you save there, you replace your own curves. Set them all
+  again before you save. This is also the case in 1.19.5. (#2706)
 - Blocking a lamp for good, or taking back someone's access, changes the mesh's key. Switch on
   all your lamps first: a lamp that is off or out of reach at that moment has to be removed and
   added again. The app says so.
@@ -90,10 +126,22 @@ over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
 - If the router was away for more than about ten minutes and comes back on another Wi-Fi
   channel, lamps without their own connection to it need a while to follow. By our calculation
   it typically takes about 5 minutes, and with three or more lamps mostly under 10. With only
-  two such lamps it can take up to 20 minutes, with poor reception in rare cases up to about 40.
-  Their effects keep running.
+  two such lamps it can take up to 20 minutes, with poor reception in rare cases up to
+  about 40. Their effects keep running.
 - While a lamp looks for its lost mesh, it can miss some commands if more than one is sent per
   second. The app says when a lamp didn't answer. (#2570)
+- A lamp that is alone in its mesh can show as waiting for a while; it stays a member, and
+  Admit appears as soon as another lamp asks to join.
+- A lamp that has left its mesh, or was removed from it, doesn't show up under Nearby again
+  until it has been switched off and on (tested with a software restart). You can also connect
+  to it directly and add it that way. (#2127)
+- A lamp that is too far away for Wi-Fi between lamps, but still reachable over Bluetooth, can
+  accept an invitation and then not join at all, or drop out of the mesh within about 20
+  seconds. Move it closer to another lamp of the mesh. A phone can still connect to it
+  directly.
+- If you invite a lamp again that has left its mesh, the app can say "Joined" although the lamp
+  isn't in the mesh yet. If the lamp still shows under Nearby as ready to join two minutes
+  later, invite it again. (#2715)
 - If you share an effect right after starting a scene, the scene can replace it; just choose
   the effect again. With the app this can happen for about 1.5 seconds. An AI agent can start
   scenes with a longer delay (up to a minute), and then it can happen until the scene starts.
@@ -119,8 +167,158 @@ over Wi-Fi or Bluetooth any more; going back then needs a USB cable.
   join one, even with "Join anyway". Set a lower LED count (for example 700), restart the lamp,
   let it join, then set the count back. Lamps already in a mesh aren't affected. (#2665)
 - Very heavy effects can run slower while a lamp has a lot of network traffic. (#2672)
-- A lamp that is alone in its mesh can show as waiting for a while; it stays a member, and
-  Admit appears as soon as another lamp asks to join.
+
+#### Not tested
+
+- **A real power cut.** Our test boards can only be restarted, not switched off. That goes for
+  saving, updating, the kiosk's way back in and the way out of an old mesh.
+- **The direct wire to an ESP32-P4 lamp's Wi-Fi chip, with the final files.** On our test board
+  that wire no longer works. Earlier builds wrote the chip through it, also after restarts in
+  the middle.
+- An ESP32-P4 lamp with a network cable plugged in.
+- **Splanc MAX with this version:** neither the update nor normal use.
+- **A whole night or longer without a break.** The longest run was 5 hours, with three lamps in
+  one mesh, on a build shortly before the final one.
+- How lamps find their mesh again after the router was away for a long time, and the commands
+  they miss meanwhile: only in the simulator and by calculation.
+- The way out of an old mesh on an ESP32-P4 lamp.
+- A sensor driver that the lamp refuses while another one runs: only on a computer.
+- Lamps with a weak signal: no run of their own with this version.
+
+#### Security fixes
+
+##### In short
+
+- **Who:** every Splanc lamp with firmware older than 1.20.0, and Pi bridges with image 1.4.0.
+- **What could happen:** somebody near a lamp could crash it, take it over, or make it join a
+  false Wi-Fi network.
+- **What to do:** update the app, then every lamp to 1.20.0, all lamps of a mesh together.
+- **Pi bridge:** its fix comes later, with a bridge system update. Until then, take it out of
+  the mesh if you want to be safe.
+- **Lamp in kiosk mode in a public place:** visitors could change some settings. Check them
+  after the update (list below).
+
+##### The details
+
+1.20.0 closes several gaps. For most of them somebody had to be near the lamp, within radio
+range. They needed neither your Wi-Fi password nor the app. We found the gaps ourselves. We
+have had no report of misuse.
+
+##### What was possible
+
+|     | What                                                                 | Versions                                             | Who could do it                                                 |
+| --- | -------------------------------------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
+| 1   | Take over a lamp in a mesh                                           | 1.15.0 to 1.19.5; Pi bridge 1.4.0                    | Anyone in radio range                                           |
+| 2   | Draw a lamp into a false Wi-Fi network                               | 1.0.0 to 1.19.5                                      | Anyone in radio range                                           |
+| 3   | Crash a lamp while it joins Wi-Fi, possibly run their own code on it | 1.0.0 to 1.19.5                                      | Anyone in radio range                                           |
+| 4   | Disturb a mesh so that commands don't arrive                         | 1.15.0 to 1.19.5; Pi bridge 1.4.0                    | Anyone in radio range                                           |
+| 5   | Make a lamp act on a recorded Wi-Fi message again                    | 1.0.0 to 1.19.5                                      | Anyone in radio range                                           |
+| 6   | Change the owner's settings on a lamp in kiosk mode                  | 1.13.0 to 1.19.5 (ESP32-P4 lamps: more, from 1.15.0) | Anyone connected to the lamp, such as a visitor                 |
+| 7   | Disturb a lamp's memory with a damaged effect                        | 1.0.0 to 1.19.5, ESP32-C6 lamps                      | Anyone who may send the lamp an effect, kiosk visitors included |
+
+**1. Taking over a lamp in a mesh.** A stranger could put themselves in your place as the
+mesh's administrator. The lamp then followed them and no longer followed your mesh, even after
+a restart. Lamps in no mesh were not affected by this point. _Now:_ a lamp doesn't change its
+administrator because of a radio message. The one exception is the two minutes after somebody
+has switched it off and on 6 times (see step 6 below).
+
+**2. A false Wi-Fi network.** An access point that only copied your network's name could get a
+lamp to join without knowing your password. Whoever ran it could then reach the lamp as if they
+were on your Wi-Fi. We found no way to read your Wi-Fi password from the lamp like this. _Now:_
+the lamp joins only a network that proves it knows your password.
+
+**3. An oversized message while joining Wi-Fi.** One such message crashed a lamp in our test.
+From the way it crashed we must assume that somebody could also run their own code on the lamp.
+We have not shown that and did not try to. _Now:_ the lamp throws such messages away.
+
+**4. Disturbing a mesh.** Somebody who only claimed to belong to your mesh could make its lamps
+leave it and ask for a new key. Commands sent over the mesh then didn't arrive. They could also
+hold up new effects and appear in your list of lamps. Lamps on your own Wi-Fi could still be
+controlled directly. _Now:_ a lamp keeps its place and its key, and only lamps that hold your
+mesh's key appear in the list.
+
+**5. Repeated messages.** Somebody could record an encrypted message on its way to a lamp and
+send it again, and the lamp acted on it again. They could not read or change it. The app's own
+connection was not affected; live control by OSC was. _Now:_ a lamp takes each message only
+once.
+
+**6. Kiosk mode.** A person connected to a locked lamp could change some of the owner's
+settings with crafted messages. On lamps with an ESP32-P4, that included the lamp's name and
+its Wi-Fi settings. The lock itself could not be turned off this way. _Now:_ the lamp checks
+the whole message, and an ESP32-P4 lamp checks on both of its chips.
+
+**7. Damaged effects.** A damaged or specially made effect could write outside its own part of
+the lamp's memory. That can crash a lamp, and we can't rule out more. _Now:_ an effect stays
+inside its own memory.
+
+The MAX controller is not affected by these points: it has no mesh and no kiosk mode, its Wi-Fi
+is handled by Linux, and it runs effects in another way. It doesn't need this update for
+security.
+
+##### What to do
+
+1. **Update the app.**
+2. **Update every lamp to 1.20.0,** whatever version it has now. Read "Before you update" above
+   first. In a mesh, one lamp left on an older version can still be taken over and can hold up
+   effects.
+3. **ESP32-C6 lamps: also let the app install the new updater.** It is a second, separate step.
+   Until then, points 2 and 3 stay open while the lamp is in its old updater.
+4. **ESP32-P4 lamps: check that the Wi-Fi chip was updated too.** If the app says that the chip
+   is out of date, has an update pending or can only be updated over USB, points 1 to 5 stay
+   open on that lamp until the chip is updated, and so does the part of point 6 about its name
+   and Wi-Fi settings.
+5. **Pi bridge with image 1.4.0:** the fix comes with the next bridge system update. Installing
+   firmware 1.20.0 on your lamps does not update the bridge's own part in the mesh. If you want
+   to be safe until then, take the bridge out of the mesh. It still reaches the lamps on your
+   Wi-Fi, but not lamps that are only in the mesh.
+6. **If a lamp no longer follows your mesh after the update:** switch it off and on 6 times, on
+   for about 3 seconds each time. It blinks, and its first light pulses for 2 minutes. In that
+   time open it in the app, take it out of its mesh, and add it to yours again while you are
+   still connected to it, or after switching it off and on. Taking it out also works on a
+   locked kiosk; to add it again, unlock the kiosk first.
+
+##### If your lamp was in kiosk mode in a public place
+
+Check these after the update. Somebody may have changed them before it, and the update does not
+change them back:
+
+- the lamp's name and its Wi-Fi settings
+- its color correction: set it again, because the app may not show the lamp's own values
+- LED settings: pins, type, order, number
+- camera capture settings, and the sensor's mounting and calibration
+- saved looks
+- stored effects (from 1.15.0): delete any you don't recognize. If one looks different from
+  before, load your own again
+- power settings (from 1.16.0)
+- location and time servers (from 1.18.0): "Use automatic time" on the app's clock card resets
+  the time servers and the clock chip, but not the location
+
+If the lamp says it has no room, delete saved looks and effects you don't need. The Wi-Fi
+password, groups, schedules, loops, scenes, the map and the firmware could not be changed
+through the gaps in the kiosk lock that all lamps had. On ESP32-P4 lamps the Wi-Fi details
+could be replaced, so check which network such a lamp is on.
+
+##### What stays open
+
+- **Lamps in no mesh.** Such a lamp joins an open mesh it hears, by itself, and whoever runs
+  that mesh can then control it. Open meshes are meant to work this way, and it has been so
+  since 1.18.0. With two or more lamps you can stop it at once: in the app, open one lamp's
+  device details, tap **Create a mesh** and pick your lamps. A single lamp can't be protected
+  this way yet.
+- **Lamps waiting for approval.** Somebody in range can keep such a lamp waiting. It joins once
+  they stop.
+- **Invited or approved lamps.** They don't get the mesh's secret, so they can't fully check
+  who answers them when they first join. "Add" in the app gives a lamp the secret. We plan to
+  close this in a later version.
+- **Going back to an older version.** A lamp that works on 1.20.0 refuses older versions over
+  the air. That prevents accidents; it is not a complete barrier against somebody who does it
+  on purpose. A lamp that keeps crashing still takes an older version, so that it can be
+  repaired.
+- **ESP32-P4 lamps with a fault.** While such a lamp isn't running normally, its kiosk lock
+  doesn't fully apply.
+- **OSC and kiosk mode.** Anyone on the same Wi-Fi as the lamp can move an effect's sliders by
+  OSC, also while the kiosk is locked. Give visitors a separate guest network.
+- **Radio.** Somebody in range can always jam the radio or delay a lamp's joining.
 
 ### App 1.25.1
 
