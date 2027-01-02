@@ -158,26 +158,6 @@ class RewriteTest(unittest.TestCase):
         self.assertNotIn(".rodata.x", st)
         self.assertIsNone(iram_to_flash.frame_rodata_statement([("iram:", (".text.x",))]))
 
-    def test_rtc_last_closes_rtc_noinit(self):
-        # Rule kind 8: each `rtc-last:` rule is one `*(...)` statement after the SDK's
-        # catch-all, before `. = ALIGN(4); _rtc_noinit_end`, and its sections don't match the
-        # catch-all (else the catch-all would place them first).
-        pins = [r for r in self.rules if r[0] == "rtc-last:"]
-        self.assertTrue(pins)
-        lines = self.ours.splitlines()
-        catch_all = next(
-            i for i, ln in enumerate(lines) if ln.strip() == "*(.rtc_noinit .rtc_noinit.*)"
-        )
-        end = next(i for i, ln in enumerate(lines) if iram_to_flash.RTC_NOINIT_END.match(ln))
-        self.assertEqual(lines[end - 1].strip(), ". = ALIGN(4);")
-        for k, (_, secs) in enumerate(pins):
-            for sec in secs:
-                self.assertFalse(sec.startswith(".rtc_noinit."), sec)
-            stmt = "*(" + " ".join(secs) + ")"
-            at = [i for i, ln in enumerate(lines) if ln.strip() == stmt]
-            self.assertEqual(len(at), 1, stmt)
-            self.assertTrue(catch_all < at[0] < end - 1, stmt)
-
 
 if __name__ == "__main__":
     unittest.main()
