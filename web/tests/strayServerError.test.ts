@@ -96,10 +96,11 @@ test("a refused whole-mesh slider batch fails no unrelated request in flight", a
   client.setUniforms([{ slot: 1, value: [0.5] }]);
   const slider = s.last();
   assert.equal(slider.type, "mesh_send", "the slider batch goes to the whole mesh");
-  // The gateway's mesh queue is full: it refuses the batch (nothing awaits its reply).
+  // The gateway's mesh queue is full: it refuses the batch (nothing awaits its reply). The
+  // app sends it again in a moment (meshBusyResend.test.ts): nothing to tell the user.
   s.receive({ type: "mesh", result: { opId: slider["opId"], error: "MESH_SEND_BUSY" } });
   await settle();
-  assert.deepEqual(strays, ["mesh"], "the refusal is reported as an unawaited error");
+  assert.deepEqual(strays, [], "a busy refusal is re-sent, not reported");
   // ...and the read still gets its own answer.
   s.receive({ type: "effect_uniforms", effectId: "rain" });
   const r = await read;
@@ -113,7 +114,7 @@ test("a refused awaited whole-mesh request still fails its own caller", async ()
   assert.equal(wrapped.type, "mesh_send");
   client.setUniforms([{ slot: 1, value: [0.5] }]);
   const slider = s.last();
-  // The slider's refusal first: setEffect keeps waiting.
+  // The slider's refusal first: setEffect keeps waiting (the slider batch is re-sent).
   s.receive({ type: "mesh", result: { opId: slider["opId"], error: "MESH_SEND_BUSY" } });
   await settle();
   // Then setEffect's own: it fails, with the mesh's reason.
@@ -121,7 +122,7 @@ test("a refused awaited whole-mesh request still fails its own caller", async ()
   const r = await play;
   assert.equal(r.ok, false);
   assert.ok(!r.ok && r.error instanceof MeshSendRefused, "setEffect rejects with the mesh refusal");
-  assert.deepEqual(strays, ["mesh"], "only the slider's refusal was unawaited");
+  assert.deepEqual(strays, [], "the awaited refusal went to its caller, the slider's is re-sent");
 });
 
 test("toasts for unawaited errors are rate-limited", () => {

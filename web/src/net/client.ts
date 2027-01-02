@@ -80,7 +80,7 @@ import {
   type GetFxSnapshotMessage,
 } from "./proto";
 import { EffectLane, FETCH_MS, type EffectChoice, type EffectProgress, type Gate } from "./effectLane";
-import { MESH_REPLY_MS, MeshResend } from "./meshResend";
+import { MESH_REPLY_MS, MeshResend, type MeshTo } from "./meshResend";
 import type { SavedLooksMessage } from "./savedLooks";
 import type { ColorBlock } from "@ledmapper/protocol";
 import { bestSample, ServerClock, syncSample, type SyncSample } from "./clocksync";
@@ -547,6 +547,9 @@ export interface ClientEvents {
   onConnecting?: (attempt: number, url: string) => void;
   /** Any server error message not consumed by a pending request. */
   onServerError?: (code: string, message: string) => void;
+  /** A fire-and-forget whole-mesh change the gateway kept refusing as busy, after the
+   * app's own re-sends (net/meshResend.ts BUSY_GIVE_UP_MS): for the lamp's Events, not a toast. */
+  onMeshChangeLost?: (message: string) => void;
   /** Fired when we stop auto-retrying a never-connected cert-trust target (see
    * coldRetryLimit): the UI should show the "trust the cert" affordance and wait
    * for the user rather than expect a background reconnect. */
@@ -899,6 +902,8 @@ export class LedMapperClient {
       schedule: this.schedule,
       ask: (m) => this.askWhatItHas(m),
       repeat: (m, nodes) => this.repeatOnMesh(m, nodes),
+      again: (m, to) => this.sendAgain(m, to),
+      lost: (why) => this.events.onMeshChangeLost?.(why),
       report: (r) => {
         this.lane.onResult(r);
         for (const fn of this.meshSubs) fn(r);
@@ -3449,7 +3454,9 @@ export class LedMapperClient {
     this.meshOp = (this.meshOp % 0x3fff_ffff) + 1; // below the gateway's own ids (0x4000_0000+)
     this.meshSent.set(this.meshOp, { msg, awaits: this.sendingFor });
     if (this.meshSent.size > MESH_SENT_KEEP) this.meshSent.delete(this.meshSent.keys().next().value!);
-    this.resend.sent(msg, this.meshTargetNodes.length > 0 ? this.meshTargetNodes : "all");
+    const to = this.meshTargetNodes.length > 0 ? this.meshTargetNodes : "all";
+    this.resend.sent(msg, to);
+    if (this.sendingFor === null) this.resend.unawaited(this.meshOp, msg, to);
     // (A kiosk visitor can't pick lamps: the gateway does.)
     if ((wire as unknown as { wantReply?: boolean }).wantReply && !this.meshVisitor_) this.resend.awaits(this.meshOp, msg);
     return { ...(wire as unknown as Record<string, unknown>), opId: this.meshOp } as unknown as ClientMessage;
@@ -3476,6 +3483,19 @@ export class LedMapperClient {
     } catch (e) {
       if (!(e instanceof ServerErrorReply) || e.code !== "no_effect") throw e;
       this.resend.saw({ type: "effect_uniforms", deck: deck ?? 0 } as { type: string });
+    }
+  }
+
+  /** Send a refused `msg` as a new change, to the lamps it was for whatever the screen has
+   * picked since (net/meshResend.ts). */
+  private sendAgain(msg: ClientMessage, to: MeshTo): number | null {
+    const before = this.meshOp;
+    const picked = this.meshTargets_;
+    this.meshTargets_ = to;
+    try {
+      return this.isConnected && this.send(msg) && this.meshOp !== before ? this.meshOp : null;
+    } finally {
+      this.meshTargets_ = picked;
     }
   }
 
@@ -3573,6 +3593,10 @@ export class LedMapperClient {
         // poll, a uniforms read): that used to reject whichever waiter came first, and a
         // refused slider move then failed, e.g., the update's get_ota_status, whose failure
         // drops the socket. Unknown ops (sent before a reconnect) fail nothing either.
+        if (code === "MESH_SEND_BUSY" && this.resend.busy(op, err ?? code)) {
+          for (const fn of this.meshSubs) fn(info.result);
+          return;
+        }
         if (err !== null && code !== null) {
           const awaits = tagged ? tagged.awaits : this.directMeshAwaits;
           const pending = awaits !== null ? this.waiters.get(awaits) : undefined;

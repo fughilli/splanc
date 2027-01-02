@@ -66,7 +66,7 @@ import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { CATCH_UP_EVERY_MS, meshCatchUp } from "../../store/meshCatchUp";
 import { MeshNewerLook, NEWER_LOOK_EVERY_MS } from "../../store/meshNewerLook";
-import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
+import { addressEvent, changeEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
 import { addressUrl, findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
@@ -584,6 +584,15 @@ class AppState {
         const n = strayErrorNotice(code, msg, Date.now(), strayErrorToastAt);
         strayErrorToastAt = n.toastAt;
         if (n.toast) toast(n.toast, { error: true });
+      },
+      // A whole-mesh change the mesh kept refusing (busy) after the client's re-sends: the
+      // lamp's Events, not a toast (owner rule). A re-send that got through says nothing.
+      onMeshChangeLost: (msg) => {
+        logEvent("conn", `mesh change lost after re-sends: ${msg}`, { device: opaqueDeviceId(dev.id) });
+        const now = Date.now();
+        if (now - meshChangeLostAt < MESH_CHANGE_LOST_EVENT_MS) return;
+        meshChangeLostAt = now;
+        void deviceEvents.record(changeEvent(dev.id, msg, now)).catch(() => undefined);
       },
       onPlayerFailed: (msg) => {
         logEvent("conn", `the lamp's player did not start: ${msg}`, { device: opaqueDeviceId(dev.id) });
@@ -1554,6 +1563,9 @@ export function fpsAbortMessage(s: FpsStateMessage): string {
 
 /** When an unawaited server error was last toasted (a drag can be refused 30 times a second). */
 let strayErrorToastAt = 0;
+/** At most one Events entry for lost mesh changes per this long (a burst gives up together). */
+const MESH_CHANGE_LOST_EVENT_MS = 60_000;
+let meshChangeLostAt = -MESH_CHANGE_LOST_EVENT_MS;
 
 export const appState = new AppState();
 
