@@ -157,14 +157,24 @@ def test_a_strangers_link_is_neither_timed_nor_counted():
     assert held_by_stranger(a, {C}) is False
     assert 10.5 < stranger_s(b, {C}, 0.0, 500.0) < 10.6 and stranger_s(a, {C}, 0.0, 500.0) == 0
     assert stranger_s(link_spans([up(469.0, STRANGER)]), {C}, 480.0, 485.0) == 5.0
-    # It may be the one that closed as foreign.
-    assert own_foreign_closes(1, b, {C}) == 0
     # c's own link after it is the one measured.
     later = b + link_spans([up(504.619, C), down(524.615)])
     assert own_durations(later, {C}) == [20.0]
-    assert own_foreign_closes(1, later, {C}) == 0
-    assert own_foreign_closes(2, later, {C}) == 1
     assert own_foreign_closes(1, link_spans([up(504.619, C), down(524.615)]), {C}) == 1
+
+
+def test_only_a_strangers_long_link_may_have_closed_as_foreign():
+    # Train 2732, first attempt, lamp c: a stranger held it for 9 s, then came its own foreign
+    # link, closed after 20 s. The one foreign close is that one's.
+    short = link_spans([up(303.687, STRANGER), down(312.639)])
+    own = link_spans([up(329.941, C, "central to"), down(349.984)])
+    assert own_foreign_closes(1, short + own, {C}) == 1
+    assert own_foreign_closes(0, short + own, {C}) == 0
+    # A stranger's link that held as long may have been the one.
+    long = link_spans([up(290.0, STRANGER), down(310.1)])
+    assert own_foreign_closes(1, long, {C}) == 0
+    assert own_foreign_closes(1, long + own, {C}) == 0
+    assert own_foreign_closes(2, long + own, {C}) == 1
 
 
 def test_an_own_link_that_holds_too_short_or_too_long_still_fails():
