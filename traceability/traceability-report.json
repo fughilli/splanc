@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 6945,
+    "test_cases": 6952,
     "test_cases_owned": 1163,
-    "test_cases_unowned": 5782,
+    "test_cases_unowned": 5789,
     "test_cases_quarantined": 0,
     "gaps": 188
   },
@@ -407,6 +407,14 @@
         "ran": true
       },
       "//agent:ops_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//agent:otaRestart_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -6298,7 +6306,7 @@
         "ran": true
       },
       "//web:fxHighlight_test": {
-        "cases": 2,
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -9776,6 +9784,16 @@
     {
       "case": "//agent:ops_test#[target]",
       "target": "//agent:ops_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//agent:otaRestart_test#[target]",
+      "target": "//agent:otaRestart_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -63462,6 +63480,36 @@
       "file": "web/dist-test/tests/fxEditing.test.js"
     },
     {
+      "case": "//web:fxHighlight_test#fxHighlight::a string runs to the next quote, as in the compiler (no escapes)",
+      "target": "//web:fxHighlight_test",
+      "path": "fxHighlight::a string runs to the next quote, as in the compiler (no escapes)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxHighlight.test.js"
+    },
+    {
+      "case": "//web:fxHighlight_test#fxHighlight::declaration keywords the compiler takes highlight as keywords",
+      "target": "//web:fxHighlight_test",
+      "path": "fxHighlight::declaration keywords the compiler takes highlight as keywords",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxHighlight.test.js"
+    },
+    {
+      "case": "//web:fxHighlight_test#fxHighlight::every built-in the compiler has highlights as a function, driver ones too",
+      "target": "//web:fxHighlight_test",
+      "path": "fxHighlight::every built-in the compiler has highlights as a function, driver ones too",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxHighlight.test.js"
+    },
+    {
       "case": "//web:fxHighlight_test#fxHighlight::fixed-point literal suffixes highlight as part of the number",
       "target": "//web:fxHighlight_test",
       "path": "fxHighlight::fixed-point literal suffixes highlight as part of the number",
@@ -63472,9 +63520,39 @@
       "file": "web/dist-test/tests/fxHighlight.test.js"
     },
     {
+      "case": "//web:fxHighlight_test#fxHighlight::matrix and trigger types highlight as types",
+      "target": "//web:fxHighlight_test",
+      "path": "fxHighlight::matrix and trigger types highlight as types",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxHighlight.test.js"
+    },
+    {
+      "case": "//web:fxHighlight_test#fxHighlight::only // comments: /* */ is not drawn as a comment (the compiler has none)",
+      "target": "//web:fxHighlight_test",
+      "path": "fxHighlight::only // comments: /* */ is not drawn as a comment (the compiler has none)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxHighlight.test.js"
+    },
+    {
       "case": "//web:fxHighlight_test#fxHighlight::only the fx suffixes are absorbed",
       "target": "//web:fxHighlight_test",
       "path": "fxHighlight::only the fx suffixes are absorbed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/fxHighlight.test.js"
+    },
+    {
+      "case": "//web:fxHighlight_test#fxHighlight::the room context highlights like led and imu",
+      "target": "//web:fxHighlight_test",
+      "path": "fxHighlight::the room context highlights like led and imu",
       "owner": null,
       "via": null,
       "status": "passed",
