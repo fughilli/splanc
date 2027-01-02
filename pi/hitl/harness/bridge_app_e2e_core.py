@@ -165,13 +165,31 @@ def lost_and_back(lines: list[tuple[float | None, str]]) -> dict | None:
     return None
 
 
+def sent_to(frames: list[tuple], url: str, since: float, now: float) -> list[dict]:
+    """What the app sent a lamp after `since` (App.frames): how long ago, and the message's
+    number in ClientMessage. Anything but a time_sync_ping (2) keeps a newcomer out of the
+    lamp for 15 s (firmware/player_app/session_takeover.h)."""
+    out = []
+    for t, to, kind, _n, head in frames:
+        if kind != "tx" or t < since or not to.startswith(url):
+            continue
+        key = 0
+        for i, b in enumerate(bytes.fromhex(head)[:5]):
+            key |= (b & 0x7F) << (7 * i)
+            if not b & 0x80:
+                break
+        out.append({"ago_s": round(now - t, 1), "message": key >> 3})
+    return out
+
+
 KEPT_MS = 300  # a command kept for late members goes out after 400 ms (RESEND_US)
 
 
 def early_answer(msgs: list[dict], op: int) -> dict | None:
     """The mesh's answer to command `op` among the messages (None: none yet). OK only when
     every member took it, and late enough that the lamp had to keep it: one sent at once
-    means the other lamp was in the session already, which proves nothing."""
+    means the other lamp was in the session already, which proves nothing (`late`: worth
+    another try; any other failure is the lamp's)."""
     for m in msgs:
         r = m.get("result") if m.get("type") == "mesh" else None
         if not r or int(r.get("opId") or 0) != op:
@@ -184,14 +202,15 @@ def early_answer(msgs: list[dict], op: int) -> dict | None:
             }
             for x in r.get("members", [])
         ]
-        why = ""
+        why, late = "", False
         if r.get("error", "MESH_SEND_OK") != "MESH_SEND_OK":
             why = str(r["error"])
         elif not mem or any(x["status"] != "MESH_MEMBER_OK" for x in mem):
             why = "not every lamp took it"
         elif max(x["ms"] for x in mem) < KEPT_MS:
             why = "sent at once: the other lamp was in the session already"
-        return {"ok": not why, "why": why, "members": mem}
+            late = True
+        return {"ok": not why, "why": why, "late": late, "members": mem}
     return None
 
 

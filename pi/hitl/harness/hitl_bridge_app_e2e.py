@@ -73,6 +73,7 @@ from bridge_app_e2e_core import (
     mesh_id_int,
     route_mesh_id,
     send_ok,
+    sent_to,
     sse_json,
     verdict,
 )
@@ -131,6 +132,7 @@ PILL_JS = (
     "() => { const p = document.querySelector('.desktop-connection.k-pill');"
     " return p ? p.dataset.state + ' ' + p.textContent : ''; }"
 )
+EARLY_TRIES = 3  # a save that reached the lamp too late to prove anything is sent again
 IDLE_S = 20  # over the 15 s of firmware/player_app/session_takeover.h
 BRIDGE_LABEL = "Splanc bridge"  # web/src/ui/screens/meshModel.ts
 STATUS = "/run/splanc-bridge/status.json"
@@ -415,6 +417,10 @@ def run(args: argparse.Namespace) -> int:
             d.res.scp_to([os.path.join(_HERE, "mesh_serial_bridge.py")])
             d.proc = None
             d.start(args.bridge_seconds)
+            # An erased lamp joins any open mesh in range. This run's are in none until the
+            # app makes theirs (the command holds until the lamp's next start).
+            d.send("MESH DISCOVER off")
+            d.cmd("MESH LEAVE", "ok", 6.0)
 
         ports: dict[str, int] = {}
 
@@ -644,11 +650,13 @@ def run(args: argparse.Namespace) -> int:
                 # a tap. Round 2 is the bridge's own (every 5 minutes), the others the same
                 # search on request. Losses are over a minute apart: the app doesn't fight
                 # for a lamp taken again sooner (web/src/ui/app/comeBack.ts).
+                quiet = time.monotonic()
                 app.go(QUIET)
                 s["rounds"] = rounds = []
                 for n in range(args.search_rounds):
                     page.wait_for_timeout((IDLE_S if n == 0 else 63) * 1000)
                     m = duts[0].mark()
+                    asked = time.monotonic()
                     if n != 1:
                         page.evaluate(SEARCH_JS, [relay.url, st["token"]])
                     end = time.monotonic() + (SEARCH_WAIT_S if n == 1 else 15)
@@ -657,6 +665,10 @@ def run(args: argparse.Namespace) -> int:
                     page.wait_for_timeout(12_000)
                     r = lost_and_back(duts[0].since_timed(m)) or {}
                     if not r:
+                        # Who kept the lamp: the app's own messages since it went quiet.
+                        now = time.monotonic()
+                        s["app_sent"] = sent_to(app.frames, app_url(duts[0]), quiet, now)
+                        s["searched_ago_s"] = round(now - asked, 1)
                         raise RuntimeError(f"round {n + 1}: not lost and served again")
                     r["own"] = n == 1
                     r["connected"] = page.evaluate(PILL_JS).startswith("connected")
@@ -742,9 +754,8 @@ def run(args: argparse.Namespace) -> int:
                     },
                 }
                 s["saves"] = {}
-                for n, (what, inner) in enumerate(saves.items()):
-                    # The loop's: a number lamps once kept for their own catch-ups (#2195).
-                    op = 0x0CEC3000 if what == "loop" else 0x0E00 + n
+
+                def save(inner: dict, op: int) -> dict:
                     frame = _enc(mesh_send(inner, op, timeout_ms=4000)).hex()
                     app.go(QUIET)
                     page.evaluate("(f) => sessionStorage.setItem('early', f)", frame)
@@ -761,8 +772,20 @@ def run(args: argparse.Namespace) -> int:
                             for h in page.evaluate("() => window.__early || []")
                         ]
                         got = early_answer(msgs, op)
-                    s["saves"][what] = got or {"ok": False, "why": "no answer in 7 s"}
-                    _log(f"early {what}: {json.dumps(s['saves'][what])}")
+                    return got or {"ok": False, "why": "no answer in 7 s"}
+
+                for n, (what, inner) in enumerate(saves.items()):
+                    # A lost packet can hold the command back until the other lamp is in the
+                    # session (seen: 0.5 s). That run proves nothing: connect and send again.
+                    # Any other failure counts at once.
+                    for turn in range(EARLY_TRIES):
+                        # The loop's: a number lamps once kept for their own catch-ups (#2195).
+                        op = (0x0CEC3000 if what == "loop" else 0x0E00 + n) + 0x10 * turn
+                        got = {**save(inner, op), "tries": turn + 1}
+                        s["saves"][what] = got
+                        _log(f"early {what}: {json.dumps(got)}")
+                        if not got.get("late"):
+                            break
 
                 async def held() -> dict:
                     sock = await _hello(duts[1].url)
