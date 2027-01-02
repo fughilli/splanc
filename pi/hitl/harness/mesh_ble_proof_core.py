@@ -120,8 +120,12 @@ def stranger_s(spans: list[dict], own: set[str], since: float, now: float) -> fl
 
 def own_foreign_closes(count: int, spans: list[dict], own: set[str]) -> int:
     """Of `count` links the lamp closed as foreign, those that must be with the test's own
-    boards: every stranger's link that ended may have been one of them."""
-    strangers = sum(x["peer"] not in own and x["down"] is not None for x in spans)
+    boards. A stranger's link may have been one of them, but only if it held for PROVE_S: a lamp
+    closes none earlier (2 s for the console's clock, as in foreign_problems)."""
+    strangers = sum(
+        x["peer"] not in own and x["down"] is not None and x["down"] - x["up"] >= PROVE_S - 2
+        for x in spans
+    )
     return max(0, count - strangers)
 
 
