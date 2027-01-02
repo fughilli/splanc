@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { deviceEvents } from "../src/store/deviceEvents";
-import { MAX_TRIES, MeshNewerLook, OWN_WAIT_MS, PASS_ON_MS, SETTLE_MS, TRY_AGAIN_MS, type LookClient, type LookPeer } from "../src/store/meshNewerLook";
+import { MAX_TRIES, MeshNewerLook, OWN_WAIT_MS, PASS_ON_MS, SETTLE_MS, TRY_AGAIN_MS, UNUSED_EVERY_MS, type LookClient, type LookPeer } from "../src/store/meshNewerLook";
 import { MemoryMeshBackend, meshStore } from "../src/store/meshStore";
 
 let meshId = 0;
@@ -19,7 +19,7 @@ beforeEach(async () => {
 
 /** `after`: ms of the second connection until the look arrives; null: never. */
 function lamps(after: number | null, o: { own?: boolean; reachable?: boolean; unlocks?: boolean; losesPeerAt?: number } = {}) {
-  const s = { behind: true, own: o.own ?? false, id: "AAAA", at: () => 5, opened: [] as string[], closed: 0, unlocked: 0, openedAt: 0 };
+  const s = { behind: true, asked: 0, usedAt: null as number | null, own: o.own ?? false, id: "AAAA", at: () => 5, opened: [] as string[], closed: 0, unlocked: 0, openedAt: 0 };
   const state = () => {
     if (after !== null && s.unlocked && t - s.openedAt >= after) s.behind = false;
     return {
@@ -28,7 +28,7 @@ function lamps(after: number | null, o: { own?: boolean; reachable?: boolean; un
       ...(s.behind ? { newerLook: { node: 2, id: s.id, atS: s.at(), own: s.own } } : {}),
     };
   };
-  const client = { isConnected: true, get meshState() { return state(); }, async getMesh() { return state(); } };
+  const client = { isConnected: true, get meshState() { return state(); }, async getMesh() { s.asked++; return state(); } };
   const look = new MeshNewerLook(
     (dev) => {
       if (o.reachable === false) return null;
@@ -46,6 +46,7 @@ function lamps(after: number | null, o: { own?: boolean; reachable?: boolean; un
       s.unlocked++;
       return true;
     },
+    () => s.usedAt ?? t,
   );
   look.use(client as unknown as LookClient);
   return { look, s, client };
@@ -182,4 +183,24 @@ test("a lamp that never sends it on isn't asked for ever; a newer change is", as
   at = 900;
   await look.tick();
   assert.equal(s.opened.length, MAX_TRIES + 1);
+});
+
+test("an app nobody uses leaves the lamp free for others", async () => {
+  const { look, s } = lamps(60_000);
+  s.behind = false;
+  s.usedAt = t;
+  const end = t + UNUSED_EVERY_MS;
+  let last = 0;
+  for (; t < end; t += 10_000) {
+    const n = s.asked;
+    await look.tick();
+    if (s.asked > n) last = t;
+  }
+  // Used: asked at every tick. Then quiet, so that the lamp counts as unused after 15 s.
+  assert.ok(last - s.usedAt < 15_000);
+  // Still looked after: a missed look is found, waited for at every tick and passed on.
+  s.behind = true;
+  for (const to = t + SETTLE_MS + 30_000; t < to; t += 10_000) await look.tick();
+  assert.equal(s.opened.length, 1);
+  assert.equal(s.behind, false);
 });
