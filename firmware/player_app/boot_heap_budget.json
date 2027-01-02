@@ -13,6 +13,14 @@
     "state": "Improv re-provision at 1024+1024 (led_capacity --improv --reprovision)",
     "source": "#1991 image (3f2c57f85f), HITL rig-4 c6-86ff9c 2026-12-28, worst of 3 runs: 161,484 B boot heap - 63,800 B LED buffers - 40,112 B min free (the others drew 57,452 and 57,332). Before #1991 (C1 image, rig-5 c6-86ff9c 2026-12-22): 58,820 B = 167,804 - 63,800 - 45,184; the BLE player buffers moved off the heap shrink the boot heap and the draw alike. Before C1 the same state drew 63,876 B."
   },
+  "lp_driver": {
+    "_doc": "The driver's VM and program, its task stack and its TCB all fit in low-power RAM (sensor_bus.cpp drv_alloc, drv_task_lp; #2225): LpDriverFitTest. lp_free: the low-power heap free at boot (the first '[ram] ... lp=N') for an image whose RTC statics end at rtc_static_end. need: the low-power RAM the touch driver took there in all (lp_free minus the lowest lp_min once it ran), drv_task_stack (kDrvTaskStack) included.",
+    "rtc_static_end": "0x500010f8",
+    "lp_free": 10232,
+    "need": 10088,
+    "drv_task_stack": 3328,
+    "source": "main 4ac023e7cd with #2631 (RTC statics as on main), HITL C6 2027-01-02, 500+500, mesh on, the ttp223 touch driver: lp=10232 at boot, lp_min=144 with the driver's VM, program, task stack and TCB in low-power RAM. #1973's first version put 196 B of records there: lp=10036, the TCB (348 B) was refused and the task went to the main heap (3,676 B of the DMA-capable heap)."
+  },
   "min_headroom": 12448,
   "reference": {
     "source": "calibration image (C1 on main after #1347)",

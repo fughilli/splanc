@@ -342,6 +342,42 @@ class RuntimeReserveTest(unittest.TestCase):
         )
 
 
+class LpDriverFitTest(unittest.TestCase):
+    """The driver's VM, task stack and TCB still fit in low-power RAM (#2225).
+
+    On the C6 a driver takes low-power RAM first (sensor_bus.cpp drv_alloc: its VM and
+    program; drv_task_lp: its task's stack and TCB), which neither Wi-Fi nor Bluetooth can
+    use. What doesn't fit goes to the main heap: a task that lost its TCB to 196 B of new RTC
+    statics took 3,676 B of the DMA-capable heap instead (#1973's first version). The
+    boot-heap budget above can't see that: it counts low-power RAM as heap like the rest.
+
+    Predicted from the ELF against one measured boot (`lp_driver` in boot_heap_budget.json):
+    the low-power heap free at boot moves one for one with the RTC statics' end, and the
+    need moves with kDrvTaskStack (sensor_bus.cpp). A bigger driver VM (driver_ffi.rs
+    Driver) or TCB is not in the ELF: re-measure after changing either.
+    """
+
+    def test_driver_fits_in_low_power_ram(self):
+        cal = json.load(open(runfile(os.environ["MANIFEST"])))["lp_driver"]
+        _, rtc_end, _, _ = layout(runfile(os.environ["ELF"]))
+        m = re.search(r"kDrvTaskStack = (\d+);", open(runfile(os.environ["SENSOR_BUS_CPP"])).read())
+        self.assertTrue(m, "kDrvTaskStack not found in sensor_bus.cpp")
+        free = cal["lp_free"] - (rtc_end - int(cal["rtc_static_end"], 16))
+        need = cal["need"] + int(m.group(1)) - cal["drv_task_stack"]
+        summary = (
+            "low-power RAM at boot: predicted %d B free (RTC statics end at 0x%08x); the driver's "
+            "VM, program, task stack and TCB need %d B: %+d B" % (free, rtc_end, need, free - need)
+        )
+        print(summary)
+        if free < need:
+            self.fail(
+                "the driver no longer fits in low-power RAM by %d B: %s\n"
+                "What doesn't fit goes to the main heap the Wi-Fi and the BLE controller draw on "
+                "(#2225). Put state that needn't survive a restart in .bss, not RTC no-init."
+                % (need - free, summary)
+            )
+
+
 def update(elf, manifest_path, boot_heap):
     heap_start, rtc_end, sections, syms = layout(elf)
     m = json.load(open(manifest_path))
