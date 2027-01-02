@@ -19,7 +19,7 @@ import {
 import { bridgeReach, type FixtureReach } from "./bridgeReach";
 import { BridgeSocket } from "./bridgeSocket";
 import type { SocketLike } from "./client";
-import type { LivePlayer } from "./liveProtocol";
+import type { LivePlayer, ReplyMsg } from "./liveProtocol";
 
 const CREDS_KEY = "splanc.bridge.v1";
 const SEEN_KEY = "splanc.bridge.seen.v1";
@@ -230,6 +230,11 @@ class BridgeHub {
   /** The bridge's page on this network, to trust it once in this browser. */
   get lanPage(): string | null {
     return this.client?.welcome?.lan?.page ?? loadCreds()?.lan?.page ?? null;
+  }
+
+  /** Ask the bridge something (BridgeLiveClient.query). */
+  query(...args: Parameters<BridgeLiveClient["query"]>): Promise<ReplyMsg> {
+    return this.client ? this.client.query(...args) : Promise.reject(new Error("not connected to the bridge"));
   }
 
   /** Lock fixtures to this app, or free them: others at the bridge can't change them then. */

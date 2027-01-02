@@ -102,6 +102,11 @@ export interface ConnStatus {
   } | null;
 }
 
+/** How long openBriefly keeps trying a lamp that refuses: it hands over a session that another
+ * app left idle after 15 s (firmware session_takeover.h kIdleMs), and its slowest welcome
+ * measured is 8.3 s (ClientOptions.connectTimeoutMs). */
+const BRIEF_BUSY_MS = 25_000;
+
 type Listener = () => void;
 
 class AppState {
@@ -1081,6 +1086,59 @@ class AppState {
         client.close();
       },
     };
+  }
+
+  /** One short visit to a lamp, its best way first: the app's own connection when it has one,
+   * otherwise one that ends with `release`. Rejects with a reason the user can read. */
+  async openBriefly(dev: Pick<KnownDevice, "id" | "wssUrl">): Promise<{ client: LedMapperClient; release: () => void }> {
+    const own = this.client;
+    if (own?.isConnected && (deviceStore.activeId() === dev.id || deviceHostKey(own.url) === deviceHostKey(dev.wssUrl))) {
+      return { client: own, release: () => undefined };
+    }
+    if (isBleUrl(dev.wssUrl)) throw new Error("this app knows it over Bluetooth only. Connect to it first");
+    const trusted = deviceStore.wssTrusted(dev.wssUrl);
+    const path = this.lampPath(dev.id, dev.wssUrl, trusted);
+    const factory = path?.factory ?? nativeSocketFactory();
+    const client = new LedMapperClient(dev.wssUrl, {
+      ...(factory ? { socketFactory: factory, certTrustPossible: false } : trusted ? { trustedBefore: true, warmRetryLimit: Infinity } : {}),
+      ...(path ? { idleCheck: path.idleCheck } : {}),
+    });
+    // This lamp alone, not its mesh.
+    client.setMeshTargets([]);
+    connectionRegistry.register(client);
+    const release = (): void => {
+      client.events = {};
+      connectionRegistry.unregister(client);
+      client.close();
+    };
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const late = setTimeout(() => reject(new Error("it refuses the connection, another app may be using it")), BRIEF_BUSY_MS);
+        const fail = (why: string): void => {
+          clearTimeout(late);
+          reject(new Error(why));
+        };
+        client.events = {
+          onConnected: () => {
+            clearTimeout(late);
+            resolve();
+          },
+          onTakenOver: () => fail("another app is using it"),
+          onCertTrustNeeded: () => fail("it doesn't answer, or this browser doesn't trust it yet. Connect to it once in Devices"),
+          onCertRefused: (r) => fail(new ConnectFailedError("failed", r).message),
+          // Refused: a lamp that is busy for a moment, so the client tries again. Nothing at
+          // all: it is off, or not on this network.
+          onAttemptFailed: (kind) => {
+            if (kind === "timeout") fail("it doesn't answer");
+          },
+        };
+        client.connect().catch(() => undefined);
+      });
+    } catch (e) {
+      release();
+      throw e;
+    }
+    return { client, release };
   }
 
   private readonly newerLook = new MeshNewerLook((dev) => this.openPeer(dev, () => undefined));
