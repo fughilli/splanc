@@ -307,10 +307,15 @@ int32_t lm_color_correction_commit(void);
 // and the active scale as an 8-bit value (0..=255, 255 = unattenuated) suitable
 // for FastLED nscale8. The app polls the generation after each lm_player_handle
 // (like lm_color_correction_gen); on a change it re-reads the scale and applies
-// it to every rendered LED just before the strip write. Runtime-only on the
-// device (defaults to 255 after a reboot).
+// it to every rendered LED just before the strip write.
 uint32_t lm_brightness_gen(void);
 uint8_t lm_brightness_u8(void);
+// The brightness a user set outlives a restart (kept_brightness.rs, #2256): at boot, before
+// the first frame, hand back the stored value (0: none; false: nothing usable, nothing
+// changed); each loop pass, store what is due (0: nothing) and say so.
+bool lm_brightness_restore(uint8_t stored);
+uint8_t lm_brightness_due(int64_t now_ms);
+void lm_brightness_stored(uint8_t v);
 
 // Hardware output config (set_hardware_config: GPIO + wire color order per RMT
 // channel). Seed each wired channel once at boot with lm_hw_seed (the GPIO the

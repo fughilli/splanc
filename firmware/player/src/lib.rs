@@ -33,6 +33,7 @@ use pv::client_message::Msg as CMsg;
 
 /// Scheduled control changes (apply_at_ms): the bounded frame queue.
 pub mod apply_queue;
+pub mod kept_brightness;
 
 /// design doc §12 default: frame period >= ~3 camera frame intervals.
 pub const DEFAULT_BIT_PERIOD_MS: f64 = 100.0;
@@ -500,6 +501,8 @@ pub struct Player {
     /// hook. The firmware polls `output_brightness_gen` to notice a change.
     output_brightness: f32,
     output_brightness_gen: u32,
+    /// The brightness a restart comes back with (#2256): what a user set last.
+    pub kept_brightness: kept_brightness::KeptBrightness,
     /// Global FX deck crossfade: 0.0 (all deck A) .. 1.0 (all deck B), and the
     /// blend colour space (0 = linear RGB, 1 = HSV). RUNTIME-ONLY like brightness
     /// (a reboot returns to 0.0 / RGB); the fx layer latches it once per frame.
@@ -615,6 +618,7 @@ impl Player {
             color_correction_commit: true,
             output_brightness: 1.0,
             output_brightness_gen: 0,
+            kept_brightness: kept_brightness::KeptBrightness::NEW,
             crossfade: 0.0,
             crossfade_mode: 0,
             hw_gpio: [-1; HW_CHANNELS],
@@ -757,7 +761,7 @@ impl Player {
             }
             // Global output brightness: store the clamped scale and bump the gen.
             // The firmware polls the gen (like color correction) to apply it to
-            // the strip write. Runtime-only, so nothing is persisted.
+            // the strip write, and keeps a user's value (kept_brightness.rs).
             // FX deck crossfade: store the clamped position + mode (runtime only);
             // echoed in welcome for UI hydration.
             CMsg::SetCrossfade(m) => {
@@ -1455,6 +1459,16 @@ impl Player {
     pub fn set_output_brightness(&mut self, brightness: f64) {
         self.output_brightness = (brightness as f32).clamp(0.0, 1.0);
         self.output_brightness_gen = self.output_brightness_gen.wrapping_add(1);
+    }
+
+    /// The stored brightness at the start (0: none), before the first frame. False: nothing
+    /// usable is stored, and the output brightness stays as it is.
+    pub fn restore_brightness(&mut self, stored: u8) -> bool {
+        let level = self.kept_brightness.restore(stored);
+        if let Some(b) = level {
+            self.set_output_brightness(b);
+        }
+        level.is_some()
     }
 
     pub fn output_brightness(&self) -> f32 {

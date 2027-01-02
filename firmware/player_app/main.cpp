@@ -1151,6 +1151,8 @@ static void loop_slow_note(const char *what, int64_t t0) {
 
 // The write queue's op for the device name's NVS key (not a littlefs path: fs_wq_apply).
 static const char *const kNvsNameOp = "nvs:name";
+// ... and for the brightness the lamp comes back with (poll_kept_brightness).
+static const char *const kNvsBrightOp = "nvs:bright";
 static void fs_remove(const char *path);
 static void fs_write_async(const char *path, const uint8_t *data, size_t len);
 // A message waits for the fs writer (#2142, fs_dispatch_later): esp_timer low 32 bits | 1; 0 = none.
@@ -1859,8 +1861,7 @@ static void poll_color_correction() {
 }
 
 // Poll after each handled message (like poll_color_correction): a set_brightness
-// bumps the generation; re-read the global output scale when it changes. Runtime
-// only — nothing is persisted, so a reboot returns to full brightness.
+// bumps the generation; re-read the global output scale when it changes.
 static void poll_brightness() {
   uint32_t gen = lm_brightness_gen();
   if (gen == g_brightness_gen) return;
@@ -1870,6 +1871,35 @@ static void poll_brightness() {
   if (lm_sched_ramping()) return;
   lm_power_note_brightness();  // a power_state push carries it (smart homes)
   Log().printf("[bright] output scale = %u/255 (gen=%u)\n", g_brightness, gen);
+}
+
+// The brightness a user left the lamp at comes back after a restart (#2256): one byte in NVS
+// (32 B of its log per write; not in littlefs, so a full storage doesn't matter).
+// kept_brightness.rs says which value, and when: one write per slider drag.
+static void brightness_restore() {  // setup(), before anything can render
+  Preferences p;
+  uint8_t v = 0;
+  if (p.begin("ledmapper", true)) {
+    v = p.isKey("bright") ? p.getUChar("bright", 0) : 0;
+    p.end();
+  }
+  if (!lm_brightness_restore(v)) return;
+  poll_brightness();
+  Log().printf("[bright] restored: %u/255\n", v);
+}
+
+static void poll_kept_brightness() {  // every loop pass
+  const uint8_t v = lm_brightness_due((int64_t)millis());
+  if (v == 0) return;
+  // The writer task does it, as a rename's; with no room in its queue: the next pass. Without
+  // a file system there is no writer: in place.
+  if (fs_ok) {
+    if (!fs_wq_put(kNvsBrightOp, &v, 1, nullptr, 0, false)) return;
+  } else {
+    LOOP_TIMED("bright_nvs", prefs.putUChar("bright", v));
+  }
+  lm_brightness_stored(v);
+  Log().printf("[bright] kept: %u/255\n", v);
 }
 
 // Poll after each handled message (like poll_color_correction): a
@@ -8879,6 +8909,7 @@ void setup() {
 #endif
   // Restore a previously-mapped fixture from flash (LittleFS) before serving.
   boot_step(lm_bootmark::kFsRestore);
+  brightness_restore();  // before the effect, and before a kiosk's own
   fs_begin_and_restore();
 #if defined(LM_NETSTACK)
   lm_mode_boot();  // memory-mode tracking starts from what the replay restored
@@ -9636,6 +9667,7 @@ static void loop_post() {
 #endif
   LOOP_TIMED("schedule", poll_schedule());
   LOOP_TIMED("loop_poll", poll_loop());
+  poll_kept_brightness();
 
   static uint32_t last_report = 0;
   if (millis() - last_report > 5000 && xSemaphoreTake(player_mutex, 0) == pdTRUE) {
@@ -10029,6 +10061,10 @@ static void fs_wq_apply(const fs_wq::Op &op) {
     memcpy(name, op.data(), n);
     name[n] = 0;
     prefs.putString("name", name);
+    return;
+  }
+  if (strcmp(op.path, kNvsBrightOp) == 0) {
+    if (op.len == 1) prefs.putUChar("bright", op.data()[0]);
     return;
   }
   if (op.pair != nullptr) {  // fx.pb with its record (fs_wq::apply_pair): both, or the old pair

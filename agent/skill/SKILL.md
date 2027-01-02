@@ -102,7 +102,8 @@ bridge checks width and range and tells you the declared names if you miss.
   will watch change. With several players they all glide together.
 - `commit: true` persists values across reboots — only when the user wants the
   change to stick (flash wear).
-- `set_brightness {level}` is global output brightness (runtime-only).
+- `set_brightness {level}` is global output brightness; the player comes back with it
+  after a restart (firmware from 1.20.0).
 
 ## Saved looks: keypoints
 

@@ -64,6 +64,7 @@ use ledmapper_player::{color_order_index, Player};
 use ledmapper_player_rs::artnet_cube::{ArtNetCubeOutput, Layout};
 use ledmapper_player_rs::clock::{self, FrameTime};
 use ledmapper_player_rs::fx::{self, HostFx};
+use ledmapper_player_rs::kept;
 use ledmapper_player_rs::output::{self, Outputs};
 use ledmapper_player_rs::render::render_colors;
 use ledmapper_player_rs::server::{self, SharedPlayer};
@@ -300,6 +301,16 @@ fn real_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     fx.lock().unwrap().restore(&mut player.lock().unwrap());
     let _ = server::HOST_FX.set(fx.clone());
     start_udp(&udp, fx.clone());
+    if let Some(d) = &state_dir {
+        player.lock().unwrap().restore_brightness(kept::load(d));
+        let p = player.clone();
+        kept::spawn(d.clone(), move || {
+            let mut p = p.lock().unwrap();
+            let v = p.kept_brightness.due(server::now_ms(epoch))?;
+            p.kept_brightness.wrote(v);
+            Some(v)
+        })?;
+    }
     match &state_dir {
         Some(d) => hlog!("player_host: state in {}", d.display()),
         None => hlog!("player_host: no state dir; map + effect are memory-only"),
@@ -507,6 +518,11 @@ fn run_firmware(
     let fx = Arc::new(fx);
     let osc = start_udp(&udp, fx.clone());
     let epoch = Instant::now();
+    if let Some(d) = &state_dir {
+        fx.restore_brightness(kept::load(d));
+        let f = fx.clone();
+        kept::spawn(d.clone(), move || f.take_kept_brightness(server::now_ms(epoch)))?;
+    }
 
     {
         let fx = fx.clone();
