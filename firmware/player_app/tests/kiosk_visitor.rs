@@ -13,7 +13,7 @@ use ledmapper_player_ffi::kiosk_ffi::{
     lm_kiosk_encode_attract, MESH_GRACE_MS, REVERT_ATTRACT, SRC_BLE, SRC_MESH_VISITOR, SRC_WSS, TICK_DROP_BLE, TICK_PUSH,
     TICK_REVERT, TICK_WIPE,
 };
-use ledmapper_player_ffi::{lm_player_handle, lm_player_init, lm_sched_apply, FEATURES};
+use ledmapper_player_ffi::{lm_brightness_due, lm_brightness_stored, lm_player_handle, lm_player_init, lm_sched_apply, FEATURES};
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
 use pb::ServerMessage_::Msg as SMsg;
@@ -232,7 +232,9 @@ fn visitor_flow() {
     assert!(unsafe { lm_kiosk_msg_locked() });
     assert_eq!(unsafe { lm_kiosk_scratch_mask() }, 0b10);
     assert!(!matches!(crossfade_to(b, now, 1.0), Some(SMsg::Error(_))));
+    unsafe { lm_brightness_stored(lm_brightness_due(now as i64)) }; // the owner's 40 %
     assert!(!matches!(brightness(b, now, 1.0), Some(SMsg::Error(_))));
+    assert_eq!(unsafe { lm_brightness_due(now as i64 + 60_000) }, 0, "a visitor's level is not kept");
     let s = get(b, now);
     assert!(s.r#scratch_active && !s.r#attract_active);
     // A visitor is connected: the advertisement says busy.

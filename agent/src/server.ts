@@ -1171,7 +1171,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
     "set_brightness",
     {
       description:
-        "Set output brightness 0..1. Runtime-only: a reboot restores full brightness. Several players change " +
+        "Set output brightness 0..1. A restart comes back with it, at 5 % or more (older firmware: at full " +
+        "brightness). Several players change " +
         "on the same frame (lead_ms).",
       inputSchema: { level: z.number().min(0).max(1), lead_ms: leadMs, players },
     },

@@ -16,6 +16,7 @@ rust_library(
     name = "player",
     srcs = [
         "src/apply_queue.rs",
+        "src/kept_brightness.rs",
         "src/lib.rs",
     ],
     crate_name = "ledmapper_player",
@@ -35,6 +36,7 @@ rust_library(
     name = "player_fw",
     srcs = [
         "src/apply_queue.rs",
+        "src/kept_brightness.rs",
         "src/lib.rs",
     ],
     crate_name = "ledmapper_player",

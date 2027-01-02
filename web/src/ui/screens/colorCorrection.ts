@@ -32,7 +32,7 @@ import {
 } from "../../color/correction";
 import { curvesToShow, loadProfile, saveProfile } from "../../color/activeProfile";
 import { installColorCorrectionStyles } from "./colorCorrection.css";
-import { loadBrightness, saveBrightness } from "../../store/brightnessSetpoint";
+import { deviceBrightness, loadBrightness, saveBrightness } from "../../store/brightnessSetpoint";
 import { compileScript } from "../../fx/preview";
 import { UniformPanel } from "../../effects/editor/uniform-panel";
 import { COLOR_TEST_ID, COLOR_TEST_SOURCE } from "../../color/colorTestEffect";
@@ -55,7 +55,9 @@ export function ColorCorrectionScreen(_router: Router): Screen {
   // profile on open; replaced by the device's reported values once
   // hydrateFromDevice resolves). "Discard" reverts to this; a save advances it.
   let snapshot = cloneProfile(profile);
-  let brightness = loadBrightness(deviceId);
+  // What the device reports when it keeps its own level, else the one this phone remembers.
+  const kept = appState.client?.isConnected ? deviceBrightness(appState.client.welcome) : null;
+  let brightness = kept ?? loadBrightness(deviceId);
   let live = true;
   // Unsaved profile edits not yet committed to device flash, and whether the last
   // save succeeded with nothing changed since (drives the green save button).
@@ -237,8 +239,7 @@ export function ColorCorrectionScreen(_router: Router): Screen {
   }
 
   // Global output brightness — a separate master dimmer (not part of the gamma
-  // profile). Debounced + fire-and-forget like the curves; runtime-only on the
-  // device, so the app is the source of truth and (re)asserts it on connect.
+  // profile). Debounced + fire-and-forget like the curves.
   let brightnessTimer = 0;
   function pushBrightness(): void {
     window.clearTimeout(brightnessTimer);
@@ -280,8 +281,10 @@ export function ColorCorrectionScreen(_router: Router): Screen {
     hint.className = "cc-hint";
     hint.textContent =
       "Master output dimmer for the whole strip, applied after the curves below. " +
-      "Runtime only — a device reboot returns to full brightness. The performance " +
-      "test also drops this to 0 while it measures, then restores your level.";
+      (kept !== null
+        ? "The lamp keeps this level after a restart, at 5 % or more. "
+        : "This lamp returns to full brightness when it restarts. ") +
+      "The performance test also drops this to 0 while it measures, then restores your level.";
     g.append(hint);
     g.append(
       fullRow(
@@ -501,10 +504,10 @@ export function ColorCorrectionScreen(_router: Router): Screen {
     }
   }
 
-  // Assert the saved brightness setpoint on open: the device holds brightness
-  // only at runtime (full after a reboot), so re-push the user's level now.
+  // Older firmware is at full brightness after a reboot: re-push the user's level on
+  // open. A device that keeps its own must not get this phone's (often just the default).
   if (appState.client?.isConnected) {
-    void appState.client.setBrightness(brightness).catch(() => undefined);
+    if (kept === null) void appState.client.setBrightness(brightness).catch(() => undefined);
     void hydrateFromDevice();
   }
 

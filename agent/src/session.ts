@@ -2233,11 +2233,12 @@ export class DeviceSession {
 
   // -- control -----------------------------------------------------------------
 
-  /** `at` schedules it on the shared time base (see {@link canApplyAt}). */
-  async setBrightness(level: number, at?: Scheduled): Promise<number> {
+  /** `at` schedules it on the shared time base (see {@link canApplyAt}); `commit` false:
+   * only for now, a restart comes back with the level before. */
+  async setBrightness(level: number, at?: Scheduled, commit = true): Promise<number> {
     this.assertUnlocked();
     if (!(level >= 0 && level <= 1)) throw new ToolError("level must be within 0..1");
-    const w = await this.run(() => this.client.setBrightness(level, this.applyAtMs(at)));
+    const w = await this.run(() => this.client.setBrightness(level, this.applyAtMs(at), commit));
     // A scheduled one is echoed before it applies: report the level asked for.
     this.lastBrightness = at ? level : ((w as unknown as { brightness?: number }).brightness ?? level);
     return this.lastBrightness;
@@ -4133,7 +4134,7 @@ export class DeviceSession {
 
   /** Blink this fixture so a person can say which one it is: brightness dips to
    * 5% and back `times` times, then the previous brightness is restored. Works over
-   * any running effect (SetBrightness is runtime-only). */
+   * any running effect, and a restart meanwhile comes back at the user's level. */
   /** Install a signed `.ota` package over the air (docs/design/ota.md): the player
    * hands over to its updater, takes the image, and must come back healthy — else it
    * rolls back by itself and this rejects with the reason. */
@@ -4195,13 +4196,13 @@ export class DeviceSession {
     const high = Math.max(before, 0.6);
     try {
       for (let i = 0; i < times; i++) {
-        await this.run(() => this.client.setBrightness(0.05));
+        await this.run(() => this.client.setBrightness(0.05, undefined, false));
         await sleep(350);
-        await this.run(() => this.client.setBrightness(high));
+        await this.run(() => this.client.setBrightness(high, undefined, false));
         await sleep(350);
       }
     } finally {
-      await this.run(() => this.client.setBrightness(before)).catch(() => undefined);
+      await this.run(() => this.client.setBrightness(before, undefined, false)).catch(() => undefined);
     }
     return { blinked: times, brightness_restored: before };
   }

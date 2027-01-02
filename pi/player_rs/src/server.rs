@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use futures_util::{SinkExt, StreamExt};
 use ledmapper_player::Player;
-use ledmapper_view::ledmapper::v1::ClientMessageView;
+use ledmapper_view::ledmapper::v1::{client_message::Msg as CArm, ClientMessageView};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::rustls::ServerConfig;
@@ -330,6 +330,12 @@ pub fn dispatch(
     }
     let frame = forwarded.as_deref().unwrap_or(frame);
     let mut p = player.lock().expect("player mutex poisoned");
+    // A user's level is the one a restart comes back with (crate::kept).
+    if let Some(CArm::SetBrightness(m)) = ClientMessageView::parse(frame).ok().and_then(|v| v.msg()) {
+        if m.commit().unwrap_or(true) {
+            p.kept_brightness.note(m.brightness(), recv_ms);
+        }
+    }
     let Some(reply) = p.handle_frame(frame, recv_ms, send_ms) else {
         return Ok(None);
     };
