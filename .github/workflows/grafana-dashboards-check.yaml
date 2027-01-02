@@ -1,0 +1,21 @@
+# A PR that changes a Grafana dashboard runs the real sync script (grafana-dashboards.yaml)
+# on all of them against a local stand-in, so one that can't be sent fails here and not on
+# main. No secrets, nothing reaches Grafana.
+name: Grafana dashboards check
+on:
+  pull_request:
+    paths:
+      - 'pi/hitl/observability/dashboards/**'
+      - 'pi/hitl/observability/sync_dashboards.sh'
+      - 'pi/hitl/observability/check_sync.py'
+      - '.github/workflows/grafana-dashboards-check.yaml'
+permissions:
+  contents: read
+jobs:
+  grafana-sync-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync all dashboards to a stand-in
+        run: python3 pi/hitl/observability/check_sync.py
