@@ -324,7 +324,13 @@ async def push(
                 r.outcome = "unconfirmed"
                 progress("unconfirmed", r.final)
                 break
-            if st.mode == MODE_LOADER and st.loader_reason in ("no_app", "incomplete"):
+            # After "installed" the loader still answers for a moment before it restarts, with the
+            # reason it was started for. That says nothing about the new app: look again.
+            if (
+                st.mode == MODE_LOADER
+                and st.last_result != "installed"
+                and st.loader_reason in ("no_app", "incomplete")
+            ):
                 r.outcome = st.loader_reason
                 break
         if time.monotonic() >= end:
