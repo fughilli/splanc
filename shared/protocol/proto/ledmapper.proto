@@ -1905,6 +1905,36 @@ message MeshState {
   // switched this fixture off and on six times, a few seconds each. One connection may then
   // use MeshAdmin.leave or provision without a grant or the provisioner token, once.
   uint32 way_out_s = 41;
+  // A mesh this fixture, in no mesh itself, was asked to join and that waits for the user's
+  // yes (absent: none). One at a time, an invitation first.
+  MeshJoinAsk join_ask = 42;
+  // Whether this fixture joins meshes by itself (the switch on its page). Said with the mesh
+  // off too; not said by firmware that has no such switch.
+  MeshJoinRule join_rule = 43;
+}
+
+enum MeshJoinRule {
+  MESH_JOIN_RULE_UNKNOWN = 0;
+  // The default: in no mesh, it joins an open mesh it hears and takes the first invitation.
+  MESH_JOIN_RULE_BY_ITSELF = 1;
+  // Both wait for the user's yes.
+  MESH_JOIN_RULE_ASKS = 2;
+}
+
+enum MeshJoinHow {
+  MESH_JOIN_HOW_UNKNOWN = 0;
+  MESH_JOIN_HOW_OPEN_MESH = 1;
+  MESH_JOIN_HOW_INVITATION = 2;
+}
+
+message MeshJoinAsk {
+  uint32 mesh_id = 1;
+  MeshJoinHow how = 2;
+  // Seconds left to answer: an invitation waits 60 s after its last copy arrived, an open mesh
+  // as long as it is heard and 60 s more.
+  uint32 left_s = 3;
+  // A touch on the fixture's sensor accepts it. Never for an open mesh.
+  bool touch = 4;
 }
 
 // The group's look as another member announced it (docs/design/mesh-m6.md "A lamp that missed
@@ -2070,7 +2100,26 @@ message MeshAdmin {
     MeshSetMode set_mode = 8;
     MeshInvite invite = 9;
     MeshNearbyWatch nearby = 10;
+    MeshJoinRuleSet join_rule = 11;
+    MeshJoinAnswer join_answer = 12;
   }
+}
+
+// Whether this fixture joins meshes by itself. Saved on the fixture; works with the mesh off.
+// On a locked kiosk the owner only. MESH_JOIN_RULE_ASKS also ends a join the fixture has begun
+// by itself; a member stays one. Another value: MESH_ADMIN_BAD_REQUEST.
+message MeshJoinRuleSet {
+  MeshJoinRule rule = 1;
+}
+
+// The user's answer to MeshState.join_ask. All of it must match what waits, else
+// MESH_ADMIN_BAD_REQUEST (get_mesh says what waits now). OK to a yes: the fixture begins to
+// join, MeshState says when it has. Ignored (`join` false), an open mesh doesn't ask again for
+// an hour or until a restart, an invitation not until somebody sends a new one.
+message MeshJoinAnswer {
+  bool join = 1;
+  uint32 mesh_id = 2;
+  MeshJoinHow how = 3;
 }
 
 // Invite a nearby fixture (docs/design/mesh-discovery-invite.md §6): the app signs
@@ -2117,6 +2166,9 @@ message MeshNearby {
   // It has a touch sensor: outside its pairing window an invite waits a minute for a touch
   // on the lamp (otherwise it needs a power cycle first).
   bool touch = 12;
+  // It asks before it joins (MESH_JOIN_RULE_ASKS): an invite waits there for "Join" on its page
+  // or, with `touch`, a touch. `invitable` is true as well, so that an older app can invite it.
+  bool asks = 13;
 }
 
 enum MeshInviteState {
