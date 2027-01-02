@@ -72,6 +72,7 @@ import {
   loaderReason,
   installedVersion,
   onlyUpdates,
+  IF_LOST_TEXT,
   keepPoweredText,
   maxManifestAsset,
   LOADER_UNPROVEN_TEXT,
@@ -447,6 +448,8 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
         const ble = target.overBluetooth;
         slot.replaceChildren(
           note(ble ? TWO_WAYS_TEXT : powerText(target)),
+          // Only a lamp with a separate updater can be lost with its Wi-Fi.
+          ...(!ble && board === "esp32c6" ? [note(IF_LOST_TEXT)] : []),
           ...(ble ? [setUpWifi()] : []),
           ...(choose ? [choose.previous, choose.again] : [otaEntry]).filter((e) => e !== null).map((e) =>
             Button({
