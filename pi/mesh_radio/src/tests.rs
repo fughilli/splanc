@@ -183,6 +183,8 @@ fn receive_filters_and_unicast_addressing() {
     let m = bh.recv(&mut buf).unwrap();
     assert_eq!((m.len, m.rssi_dbm, m.src_mac), (15, -71, peer));
     assert_eq!(source_node(&buf[..m.len]), Some(42));
+    // The long header, which each sender uses about once a second, names it too.
+    assert_eq!(source_node(b"SL\x01\0\0\0\x07\x01\0\x2a\0\0\0\0\0\0\0\x01\xaa"), Some(42));
     let m = bh.recv(&mut buf).unwrap();
     assert_eq!(m.src_mac, peer);
     assert!(bh.recv(&mut buf).is_none());

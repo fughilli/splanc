@@ -14,6 +14,7 @@
  * bounded by a timeout so a wedged link can't hang the chat turn.
  */
 
+import type { Gate } from "../net/effectLane";
 import type { PerfReportMessage, UniformValueFlat } from "../net/proto";
 import type { CostTable } from "./costModel";
 import { contextFromReport, perfContextToPrompt } from "./perfContext";
@@ -37,7 +38,7 @@ export interface PerfClientLike {
   isConnected: boolean;
   welcome: unknown;
   getEffectUniforms(): Promise<{ effectId: string }>;
-  submitEffect(effectId: string, fxb: Uint8Array, activate?: boolean): Promise<unknown>;
+  submitEffect(effectId: string, fxb: Uint8Array, activate?: boolean, deck?: number, hold?: boolean, play?: { early?: boolean }): Promise<unknown>;
   setUniforms(values: UniformValueFlat[]): boolean;
   setPerf(mode: "OFF" | "BASIC" | "FULL", intervalMs?: number): Promise<PerfReportMessage>;
   getPerfReport(): Promise<PerfReportMessage>;
@@ -51,7 +52,7 @@ export function perfDeviceFromClient(c: PerfClientLike | null | undefined): Perf
     isConnected: c.isConnected,
     features: Array.isArray(features) ? (features as string[]) : undefined,
     runningEffectId: async () => (await c.getEffectUniforms()).effectId,
-    submitEffect: (id, fxb) => c.submitEffect(id, fxb, true),
+    submitEffect: (id, fxb) => c.submitEffect(id, fxb, true, undefined, false, { early: true }),
     setUniforms: (v) => void c.setUniforms(v),
     setPerf: (mode, iv) => c.setPerf(mode, iv),
     getPerfReport: () => c.getPerfReport(),
@@ -85,11 +86,20 @@ export function canMeasure(dev: PerfDevice | null | undefined): dev is PerfDevic
 // has one wss session and interleaving an upload with a perf drain would mix
 // the two effects' windows.
 let deviceChain: Promise<unknown> = Promise.resolve();
+let deviceUsers = 0;
 export function withDeviceLock<T>(fn: () => Promise<T>): Promise<T> {
+  deviceUsers++;
   const run = deviceChain.then(fn, fn);
-  deviceChain = run.catch(() => undefined);
+  const done = (): void => {
+    deviceUsers--;
+  };
+  deviceChain = run.then(done, done);
   return run;
 }
+
+/** The same for an effect the user plays (net/effectLane.ts): it waits for its turn there, where
+ * a newer choice can take its place, and only then holds the device. */
+export const deviceGate: Gate = { busy: () => (deviceUsers > 0 ? deviceChain : null), run: withDeviceLock };
 
 export class DeviceTimeout extends Error {}
 

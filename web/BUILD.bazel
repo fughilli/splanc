@@ -211,6 +211,7 @@ copy_to_bin(
         "src/net/meshAdmin.ts",
         "src/net/meshKeys.ts",
         "src/store/meshStore.ts",
+        "src/net/effectLane.ts",  # one effect change at a time, the newest wins (net/client.ts)
         "src/net/meshEffect.ts",  # effect sharing over the mesh (client.meshShareEffect, M6)
         # Member telemetry (#1424: get_mesh{telemetry}) and the device-log reader it rides on.
         "src/net/meshTelemetry.ts",

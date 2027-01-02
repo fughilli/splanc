@@ -76,11 +76,15 @@ struct Peer {
     /// follows the link).
     tx_ok: u32,
     tx_n: u32,
+    /// The guard opened a frame it sealed since this node's mesh last changed: a member of
+    /// ours. Only these are neighbours ([`Backhaul::links`]); the rest are lamps of other
+    /// meshes on the channel.
+    proven: bool,
 }
 
 impl Peer {
     fn new(mac: [u8; 6], now_us: i64) -> Peer {
-        Peer { mac, seen_us: now_us, rssi: None, tx_ok: 0, tx_n: 0 }
+        Peer { mac, seen_us: now_us, rssi: None, tx_ok: 0, tx_n: 0, proven: false }
     }
 }
 
@@ -95,6 +99,8 @@ pub struct WifiBackhaul<R: RawRadio> {
     mac: [u8; 6],
     seq: u16,
     peers: HashMap<NodeId, Peer>,
+    /// The mesh this node belongs to or is joining, as the stack last said.
+    mesh_id: Option<u32>,
     /// Last (seq) seen from each MAC: drops link-layer retransmissions we already took.
     last_seq: HashMap<[u8; 6], u16>,
     /// Airtime budget (µs) and when it was last refilled.
@@ -105,11 +111,11 @@ pub struct WifiBackhaul<R: RawRadio> {
     results: Vec<([u8; 6], bool)>,
 }
 
-/// The source node of a mesh frame: the envelope's (M2, design §5.1: "SM", v1, source at
-/// bytes 8..10) or, for plain M1 frames, the link frame's.
+/// The source node of a mesh frame: the envelope's (M2, design §5.1; a sender uses the long
+/// header about once a second) or, for plain M1 frames, the link frame's.
 pub fn source_node(mesh: &[u8]) -> Option<NodeId> {
-    if mesh.len() >= 14 && mesh[0..3] == *b"SM\x01" {
-        return Some(u16::from_be_bytes([mesh[8], mesh[9]]));
+    if let Ok(h) = splanc_mesh::envelope::Header::decode(mesh) {
+        return Some(h.src);
     }
     splanc_mesh::link::decode(mesh).ok().map(|r| r.src)
 }
@@ -125,6 +131,7 @@ impl<R: RawRadio> WifiBackhaul<R> {
             mac,
             seq: 0,
             peers: HashMap::new(),
+            mesh_id: None,
             last_seq: HashMap::new(),
             tokens_us: burst,
             refill_at_us: 0,
@@ -236,8 +243,27 @@ impl<R: RawRadio> Backhaul for WifiBackhaul<R> {
         }
     }
 
+    fn set_mesh(&mut self, mesh_id: Option<u32>) {
+        if self.mesh_id != mesh_id {
+            // Whoever is listed was proven under another mesh. Their addresses stay: they
+            // are only looked up by node id, for a unicast.
+            self.mesh_id = mesh_id;
+            for p in self.peers.values_mut() {
+                p.proven = false;
+            }
+        }
+    }
+
+    fn opened(&mut self, _now_us: i64, meta: &RxMeta, src: NodeId) {
+        if let Some(p) = self.peers.get_mut(&src).filter(|p| p.mac == meta.src_mac) {
+            p.proven = true;
+        }
+    }
+
+    /// Members of this node's own mesh only, the same rule as the lamps' `wifi_p2p`: the list
+    /// is short, and louder lamps of other meshes would fill it (#2671).
     fn links(&self, now_us: i64, out: &mut [Link]) -> usize {
-        let mut v: Vec<(&NodeId, &Peer)> = self.peers.iter().filter(|(_, p)| now_us - p.seen_us < LINK_LIVE_US).collect();
+        let mut v: Vec<(&NodeId, &Peer)> = self.peers.iter().filter(|(_, p)| p.proven && now_us - p.seen_us < LINK_LIVE_US).collect();
         // Strongest first; peers whose radio gave no RSSI last.
         v.sort_by(|a, b| b.1.rssi.unwrap_or(-200.0).total_cmp(&a.1.rssi.unwrap_or(-200.0)).then(a.0.cmp(b.0)));
         let mut n = 0;

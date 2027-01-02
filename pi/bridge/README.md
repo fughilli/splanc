@@ -325,7 +325,8 @@ CI (`.github/workflows/pi-bridge-image.yml`) builds every board on pushes to mai
 `pi/bridge/**` (validation + Cachix warm-up), and on a `pi-bridge-v*` tag builds, measures
 (closure top-25 + raw/compressed size, failing above 1 GB compressed), compresses with
 `zstd -19` and attaches `splanc-bridge-<board>-<ver>.img.zst` + `.sha256` to the release, along with
-the flasher installers. Agents decide when to cut a tag (the workflow header says how).
+the flasher installers. That release is a prerelease, offered to nobody, until it has been tested
+and opened ([docs/agent-bridge-release.md](../../docs/agent-bridge-release.md)).
 
 ### System updates
 
@@ -347,7 +348,8 @@ job ever sees the signing key:
    half isn't in `ota-public-keys.txt`, signs every path of each closure with `nix store sign`
    (against the `file://` cache, `--recursive` from the toplevel) and flattens them with
    `sysrelease.py --require-key` (which refuses any unsigned path) into the `ota-signed` artifact.
-3. `ota-publish` (after the image release is out): uploads only that signed output.
+3. `ota-publish` (after the image release is made): uploads only that signed output. The channel
+   keeps naming the version before until the workflow "Open a release" moves it.
 
 The signer takes the build's own artifacts rather than re-fetching the closures from Cachix: it
 signs exactly the bytes this run built, needs no aarch64 runner or Cachix access, and doesn't
@@ -452,14 +454,8 @@ only in the `BRIDGE_NIX_SIGNING_KEY` secret of the GitHub environment `Bridge re
 `ota-sign` refuses to sign if the key's public half isn't listed in `ota-public-keys.txt`.
 Whoever controls the `pi-bridge-ota` channel can point bridges at any release
 signed with the key, including an older one; re-pointing is also how a bad release is rolled back:
-
-```sh
-gh release download pi-bridge-ota-v1.2.0 -p 'bridge-system-pi5-1.2.0.json'
-PYTHONPATH=pi/bridge/image python3 -m splanc_image.sysrelease pointer \
-  --manifest bridge-system-pi5-1.2.0.json --out bridge-system-pi5.json \
-  --manifest-url https://github.com/fughilli/splanc/releases/download/pi-bridge-ota-v1.2.0/bridge-system-pi5-1.2.0.json
-gh release upload pi-bridge-ota bridge-system-pi5.json --clobber
-```
+open the version before it again with the workflow "Open a release"
+([docs/agent-bridge-release.md](../../docs/agent-bridge-release.md)).
 
 On the bridge: `splanc-system-update status` (state, last result, available/staged/pending
 update), `sudo splanc-system-update check` (check now; only records what is available),

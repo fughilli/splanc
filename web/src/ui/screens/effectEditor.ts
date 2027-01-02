@@ -107,6 +107,7 @@ import {
   measureOnDevice,
   perfDeviceFromClient,
   resolveUniforms,
+  deviceGate,
   withDeviceLock,
 } from "../../effects/devicePerf";
 import { BudgetBar } from "./budgetBar";
@@ -143,6 +144,10 @@ import { aiFixtureTurnOpts, deviceConnected, linkFixtureGroups, type AiFixtureVi
 import { renderSettings } from "../../store/appearance";
 import { appState } from "../app/state";
 import { UPLOAD_HELP_TOAST_MS, UploadUnansweredError } from "../../net/client";
+import { EffectNotPlayed, isReplaced } from "../../net/effectLane";
+import { meshMemberName } from "../../store/meshSession";
+import { progressWords } from "../effectProgress";
+import { nodeLabel } from "./meshModel";
 import { Button, IconButton, Sheet, confirmDialog, icon, toast, type IconName } from "../kit";
 import { isImeComposing } from "../kit/keyboard";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
@@ -2407,15 +2412,26 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   async function pushBytecode(bytecode: Uint8Array): Promise<PushOutcome> {
     // Serialized with measure_on_device: an upload mid-capture would mix two
     // programs' perf windows.
-    return withDeviceLock(() => pushBytecodeNow(bytecode));
+    // The newest program wins: one still waiting is replaced, not sent after it.
+    return pushBytecodeNow(bytecode);
   }
 
   let pushSeq = 0;
   async function pushBytecodeNow(bytecode: Uint8Array): Promise<PushOutcome> {
     const c = appState.client;
     if (!c?.isConnected) return { kind: "not_connected", autoPush: autoPushCb.checked };
-    devStatus.textContent = "Uploading…";
+    const choice = c.chooseEffect();
     const push = ++pushSeq;
+    const says = (text: string): void => {
+      if (push === pushSeq) devStatus.textContent = text;
+    };
+    says("Starting…");
+    const stop = c.onEffectProgress((p) => {
+      if (p.choice !== choice || p.phase === "failed" || p.phase === "replaced") return;
+      says(progressWords(p, {
+        effect: effectName, lamp: c.welcome?.deviceName || "this lamp", nameOf: (n) => meshMemberName(c, n) ?? nodeLabel(n),
+      }));
+    });
     let groupWarns: Awaited<ReturnType<typeof linkGroupsBeforeSend>> | undefined;
     const pushed = (): void => {
       if (groupWarns) toastGroupWarnings(groupWarns);
@@ -2429,29 +2445,35 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       // This effect is now the one running on the device → clears any mismatch.
       runningEffectId = effectId;
       refreshMismatch();
-      devStatus.textContent = "Pushed · effect active.";
     };
     try {
       // LED groups (led-groups §5.1): the fixture's group module first, so the
       // load links the first frame.
       groupWarns = await linkGroupsBeforeSend(c, bytecode);
-      await c.submitEffect(effectId, bytecode, true);
+      await c.submitEffect(effectId, bytecode, true, undefined, false, { choice, gate: deviceGate });
       pushed();
       const name = c.welcome?.deviceName;
       return { kind: "sent", groupWarnings: groupWarns, ...(name ? { device: name } : {}) };
     } catch (e) {
-      if (e instanceof UploadUnansweredError) {
-        devStatus.textContent = e.message;
+      if (isReplaced(e)) {
+        says("Not playing: something else was chosen.");
+      } else if (e instanceof UploadUnansweredError) {
+        says(e.message);
         // An auto-push can fail while the Device pane is closed: then as a toast.
         if (!devStatus.offsetParent) toast(e.message, { error: true, ms: UPLOAD_HELP_TOAST_MS, until: e.late });
         // The lamp loaded it after all: say so, unless a newer push reports for itself.
         void e.late.then(() => {
-          if (push === pushSeq && appState.client === c && c.isConnected) pushed();
+          if (push === pushSeq && appState.client === c && c.isConnected) {
+            pushed();
+            says(`Playing on ${c.welcome?.deviceName || "this lamp"}`);
+          }
         });
       } else {
-        devStatus.textContent = `push failed: ${msg(e)}`;
+        says(e instanceof EffectNotPlayed ? msg(e) : `Couldn't start it: ${msg(e)}`);
       }
       return { kind: "failed", error: msg(e) };
+    } finally {
+      stop();
     }
   }
 

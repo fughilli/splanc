@@ -3,8 +3,9 @@
  * several already-mapped fixtures relative to one another from ONE phone
  * capture, then fine-tune by hand.
  *
- *   1. Pick the fixtures (and which one is the room origin), through the bridge
- *      when one is paired, else directly (one fixture at a time).
+ *   1. Pick the fixtures (and which one is the room origin): the saved ones and the
+ *      paired bridge's. All of them on the bridge: through it; otherwise directly, one
+ *      connection after the other (ui/app/roomFixtures.ts).
  *   2. Read their maps + capture profiles; arm them all on a shared epoch with
  *      disjoint code ranges (group_capture); they flash together.
  *   3. Walk past them with the phone: per-fixture chips show who has been seen
@@ -24,6 +25,7 @@ import { DetectorGL } from "../../cv/detect";
 import {
   anchorPoses,
   flatToRoomPose,
+  GROUP_AUTO_STOP_MS,
   GroupCaptureSession,
   memberStartOptions,
   resolveGroupCapture,
@@ -34,18 +36,15 @@ import {
   type MemberCapture,
 } from "../../geom/groupCode";
 import { nudgeRoomPose, applyRoomPose, type LocalizeResult, type RoomPose } from "../../geom/multiFixture";
-import { BridgeLiveClient } from "../../net/bridgeLive";
-import { LedMapperClient } from "../../net/client";
-import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry";
+import { bridgeHub } from "../../net/bridgeHub";
+import { deviceProber } from "../../net/deviceProber";
 import {
   BridgeGroupTransport,
   DirectGroupTransport,
   type ArmResult,
-  type DirectDevice,
   type GroupMemberInfo,
   type GroupTransport,
 } from "../../net/groupCapture";
-import { nativeSocketFactory } from "../../net/nativeSocket";
 import { bundleFixture, buildLocalizeBundle, type LocalizeBundle } from "../../solver/localizeBundle";
 import { captureBundleStore } from "../../store/captureBundleStore";
 import { debugModeEnabled } from "../../store/debugMode";
@@ -53,11 +52,11 @@ import { deviceStore, DEFAULT_CAPTURE_STRIDE } from "../../store/deviceStore";
 import { prefs } from "../../store/prefs";
 import { MediaStreamCaptureSource } from "../../xr/mediaStreamCapture";
 import { NativeCaptureSource, nativeCaptureAvailable } from "../../xr/nativeCaptureSource";
+import { pickableFixtures, roomRoute, roomRouteText, type RoomFixture } from "../app/roomFixtures";
 import { appState } from "../app/state";
 import type { Router, Screen } from "../app/router";
 import { Button, Card, Chip, toast } from "../kit";
 import { FIXTURE_COLORS, RoomView, type RoomViewFixture } from "../roomView";
-import { loadCreds } from "../../net/bridgeHub";
 import { installRoomLocalizeStyles } from "./roomLocalize.css";
 
 const LIVE_SOLVE_MS = 2500;
@@ -67,7 +66,12 @@ export function RoomLocalizeScreen(router: Router): Screen {
   const el = document.createElement("div");
   el.className = "screen room-screen";
 
-  let bridge: BridgeLiveClient | null = null;
+  let picking = false;
+  let redrawPick: (() => void) | null = null;
+  /** Gives the bridge connection back, and the other things the list follows. */
+  let unfollow: (() => void)[] = [];
+  /** Fixtures that couldn't be told to stop (they flash on until their own limit). */
+  let flashing: string[] = [];
   let transport: GroupTransport | null = null;
   let members: GroupMemberInfo[] = [];
   let reference = 0;
@@ -100,79 +104,100 @@ export function RoomLocalizeScreen(router: Router): Screen {
   // 1. Pick fixtures
   // ---------------------------------------------------------------------------
 
-  async function renderPick(): Promise<void> {
+  // What the user ticked or unticked, by fixture; the rest follows the list.
+  const ticked = new Map<string, boolean>();
+  let ref: string | null = null;
+
+  function renderPick(): void {
+    picking = true;
     el.innerHTML = "";
     el.append(
       h("p", "room-dim", "Place mapped fixtures relative to each other from one phone capture. All of them flash at once; walk past them so each is filmed together with a neighbour."),
     );
-    const creds = loadCreds();
-    let candidates: { id: string; name: string; wssUrl?: string }[] = [];
-    let viaBridge = false;
-    if (creds) {
-      try {
-        bridge = new BridgeLiveClient(creds);
-        await bridge.connect();
-        candidates = bridge.players.filter((p) => p.connected).map((p) => ({ id: p.id, name: p.name }));
-        viaBridge = true;
-      } catch {
-        bridge?.close();
-        bridge = null;
-      }
-    }
-    if (!viaBridge) candidates = deviceStore.list().map((d) => ({ id: d.id, name: d.label, wssUrl: d.wssUrl }));
-    el.append(h("div", "room-sub", viaBridge ? "Through your bridge" : "Directly (one fixture at a time)"));
-    if (candidates.length < 2) {
-      el.append(Card(h("p", "", "You need at least two known fixtures, each already mapped.")));
-      return;
-    }
-    const picked = new Set(candidates.map((c) => c.id));
-    let ref = candidates[0]!.id;
+    const note = h("p", "room-dim");
+    const none = Card(h("p", "", "You need at least two known fixtures, each already mapped."));
     const list = h("div", "room-pick");
-    const redraw = (): void => {
-      list.innerHTML = "";
-      for (const c of candidates) {
-        const row = h("label", "room-pick-row");
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = picked.has(c.id);
-        cb.addEventListener("change", () => (cb.checked ? picked.add(c.id) : picked.delete(c.id), redraw()));
-        const rb = document.createElement("input");
-        rb.type = "radio";
-        rb.name = "room-ref";
-        rb.checked = ref === c.id;
-        rb.disabled = !picked.has(c.id);
-        rb.title = "Room origin";
-        rb.addEventListener("change", () => ((ref = c.id), redraw()));
-        row.append(cb, h("span", "room-pick-name", c.name), rb, h("span", "room-dim", ref === c.id ? "origin" : ""));
-        list.append(row);
-      }
-    };
-    redraw();
+    const way = h("p", "room-dim");
     const room = document.createElement("input");
     room.className = "sheet-input";
     room.placeholder = "Room name";
+    room.setAttribute("aria-label", "Room name");
     room.value = roomName;
+    const actions = h("div", "room-actions");
+    let fixtures: RoomFixture[] = [];
+    const isPicked = (f: RoomFixture): boolean => !f.blocked && (ticked.get(f.id) ?? !f.quiet);
+    let drawn = "";
+    redrawPick = (): void => {
+      fixtures = pickableFixtures();
+      const picked = fixtures.filter(isPicked);
+      if (!picked.some((f) => f.id === ref)) ref = picked[0]?.id ?? null;
+      const bridgeNote = !bridgeHub.paired
+        ? ""
+        : bridgeHub.state === "connecting" || bridgeHub.state === "idle"
+          ? "Looking for your bridge…"
+          : bridgeHub.state === "offline"
+            ? "Your bridge doesn't answer. These are the fixtures saved in this app."
+            : bridgeHub.state === "revoked"
+              ? "This app's access to your bridge was removed. These are the fixtures saved in this app."
+              : "";
+      // The bridge tells its players again and again: only a change is drawn.
+      const key = JSON.stringify([fixtures, [...ticked], ref, bridgeNote]);
+      if (key === drawn) return;
+      drawn = key;
+      note.textContent = bridgeNote;
+      note.hidden = !bridgeNote;
+      const usable = fixtures.filter((f) => !f.blocked).length;
+      none.hidden = usable >= 2;
+      for (const e of [way, room, actions]) e.hidden = usable < 2;
+      list.innerHTML = "";
+      for (const f of fixtures) {
+        const on = isPicked(f);
+        const row = h("div", "room-pick-row");
+        const label = h("label", "room-pick-main");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = on;
+        cb.disabled = f.blocked;
+        cb.addEventListener("change", () => (ticked.set(f.id, cb.checked), redrawPick?.()));
+        const words = h("span", "room-pick-words");
+        words.append(h("span", "room-pick-name", f.name), h("span", "room-dim", f.how));
+        label.append(cb, words);
+        row.append(label);
+        if (!f.blocked) {
+          const origin = h("label", "room-pick-origin");
+          const rb = document.createElement("input");
+          rb.type = "radio";
+          rb.name = "room-ref";
+          rb.checked = ref === f.id;
+          rb.disabled = !on;
+          rb.addEventListener("change", () => ((ref = f.id), redrawPick?.()));
+          origin.append(rb, h("span", "room-dim", "Origin"));
+          row.append(origin);
+        }
+        list.append(row);
+      }
+      way.textContent = picked.length > 0 ? roomRouteText(picked) : "";
+    };
     const go = (manual: boolean) => async (): Promise<void> => {
-      const chosen = candidates.filter((c) => picked.has(c.id));
+      const chosen = fixtures.filter(isPicked);
       if (chosen.length < (manual ? 1 : 2)) {
         toast("Pick at least two fixtures", { error: true });
         return;
       }
       roomName = room.value.trim() || "room";
-      transport = viaBridge && bridge
-        ? new BridgeGroupTransport(bridge, chosen.map((c) => c.id))
-        : new DirectGroupTransport(chosen.map((c) => ({ id: c.id, name: c.name, wssUrl: c.wssUrl! })), openDirect);
-      await prepare(chosen.findIndex((c) => c.id === ref), manual);
+      picking = false;
+      transport =
+        roomRoute(chosen) === "bridge"
+          ? new BridgeGroupTransport(bridgeHub, chosen.map((f) => f.bridgeId!))
+          : new DirectGroupTransport(chosen, (dev) => appState.openBriefly(dev));
+      await prepare(chosen.findIndex((f) => f.id === ref), manual);
     };
-    el.append(
-      list,
-      room,
-      h("div", "room-actions"),
-    );
-    el.lastElementChild!.append(
+    actions.append(
       Button({ label: "Read maps & continue", icon: "camera", onClick: () => void go(false)() }),
       Button({ label: "Adjust by hand", icon: "move", variant: "quiet", onClick: () => void go(true)() }),
     );
+    el.append(note, none, list, way, room, actions);
+    redrawPick();
   }
 
   async function prepare(refIdx: number, manual: boolean): Promise<void> {
@@ -211,20 +236,22 @@ export function RoomLocalizeScreen(router: Router): Screen {
       const dot = h("span", "room-dot");
       dot.style.background = FIXTURE_COLORS[i % FIXTURE_COLORS.length]!;
       const why = m.error
-        ? `can't reach it: ${m.error}`
+        ? `Can't reach it: ${m.error}`
         : !m.map
           ? "no stored map — map it first"
           : !m.features.includes("group_capture")
             ? "firmware too old for group capture — update it"
             : `${m.map.leds.length} LEDs mapped${isPartialMap(m.map) ? " · part of its map couldn't be loaded" : ""}${m.profile ? " · capture profile" : ""}${m.pose ? " · posed" : ""}`;
       if (m.error || !m.map || !m.features.includes("group_capture")) blocking++;
-      row.append(dot, h("span", "room-pick-name", m.name + (i === reference ? " (origin)" : "")), h("span", "room-dim", why));
+      const words = h("span", "room-pick-words");
+      words.append(h("span", "room-pick-name", m.name + (i === reference ? " (origin)" : "")), h("span", "room-dim", why[0]!.toUpperCase() + why.slice(1)));
+      row.append(dot, words);
       card.append(row);
     });
-    el.append(card);
+    el.append(card, ...flashingNote());
     if (blocking) {
       el.append(h("p", "room-warn", "Fix the fixtures above, or go back and leave them out."));
-      el.append(Button({ label: "Back", variant: "quiet", onClick: () => void renderPick() }));
+      el.append(Button({ label: "Back", variant: "quiet", onClick: () => renderPick() }));
       return;
     }
     el.append(
@@ -233,7 +260,20 @@ export function RoomLocalizeScreen(router: Router): Screen {
     );
   }
 
+  async function stopFixtures(): Promise<void> {
+    const left = await transport!.stop().catch(() => members.map((m) => m.id));
+    armed = false;
+    flashing = left.map((id) => members.find((m) => m.id === id)?.name ?? id);
+  }
+
+  function flashingNote(): HTMLElement[] {
+    if (flashing.length === 0) return [];
+    const one = flashing.length === 1;
+    return [h("p", "room-warn", `${flashing.join(", ")} didn't get the stop and may keep flashing for up to ${GROUP_AUTO_STOP_MS / 60_000} minutes. ${one ? "It stops" : "They stop"} on ${one ? "its" : "their"} own, or when switched off and on.`)];
+  }
+
   async function startCapture(): Promise<void> {
+    flashing = [];
     const okMembers = members.filter((m) => m.map);
     const session = new GroupCaptureSession(
       okMembers.map((m) => ({ id: m.id, name: m.name, ledCount: m.map!.ledCount || m.ledCount, map: m.map! })),
@@ -265,10 +305,9 @@ export function RoomLocalizeScreen(router: Router): Screen {
     armed = true;
     const failed = arm.members.filter((m) => !m.ok);
     if (failed.length || !arm.codeParams) {
-      await transport!.stop();
-      armed = false;
+      await stopFixtures();
       status.textContent = `Couldn't start ${failed.map((f) => members.find((m) => m.id === f.id)?.name ?? f.id).join(", ")}: ${failed[0]?.error ?? "no code params"}`;
-      el.append(Button({ label: "Back", variant: "quiet", onClick: () => renderReady() }));
+      el.append(...flashingNote(), Button({ label: "Back", variant: "quiet", onClick: () => renderReady() }));
       return;
     }
     runInfo = { session, arm, caps, timing, startedAt: performance.now() };
@@ -406,8 +445,7 @@ export function RoomLocalizeScreen(router: Router): Screen {
     el.classList.remove("room-screen--capture");
     el.innerHTML = "";
     el.append(h("p", "room-dim", "Stopping the fixtures and solving…"));
-    if (armed) await transport!.stop().catch(() => undefined);
-    armed = false;
+    if (armed) await stopFixtures();
     const run = runInfo!;
     let error: string | null = null;
     try {
@@ -424,7 +462,7 @@ export function RoomLocalizeScreen(router: Router): Screen {
     }
     if (error) {
       el.innerHTML = "";
-      el.append(h("p", "room-warn", `Solve failed: ${error}`), Button({ label: "Try again", onClick: () => renderReady() }));
+      el.append(h("p", "room-warn", `Solve failed: ${error}`), ...flashingNote(), Button({ label: "Try again", onClick: () => renderReady() }));
       return;
     }
     renderReview(bundle);
@@ -563,6 +601,7 @@ export function RoomLocalizeScreen(router: Router): Screen {
         }),
       );
     for (const w of result?.warnings ?? []) el.append(h("p", "room-warn", w));
+    el.append(...flashingNote());
     el.append(summary, view.canvas, list, pad, actions);
     fillList();
     redraw();
@@ -587,46 +626,32 @@ export function RoomLocalizeScreen(router: Router): Screen {
     liveTimer = null;
     await stopCamera?.().catch(() => undefined);
     stopCamera = null;
-    if (armed) await transport?.stop().catch(() => undefined);
-    armed = false;
+    if (armed) {
+      if (!unmounted) {
+        el.innerHTML = "";
+        el.append(h("p", "room-dim", "Stopping the fixtures…"));
+      }
+      await stopFixtures();
+    }
     el.classList.remove("room-screen--capture");
     if (!unmounted) renderReady();
   }
 
-  // Direct opener: reuse the app's own socket for its device, else a short-lived
-  // client registered as that device's socket owner (the prober multiplexes on it).
-  async function openDirect(dev: DirectDevice): Promise<{ client: LedMapperClient; release: () => void }> {
-    const own = appState.client;
-    if (own && own.isConnected && deviceHostKey(own.url) === deviceHostKey(dev.wssUrl)) return { client: own, release: () => undefined };
-    const factory = nativeSocketFactory();
-    const c = new LedMapperClient(dev.wssUrl, {
-      coldRetryLimit: 2,
-      ...(factory ? { socketFactory: factory, certTrustPossible: false } : {}),
-    });
-    connectionRegistry.register(c);
-    try {
-      await c.connect();
-    } catch (e) {
-      connectionRegistry.unregister(c);
-      c.close();
-      throw e;
-    }
-    return {
-      client: c,
-      release: () => {
-        connectionRegistry.unregister(c);
-        c.close();
-      },
-    };
-  }
-
   return {
     el,
-    onMount: () => void renderPick(),
+    onMount: () => {
+      const follow = (): void => {
+        if (picking) redrawPick?.();
+      };
+      if (bridgeHub.paired) unfollow.push(bridgeHub.use());
+      unfollow.push(bridgeHub.subscribe(follow), deviceProber.subscribe(follow));
+      renderPick();
+    },
     onUnmount: () => {
       unmounted = true;
       void abort().finally(() => {
-        bridge?.close();
+        for (const f of unfollow) f();
+        unfollow = [];
         view?.dispose();
       });
       void router;
