@@ -7,8 +7,8 @@
  */
 
 import { Button, Switch, toast } from "../kit";
-import type { PowerState } from "../../net/proto";
-import { powerDetail, powerHeadline, switchOn } from "../../power/power";
+import { POWER_PHASE_TURNING_OFF, POWER_PHASE_TURNING_ON, type PowerState } from "../../net/proto";
+import { effectiveDurationMs, powerDetail, powerHeadline, switchOn } from "../../power/power";
 import { installPowerStyles } from "./power.css";
 
 export interface PowerSectionClient {
@@ -72,6 +72,19 @@ export function PowerSection(
     if (cur && s.seq < cur.seq && s.seq !== 0) return;
     cur = s;
     paint();
+    settle(s);
+  };
+
+  // The lamp tells when a transition starts, but not always when it ends: ask then.
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  const settle = (s: PowerState): void => {
+    clearTimeout(settling);
+    const dir = s.phase === POWER_PHASE_TURNING_ON ? "on" : s.phase === POWER_PHASE_TURNING_OFF ? "off" : null;
+    if (!dir) return;
+    const ms = effectiveDurationMs(dir === "on" ? s.onTransition : s.offTransition, dir) + 300;
+    settling = setTimeout(() => {
+      if (el.isConnected) client.getPower().then(adopt, () => settle(s));
+    }, ms);
   };
 
   async function set(on: boolean): Promise<void> {
