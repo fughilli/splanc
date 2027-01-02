@@ -274,6 +274,8 @@ uint32_t lm_gm_last_code(void);
 uint32_t lm_gm_check(const uint8_t *frame, size_t len);
 // The import hash of a submit_effect frame's effect (0 = none): read its module ahead.
 uint32_t lm_gm_effect_import_hash(const uint8_t *frame, size_t len);
+// A submit_effect that reads nothing from the flash: no store write, no power transition (#2405).
+bool lm_submit_effect_plain(const uint8_t *frame, size_t len);
 // The last link bake: us, max us, LEDs, lanes, live slots, region bytes, bake count.
 void lm_gm_bake_stats(uint32_t out[7]);
 // Implemented by the app (main.cpp): the stored module for `import_hash` into `out`; its

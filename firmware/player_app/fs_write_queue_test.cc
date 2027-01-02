@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -88,7 +89,14 @@ struct PairFlash {
   std::map<std::string, std::string> files;
   std::vector<std::map<std::string, std::string>> cuts;
   int writes = 0, fail_at = 0;
-  void cut() { cuts.push_back(files); }
+  // Run once after flash step number `step_at` (1-based; 0: never): the loop task queueing
+  // something while the writer is in the middle of an op (#2405).
+  int steps = 0, step_at = 0;
+  std::function<void()> on_step;
+  void cut() {
+    cuts.push_back(files);
+    if (++steps == step_at && on_step) on_step();
+  }
   bool write(const char *path, const Op &op) {
     if (++writes == fail_at) return false;  // nothing changed (the temp file never renamed)
     files[path] = val(&op);
@@ -542,6 +550,69 @@ int main() {
       }
     }
     printf("pair test: %d runs, %d cuts, all pairs\n", runs, cuts);
+  }
+  // #2405: a submit_effect is no longer held while the writer writes, so effect B can be
+  // queued while A's pair is half on the flash (after each of its flash steps in turn). A power
+  // cut anywhere leaves the old pair, A's or B's: never an effect with another one's record.
+  {
+    const std::vector<std::string> order{"fxO", "fxA", "fxB"};
+    int runs = 0, cuts = 0;
+    for (int at = 1; at <= 6; at++) {          // B is queued after A's flash step `at`
+      for (int late = 0; late < 2; late++) {   // B's record before / after A's pair is done
+        for (int fail = 0; fail <= 8; fail++) {
+          PairFlash f;
+          f.files[kFx] = "fxO";
+          f.files[kSel] = "selO";
+          f.files[kLook] = record("fxO", 100);
+          f.fail_at = fail;
+          f.cut();
+          f.steps = 0;  // (count A's steps only)
+          Queue<8> q;
+          auto ap = [&](const Op &o) { f.apply(o); };
+          uint32_t now = 1000;
+          save_effect(q, "fxA", now);
+          record_arrives(q, "fxA", 200);
+          bool b_in = false;
+          f.step_at = at;
+          f.on_step = [&] {
+            if (b_in) return;  // (once: a later step of the run counts up to `at` again)
+            save_effect(q, "fxB", now);
+            if (!late) record_arrives(q, "fxB", 300);
+            b_in = true;
+          };
+          Op *a = q.begin(now, 3000);
+          assert(a != nullptr && a->pair != nullptr);
+          ap(*a);
+          q.end();
+          release_pair(a);
+          if (!b_in) f.on_step();  // (A took fewer steps: B comes right after it)
+          if (late) record_arrives(q, "fxB", 300);
+          for (int i = 0; i < 40 && !q.idle(); i++, now += 100) fs_wq::step(q, nolock, nolock, ap, release_pair, now, 3000);
+          assert(q.idle());
+          for (const auto &c : f.cuts) {
+            const std::string g = boot_grade(c, order);
+            if (g != "pair") {
+              fprintf(stderr, "mid-pair test: at=%d late=%d fail=%d: %s (fx %s)\n", at, late, fail, g.c_str(),
+                      c.count(kFx) ? c.at(kFx).c_str() : "-");
+              for (const auto &cc : f.cuts) {
+                for (const auto &kv : cc) {
+                  std::string v = kv.second;
+                  for (const char *e : {"fxO", "fxA", "fxB"})
+                    if (v.size() >= 40 && v.compare(8, 32, fake_hash(e)) == 0) v = std::string("rec(") + e + ")";
+                  fprintf(stderr, "  %s=%s", kv.first.c_str(), v.c_str());
+                }
+                fprintf(stderr, "\n");
+              }
+            }
+            assert(g == "pair");
+            cuts++;
+          }
+          if (fail == 0) assert(f.files[kFx] == "fxB" && boot_grade(f.files, order) == "pair");
+          runs++;
+        }
+      }
+    }
+    printf("mid-pair test: %d runs, %d cuts, all pairs\n", runs, cuts);
   }
   {  // Full store at the record's side file: the old pair stays whole, the frame isn't written.
     PairFlash f;
