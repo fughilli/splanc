@@ -83,6 +83,14 @@ def open_port(wait: float = 15.0):
             time.sleep(0.5)
 
 
+# As serial_capture (pi/hitl/harness), which isn't shipped next to this file.
+KEEP_OUT = b"MESH DISCOVER off\n"
+
+
+def listens_for_a_mesh(line: bytes) -> bool:
+    return b"[mesh] discovery: in no mesh" in line and b"listening" in line
+
+
 class Console:
     """Line reader over the board's port that reopens after a disconnect."""
 
@@ -109,6 +117,8 @@ class Console:
             self.buf += chunk
             while b"\n" in self.buf:
                 raw, self.buf = self.buf.split(b"\n", 1)
+                if listens_for_a_mesh(raw):  # the phone tests' lamp joins no mesh but the test's
+                    self.write(KEEP_OUT)
                 yield raw.decode("utf-8", "replace").rstrip("\r")
         if partial and self.buf:
             yield self.buf.decode("utf-8", "replace").rstrip("\r")
