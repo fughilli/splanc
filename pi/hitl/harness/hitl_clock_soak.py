@@ -134,6 +134,7 @@ def run(args: argparse.Namespace) -> int:
                 d.mesh("ok", m, 10.0)
                 d.send(f"MESH KEY {mesh_id} {site}", secret=True)
                 d.mesh("ok", m, 5.0, mesh_id=mesh_id)
+                d.paths_on()
         for d in duts:
             for c in args.console:
                 d.send(c)

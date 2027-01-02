@@ -154,6 +154,7 @@ def _key(duts: list[RangeDut], args: argparse.Namespace, mesh_id: str, site: str
         m = d.mark()
         d.send(f"MESH KEY {mesh_id} {site}", secret=True)
         d.mesh("ok", m, 5.0, mesh_id=mesh_id)
+        d.paths_on()
     for d in duts:
         d.info3()
     ids = {d.label: d.node_id for d in duts}
