@@ -17,6 +17,7 @@ import type { LedMapperClient } from "../src/net/client";
 import type { LiveSocket } from "../src/net/bridgeLive";
 import { deviceStore } from "../src/store/deviceStore";
 import { COME_BACK_GAP_MS, COME_BACK_MS, ComeBack } from "../src/ui/app/comeBack";
+import { editorLamp } from "../src/ui/app/editorLamp";
 import { appState } from "../src/ui/app/state";
 import { DeviceBrowserScreen } from "../src/ui/screens/deviceSheet";
 import { FakeLan, advance, settle, type FakePlayer } from "./deviceFakes";
@@ -193,4 +194,37 @@ test("hidden page: no try", () => {
   Object.defineProperty(dom.document, "visibilityState", { value: "hidden", configurable: true });
   assert.equal(new ComeBack(() => undefined).taken(), false);
   Object.defineProperty(dom.document, "visibilityState", { value: "visible", configurable: true });
+});
+
+test("an editor left open while another phone took the lamp: saving gets the lamp again", async () => {
+  const lampAgain = editorLamp();
+  const before = appState.client!;
+  assert.equal(await lampAgain(), before, "nothing lost: the same connection");
+  lamp.mode = "refuse"; // in use over there
+  take();
+  await advance(6 * 60_000, 5000);
+  assert.equal(appState.client, null);
+
+  // Still in use: a clear reason, and the lamp isn't taken from them.
+  const refused = assert.rejects(lampAgain(), /Desk Lamp can't be reached, another phone.*Your changes are still here/);
+  await advance(21_000, 500);
+  await refused;
+
+  // Free again: the next tap on Save has a connection that works.
+  lamp.mode = "answer";
+  const back = lampAgain();
+  await advance(21_000, 500);
+  const c = await back;
+  assert.equal(c, appState.client as LedMapperClient | null);
+  assert.notEqual(c, before);
+  await c.getStatus();
+});
+
+test("an editor never saves to another lamp than its own", async () => {
+  const lampAgain = editorLamp();
+  lan.add("192.168.2.19", { mac: "58:E6:C5:00:00:BB", deviceName: "Hall" });
+  appState.connect("wss://192.168.2.19/ws", "Hall", { trustedBefore: true });
+  await advance(3000);
+  assert.equal(appState.client?.welcome?.deviceName, "Hall");
+  await assert.rejects(lampAgain(), /connected to another lamp now.*Connect to Desk Lamp again/);
 });

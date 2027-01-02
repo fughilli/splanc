@@ -65,7 +65,7 @@ import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { CATCH_UP_EVERY_MS, meshCatchUp } from "../../store/meshCatchUp";
-import { MeshNewerLook, NEWER_LOOK_EVERY_MS } from "../../store/meshNewerLook";
+import { backgroundAskDue, MeshNewerLook, NEWER_LOOK_EVERY_MS } from "../../store/meshNewerLook";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
 import { addressUrl, findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
@@ -551,7 +551,14 @@ class AppState {
         this.catchUpTimer ??= setInterval(() => {
           void meshCatchUp.tick();
         }, CATCH_UP_EVERY_MS);
-        this.newerLookTimer ??= setInterval(() => void this.newerLook.tick(), NEWER_LOOK_EVERY_MS);
+        if (this.newerLookTimer === null) {
+          this.newerLookTimer = setInterval(() => void this.newerLook.tick(), NEWER_LOOK_EVERY_MS);
+          if (typeof document !== "undefined") {
+            for (const ev of ["pointerdown", "keydown", "input"]) {
+              document.addEventListener(ev, () => void (this.usedAt = Date.now()), { capture: true, passive: true });
+            }
+          }
+        }
         // The lamp's wall clock: this phone's UTC + zone on every (re)connection, after
         // the connect chain's own clock sync has had the link (best effort, silent).
         setTimeout(() => {
@@ -1141,7 +1148,13 @@ class AppState {
     return { client, release };
   }
 
-  private readonly newerLook = new MeshNewerLook((dev) => this.openPeer(dev, () => undefined));
+  private usedAt = -Infinity;
+  /** May a page ask the lamp something nobody is waiting for? An unused app has to leave the
+   * lamp free for others (meshNewerLook.ts UNUSED_EVERY_MS). */
+  mayAskInBackground(askedAt: number): boolean {
+    return backgroundAskDue(Date.now(), this.usedAt, askedAt);
+  }
+  private readonly newerLook = new MeshNewerLook((dev) => this.openPeer(dev, () => undefined), undefined, undefined, undefined, () => this.usedAt);
 
   /** The lamp another client took last. */
   private comeBack: { key: string; back: ComeBack } | null = null;
