@@ -794,6 +794,9 @@ export class LedMapperClient {
    * module share): the gateway numbers those ops, so a refusal of an op not in meshSent
    * answers that one. */
   private directMeshAwaits: string | null = null;
+  /** Ops a meshSend() caller is waiting on: it gets the refusal itself, so it isn't also
+   * reported as an error nobody asked for. */
+  private meshAwaitedOps = new Set<number>();
   private meshOp = 0;
   /** Sends a change again to the lamps that missed it. */
   private readonly resend: MeshResend;
@@ -2388,13 +2391,14 @@ export class LedMapperClient {
       ...(opts.leadMs ? { leadMs: opts.leadMs } : {}),
     } as unknown as ClientMessage;
     return new Promise<MeshResultInfo>((resolve, reject) => {
+      this.meshAwaitedOps.add(opId);
       const t = setTimeout(() => {
         off();
         endLong?.();
         reject(new Error(`no mesh result for op ${opId} in ${wait} ms`));
       }, wait);
       let endLong: (() => void) | null = null;
-      const off = this.onMeshResult((r) => {
+      const unsubscribe = this.onMeshResult((r) => {
         if ((r.opId ?? 0) >>> 0 !== opId && meshResultError(r) === null) return;
         if (opts.skipGateway && isMeshReceipt(r)) return;
         clearTimeout(t);
@@ -2402,6 +2406,10 @@ export class LedMapperClient {
         endLong?.();
         resolve(r);
       });
+      const off = (): void => {
+        this.meshAwaitedOps.delete(opId);
+        unsubscribe();
+      };
       // A mesh forward: long work for the reply watchdog, until its own deadline.
       this.sendingLong = true;
       let sent: boolean;
@@ -3464,7 +3472,7 @@ export class LedMapperClient {
             pending.reject(new MeshSendRefused(code, err));
             return;
           }
-          this.events.onServerError?.("mesh", err);
+          if (!this.meshAwaitedOps.has(op)) this.events.onServerError?.("mesh", err);
         }
         for (const fn of this.meshSubs) fn(info.result);
         // Never the answer to a get_mesh or mesh_admin in flight: those get a state or an
