@@ -20,9 +20,9 @@
     "risks_mitigated": 4,
     "mitigations": 16,
     "mitigations_verified": 4,
-    "test_cases": 6944,
+    "test_cases": 6945,
     "test_cases_owned": 1163,
-    "test_cases_unowned": 5781,
+    "test_cases_unowned": 5782,
     "test_cases_quarantined": 0,
     "gaps": 188
   },
@@ -7375,6 +7375,14 @@
       },
       "//web:posixTz_test": {
         "cases": 6,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:powerSection_test": {
+        "cases": 1,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -73606,6 +73614,16 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/posixTz.test.js"
+    },
+    {
+      "case": "//web:powerSection_test#powerSection::turning off ends at Off, also when the lamp doesn't say so",
+      "target": "//web:powerSection_test",
+      "path": "powerSection::turning off ends at Off, also when the lamp doesn't say so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/powerSection.test.js"
     },
     {
       "case": "//web:power_test#power::CountWatch flags increments only, never the first observation",
