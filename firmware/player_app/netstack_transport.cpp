@@ -116,6 +116,8 @@ uint32_t ns_pmk_ready(void);
 uint32_t ns_sta_encrypt_in_place(const uint8_t *hdr, uint32_t hdr_len, uint8_t *frame,
                                  uint32_t payload_len, uint32_t cap);
 uint32_t ns_sta_decrypt(const uint8_t *frame, uint32_t frame_len, uint8_t *out, uint32_t cap);
+void ns_sta_dhcp_ask(uint32_t xid);
+uint32_t ns_sta_group_refused(void);
 uint32_t ns_sta_get_tk(uint8_t *out);
 // Vendor HAL (libpp): program a hardware crypto key slot. Reversed signature:
 // (cipher, enable, flag, peer_mac[6], slot, key, key_len, mgmt). cipher 4 = CCMP.
@@ -1098,7 +1100,7 @@ uint32_t tx_l2(const uint8_t *hdr, const uint8_t *payload, int plen, const char 
   return el;
 }
 
-uint32_t g_dhcp_xid = 0;  // per-DORA transaction id (random; reused DISCOVER->REQUEST)
+DhcpAsk g_dhcp_ask;  // the open request's transaction id (random; DISCOVER->REQUEST keep it)
 // DHCP client messages sent since the last lease: picks each one's flags
 // (dhcp_request_flags: broadcast, then unicast, alternating). Reset on a lease.
 uint32_t g_dhcp_attempt = 0;
@@ -1107,8 +1109,8 @@ void send_dhcp(uint8_t msg_type, const uint8_t *req_ip, const uint8_t *server_id
   // MUST be random (RFC 2131 §4.4.1): a fixed constant, identical on every boot and
   // across sibling DUTs, collides in a server's binding/dedup table so a strict server
   // can suppress the OFFER. Draw a fresh one when the DISCOVER opens a new transaction.
-  if (msg_type == 1 || g_dhcp_xid == 0) esp_fill_random(&g_dhcp_xid, 4);
-  const uint32_t xid = g_dhcp_xid;
+  const uint32_t xid = g_dhcp_ask.next(msg_type, esp_random());
+  ns_sta_dhcp_ask(xid);
   uint8_t payload[400];
   // A RENEW (leased) keeps the broadcast request; an unleased DISCOVER/REQUEST alternates.
   const uint16_t flags = g_leased ? 0x8000 : dhcp_request_flags(g_dhcp_attempt++);
@@ -1757,7 +1759,7 @@ void handle_l3(const uint8_t *pt, int pl) {
     if (sport == 67 && dport == 68) { // DHCP server -> client
       const uint8_t *dh = udp + 8;
       // A different DUT's broadcast ACK must never replace our IP or server ID.
-      if (!dhcp_reply_for_client(dh, udplen - 8, OUR_MAC, g_dhcp_xid)) return;
+      if (!g_dhcp_ask.answered_by(dh, udplen - 8, OUR_MAC)) return;
       uint8_t mt = 0;
       const uint8_t *o = dh + 240;
       const uint8_t *end = udp + udplen;
@@ -1784,6 +1786,8 @@ void handle_l3(const uint8_t *pt, int pl) {
       } else if (mt == 5) {
         bool first = !g_leased;
         g_leased = true;
+        g_dhcp_ask.close();
+        ns_sta_dhcp_ask(0);
         mark_seen();
         g_window_until = 0;  // manual: the join window did its job
         g_persist.on_lease((uint32_t)millis());  // proves freshly provisioned creds (wifi_creds.h)
@@ -2722,6 +2726,8 @@ extern "C" int64_t lm_mesh_visitor_return(uint32_t group, uint32_t lead_ms) {
 }
 // Whether this fixture is in a mesh right now (the kiosk advert's mesh bit).
 extern "C" bool lm_mesh_on() { return g_mesh != nullptr; }
+// The way out of the mesh is open right now (the kiosk gate asks).
+extern "C" bool lm_mesh_way_out_open() { return lm_mesh::way_out_open(); }
 // This lamp is in a mesh, so the off/on rhythm is worth counting (main.cpp poll_power_rhythm).
 extern "C" bool lm_mesh_way_out_wanted() {
   static const bool s_in_mesh = lm_mesh::has_state();  // at the start: that is what counts
@@ -4142,7 +4148,7 @@ void netstack_loop() {
       else g_s->bio_tx = g_s->bio_rx = 0;
     } else if ((rx[0] & 0x0c) == 0x08 && st == FOURWAY) { // EAPOL data
       const uint8_t *eb; int el = eapol_body(rx, n, &eb);
-      if (el > 4) {
+      if (el > 6) {
         if (!inited) {
           if (!ns_pmk_ready()) {
             // The PMK (PBKDF2 c=4096) is still deriving off the hot path (ns_pmk_step above).
@@ -4158,8 +4164,10 @@ void netstack_loop() {
           ns_wpa_init((const uint8_t *)g_ssid, strlen(g_ssid), (const uint8_t *)g_pass, strlen(g_pass), g_bssid, OUR_MAC, sn);
           inited = true;
         }
-        uint8_t e[256]; int elen = el; memcpy(e, eb, elen);
-        int exact = 4 + ((e[2] << 8) | e[3]); if (exact > 0 && exact <= elen) elen = exact;
+        // Read in place.
+        const uint8_t *const e = eb;
+        const int exact = 4 + ((e[2] << 8) | e[3]);  // drops the hardware's padding
+        const int elen = exact <= el ? exact : el;
         uint16_t kinfo = (e[5] << 8) | e[6]; // 802.1X(4) + desc_type(1) then key_info BE
         uint32_t dg = ns_wpa_diag(e, elen);
         Console().printf("4-way: diag=%02x (parse=%u mic=%u install=%u ack=%u secure=%u micok=%u)\n",
@@ -4202,6 +4210,7 @@ void netstack_loop() {
           st = DONE;
           g_authw.on_joined();  // a later drop without a goodbye: auth unanswered = stale station
           Console().printf("[t=%lu] *** 4-WAY COMPLETE — CCMP KEYS INSTALLED, LINK UP ***\n", (unsigned long)millis());
+          g_dhcp_ask.close();  // a new join asks with a new number
           install_hw_key(); // program HW slot so auto-ACK + HW decrypt coexist
         }
       }
@@ -5117,8 +5126,14 @@ void netstack_loop() {
     // broadcast frame interleaved with a LIVE wss drops the peer's session (same reason
     // the gratuitous ARP is gated). The rig/home lease is long vs a session, so deferring
     // the renewal until the wss is idle is safe.
-    if (age >= g_lease_secs / 2 && !any_ws_up() && millis() - g_last_renew_ms > 5000) {
+    const uint32_t since = millis() - g_last_renew_ms;
+    const uint32_t deaf = ns_sta_group_refused();
+    const bool early = dhcp_renew_early(deaf, since);
+    if ((age >= g_lease_secs / 2 || early) && !any_ws_up() && since > 5000) {
       g_last_renew_ms = millis();
+      if (early)
+        Console().printf("[join] this network sends broadcasts this lamp can't accept (%u so far): asking again\n",
+                      (unsigned)deaf);
       Console().printf("[dhcp] T1 renew (age=%us/%us)\n", (unsigned)age, (unsigned)g_lease_secs);
       send_dhcp(3, g_offer_ip, g_server_id, "RENEW");
     }

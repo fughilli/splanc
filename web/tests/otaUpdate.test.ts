@@ -1039,3 +1039,14 @@ test("a lamp that doesn't come back: the update never started, and says so", asy
   );
   assert.equal(dev.handoffs, 0);
 });
+
+test("a version below the lamp's floor is refused in words, not with a code", async () => {
+  const dev = FakeDevice.inAppDevice();
+  dev.otaBegin = async () => dev.status("STATE_FAILED", "security_floor");
+  await assert.rejects(updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7, true, 16), fast), (e: unknown) => {
+    assert.ok(e instanceof OtaError);
+    assert.equal(e.code, "security_floor");
+    assert.match(e.message, /older than the lamp accepts.*1\.20\.0 or newer/s);
+    return true;
+  });
+});

@@ -226,12 +226,28 @@ pub extern "C" fn ns_sta_encrypt_in_place(hdr: *const u8, hdr_len: u32, frame: *
     }
 }
 
+/// The lamp asks for an address with this request number, drawn just now (0: it has one).
+#[no_mangle]
+pub extern "C" fn ns_sta_dhcp_ask(xid: u32) {
+    unsafe {
+        if let Some(sup) = SUP.as_mut() {
+            sup.dhcp_ask(xid)
+        }
+    }
+}
+
+/// Group frames of our access point left out while none was good so far (`Sta::group_refused`).
+#[no_mangle]
+pub extern "C" fn ns_sta_group_refused() -> u32 {
+    unsafe { SUP.as_ref().map_or(0, |s| s.group_refused() as u32) }
+}
+
 /// CCMP-verify + decrypt an inbound protected data frame. Writes the plaintext
 /// payload (LLC/SNAP + L3) to `out`; returns its length, or 0 on auth/parse failure.
 #[no_mangle]
 pub extern "C" fn ns_sta_decrypt(frame: *const u8, frame_len: u32, out: *mut u8, cap: u32) -> u32 {
     unsafe {
-        let Some(sup) = SUP.as_ref() else { return 0 };
+        let Some(sup) = SUP.as_mut() else { return 0 };
         let f = core::slice::from_raw_parts(frame, frame_len as usize);
         let o = core::slice::from_raw_parts_mut(out, cap as usize);
         sup.decrypt_data(f, o).unwrap_or(0) as u32

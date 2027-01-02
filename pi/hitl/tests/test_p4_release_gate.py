@@ -341,6 +341,49 @@ class RestartsTest(unittest.TestCase):
         self.assertIn("1 panic(s) in 3", phases[-1].checks[0][2])
 
 
+class OlderPackageTest(unittest.TestCase):
+    """The phases that go back: what the new firmware refuses is checked as a refusal."""
+
+    def run_phase(self, phase, running, version):
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "old.ota")
+        with open(path, "wb") as f:
+            f.write(package(version))
+        gate = g.Gate(
+            args(old_pkg=path, bad_pkg=path, new_pkg="new.ota", old_commit="ooo", new_commit="nnn"),
+            res=FakeReservation(FakeBoard(OURS), d),
+        )
+        gate.running = running
+        calls = []
+
+        def ota(name, pkg, *, allow_downgrade, want, commit, allow_console=()):
+            calls.append((name, want, commit))
+            ph = g.Phase(name)
+            ph.check("answer", True, want)
+            return ph, {"outcome": want}
+
+        gate.ota = ota
+        return getattr(gate, phase)(), calls
+
+    def test_back_to_the_last_release_from_a_development_build(self):
+        _, calls = self.run_phase("downgrade", "1.19.5-40-gabcdef0123", 1019005)
+        self.assertEqual(calls, [("downgrade", "ok", "ooo"), ("re-upgrade", "ok", "nnn")])
+
+    def test_a_release_with_the_floor_refuses_the_last_one(self):
+        for running in ("1.20.0", "1.20.0-rc1", "1.21.3"):
+            _, calls = self.run_phase("downgrade", running, 1019005)
+            self.assertEqual(calls, [("downgrade", "security_floor", "nnn")], running)
+        _, calls = self.run_phase("downgrade", "1.21.3", 1020000)
+        self.assertEqual(calls[0], ("downgrade", "ok", "ooo"))
+
+    def test_a_bad_package_the_new_firmware_never_takes_is_not_a_rollback(self):
+        phases, calls = self.run_phase("rollback", "0.0.0-dev", 1019000)
+        self.assertEqual(calls, [("rollback", "radio_layout", "nnn")])
+        self.assertEqual(phases[0].verdict, "NOT_VERIFIED")
+        _, calls = self.run_phase("rollback", "0.0.0-dev", 1019901)
+        self.assertEqual(calls, [("rollback", "rolled_back", "nnn")])
+
+
 class DdpReceiverTest(unittest.TestCase):
     """--ddp-receiver: the sender's DDP output is retargeted to the receiver board, and the
     check is the receiver's own ddp_rx_frames delta; the receiver is always released."""

@@ -26,6 +26,29 @@ inline bool dhcp_reply_for_client(const uint8_t *data, size_t size,
   return false;
 }
 
+// The DHCP request number (RFC 2131 xid). A new one for every exchange: a DISCOVER, a renewal,
+// a REQUEST after a rejoin. Only the REQUEST that follows an OFFER keeps its number. So an
+// answer that carries the open number was sent after the number was drawn, and the netstack
+// may rely on that (ns_sta_dhcp_ask).
+struct DhcpAsk {
+  uint32_t xid = 0;  // 0: nothing open
+  uint32_t next(uint8_t msg_type, uint32_t rnd) {
+    if (msg_type == 1 || xid == 0) xid = rnd ? rnd : 1;
+    return xid;
+  }
+  void close() { xid = 0; }
+  bool answered_by(const uint8_t *data, size_t size, const uint8_t *mac) const {
+    return xid != 0 && dhcp_reply_for_client(data, size, mac, xid);
+  }
+};
+
+// The lamp has an address but gets none of the network's broadcasts (the access point's
+// group key came with a wrong start value): renew early, whose answer puts the count right.
+// `refused`: ns_sta_group_refused().
+inline bool dhcp_renew_early(uint32_t refused, uint32_t since_last_ms) {
+  return refused >= 3 && since_last_ms > 60000;
+}
+
 // The BOOTP flags field (RFC 2131 §2) for the client's `attempt`-th DHCP message since the
 // last lease (0 = the first DISCOVER). Even attempts ask for a broadcast reply (0x8000), odd
 // ones for a unicast reply (0).

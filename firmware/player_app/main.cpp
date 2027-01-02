@@ -83,6 +83,7 @@
 #endif
 #include "firmware/player_app/build_info.h"  // generated: LM_GIT_COMMIT / LM_GIT_DIRTY
 #include "boot_mark.h"  // how far the last boot got (RTC no-init; the loader reads it too)
+#include "firmware/player_app/kiosk_gate.h"
 #include "firmware/player_app/power_rhythm_core.h"
 #include "firmware/player_app/safe_start.h"
 #include "firmware/player_app/wifi_creds.h"  // store_pair / finish_pair
@@ -1395,7 +1396,7 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
   uint32_t r = lm_fx_staged_take(frame, &len, &deck);
   xSemaphoreGive(player_mutex);
   if (r == 1) g_tm.set_load(lm_tm::kLoadMeshShare, lm_fx_render_gen(), esp_timer_get_time(), g_stage_apply_at);
-  if (r == 1 && deck == 0 && fs_ok && !lm_kiosk_msg_locked()) {
+  if (r == 1 && deck == 0 && fs_ok) {  // (never a kiosk visitor's: lm_mesh_stage)
     // As a deck-A upload (persist_if_upload): it resumes at boot; the old selection goes.
     // (Queued for the writer task, C13: us= is loopTask's share; the write logs its own [fs].)
     const int64_t t0 = esp_timer_get_time();
@@ -3030,7 +3031,7 @@ static void poll_held_load() {
   const uint8_t *gone = r ? nullptr : lm_fx_direct_expire((int64_t)millis(), kHeldMaxMs);
   xSemaphoreGive(player_mutex);
   if (r != 0) {
-    if (persist && fs_ok && !lm_kiosk_msg_locked()) {
+    if (persist && fs_ok) {
       const int64_t t0 = esp_timer_get_time();
       fs_persist_effect(f, len);
       Log().printf("[fx] held effect persisted ok %u B us=%lu\n", (unsigned)len,
@@ -3169,8 +3170,8 @@ static int dispatch_plain_(const uint8_t *msg, size_t len) {
 // off flash and, on success, renamed into place (persistence is free — the file
 // IS the frame). Fills `tx` with the reply to send and returns its length, or
 // -1 to drop the socket (fs error / out-of-order window / decode failure).
+static int32_t dispatch_upload(uint8_t *buf, size_t n);
 #if defined(LM_NETSTACK)
-static int dispatch_effect_frame(uint8_t *buf, size_t n);
 
 // An EFFECT / GROUPS / MODULE upload, reassembled in RAM (no flash write while it arrives),
 // in a buffer grown to what has arrived (upload_ram.h): a refusal for want of heap is
@@ -3234,7 +3235,7 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
     if (h != nullptr) {
       memcpy(h, buf, total);
       lm_upload_ram::release(g_up, kUpHooks);
-      int32_t r = dispatch_effect_frame(h, total);
+      int32_t r = dispatch_upload(h, total);
       free(h);
       fx_cut_note_log();
       return r;
@@ -3243,7 +3244,7 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
   if (ch->kind == 2 && ch->seq == 0)
     Log().printf("[upload] kind 2 id %u: one window, held %s\n", (unsigned)ch->upload_id,
                  g_up.staged ? "in the fx aux region (no heap)" : "in one heap block");
-  int32_t r = dispatch_effect_frame(buf, total);
+  int32_t r = dispatch_upload(buf, total);
   lm_upload_ram::release(g_up, kUpHooks);
   fx_cut_note_log();
   return r;
@@ -3403,7 +3404,7 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
     if (rn == upload_total) aux_stage_off_for_deck_b(&buf, rn, &staged);
     // dispatch_plain persists the frame (persist_if_upload) before returning,
     // so the stage is free to go after it.
-    int32_t r = rn == upload_total ? dispatch_plain(buf, rn) : -1;
+    int32_t r = rn == upload_total ? dispatch_upload(buf, rn) : -1;
     if (buf == nullptr) Log().printf("[upload] no heap to stage the %u B effect\n", (unsigned)upload_total);
     aux_stage_put(buf, staged);
     return r;
@@ -3875,16 +3876,31 @@ static int dispatch_effect_frame(uint8_t *buf, size_t n) {
 }
 #endif
 
+static lm_kiosk::Gate kiosk_gate(const uint8_t *msg, size_t len);
+// Handles a message that came in windows.
+// (one_arm.rs)
+static int32_t dispatch_upload(uint8_t *buf, size_t n) {
+  if (const lm_kiosk::Gate g = kiosk_gate(buf, n); !g.handle) return g.reply;
+#if defined(LM_NETSTACK)
+  return dispatch_effect_frame(buf, n);
+#else
+  return dispatch_plain(buf, n);
+#endif
+}
+
 // The kiosk lock gate (kiosk_ffi.rs), ahead of EVERY handler (OTA and sharded uploads
-// included): 0 = handle the message, >0 = a kiosk_locked error reply is in tx.
-static int kiosk_gate(const uint8_t *msg, size_t len) {
+// included). Not `handle`: the reply is in tx, or there was no room for one.
+extern "C" bool lm_mesh_way_out_open() __attribute__((weak));
+static lm_kiosk::Gate kiosk_gate(const uint8_t *msg, size_t len) {
   // The P4's bare start (#2435) answers status and an update only, whoever asks.
-  if (safe_start_bare()) {
-    const int32_t b = lm_bare_start_gate(msg, len, tx, sizeof tx);
-    if (b != 0) return b > 0 ? (int)b : 0;
-  }
-  int32_t g = lm_kiosk_gate(g_kiosk_src, msg, len, (uint32_t)millis(), tx, sizeof tx);
-  return g > 0 ? (int)g : 0;
+  const int32_t b = safe_start_bare() ? lm_bare_start_gate(msg, len, tx, sizeof tx) : 0;
+  const int32_t g = b != 0 ? b : lm_kiosk_gate(g_kiosk_src, msg, len, (uint32_t)millis(), tx, sizeof tx);
+  // The way out of an old mesh works on a locked kiosk too (the mesh then lets one connection
+  // use it once); the lock stays.
+  const bool way_out = b == 0 && g != 0 && lm_mesh_way_out_open && lm_mesh_way_out_open() && lm_way_out_ask(msg, len);
+  const lm_kiosk::Gate r = lm_kiosk::decide(g, way_out);
+  if (!r.handle && r.reply == 0) Log().printf("[kiosk] message refused, no reply (%d)\n", (int)g);
+  return r;
 }
 
 // ota_app.cpp: the message being answered came over Bluetooth (a loader write starts over
@@ -3913,9 +3929,8 @@ extern "C" void lm_lamp_situation(bool *dark, bool *in_use, bool *mesh_member) {
 
 #if !defined(LM_NETSTACK)
 static int ws_compute_reply(const uint8_t *msg, size_t len) {
-  int g = kiosk_gate(msg, len);
-  if (g > 0) return g;
-  g = ws_compute_reply_body(msg, len);
+  if (const lm_kiosk::Gate k = kiosk_gate(msg, len); !k.handle) return k.reply;
+  const int g = ws_compute_reply_body(msg, len);
   return g == kReplyTooLarge ? lm_encode_reply_too_large(tx, sizeof tx) : g;
 }
 
@@ -4053,10 +4068,10 @@ static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
 #endif
   // The kiosk lock gate first: a refused message never reaches a handler.
   {
-    int g = kiosk_gate(in, len);
-    if (g > 0) {
+    const lm_kiosk::Gate g = kiosk_gate(in, len);
+    if (!g.handle) {
       *reply = tx;
-      return g;
+      return g.reply;
     }
   }
   // The mesh gateway (docs/design/mesh.md §8, mesh M5): mesh_send / get_mesh are the mesh's
@@ -4090,8 +4105,6 @@ static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
 // A mesh_send reassembled from UploadChunk windows (mesh M6: an effect for the whole mesh,
 // sharded like any big effect upload): the kiosk gate, then the gateway, as lm_ws_dispatch.
 static int dispatch_mesh_upload(const uint8_t *msg, size_t len) {
-  int g = kiosk_gate(msg, len);
-  if (g > 0) return g;
   const uint8_t *inner = nullptr;
   uint32_t inner_len = 0;
   int32_t r = lm_mesh_app(g_kiosk_src, msg, len, tx, sizeof tx, &inner, &inner_len);
@@ -7335,12 +7348,13 @@ static esp_err_t wss_ws_handler(httpd_req_t *req) {
   // Sharded upload window? Stream it to flash — ack each window, and on the last
   // decode straight off flash + persist by rename (shared with the ws:81 path).
   {
-    int g = kiosk_gate(rx, frame.len);  // kiosk lock gate (kiosk_ffi.rs)
-    if (g > 0) {
+    const lm_kiosk::Gate g = kiosk_gate(rx, frame.len);  // kiosk lock gate (kiosk_ffi.rs)
+    if (!g.handle && g.reply == 0) return ESP_OK;
+    if (!g.handle) {
       httpd_ws_frame_t out = {};
       out.type = HTTPD_WS_TYPE_BINARY;
       out.payload = tx;
-      out.len = (size_t)g;
+      out.len = (size_t)g.reply;
       httpd_ws_send_frame(req, &out);
       return ESP_OK;
     }

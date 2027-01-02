@@ -585,9 +585,6 @@ extern "C" uint32_t lm_link_telemetry(uint8_t *out, uint32_t cap) {
   memcpy(out, t.data(), t.size());
   return (uint32_t)t.size();
 }
-// The sim has no safe start: never a bare start (link_transport.cpp).
-bool safe_start_bare(void);
-bool safe_start_bare(void) { return false; }
 bool lm_incident_capture(uint8_t kind, const char *tag, int32_t arg, uint8_t) {
   g_incidents.push_back({kind, tag, arg});
   return true;
@@ -611,7 +608,9 @@ extern "C" uint32_t lm_mesh_effect_file(uint8_t *, uint32_t) { return 0; }
 extern "C" uint32_t lm_mesh_effect_unread() { return 0; }
 extern "C" int32_t lm_mesh_tb(int32_t, int64_t *, int64_t) { return 0; }
 int32_t lm_parse_upload_chunk(const uint8_t *, size_t, LmUploadChunk *) { return 0; }
-bool lm_kiosk_enabled(void) { return false; }
+static bool g_p4_kiosk = false;
+static bool g_p4_bare = false;
+bool lm_kiosk_enabled(void) { return g_p4_kiosk; }
 bool lm_kiosk_unlocked(uint8_t) { return false; }
 void lm_kiosk_drop(uint8_t) {}
 
@@ -739,6 +738,8 @@ int64_t now_us() { return g_now; }
 const std::vector<Delivered> &delivered() { return g_delivered; }
 const std::vector<std::vector<uint8_t>> &osc_received() { return g_osc; }
 const std::vector<Incident> &incidents() { return g_incidents; }
+void p4_kiosk(bool on) { g_p4_kiosk = on; }
+void p4_bare_start(bool on) { g_p4_bare = on; }
 uint32_t p4_waiting_calls() { return g_waiting_calls; }
 
 std::vector<uint8_t> p4_telemetry() {
@@ -780,3 +781,5 @@ std::string c6_stats() {
 }
 
 }  // namespace linksim
+
+bool safe_start_bare(void) { return g_p4_bare; }  // link_transport.cpp

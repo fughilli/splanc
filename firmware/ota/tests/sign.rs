@@ -391,3 +391,26 @@ fn a_published_loader_flag_is_signed_and_tampering_with_it_is_refused() {
     let out = sign(&["sign", "--key-file", key.to_str().unwrap(), "--version", "7", "--in", img3.to_str().unwrap(), "--out", tmp("app_pub.manifest").to_str().unwrap(), "--published"]);
     assert!(!out.status.success());
 }
+
+/// What a released lamp trusts is release.pub and backup.pub (ring.bzl): a package signed for
+/// development passes with neither.
+#[test]
+fn a_development_package_is_refused_by_the_release_keys() {
+    let (img, man) = signed(&[7; 5000], "1.21.0", "dev");
+    assert!(verify(&img, &man, &pubkey_hex()));
+    for key in ["OTA_RELEASE_PUB", "OTA_BACKUP_PUB"] {
+        let k: String = std::fs::read_to_string(runfile(key)).unwrap().lines().filter(|l| !l.starts_with('#')).collect();
+        assert!(!verify(&img, &man, k.trim()), "{key}");
+    }
+}
+
+#[test]
+fn only_a_version_with_a_floor_can_be_released() {
+    let floor = |v| sign(&["floor", "--version", v]);
+    for v in ["1.20.0", "1.20.0-rc1", "1.21.3"] {
+        assert_eq!(String::from_utf8(floor(v).stdout).unwrap().trim(), "1020000", "{v}");
+    }
+    for v in ["1.19.6", "0.0.0-dev", "1.20.0-5-g1a2b3c4d", ""] {
+        assert!(!floor(v).status.success(), "{v}");
+    }
+}

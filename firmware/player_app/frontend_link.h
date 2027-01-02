@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "firmware/player_app/p4_lock.h"
+
 // Start the SDIO slave. Call early in setup(): the P4 probes for it at its boot.
 bool frontend_link_begin();
 // Service the link once per loop(): received frames, pushes to the wss session, HELLO.
@@ -60,8 +62,8 @@ enum : uint32_t { kMeshP4Down = 0xfff0, kMeshP4Unsent = 0xfff1, kMeshP4Silent = 
 // The P4's latest player status from its HEARTBEAT (fps, brightness, firmware). False while
 // the P4 is down or its image sends none.
 bool frontend_p4_status(uint32_t *fps, uint32_t *brightness, uint32_t *firmware);
-// Whether the P4 last said its kiosk mode is on (LK_ST_KIOSK; kept while the P4 is down).
-bool frontend_p4_kiosk();
+// Whether the P4's kiosk mode is on (LK_ST_KIOSK), as this chip knows it: p4_lock.h.
+lm_p4lock::P4Lock &frontend_p4_lock();
 // A session (wss, or LK_SESSION_BLE) ended here: the P4 hears it (LK_OP_RESET, sent before
 // anything else of that session's), and its kiosk unlock counts as gone at once.
 void frontend_link_session_closed(uint16_t session);

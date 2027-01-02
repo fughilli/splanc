@@ -25,10 +25,13 @@ be in M8; everything reaches the fixtures over wss as the app's `mesh_admin`:
                 TIME_BASE) and b and c map it
   revoke        a signed rotation to a new mesh key and site secret leaves c out (its key on
                 the revocation list)
-  revoked       after the 60 s overlap: control reaches b, not c; c's rejoin is refused
+  revoked       after the 60 s overlap: control reaches b, not c; c stays on its old key. It
+                joined by approval and holds no site secret, so it doesn't ask for the new one
   reboot        a, b, c reset: a and b come back from /lfs/mesh.bin on the new epoch with c
                 revoked (no re-provisioning)
-  after_reboot  a fresh grant unlocks a; control reaches b, not c; c's rejoin still refused
+  after_reboot  a fresh grant unlocks a; control reaches b, not c; c still on its old key
+  asks_again    c leaves, is set up again with the site secret it was removed from, and asks:
+                a and b refuse it, and it never gets the new key
   leave         every DUT leaves its mesh (state erased: the rig is left as found)
 
 The effect keeps running throughout; render fps per phase from the [ft] lines; resets only
@@ -523,6 +526,7 @@ def run(args: argparse.Namespace) -> int:
 
             async def revoke_phase(p: dict) -> None:
                 gw: Gw = st["gw"]
+                st["c_mesh_key"] = info(c).get("key")
                 rk = tool.rekey(2, 1, [st["c_key"]])
                 marks = {d.label: d.mark() for d in duts}
                 _, rep = await gw.request(
@@ -545,15 +549,19 @@ def run(args: argparse.Namespace) -> int:
                 p["rekeyed"] = rekeyed
                 p["c_rekeyed"] = any("[mesh] rekeyed" in t for t in c.since(marks["c"]))
 
+            async def left_out_phase(p: dict, base_op: int, name: str) -> None:
+                """Control reaches b, not c, and c is where the removal left it."""
+                ids = st["ids"]
+                took = info(c).get("gw_ctl_in")
+                await control_phase(p, base_op, {ids["b"]}, {ids["c"]}, name)
+                p["c"], p["a"] = info(c), info(a)
+                p["c_key_before"] = st.get("c_mesh_key")
+                p["c_took"] = None if took is None else p["c"].get("gw_ctl_in", -1) - took
+
             async def revoked_phase(p: dict) -> None:
                 # Members keep the old key 60 s after their switch (§7.6): wait it out.
-                before = sum(info(d).get("rejoin_revoked", 0) for d in (a, b))
                 await asyncio.sleep(args.overlap_s)
-                ids = st["ids"]
-                await control_phase(p, 3000, {ids["b"]}, {ids["c"]}, "revoked")
-                after = sum(info(d).get("rejoin_revoked", 0) for d in (a, b))
-                p["rejoin_refused"] = after - before
-                p["c"] = info(c)
+                await left_out_phase(p, 3000, "revoked")
 
             async def main_flow() -> None:
                 ids = st["ids"]
@@ -608,10 +616,33 @@ def run(args: argparse.Namespace) -> int:
                 p["restored"] = restored
                 time.sleep(args.settle)
 
+            async def asks_again_phase(p: dict) -> None:
+                def refused() -> int:
+                    return sum(info(d).get("rejoin_revoked", 0) for d in (a, b))
+
+                before = refused()
+                p["left"] = c.cmd("MESH LEAVE", "ok", 6.0) is not None
+                gw = await ws(c)
+                _, rep = await gw.request(
+                    admin_msg(
+                        "provision",
+                        mesh_id=tool.mesh_id,
+                        site_secret=_b64(site),
+                        admin_key=_b64(akey),
+                    )
+                )
+                p["error"] = admin_error(rep)
+                await gw.close()
+                end = time.monotonic() + args.form_timeout
+                while refused() == before and time.monotonic() < end:
+                    await asyncio.sleep(1.0)
+                # Some more requests: none of them may be answered.
+                await asyncio.sleep(10.0)
+                p["rejoin_refused"] = refused() - before
+                p["c"], p["a"] = info(c), info(a)
+
             async def after_reboot_flow() -> None:
-                ids = st["ids"]
                 with phase("after_reboot") as p:
-                    before = sum(info(d).get("rejoin_revoked", 0) for d in (a, b))
                     gw = await ws(a)
                     st["gw"] = gw
                     mb = b.mark()
@@ -621,11 +652,11 @@ def run(args: argparse.Namespace) -> int:
                         p["b_synced"] = True
                     except TimeoutError:
                         p["b_synced"] = False
-                    await control_phase(p, 4000, {ids["b"]}, {ids["c"]}, "after_reboot")
-                    after = sum(info(d).get("rejoin_revoked", 0) for d in (a, b))
-                    p["rejoin_refused"] = after - before
+                    await left_out_phase(p, 4000, "after_reboot")
                     await gw.close()
                     st.pop("gw", None)
+                with phase("asks_again") as p:
+                    await asks_again_phase(p)
 
             asyncio.run(after_reboot_flow())
             # Stack high water (the painted tick stack) and heap, per DUT, before leaving.

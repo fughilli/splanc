@@ -21,6 +21,8 @@
 //  - At 120 s: reachable -> kept, "unconfirmed" for the clients; not reachable at all -> the
 //    loader, "rolled_back" for the clients. The loader returns to the app after 5 minutes.
 //    An "unconfirmed" image that is healthy at a later start becomes "ok".
+//  - The result is several entries and the "trial" note is the last (write_result): a cut before
+//    it only repeats the trial. A record left without a result heals at any later start.
 // Pure logic, host-tested (trial_test.cc); ota_app.cpp is the glue.
 #pragma once
 
@@ -114,6 +116,17 @@ inline Verdict poll(const Health &h) {
   return Verdict::kToLoader;
 }
 
+// The trial's result, entry by entry. The proven note comes last: until it is there, the next
+// start is on trial again and writes all of it once more. True: every entry was taken.
+template <class Prefs>
+bool write_result(Prefs &p, const char *last, uint64_t proven_note) {
+  bool ok = p.putUInt("pending", 0) == sizeof(uint32_t);
+  ok = p.putUChar("retry", 0) == 1 && ok;
+  ok = p.putUChar("net", 0) == 1 && ok;
+  ok = p.putString("last", last) > 0 && ok;
+  return p.putULong64("trial", proven_note) == sizeof(uint64_t) && ok;
+}
+
 // Which image the loader installed last: the start of its digest.
 template <class Prefs>
 uint32_t installed_id(Prefs &p) {
@@ -133,31 +146,41 @@ bool clear_version(Prefs &p) {
 
 // A hand-over to the loader because this image keeps crashing or can't be reached: what goes
 // into the settings store. `on_trial`: this image has not passed its trial start.
-//  - Then the clients read "rolled_back", as after the bootloader's own rollback, and the
-//    image's version is no floor: the loader refuses a package older than a valid app's
-//    `app_ver`, this image stays valid, and the web app never asks for a downgrade, so the
-//    way back to the previous release would be shut exactly when the new one crashes.
+//  - The image's version is no floor, whether it once passed or not: the loader refuses a
+//    package older than a valid app's `app_ver` (one before 1.20.0 looks at nothing else), this
+//    image stays valid, and the web app never asks for a downgrade, so the way back to the
+//    previous release would be shut exactly when the new one crashes.
 //    (0 = unknown, as after a USB flash; restore_version writes it again at the next start.)
-//  - An image that passed keeps everything, its version too.
+//  - On trial, the clients also read "rolled_back", as after the bootloader's own rollback. An
+//    image that passed keeps its "ok".
 //  - The security floor ("sfloor") is separate and never written here.
 // Prefs: Preferences, or the test's.
 template <class Prefs>
 void note_hand_over(Prefs &p, bool on_trial) {
-  if (!on_trial) return;
-  p.putString("last", "rolled_back");
-  p.putUInt("pending", 0);
+  if (on_trial) {
+    p.putString("last", "rolled_back");
+    p.putUInt("pending", 0);
+  }
   clear_version(p);
 }
 
 // Somebody offers a package older than this image: may the image's version refuse it? Only
 // once it has proved itself. One that starts and answers but isn't healthy ("unconfirmed", or
 // still on trial) must not shut the way back to the release before it.
-inline bool version_is_floor(bool on_trial, const char *last) {
-  return !on_trial && strcmp(last, "unconfirmed") != 0;
+// `failing`: safe start counts failed starts (an image can fail long after its "ok").
+inline bool version_is_floor(bool on_trial, const char *last, bool failing = false) {
+  return !on_trial && !failing && strcmp(last, "unconfirmed") != 0;
 }
-// ... and then for the loader, which has the same rule: true if it took. Called right before
-// the lamp restarts into the loader, not when the package is offered, and only for an older
-// package: any other leaves the version as it is.
+// May the installed image shut out the releases below the version floor (and, in the loader and on
+// the P4, any older one)? Only if it has proved itself, its last update ended exactly "ok", and it
+// isn't failing to start. App and loader (loader/version_floor.h) share this. The P4 leaves
+// out `last`: there it speaks of the other slot.
+inline bool settled(bool on_trial, const char *last, bool failing) {
+  return !on_trial && !failing && strcmp(last, "ok") == 0;
+}
+// The way back past `app_ver`, for a loader before 1.20.0 too (it compares that alone): true if it
+// took. Called right before the lamp restarts into the loader, not when the package is offered,
+// and only for an older package: any other leaves the version as it is.
 template <class Prefs>
 bool note_older_offer(Prefs &p) {
   return clear_version(p);
@@ -181,9 +204,27 @@ bool restore_version(Prefs &p) {
 // An "unconfirmed" image can still pass, at a later start: healthy within the same time as a
 // trial (with the user's settings), it becomes "ok". This is no trial: missing it costs
 // nothing, and the next start tries again.
+//
+// The same way heals a record without a result (none at all, or still the loader's "installed",
+// or its install mark still set beside an "ok"): a cut or a full store in the middle of an
+// earlier write. Without it nothing would ever write one again: the image isn't on trial, and
+// it would count as unproven until the next update. That takes a whole good minute.
+constexpr uint32_t kRepairAfterMs = 60 * 1000;  // = safe_start_core.h kStableMs
+
+// How long this start (not on trial) must be up to be called "ok"; 0: there is nothing to do.
+inline uint32_t later_after(const char *last, bool install_mark) {
+  if (strcmp(last, "unconfirmed") == 0) return kHealthyAfterMs;
+  if (last[0] == 0 || strcmp(last, "installed") == 0) return kRepairAfterMs;
+  return install_mark && strcmp(last, "ok") == 0 ? kRepairAfterMs : 0;
+}
+
 enum class Later : uint8_t { kWait, kPassed, kNotThisStart };
 
-inline Later poll_later(const Health &h) {
+// `failing`: safe start still counts failed starts (until this one has had its good minute).
+inline Later poll_later(const Health &h, uint32_t after = kHealthyAfterMs, bool failing = false) {
+  if (h.uptime_ms < kDeadlineMs && (h.uptime_ms < after || (after == kRepairAfterMs && failing)))
+    return Later::kWait;
+  if (after == kRepairAfterMs && failing) return Later::kNotThisStart;
   switch (poll(h)) {
     case Verdict::kWait: return Later::kWait;
     case Verdict::kProven: return Later::kPassed;

@@ -543,6 +543,9 @@ export const OTA_REFUSALS: Readonly<Record<string, string>> = {
     "Choose another version, or install this one with a USB cable.",
   // An ESP32-P4 lamp (firmware 1.20.0+) offered firmware that can't update its radio chip.
   radio_layout: "This lamp can't go back to a version before 1.19.4.",
+  security_floor:
+    "This version is older than the lamp accepts. Since 1.20.0 " +
+    "a lamp takes only 1.20.0 or newer. Pick a newer version.",
 };
 
 /** The lamp didn't take the version. Newer firmware may refuse with a code this app doesn't

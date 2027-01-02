@@ -36,6 +36,15 @@
 pub const CAMP_LOST_US: i64 = 8_000_000;
 /// Dwell per channel while sweeping (just over one advert period).
 pub const SWEEP_DWELL_US: i64 = 1_100_000;
+/// A sweep's dwell from the first advert of our mesh that names a later key on: this lamp can't
+/// read the beacons there yet, asks for the key every half second and waits for the answer (at 40 %
+/// loss one pair in three gets through). Once per dwell, so that a sweep goes
+/// on.
+pub const ASK_DWELL_US: i64 = 6_000_000;
+/// How long a waiting lamp stays on a channel: it stays where it
+/// hears its mesh this long, then goes on to the next one where it does, once round in 13 s.
+/// Shorter than an approval holds (membership.rs ADMITTED_US), so it is back in time for one.
+pub const WAIT_US: i64 = 90_000_000;
 /// A look at another channel while the group is at home. Shorter than a dwell: a lamp in contact
 /// answers at once ([`ASK_US`]), and one on 1.19.5 sends an advert at least this often.
 pub const LOOK_US: i64 = 1_000_000;
@@ -55,11 +64,6 @@ pub const NO_CONTACT: u8 = 14;
 /// A lamp that doesn't say (up to 1.19.5). It must not keep the others from looking, and gets no
 /// answer ([`answer`]).
 pub const NOT_SAID: u8 = 15;
-/// A lamp on a look says so this often: five or six adverts a dwell, each of which may be
-/// answered (an answer comes instead of the next regular advert, so one alone gains little).
-pub const ASK_US: i64 = 200_000;
-/// The longest wait of an answer, by chance, so that not all of a mesh answer at once.
-pub const ANSWER_US: i64 = 80_000;
 /// Taken off a contact at every hop, for the time an advert waits before it is sent: so what a
 /// lamp takes from another is always older than what that one has, and lamps out of touch can't
 /// keep each other's contact fresh.
@@ -112,13 +116,6 @@ pub struct Turn {
     pub driven: bool,
 }
 
-/// A lamp in contact answers one that says it has none with its next advert at once: it may be
-/// here for one dwell only, and the regular advert may be lost. `next_in_us`: until that advert,
-/// at least 0.75 s after the last. Not within the first moments after one.
-pub fn answer(mine: u8, theirs: u8, next_in_us: i64) -> bool {
-    mine < NO_CONTACT && theirs == NO_CONTACT && (ANSWER_US..850_000).contains(&next_in_us)
-}
-
 /// Whether to look around, `t` after the last contact.
 fn in_burst(t: i64, driven: bool) -> bool {
     let from = STALE_US + if driven { DRIVEN_MAX_US } else { 0 };
@@ -147,6 +144,8 @@ const NEVER: i64 = i64::MIN;
 const NO_SWEEP: u8 = u8::MAX;
 /// Sweeping: the first dwell, on home.
 const HOME_SWEEP: u8 = u8::MAX - 1;
+/// [`Camp::pos`]: a round goes through [`SWEEP_ORDER`] as it stands.
+const LAST: u8 = SWEEP_ORDER.len() as u8 - 1;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Camp {
@@ -166,8 +165,16 @@ pub struct Camp {
     telling: bool,
     /// Last contact with a lamp on a router ([`NEVER`]).
     contact_us: i64,
-    /// When this look, or the telling, began; at home: the burst of the last look, its start.
+    /// When this look, or the telling, began. Sweeping: until when [`Camp::ask_here`] stays. Waiting to
+    /// be let in, at home: when it began to wait here.
     leg_us: i64,
+    /// Waiting to be let in ([`Camp::set_waiting`]).
+    waiting: bool,
+    /// It asked for a later key at home ([`Camp::ask_here`]): this sweep's rounds end there.
+    asked_home: bool,
+    /// Where a round starts and ends, an index into [`SWEEP_ORDER`]: its last channel; waiting to
+    /// be let in: where this lamp waited last.
+    pos: u8,
 }
 
 /// [`Camp::out`]: at home.
@@ -175,7 +182,7 @@ const NOWHERE: u8 = 0;
 
 impl Default for Camp {
     fn default() -> Camp {
-        Camp { started_us: NEVER, since_us: NEVER, stats: CampStats::default(), sweep_i: NO_SWEEP, round: 0, out: NOWHERE, telling: false, contact_us: NEVER, leg_us: NEVER }
+        Camp { started_us: NEVER, since_us: NEVER, stats: CampStats::default(), sweep_i: NO_SWEEP, round: 0, out: NOWHERE, telling: false, contact_us: NEVER, leg_us: NEVER, waiting: false, asked_home: false, pos: LAST }
     }
 }
 
@@ -209,6 +216,15 @@ impl Camp {
         self.end_look(NEVER);
     }
 
+    /// Before every pass: whether this lamp still waits to be let into its mesh.
+    /// [`Camp::step`] then stays for [`WAIT_US`].
+    pub fn set_waiting(&mut self, waiting: bool) {
+        if waiting != self.waiting {
+            (self.waiting, self.pos) = (waiting, LAST);
+            self.end_look(NEVER);
+        }
+    }
+
     fn end_look(&mut self, leg_us: i64) {
         self.out = NOWHERE;
         self.telling = false;
@@ -238,7 +254,19 @@ impl Camp {
         self.contact_us = NEVER;
     }
 
-    /// On a look at another channel ([`ASK_US`]).
+    /// The channel the radio was on at `us`, up to a dwell ago (a frame waits a moment before it
+    /// is read).
+    pub fn channel_at(&self, us: i64, home: u8) -> u8 {
+        if self.looking() && us >= self.leg_us {
+            self.out
+        } else if self.sweeping() && us >= self.since_us {
+            self.sweep_channel(home).unwrap_or(home)
+        } else {
+            home
+        }
+    }
+
+    /// On a look at another channel.
     pub fn looking(&self) -> bool {
         self.out != NOWHERE && !self.telling
     }
@@ -253,7 +281,7 @@ impl Camp {
     /// it goes).
     pub fn scout(&mut self, now_us: i64, home: u8, near: Option<Near>, listening: bool, turn: Turn) -> Option<CampStep> {
         if self.sweeping() {
-            self.end_look(NEVER);
+            (self.out, self.telling) = (NOWHERE, false);
             return None;
         }
         if self.telling {
@@ -338,10 +366,35 @@ impl Camp {
         }
     }
 
-    /// The next channel of the sweep after index `i` (or after home: `None`), skipping home;
-    /// None at the end of the round.
-    fn next(home: u8, i: Option<usize>) -> Option<usize> {
-        (i.map_or(0, |i| i + 1)..SWEEP_ORDER.len()).find(|&j| SWEEP_ORDER[j] != home)
+    /// Sweeping, and an advert heard on this channel names a later key than this
+    /// lamp's: stay for the answer ([`ASK_DWELL_US`]). False: not sweeping.
+    pub fn ask_here(&mut self, now_us: i64) -> bool {
+        if self.sweeping() && self.leg_us <= self.since_us {
+            self.leg_us = now_us + ASK_DWELL_US;
+            self.asked_home |= self.sweep_i == HOME_SWEEP;
+        }
+        self.sweeping()
+    }
+
+    /// Staying for that answer.
+    pub fn asking(&self, now_us: i64) -> bool {
+        self.sweeping() && !self.waiting && now_us < self.leg_us
+    }
+
+    /// The next channel of the sweep after index `i` (or after home: `None`), skipping home; None
+    /// at the end of the round (`pos`).
+    fn next(&self, home: u8, i: Option<usize>) -> Option<usize> {
+        let (n, pos) = (SWEEP_ORDER.len(), usize::from(self.pos));
+        let done = i.map_or(0, |i| (i + n - pos - 1) % n + 1);
+        (done + 1..=n).map(|k| (pos + k) % n).find(|&j| SWEEP_ORDER[j] != home)
+    }
+
+    /// A lamp waits here now; the time it may do so runs on if it was here last.
+    fn wait_at(&mut self, now_us: i64, ch: u8) {
+        let pos = SWEEP_ORDER.iter().position(|&c| c == ch).map_or(LAST, |p| p as u8);
+        if self.waiting && (self.leg_us == NEVER || pos != self.pos) {
+            (self.pos, self.leg_us) = (pos, now_us);
+        }
     }
 
     /// One pass. `home`: the persisted mesh channel; `heard_us`: the newest frame or advert
@@ -359,6 +412,7 @@ impl Camp {
             if heard_us.is_some_and(|t| t >= since) {
                 // Found on the channel the radio is on (or the one its adverts announce).
                 let ch = announced.filter(|&a| valid(a)).unwrap_or(on);
+                self.wait_at(now_us, on);
                 self.set_sweep(None);
                 self.started_us = now_us;
                 self.stats.found = self.stats.found.saturating_add(1);
@@ -371,21 +425,31 @@ impl Camp {
             }
             let dwell = match (self.sweep_i, self.round) {
                 (HOME_SWEEP, 0) => HOME_DWELL_US,
+                (HOME_SWEEP, r) if !self.waiting && !stays(who, r) => HOME_DWELL_US, // here to ask again
                 (HOME_SWEEP, _) => STAY_US,
                 _ => SWEEP_DWELL_US,
             };
+            let dwell = if self.leg_us > since { dwell.max(self.leg_us - since) } else { dwell };
             if now_us - since >= dwell {
                 self.stats.dwells = self.stats.dwells.saturating_add(1);
-                let i = Self::next(home, (self.sweep_i != HOME_SWEEP).then_some(self.sweep_i as usize)).or_else(|| {
+                let i = self.next(home, (self.sweep_i != HOME_SWEEP).then_some(self.sweep_i as usize)).or_else(|| {
+                    if self.waiting {
+                        // Nowhere else: home, for as long again if it hears any there.
+                        (self.round, self.leg_us) = (1, NEVER);
+                        return None;
+                    }
                     // The round is over and nothing was heard: stay on home for one, or sweep on.
                     self.round = self.round.checked_add(1).unwrap_or(1);
-                    if stays(who, self.round) { None } else { Self::next(home, None) }
+                    if self.asked_home || stays(who, self.round) { None } else { self.next(home, None) }
                 });
                 let Some(i) = i else {
                     self.sweep_i = HOME_SWEEP;
                     self.since_us = now_us;
                     return CampStep { channel: home, home: None };
                 };
+                if self.waiting && i == usize::from(self.pos) {
+                    self.leg_us = NEVER;
+                }
                 self.set_sweep(Some((i, now_us)));
                 return CampStep { channel: SWEEP_ORDER[i], home: None };
             }
@@ -400,11 +464,24 @@ impl Camp {
             self.started_us = (last + (now_us - prev)).min(now_us);
         }
         let last = heard_us.map_or(self.started_us, |t| t.max(self.started_us));
-        if now_us - last >= CAMP_LOST_US {
-            // Lost: sweep, home first (one missed advert is not a lost mesh).
+        if self.leg_us == NEVER {
+            self.wait_at(now_us, home);
+        }
+        let waited = self.waiting && now_us - self.leg_us >= WAIT_US;
+        if now_us - last >= CAMP_LOST_US || waited {
+            // Lost: sweep, home first (one missed advert is not a lost mesh). Waited long enough
+            // where it hears adverts: on to the next channel.
+            self.end_look(if self.waiting { self.leg_us } else { NEVER });
             self.sweep_i = HOME_SWEEP;
+            self.asked_home = false;
             self.round = 0;
             self.since_us = now_us;
+            if let Some(i) = self.next(home, None).filter(|_| waited) {
+                // (+ 1: what this pass heard was still here.)
+                self.set_sweep(Some((i, now_us + 1)));
+                self.stats.sweeps = self.stats.sweeps.saturating_add(1);
+                return CampStep { channel: SWEEP_ORDER[i], home: None };
+            }
             self.stats.sweeps = self.stats.sweeps.saturating_add(1);
             self.stats.dwells = self.stats.dwells.saturating_add(1);
             return CampStep { channel: home, home: None };
@@ -430,6 +507,100 @@ mod tests {
             assert_eq!(c.step(t, 7, 6, Some(t), Some(6), true), CampStep { channel: 6, home: None });
         }
         assert_eq!(c.stats, CampStats::default());
+    }
+
+    #[test]
+    fn a_later_key_named_on_a_channel_lengthens_its_dwell() {
+        let mut c = Camp::default();
+        c.step(0, 7, 1, None, None, true);
+        assert!(!c.ask_here(0), "not sweeping");
+        let t0 = CAMP_LOST_US;
+        c.step(t0, 7, 1, None, None, true);
+        let t1 = t0 + HOME_DWELL_US;
+        assert_eq!(c.step(t1, 7, 1, None, None, true).channel, 6);
+        // Adverts all the time: 6 s from the first one, not from each.
+        for k in 0..9 {
+            assert!(c.ask_here(t1 + 500_000 + k * 600_000));
+        }
+        assert_eq!(c.step(t1 + 500_000 + ASK_DWELL_US - 1, 7, 1, None, None, true).channel, 6);
+        let t2 = t1 + 500_000 + ASK_DWELL_US;
+        assert_eq!(c.step(t2, 7, 1, None, None, true).channel, 11);
+        assert_eq!(c.step(t2 + SWEEP_DWELL_US, 7, 1, None, None, true).channel, 2, "a dwell without one is as short as ever");
+        // The key came: the beacons there can be read, and it is home.
+        c.ask_here(t2 + SWEEP_DWELL_US + 100);
+        let t3 = t2 + SWEEP_DWELL_US + 200;
+        assert_eq!(c.step(t3 + 1, 7, 1, Some(t3), Some(2), true), CampStep { channel: 2, home: Some(2) });
+    }
+
+    #[test]
+    fn asking_in_vain_is_short_and_the_round_ends_at_home() {
+        // The adverts are on home and on 6 all the time; nobody answers.
+        let (mut c, mut on, mut stays) = (Camp::default(), 0u8, [(0u8, 0i64); 80]);
+        let mut n = 0;
+        for t in (0..120_000_000i64).step_by(20_000) {
+            let ch = c.step(t, 7, 1, None, None, true).channel;
+            if (ch == 1 || ch == 6) && t % 1_000_000 == 0 {
+                c.ask_here(t);
+            }
+            if c.sweeping() && ch != on {
+                (on, n) = (ch, n + 1);
+                stays[n].0 = ch;
+            }
+            stays[n].1 += 20_000;
+        }
+        let of = |ch: u8| stays[1..n].iter().filter(move |s| s.0 == ch).map(|s| s.1 / 1_000_000);
+        for ch in [1, 6] {
+            assert!(of(ch).count() >= 4 && of(ch).all(|s| s <= if ch == 1 { 15 } else { 7 }) && of(ch).filter(|&s| s <= 7).count() >= 3, "{ch}: {stays:?}");
+        }
+    }
+
+    /// Adverts on `on(channel)` name what it returns, all the time. How long each channel was
+    /// listened on until `until`, and the longest stretch away from `real`.
+    fn waits(on: impl Fn(u8) -> Option<u8>, real: u8, until: i64) -> (i64, i64) {
+        let mut c = Camp::default();
+        let (mut home, mut ch, mut heard, mut said) = (6u8, 6u8, None, None);
+        let (mut away, mut longest, mut there) = (0i64, 0i64, 0i64);
+        for t in (0..until).step_by(20_000) {
+            if t % 900_000 == 0 && on(ch).is_some() {
+                (heard, said) = (Some(t), on(ch));
+            }
+            c.set_waiting(true);
+            let s = c.step(t, 7, home, heard, said, true);
+            home = s.home.unwrap_or(home);
+            ch = s.channel;
+            if ch == real {
+                (away, there) = (0, there + 20_000);
+            } else {
+                away += 20_000;
+            }
+            longest = longest.max(away);
+        }
+        (there, longest)
+    }
+
+    #[test]
+    fn a_waiting_lamp_stays_with_its_mesh_and_looks_elsewhere_now_and_then() {
+        let hour = 3_600_000_000;
+        let (there, longest) = waits(|c| (c == 6).then_some(6), 6, hour);
+        assert!(longest <= 15_000_000, "{longest}");
+        assert!(there * 100 / hour >= 84, "{there}");
+    }
+
+    #[test]
+    fn a_waiting_lamp_goes_on_after_a_time() {
+        let hour = 3_600_000_000;
+        // The mesh is on 11. Others on one channel, naming it or another; on three; on all others.
+        for (what, on, most) in [
+            ("one", (|c| (c == 6 || c == 11).then_some(c)) as fn(u8) -> Option<u8>, 110),
+            ("one, naming another", |c| if c == 6 { Some(5) } else { (c == 11).then_some(11) }, 110),
+            ("one, naming one before it", |c| if c == 1 { Some(5) } else { (c == 11).then_some(11) }, 110),
+            ("three", |c| [1, 6, 2, 11].contains(&c).then_some(c), 330),
+            ("all", Some, 1_200),
+        ] {
+            let (there, longest) = waits(on, 11, hour);
+            assert!(longest <= most * 1_000_000, "{what}: {} s away", longest / 1_000_000);
+            assert!(there >= 2 * WAIT_US, "{what}: {} s there", there / 1_000_000);
+        }
     }
 
     #[test]

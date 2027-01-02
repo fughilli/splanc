@@ -21,6 +21,16 @@ ADMIN = (
 )
 
 
+def left_out() -> dict:
+    """The removed lamp where it should be: no control, its old epoch and key."""
+    return {
+        "rounds": {"sent": 6, "ok": 6},
+        "c_took": 0,
+        "c": {"epoch": 1, "key": "old"},
+        "c_key_before": "old",
+    }
+
+
 def good() -> dict:
     rounds = {"sent": 6, "ok": 6}
     return {
@@ -45,14 +55,20 @@ def good() -> dict:
             "a_originated": True,
             "followed": ["b", "c"],
         },
-        "revoke": {"error": "MESH_ADMIN_OK", "rekeyed": ["a", "b"]},
-        "revoked": {"rounds": dict(rounds), "rejoin_refused": 3},
+        "revoke": {"error": "MESH_ADMIN_OK", "rekeyed": ["a", "b"], "c_rekeyed": False},
+        "revoked": left_out(),
         "reboot": {
             "restored": {"a": {"epoch": 2, "revoked": 1}, "b": {"epoch": 2, "revoked": 1}},
             "resets": 3,
             "fps_min": 30,
         },
-        "after_reboot": {"rounds": dict(rounds), "rejoin_refused": 2},
+        "after_reboot": left_out(),
+        "asks_again": {
+            "error": "MESH_ADMIN_OK",
+            "rejoin_refused": 2,
+            "c": {"epoch": 1, "key": "old"},
+            "a": {"epoch": 2, "key": "new"},
+        },
     }
 
 
@@ -175,8 +191,17 @@ class VerdictTest(unittest.TestCase):
             (("epoch", "forged_taken"), ["a"], "forged epoch was taken"),
             (("epoch", "followed"), ["b"], "followed by"),
             (("revoke", "rekeyed"), ["a"], "rekeyed"),
-            (("revoked", "rejoin_refused"), 0, "rejoin was never refused"),
-            (("after_reboot", "rejoin_refused"), 0, "after the reboot"),
+            (("revoke", "c_rekeyed"), True, "took the new key in the rotation"),
+            (("revoked", "c_took"), 2, "c took in control"),
+            (("revoked", "c_took"), None, "c took in control"),
+            (("revoked", "c"), {"epoch": 2, "key": "new"}, "c's epoch is 2"),
+            (("revoked", "c"), {"epoch": 1, "key": "new"}, "key is not its old one"),
+            (("revoked", "c"), {}, "c's epoch is None"),
+            (("after_reboot", "c"), {"epoch": 2, "key": "new"}, "c's epoch is 2"),
+            (("asks_again", "rejoin_refused"), 0, "never refused"),
+            (("asks_again", "c"), {"epoch": 2, "key": "new"}, "back in"),
+            (("asks_again", "c"), {"epoch": 1, "key": "new"}, "new key"),
+            (("asks_again", "a"), {}, "new key"),
         ]
         for (phase, key), value, text in cases:
             p = good()

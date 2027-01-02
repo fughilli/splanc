@@ -47,6 +47,7 @@ use crate::guest::{GuestTable, GUESTS};
 use crate::msg::GuestHello;
 use crate::msg::{self, Advert, Capacity, Command, JoinAccept, JoinRequest, PendingJoin};
 use crate::ports::Port;
+use crate::stack::OptUs;
 
 /// How long a provisioned device listens for its mesh before beaconing itself (§7.9).
 pub const SEARCH_US: i64 = 5_000_000;
@@ -67,6 +68,10 @@ pub const ADMITTED: usize = 4;
 /// Undecryptable frames of our mesh and epoch (and none that decrypt) during the search that
 /// mark our key as wrong.
 pub const SUSPECT_BAD: u32 = 3;
+/// A member forgets half of them every 2^this us (134 s), and counts no more than BAD_MAX: a few
+/// stray ones fade within minutes, a mesh it can't read keeps the count up.
+const BAD_FADE_SHIFT: u32 = 27;
+const BAD_MAX: u32 = 4 * SUSPECT_BAD;
 /// Pending joins a gateway lists for the app.
 pub const GATEWAY_PENDING: usize = 8;
 /// A member of an open mesh admits at most one device without a proof per this interval (each
@@ -468,6 +473,20 @@ pub enum Note {
     Discovered(u32),
 }
 
+/// A newly set up lamp whose secret looked wrong searches afresh after this plus up to the jitter.
+const LOOK_AGAIN_US: i64 = 15_000_000;
+const LOOK_JITTER_US: u32 = 15_000_000;
+/// How long a member asks for a newer key, and its pause after nobody gave it.
+const ASK_GIVE_UP_US: i64 = 300_000_000;
+const ASK_AGAIN_US: i64 = 60_000_000;
+/// A member asks every [`JOIN_RETRY_US`] this long, then every [`ASK_SLOW_US`].
+const ASK_FAST_US: i64 = 10_000_000;
+const ASK_SLOW_US: i64 = 10_000_000;
+/// ... and this often on a channel its sweep only visits ([`Membership::ask_here`]).
+const ASK_HERE_US: i64 = 500_000;
+/// Answers tried per request.
+const ANSWERS_MAX: u8 = 3;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MembershipStats {
     pub adverts_heard: u32,
@@ -516,6 +535,10 @@ struct MyRequest {
     advert_nonce: u32,
     with_proof: bool,
     sent_us: i64,
+    /// Whose advert it answers.
+    to: NodeId,
+    /// Answers tried (a key agreement each), at most [`ANSWERS_MAX`].
+    answers: u8,
 }
 
 /// How long after a first advert at a newer epoch a second one (any sender) still confirms it
@@ -531,6 +554,11 @@ pub struct Membership {
     pub state: Option<MeshState>,
     pub follow: Follow,
     phase: Phase,
+    /// Since when this node, which has a key, asks for a newer one; and the earliest next time.
+    asking_us: OptUs,
+    /// Restored at boot, not newly set up: its key has worked before.
+    restored: bool,
+    ask_again_us: i64,
     nonces: [u32; NONCES],
     nonce_i: usize,
     best: Option<HeardAdvert>,
@@ -538,6 +566,8 @@ pub struct Membership {
     pending: [Option<PendingReq>; PENDING],
     rx_ok: u32,
     rx_bad: u32,
+    /// The time (now_us >> BAD_FADE_SHIFT) `rx_bad` last faded at, in `poll`.
+    bad_at: u8,
     key_suspect: bool,
     /// A newer epoch than ours heard in adverts: (that epoch, adverts at it, the first one's
     /// time in s, wrapping). Adverts are plain frames and the radio hands up damaged ones
@@ -573,6 +603,9 @@ impl Membership {
             state: None,
             follow: Follow::Off,
             phase: Phase::Unprovisioned,
+            asking_us: OptUs::NONE,
+            restored: false,
+            ask_again_us: 0,
             nonces: [0; NONCES],
             nonce_i: 0,
             best: None,
@@ -580,6 +613,7 @@ impl Membership {
             pending: [None; PENDING],
             rx_ok: 0,
             rx_bad: 0,
+            bad_at: 0,
             key_suspect: false,
             newer: (0, 0, 0),
             admitted: [None; ADMITTED],
@@ -603,15 +637,24 @@ impl Membership {
     }
 
     /// The envelope's verdict on a frame of our mesh at our epoch: it decrypted (`ok`) or
-    /// its MIC failed. Counts during the search only.
+    /// its MIC failed. Counted from each search's start.
     pub fn note_rx(&mut self, ok: bool) {
-        if matches!(self.phase, Phase::Searching { .. }) {
-            if ok {
-                self.rx_ok += 1;
-            } else {
-                self.rx_bad += 1;
-            }
+        if ok {
+            self.rx_ok = self.rx_ok.saturating_add(1);
+        } else {
+            self.rx_bad = (self.rx_bad + 1).min(BAD_MAX);
         }
+    }
+
+    /// It holds a site secret, hears its mesh and has read none of it: set up with a wrong or an
+    /// old secret, most likely. Only for the app, which tells the owner to set it up again:
+    /// nothing else follows from it. One good frame ends it.
+    /// Not said while a lamp asks to join: the owner can let that one in.
+    pub fn reads_nothing(&self) -> bool {
+        self.state.is_some_and(|s| s.site_secret.is_some())
+            && self.rx_bad >= SUSPECT_BAD
+            && self.rx_ok == 0
+            && self.pending.iter().all(|p| p.is_none())
     }
 
     pub fn phase(&self) -> Phase {
@@ -624,6 +667,31 @@ impl Membership {
 
     pub fn mesh_id(&self) -> Option<u32> {
         self.state.map(|s| s.mesh_id)
+    }
+
+    /// Waiting to be let in, with no key yet: it can't read the mesh's beacons.
+    pub fn waiting(&self) -> bool {
+        self.state.is_some_and(|s| !s.has_key())
+    }
+
+    /// An advert named `epoch`, on a channel this lamp only visits: true if it asks for that key
+    /// (or will, once a second advert says so). The next request goes at once, not when its pause
+    /// ends on another channel.
+    pub fn ask_here(&mut self, now_us: i64, epoch: u8) -> bool {
+        let asks = self.phase == Phase::Joining || self.phase == Phase::Member && now_us >= self.ask_again_us && self.state.is_some_and(|s| epoch > s.epoch && s.site_secret.is_some());
+        if asks {
+            self.ask_now(now_us);
+        }
+        asks
+    }
+
+    /// The next request, [`ASK_HERE_US`] after the last one.
+    pub fn ask_now(&mut self, now_us: i64) {
+        if self.phase == Phase::Joining || self.asking_us.get().is_some() {
+            if let Some(r) = self.request.as_mut().filter(|r| now_us - r.sent_us >= ASK_HERE_US) {
+                r.sent_us = r.sent_us.min(now_us - ASK_SLOW_US);
+            }
+        }
     }
 
     pub fn mode(&self) -> Option<Mode> {
@@ -675,6 +743,7 @@ impl Membership {
         self.request = None;
         self.discovered_us = None;
         (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
+        (self.asking_us, self.ask_again_us, self.restored) = (OptUs::NONE, 0, false);
         // An app-provisioned key is the app saying "you are a member": no need to search.
         self.phase = if c.mesh_key.is_some() && epoch != EPOCH_PLAIN {
             Phase::Member
@@ -702,6 +771,7 @@ impl Membership {
     pub fn leave(&mut self) {
         self.state = None;
         self.phase = Phase::Unprovisioned;
+        (self.asking_us, self.ask_again_us, self.restored) = (OptUs::NONE, 0, false);
         self.best = None;
         self.request = None;
         self.pending = [None; PENDING];
@@ -728,10 +798,19 @@ impl Membership {
     /// Restore persisted state at boot (as if provisioned; searching first).
     pub fn restore(&mut self, s: MeshState, now_us: i64) {
         self.state = Some(s);
+        self.restored = true;
         self.discovered_us = None;
         (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
         self.phase = Phase::Searching { until_us: now_us + SEARCH_US };
         self.join_since_us = Some(now_us);
+    }
+
+    /// In its mesh for good: it holds a key and has worked on it, or had it saved. From here only
+    /// an answer that carries the site secret's proof changes the key; the owner moves it over a
+    /// connection to the lamp, or by a signed rotation. (What the adverts and other answers say
+    /// changes nothing here.)
+    fn settled(&self) -> bool {
+        self.state.is_some_and(|s| s.has_key()) && (self.restored || self.phase == Phase::Member)
     }
 
     /// Whether this device is still joining its mesh over Wi-Fi (design §7.2): searching,
@@ -771,15 +850,30 @@ impl Membership {
     /// until it returns None.
     pub fn poll(&mut self, now_us: i64, dev: &dyn DeviceKey, rng: &mut dyn Entropy, out: &mut [u8]) -> Option<Out> {
         let s = self.state?;
+        let at = (now_us >> BAD_FADE_SHIFT) as u8;
+        if at != self.bad_at {
+            self.bad_at = at;
+            if self.phase == Phase::Member {
+                self.rx_bad /= 2;
+            }
+        }
         if let Phase::Searching { until_us } = self.phase {
             if now_us < until_us {
                 return None;
             }
             let newer = self.best.is_some_and(|b| b.advert.epoch > s.epoch);
-            // Our epoch's frames heard but none decrypted: the key (so the site secret) is
-            // wrong. Ask by approval instead of proving a secret that does not match.
-            self.key_suspect = self.rx_bad >= SUSPECT_BAD && self.rx_ok == 0;
-            self.phase = if s.has_key() && !newer && !self.key_suspect { Phase::Member } else { Phase::Joining };
+            // Our epoch's frames heard but none decrypted: the key (so the site secret) may be
+            // wrong. It isn't a member then, and goes on asking with its proof: the search may
+            // just have been disturbed.
+            // Only a newly set up lamp may have the wrong one: a saved key has worked
+            // (`settled`).
+            self.key_suspect = !self.restored && self.rx_bad >= SUSPECT_BAD && self.rx_ok == 0;
+            // A lamp with a key works on it: a later epoch's advert
+            // only makes it ask, if it holds the site secret.
+            self.phase = if s.has_key() && !self.key_suspect { Phase::Member } else { Phase::Joining };
+            if self.phase == Phase::Member && newer && s.site_secret.is_some() {
+                self.asking_us = OptUs::some(now_us);
+            }
         }
         if self.discovered_us.is_some_and(|t| now_us - t >= DISCOVER_GIVE_UP_US) {
             // Not admitted in time (the mesh closed, or refuses this device): listen again,
@@ -790,15 +884,39 @@ impl Membership {
             self.lost = Some(s.mesh_id);
             return None;
         }
-        if self.phase == Phase::Joining {
-            let best = self.best?;
-            let due = self.request.is_none_or(|r| now_us - r.sent_us >= JOIN_RETRY_US);
-            if !due {
+        if s.has_key() && self.phase == Phase::Joining {
+            // Its secret looked wrong; perhaps the search was only disturbed. Until it is
+            // admitted it asks, and looks again now and then.
+            if self.ask_again_us == 0 {
+                self.ask_again_us = now_us + LOOK_AGAIN_US + i64::from(rng.u32() % LOOK_JITTER_US);
+            } else if now_us >= self.ask_again_us {
+                self.phase = Phase::Searching { until_us: now_us + SEARCH_US };
+                (self.rx_ok, self.rx_bad, self.key_suspect, self.ask_again_us) = (0, 0, false, 0);
                 return None;
             }
+        }
+        if let Some(since) = self.asking_us.get() {
+            // Ask for a later epoch's key for a
+            // while, then pause.
+            if now_us - since >= ASK_GIVE_UP_US {
+                (self.asking_us, self.best, self.request) = (OptUs::NONE, None, None);
+                self.key_suspect = false;
+                self.ask_again_us = now_us + ASK_AGAIN_US;
+                return None;
+            }
+        }
+        // A member has a mesh to run: it asks a few times at once, then now and then.
+        let gap = match self.asking_us.get() {
+            Some(t) if self.phase == Phase::Member && now_us - t >= ASK_FAST_US => ASK_SLOW_US,
+            _ => JOIN_RETRY_US,
+        };
+        let due = self.request.is_none_or(|r| now_us - r.sent_us >= gap);
+        let ask = self.best.filter(|_| due && (self.phase == Phase::Joining || self.asking_us.get().is_some()));
+        if let Some(best) = ask {
             let pk = dev.public_key();
             let kh = key_hash(&pk);
-            let proof = s.site_secret.filter(|_| !self.key_suspect).map(|ss| join_proof(&ss, s.mesh_id, best.advert.nonce, self.me, &kh));
+            // Holding a site secret it always proves it; without one its first join goes by approval.
+            let proof = s.site_secret.map(|ss| join_proof(&ss, s.mesh_id, best.advert.nonce, self.me, &kh));
             let req_nonce = self.request.map(|r| r.req_nonce).unwrap_or_else(|| rng.u32());
             let req = JoinRequest {
                 node: self.me,
@@ -815,6 +933,8 @@ impl Membership {
                 advert_nonce: best.advert.nonce,
                 with_proof: proof.is_some(),
                 sent_us: now_us,
+                to: best.from,
+                answers: 0,
             });
             return req.encode(out).map(Out::Plain);
         }
@@ -867,18 +987,27 @@ impl Membership {
                 // A member takes a newer epoch from its second advert (`newer`): one advert
                 // damaged on the air must not send it to ask for a key that does not exist.
                 // Searching or joining, there is no membership to lose: the first counts.
-                if self.phase == Phase::Member && a.epoch > s.epoch && !self.newer_twice(now_us, a.epoch) {
+                if self.phase == Phase::Member {
+                    if a.epoch > s.epoch && s.site_secret.is_some() && now_us >= self.ask_again_us && (self.asking_us.get().is_some() || self.newer_twice(now_us, a.epoch)) {
+                        // The mesh moved on (a rotation while we were away, or another island
+                        // at a later epoch): ask whoever was heard last
+                        // for its key, and stay a member on ours until a key that fits
+                        // is here.
+                        self.best = Some(HeardAdvert { from: h.src, advert: a });
+                        self.asking_us.get_or_insert(now_us);
+                    }
                     return (None, Note::None);
                 }
-                // Keep the newest epoch's advert, and the latest nonce from that sender.
-                if self.best.is_none_or(|b| a.epoch >= b.advert.epoch) {
+                // Keep the newest epoch's advert, and the latest nonce from that sender. Once
+                // was asked in vain, whoever was heard
+                // last, and nobody twice while there is another.
+                let take = match (self.best, self.request) {
+                    (None, _) => true,
+                    (Some(b), None) => a.epoch >= b.advert.epoch,
+                    (Some(b), Some(r)) => a.epoch >= s.epoch && (h.src != r.to || b.from == r.to),
+                };
+                if take {
                     self.best = Some(HeardAdvert { from: h.src, advert: a });
-                }
-                if self.phase == Phase::Member && a.epoch > s.epoch {
-                    // The mesh moved on (a rotation while we were away, or another island at
-                    // a later epoch): ask for its key; keep running on ours until then.
-                    self.phase = Phase::Joining;
-                    self.request = None;
                 }
                 (None, Note::None)
             }
@@ -1005,6 +1134,11 @@ impl Membership {
                 true
             }
         };
+        if !ok && r.proof.is_some() && !proof {
+            // It holds another secret and takes no answer without ours: approving it would do
+            // nothing, so it isn't listed. Its owner sets it up again.
+            return (None, Note::None);
+        }
         if !ok {
             // New to us: list it here too (this member may be the gateway the app is on).
             let note = if self.remember_pending(now_us, r) { self.on_pending(&self.pending_of(r)) } else { Note::None };
@@ -1056,19 +1190,28 @@ impl Membership {
 
     fn on_join_accept(&mut self, h: &Header, a: &JoinAccept, dev: &dyn DeviceKey) -> Note {
         let Some(mut s) = self.state else { return Note::None };
-        let mine = self.request.filter(|r| r.req_nonce == a.req_nonce);
-        let (Some(r), true, true) = (mine, a.joiner == self.me, self.phase == Phase::Joining) else {
+        let mine = self.request.filter(|r| r.req_nonce == a.req_nonce && r.answers < ANSWERS_MAX);
+        let asked = self.phase == Phase::Joining || (self.asking_us.get().is_some() && a.epoch > s.epoch);
+        let mine = mine.filter(|r| r.with_proof || (s.site_secret.is_none() && !self.settled()));
+        let (Some(r), true, true) = (mine, a.joiner == self.me, asked) else {
             self.stats.accepts_ignored += 1;
             return Note::None;
         };
         // A joiner that proved the site secret takes the reply only under it (the mesh is
         // genuine); an approval join takes the mesh-id salt (trust on first use).
+        self.request = Some(MyRequest { answers: r.answers + 1, ..r });
         let salt = if r.with_proof { s.site_secret } else { None };
         let got = unwrap_keys(dev, &s, self.me, h.src, a, r.advert_nonce, salt.as_ref());
         let Some((mesh_key, admin, wrap)) = got else {
             self.stats.accepts_bad += 1;
             return Note::None;
         };
+        // An admin key, once held, never changes by a join: another one is another mesh.
+        // (A member without one, set up by an old app, says nothing about ours.)
+        if s.admin_key.is_some() && admin.is_some() && admin != s.admin_key {
+            self.stats.accepts_bad += 1;
+            return Note::None;
+        }
         s.epoch = a.epoch;
         s.mesh_key = mesh_key;
         s.mode = a.mode;
@@ -1080,7 +1223,8 @@ impl Membership {
         self.phase = Phase::Member;
         self.request = None;
         self.discovered_us = None;
-        self.key_suspect = false;
+        (self.asking_us, self.ask_again_us) = (OptUs::NONE, 0);
+        (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
         self.stats.joined += 1;
         Note::KeysChanged
     }
@@ -1313,6 +1457,501 @@ mod tests {
         assert!(!removal(Mode::Locked).1);
     }
 
+    /// Another mesh in range, with keys of its own, at a later epoch.
+    fn other_mesh() -> Dev {
+        let mut x = Dev::new(66);
+        let c = Credentials { site_secret: Some([0x99; 32]), admin_key: Some(AdminSigner::from_secret(b"another-secret!!", MESH).public()), ..creds(true) };
+        x.m.provision(&Credentials { mode: Mode::Open, ..c }, ProvisionSource::App, 0);
+        x.poll(SEARCH_US);
+        assert!(x.m.is_member());
+        x.m.state.as_mut().unwrap().epoch = 200;
+        x
+    }
+
+    /// Two adverts of the other mesh, one second apart, then every join exchange they lead to.
+    fn hear_other(d: &mut Dev, x: &mut Dev, now: i64) {
+        for k in 0..2 {
+            let adv = x.advert();
+            d.hear(now + k * 1_000_000, 66, &adv);
+        }
+        for k in 2..60 {
+            let t = now + k * 1_000_000;
+            if t > now + SEARCH_US {
+                assert!(d.m.is_member(), "a member at {k} s");
+            }
+            if let Some(req) = d.poll(t) {
+                if let (Some(acc), _) = x.hear(t, d.m.me, &req) {
+                    d.hear(t, 66, &acc);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_member_with_the_site_secret_stays_in_its_mesh() {
+        let mut d = Dev::new(1);
+        d.m.provision(&creds(true), ProvisionSource::App, 0);
+        d.poll(SEARCH_US);
+        let before = d.m.state.unwrap();
+        hear_other(&mut d, &mut other_mesh(), 10_000_000);
+        let s = d.m.state.unwrap();
+        assert_eq!((s.mesh_key, s.admin_key, s.epoch), (before.mesh_key, before.admin_key, before.epoch));
+        // The other mesh is gone: the member is one again (it answers joins, says hello).
+        d.poll(400_000_000);
+        assert!(d.m.is_member(), "still asking");
+    }
+
+    /// A restart beside the other mesh, with no other member on the air yet (the power came back):
+    /// the lamp stays in its own.
+    #[test]
+    fn a_restarted_lamp_stays_in_its_mesh() {
+        let mut d = Dev::new(1);
+        d.m.provision(&creds(true), ProvisionSource::App, 0);
+        d.poll(SEARCH_US);
+        let before = d.m.state.unwrap();
+        let mut d = Dev::new(1);
+        d.m.restore(before, 0);
+        for _ in 0..50 {
+            d.m.note_rx(false);
+        }
+        hear_other(&mut d, &mut other_mesh(), 1_000_000);
+        let s = d.m.state.unwrap();
+        assert_eq!(s.admin_key, before.admin_key, "admin key");
+        assert_eq!((s.mesh_key, s.epoch), (before.mesh_key, before.epoch), "mesh key");
+        d.poll(400_000_000);
+        assert!(d.m.is_member());
+    }
+
+    /// Two meshes side by side.
+    /// A lamp that has been in its mesh stays there with or without the site secret: long in it
+    /// or just restarted, with the air quiet or busy.
+    #[test]
+    fn a_saved_lamp_stays_in_its_mesh() {
+        for site in [true, false] {
+            for restarted in [false, true] {
+                for noise in [0, 50] {
+                    let mut a = Dev::new(1);
+                    a.m.provision(&Credentials { mode: Mode::Open, ..creds(true) }, ProvisionSource::App, 0);
+                    a.poll(SEARCH_US);
+                    let mut d = Dev::new(3);
+                    d.m.provision(&creds(site), ProvisionSource::App, 0);
+                    let adv = a.advert();
+                    d.hear(1_000_000, 1, &adv);
+                    if let Some(req) = d.poll(SEARCH_US) {
+                        let (acc, _) = a.hear(SEARCH_US, 3, &req);
+                        d.hear(SEARCH_US, 1, &acc.unwrap());
+                    }
+                    assert!(d.m.is_member());
+                    let before = d.m.state.unwrap();
+                    let mut now = 20_000_000;
+                    if restarted {
+                        d = Dev::new(3);
+                        d.m.restore(before, 0);
+                        now = 1_000_000;
+                    }
+                    for _ in 0..noise {
+                        d.m.note_rx(false);
+                    }
+                    let mut x = other_mesh();
+                    x.m.state.as_mut().unwrap().admin_key = before.admin_key;
+                    hear_other(&mut d, &mut x, now);
+                    // And at the lamp's own epoch, where nothing looks newer.
+                    x.m.state.as_mut().unwrap().epoch = before.epoch;
+                    hear_other(&mut d, &mut x, now + 100_000_000);
+                    assert_eq!(d.m.state, Some(before), "site={site} restarted={restarted} noise={noise}");
+                    assert!(d.m.is_member());
+                }
+            }
+        }
+    }
+
+    /// Just set up with the site secret, not a member yet, in a busy place:
+    /// it asks with its proof and takes no other mesh's key.
+    #[test]
+    fn a_new_lamp_with_the_site_secret_joins_its_own_mesh() {
+        for later in [false, true] {
+            let mut d = Dev::new(1);
+            d.m.provision(&creds(true), ProvisionSource::App, 0);
+            let before = d.m.state.unwrap();
+            let mut x = other_mesh();
+            let xs = x.m.state.as_mut().unwrap();
+            xs.admin_key = before.admin_key;
+            if !later {
+                xs.epoch = before.epoch;
+            }
+            let mut asked = 0;
+            for k in 1..1200i64 {
+                let t = k * 100_000;
+                d.m.note_rx(false);
+                if k % 5 == 0 {
+                    let adv = x.advert();
+                    d.hear(t, 66, &adv);
+                }
+                let Some(out) = d.poll(t) else { continue };
+                let Some(r) = JoinRequest::decode(&out) else { continue };
+                asked += 1;
+                assert!(r.proof.is_some(), "asked without its proof");
+                // The other mesh answers whatever it can wrap: with no salt, and with its own.
+                let xs = x.m.state.unwrap();
+                for salt in [None, xs.site_secret] {
+                    let mut b = [0u8; 256];
+                    let n = wrap_keys(&x.k, &xs, 66, &r, salt.as_ref(), &mut b).unwrap();
+                    assert_eq!(d.hear(t, 66, &b[..n]).1, Note::None);
+                }
+            }
+            assert!(asked > 3, "{asked}");
+            assert_eq!(d.m.state, Some(before), "later={later}");
+        }
+    }
+
+    /// Set up with a wrong site secret: approval can't let it in and isn't offered, it says that it
+    /// reads nothing, also after a restart, and set up again with the right one it is in.
+    #[test]
+    fn a_wrong_site_secret_is_set_up_again() {
+        let mut m = Dev::new(1);
+        m.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        m.poll(SEARCH_US);
+        let mut j = Dev::new(3);
+        j.m.provision(&Credentials { site_secret: Some([9; 32]), ..creds(true) }, ProvisionSource::App, 0);
+        assert!(!j.m.reads_nothing());
+        let mut t = 0;
+        for restart in [false, true] {
+            if restart {
+                let s = j.m.state.unwrap();
+                j = Dev::new(3);
+                j.m.restore(s, t);
+            }
+            let adv = m.advert();
+            j.hear(t + 10, 1, &adv);
+            for _ in 0..SUSPECT_BAD {
+                j.m.note_rx(false);
+            }
+            t += SEARCH_US;
+            if let Some(req) = j.poll(t) {
+                assert!(JoinRequest::decode(&req).unwrap().proof.is_some());
+                assert_eq!(m.hear(t, 3, &req), (None, Note::None), "neither let in nor listed");
+            }
+            assert!(j.m.reads_nothing(), "restart={restart}");
+            assert_eq!(j.m.is_member(), restart);
+        }
+        assert!(m.m.pending.iter().all(|p| p.is_none()) && m.m.stats.bad_proofs == 1);
+        j.m.leave();
+        assert!(!j.m.reads_nothing());
+        j.m.provision(&creds(true), ProvisionSource::App, t);
+        j.m.note_rx(true);
+        j.poll(t + SEARCH_US);
+        assert!(j.m.is_member() && !j.m.reads_nothing());
+        assert_eq!(j.m.state.unwrap().mesh_key, m.m.state.unwrap().mesh_key);
+    }
+
+    /// While a lamp asks to join, a lamp alone in its mesh says it is a member, also after a restart,
+    /// so that the owner can let the other in.
+    #[test]
+    fn a_lone_member_can_let_a_lamp_in_after_unreadable_frames() {
+        for restart in [false, true] {
+            let mut m = Dev::new(1);
+            m.m.provision(&creds(true), ProvisionSource::Factory, 0);
+            m.poll(SEARCH_US);
+            let mut t = SEARCH_US;
+            if restart {
+                let s = m.m.state.unwrap();
+                m = Dev::new(1);
+                m.m.restore(s, t);
+                t += SEARCH_US;
+                m.poll(t);
+            }
+            for _ in 0..4 * SUSPECT_BAD {
+                m.m.note_rx(false);
+            }
+            assert!(m.m.is_member(), "restart={restart}");
+            let mut j = Dev::new(3);
+            j.m.provision(&Credentials { site_secret: None, ..creds(true) }, ProvisionSource::App, t);
+            let adv = m.advert();
+            j.hear(t + 10, 1, &adv);
+            t += SEARCH_US;
+            let req = j.poll(t).expect("it asks");
+            assert!(matches!(m.hear(t, 3, &req).1, Note::Pending(_)));
+            assert!(m.m.is_member() && !m.m.reads_nothing(), "restart={restart}: the owner can let it in");
+        }
+    }
+
+    /// A lamp alone in its mesh since its start: a few stray frames it can't read are forgotten, even
+    /// after many, while a mesh that goes on being unreadable stays reported without a gap.
+    #[test]
+    fn stray_unreadable_frames_are_forgotten() {
+        let mut d = Dev::new(1);
+        d.m.provision(&creds(true), ProvisionSource::App, 0);
+        d.poll(SEARCH_US);
+        assert!(d.m.is_member());
+        for _ in 0..1000 {
+            d.m.note_rx(false);
+        }
+        assert!(d.m.reads_nothing());
+        let mut t = SEARCH_US;
+        while d.m.reads_nothing() {
+            t += 1_000_000;
+            d.poll(t);
+            assert!(t < 10 * 60_000_000, "never forgotten");
+        }
+        // One a day adds up to nothing.
+        for _ in 0..10 {
+            d.m.note_rx(false);
+            for _ in 0..24 * 60 {
+                t += 60_000_000;
+                d.poll(t);
+            }
+            assert!(!d.m.reads_nothing());
+        }
+        // One every 20 s: reported within 2 minutes and from then on.
+        for k in 0..200 {
+            d.m.note_rx(false);
+            t += 20_000_000;
+            d.poll(t);
+            assert!(d.m.reads_nothing() || k < 6, "{k}");
+        }
+        assert!(d.m.is_member(), "it works on throughout");
+    }
+
+    /// The answer to a request from before it joined
+    /// comes late.
+    #[test]
+    fn a_member_keeps_its_key_on_an_early_answer() {
+        let mut d = Dev::new(1);
+        d.m.provision(&creds(true), ProvisionSource::App, 0);
+        d.poll(SEARCH_US);
+        let before = d.m.state.unwrap();
+        let mut x = other_mesh();
+        x.m.state.as_mut().unwrap().admin_key = before.admin_key;
+        let req = (10..90).find_map(|k| {
+            let adv = x.advert();
+            d.hear(k * 1_000_000, 66, &adv);
+            d.poll(k * 1_000_000).map(|r| (k * 1_000_000, r))
+        });
+        let (t, req) = req.expect("a later epoch makes it ask");
+        d.m.request.as_mut().unwrap().with_proof = false;
+        let r = JoinRequest::decode(&req).unwrap();
+        let mut b = [0u8; 256];
+        let n = wrap_keys(&x.k, &x.m.state.unwrap(), 66, &r, None, &mut b).unwrap();
+        assert_eq!(d.hear(t, 66, &b[..n]).1, Note::None);
+        assert_eq!(d.m.state, Some(before));
+    }
+
+    /// Invited, not admitted yet, and switched off meanwhile: no key to lose, so it still joins.
+    #[test]
+    fn a_lamp_that_waits_for_its_first_key_joins_after_a_restart() {
+        let mut a = Dev::new(1);
+        a.m.provision(&Credentials { mode: Mode::Open, ..creds(true) }, ProvisionSource::App, 0);
+        a.poll(SEARCH_US);
+        let mut c = Dev::new(3);
+        c.m.provision(&creds(false), ProvisionSource::Invited, 0);
+        let saved = c.m.state.unwrap();
+        let mut c = Dev::new(3);
+        c.m.restore(saved, 0);
+        let adv = a.advert();
+        c.hear(1_000_000, 1, &adv);
+        let req = c.poll(SEARCH_US).expect("asks");
+        let (acc, _) = a.hear(SEARCH_US, 3, &req);
+        c.hear(SEARCH_US, 1, &acc.unwrap());
+        assert!(c.m.is_member() && c.m.state.unwrap().mesh_key == a.m.state.unwrap().mesh_key);
+    }
+
+    /// The owner's own ways on stay open: a member that was away takes the later key of its
+    /// own mesh, and a lamp that left (or was reset) joins any other one.
+    #[test]
+    fn the_owner_can_still_rekey_and_move_a_lamp() {
+        let join = |c: &mut Dev, a: &mut Dev, now: i64| {
+            for k in 0..8 {
+                let t = now + k * 1_000_000;
+                let adv = a.advert();
+                c.hear(t, a.m.me, &adv);
+                if let Some(req) = c.poll(t) {
+                    if let (Some(acc), _) = a.hear(t, c.m.me, &req) {
+                        c.hear(t, a.m.me, &acc);
+                    }
+                }
+            }
+        };
+        let mut a = Dev::new(1);
+        a.m.provision(&Credentials { mode: Mode::Open, ..creds(true) }, ProvisionSource::App, 0);
+        a.poll(SEARCH_US);
+        let mut c = Dev::new(3);
+        c.m.provision(&creds(false), ProvisionSource::Invited, 0);
+        join(&mut c, &mut a, 0);
+        assert!(c.m.is_member());
+        let st = a.m.state.as_mut().unwrap();
+        (st.epoch, st.mesh_key) = (st.epoch + 1, [0x77; 16]);
+        // It was off during a rotation,
+        // and stays on its key (and works). The owner adds it
+        // again over a connection to it.
+        let before = c.m.state;
+        join(&mut c, &mut a, 20_000_000);
+        assert!(c.m.is_member() && c.m.state == before);
+        c.m.leave();
+        c.m.provision(&creds(false), ProvisionSource::App, 30_000_000);
+        join(&mut c, &mut a, 30_000_000);
+        assert!(c.m.is_member());
+        assert_eq!(c.m.state.unwrap().mesh_key, [0x77; 16]);
+        // One that holds the site secret takes the later key by itself.
+        let mut p = Dev::new(4);
+        p.m.provision(&creds(true), ProvisionSource::App, 0);
+        p.poll(SEARCH_US);
+        join(&mut p, &mut a, 20_000_000);
+        assert_eq!(p.m.state.unwrap().mesh_key, [0x77; 16]);
+        // Given away: it leaves, then its new owner sets it up.
+        let mut x = other_mesh();
+        c.m.leave();
+        let theirs = Credentials { site_secret: None, admin_key: x.m.state.unwrap().admin_key, ..creds(false) };
+        c.m.provision(&theirs, ProvisionSource::Invited, 40_000_000);
+        join(&mut c, &mut x, 40_000_000);
+        assert!(c.m.is_member());
+        assert_eq!(c.m.state.unwrap().admin_key, x.m.state.unwrap().admin_key);
+    }
+
+    #[test]
+    fn a_member_that_joined_by_approval_stays_in_its_mesh() {
+        let mut a = Dev::new(1);
+        a.m.provision(&Credentials { mode: Mode::Open, ..creds(true) }, ProvisionSource::App, 0);
+        a.poll(SEARCH_US);
+        let mut c = Dev::new(3);
+        c.m.provision(&creds(false), ProvisionSource::Invited, 0);
+        let adv = a.advert();
+        c.hear(1_000_000, 1, &adv);
+        let req = c.poll(SEARCH_US).unwrap();
+        let (acc, _) = a.hear(SEARCH_US, 3, &req);
+        c.hear(SEARCH_US, 1, &acc.unwrap());
+        assert!(c.m.is_member());
+        let before = c.m.state.unwrap();
+        hear_other(&mut c, &mut other_mesh(), 10_000_000);
+        let s = c.m.state.unwrap();
+        assert_eq!(s.admin_key, before.admin_key, "admin key");
+        assert_eq!((s.mesh_key, s.epoch), (before.mesh_key, before.epoch), "mesh key");
+    }
+
+    /// Out of an old mesh and back into the owner's, beside a node at a later
+    /// epoch: the lamp works at once (it has the key).
+    #[test]
+    fn a_lamp_added_again_beside_another_mesh_works_at_once() {
+        let mut x = other_mesh();
+        let mut lamps = [Dev::new(1), Dev::new(2)];
+        for (i, d) in lamps.iter_mut().enumerate() {
+            d.m.provision(&creds(true), ProvisionSource::App, 0);
+            let adv = x.advert();
+            d.hear(1_000_000 + i as i64, 66, &adv);
+            let _ = d.poll(SEARCH_US);
+            assert!(d.m.is_member(), "waits for a key it can't get");
+            let before = d.m.state.unwrap();
+            hear_other(d, &mut x, SEARCH_US);
+            let s = d.m.state.unwrap();
+            assert_eq!((s.mesh_key, s.admin_key, s.epoch), (before.mesh_key, before.admin_key, before.epoch));
+        }
+        assert_eq!(lamps[0].m.state.unwrap().mesh_key, lamps[1].m.state.unwrap().mesh_key);
+    }
+
+    /// A joiner without the key hears another mesh at a later epoch and its own: it asks
+    /// both.
+    #[test]
+    fn a_joiner_asks_its_own_mesh_beside_another_mesh() {
+        for (others, first) in [(1u16, true), (1, false), (6, true), (6, false)] {
+            joins_beside(others, first);
+        }
+    }
+
+    fn joins_beside(others: u16, first: bool) {
+        let mut x = other_mesh();
+        let mut a = Dev::new(1);
+        a.m.provision(&Credentials { mode: Mode::Open, ..creds(true) }, ProvisionSource::App, 0);
+        a.poll(SEARCH_US);
+        let mut c = Dev::new(3);
+        c.m.provision(&creds(false), ProvisionSource::Invited, 0);
+        for k in 1..60i64 {
+            let t = k * 1_000_000;
+            // Which one is heard last changes, as on the air.
+            let own = if first { k % i64::from(others + 1) } else { (k * 5) % i64::from(others + 1) };
+            for i in 0..=i64::from(others) {
+                let (d, from) = if i == own { (&mut a, 1) } else { (&mut x, 100 + i as u16) };
+                let adv = d.advert();
+                c.hear(t, from, &adv);
+            }
+            if let Some(req) = c.poll(t) {
+                for d in [&mut x, &mut a] {
+                    if let (Some(acc), _) = d.hear(t, 3, &req) {
+                        c.hear(t, d.m.me, &acc);
+                    }
+                }
+            }
+        }
+        assert!(c.m.is_member(), "asked only the others ({others})");
+        assert_eq!(c.m.state.unwrap().mesh_key, a.m.state.unwrap().mesh_key);
+    }
+
+    /// Later epochs named again and again, by one node or many, with answers that
+    /// fit nothing. A lamp keeps its key and stays a member, new, restored or long in the mesh.
+    #[test]
+    fn a_lamp_keeps_its_key_beside_later_epochs() {
+        for restored in [false, true] {
+            for claimants in [1u16, 20] {
+                let mut d = Dev::new(1);
+                d.m.provision(&creds(true), ProvisionSource::App, 0);
+                if restored {
+                    let s = d.m.state.unwrap();
+                    d = Dev::new(1);
+                    d.m.restore(s, 0);
+                }
+                let before = d.m.state.unwrap();
+                let mut x = other_mesh();
+                let mut asked = 0;
+                for k in 1..3000i64 {
+                    let t = k * 250_000;
+                    let from = 100 + (k as u16) % claimants;
+                    x.m.state.as_mut().unwrap().epoch = 200 + (k % 40) as u8;
+                    let adv = x.advert();
+                    d.hear(t, from, &adv);
+                    if t > SEARCH_US {
+                        assert!(d.m.is_member(), "{t} restored={restored} claimants={claimants}");
+                    }
+                    let Some(req) = d.poll(t) else { continue };
+                    asked += 1;
+                    // Answers that don't fit.
+                    let r = JoinRequest::decode(&req).unwrap();
+                    let xs = x.m.state.unwrap();
+                    for salt in [None, xs.site_secret] {
+                        let mut b = [0u8; 256];
+                        let n = wrap_keys(&x.k, &xs, from, &r, salt.as_ref(), &mut b).unwrap();
+                        assert_eq!(d.hear(t, from, &b[..n]).1, Note::None);
+                        b[n - 3] ^= 1;
+                        assert_eq!(d.hear(t, from, &b[..n]).1, Note::None);
+                    }
+                }
+                assert!((5..200).contains(&asked), "asks now and then: {asked}");
+                let s = d.m.state.unwrap();
+                assert_eq!((s.mesh_key, s.admin_key, s.epoch, s.site_secret), (before.mesh_key, before.admin_key, before.epoch, before.site_secret));
+            }
+        }
+    }
+
+    /// Unreadable frames under the mesh's own epoch during the search of a newly set up lamp: it looks
+    /// again every 15 to 30 s, so it works within that time once they stop.
+    #[test]
+    fn a_disturbed_search_starts_again() {
+        for stops_s in [6i64, 40, 400] {
+            let mut d = Dev::new(1);
+            d.m.provision(&creds(true), ProvisionSource::App, 0);
+            let mut member_at = None;
+            for k in 1..(stops_s + 60) * 10 {
+                let t = k * 100_000;
+                if t < stops_s * 1_000_000 {
+                    d.m.note_rx(false);
+                }
+                let _ = d.poll(t);
+                if d.m.is_member() {
+                    member_at.get_or_insert(t);
+                }
+            }
+            let t = member_at.expect("never got out");
+            assert!(t >= stops_s * 1_000_000 && t <= stops_s * 1_000_000 + 40_000_000, "stopped {stops_s} s, member {t}");
+        }
+    }
+
     #[test]
     fn state_persists_byte_exact() {
         let mut d = Dev::new(3);
@@ -1393,7 +2032,7 @@ mod tests {
         let adv = m.advert();
         j.hear(100, 1, &adv);
         let req = j.poll(SEARCH_US).expect("the search ends in a request");
-        assert_eq!(j.m.phase(), Phase::Joining, "epoch 2 > its derived epoch 1");
+        assert_eq!(j.m.phase(), Phase::Member, "works on its derived epoch 1 until it has epoch 2");
         let r = JoinRequest::decode(&req).unwrap();
         assert!(r.proof.is_some());
         let (acc, _) = m.hear(SEARCH_US + 2, 2, &req);
@@ -1408,48 +2047,37 @@ mod tests {
     }
 
     /// Without the secret: the member forwards a PendingJoin; nothing until an admin admits.
-    /// A wrong site secret is noticed (nothing decrypts) and also goes by approval.
     #[test]
     fn approval_join() {
         let mut m = Dev::new(1);
         m.m.provision(&creds(true), ProvisionSource::Factory, 0);
         m.poll(SEARCH_US);
-        for wrong_secret in [false, true] {
-            let mut j = Dev::new(if wrong_secret { 3 } else { 2 });
-            let c = if wrong_secret { Credentials { site_secret: Some([9; 32]), mesh_key: None, ..creds(true) } } else { creds(false) };
-            j.m.provision(&c, ProvisionSource::Factory, 0);
-            let adv = m.advert();
-            j.hear(10, 1, &adv);
-            if wrong_secret {
-                // Same epoch, so it would believe itself a member; but the members' frames
-                // do not decrypt under its key, so it asks by approval, without a proof.
-                for _ in 0..SUSPECT_BAD {
-                    j.m.note_rx(false);
-                }
-            }
-            let req = j.poll(SEARCH_US).expect("the search ends in a request");
-            assert_eq!(j.m.phase(), Phase::Joining);
-            assert_eq!(JoinRequest::decode(&req).unwrap().proof, None);
-            let (o, note) = m.hear(SEARCH_US + 2, j.m.me, &req);
-            assert_eq!(o, None, "not admitted yet");
-            assert!(matches!(note, Note::Pending(p) if p.node == j.m.me), "listed on this member too");
-            let fwd = m.poll(SEARCH_US + 3).expect("pending forwarded to the gateways");
-            let pj = PendingJoin::decode(&fwd).unwrap();
-            assert_eq!((pj.node, pj.heard_by), (j.m.me, 1));
-            assert_eq!(m.poll(SEARCH_US + 4), None, "once per 10 s");
-            // The gateway lists it; the admin admits; the joiner's next request is accepted.
-            assert_eq!(m.m.on_pending(&pj), Note::Pending(pj));
-            assert_eq!(m.m.on_command(SEARCH_US + 5, &Command::Admit { node: pj.node, key_hash: pj.key_hash }), Note::None, "nothing to store");
-            assert!(m.m.gateway_pending.iter().all(|p| p.is_none()));
-            let adv = m.advert();
-            j.hear(SEARCH_US + 6, 1, &adv);
-            assert_eq!(j.poll(SEARCH_US + 7), None, "retries every 2 s");
-            let t = SEARCH_US + 1 + JOIN_RETRY_US;
-            let req = j.poll(t).expect("asks again, with the newest nonce");
-            let acc = m.hear(t + 1, j.m.me, &req).0.expect("admitted");
-            assert_eq!(j.hear(t + 2, 1, &acc).1, Note::KeysChanged);
-            assert_eq!(j.m.state.unwrap().mesh_key, m.m.state.unwrap().mesh_key);
-        }
+        let mut j = Dev::new(2);
+        j.m.provision(&creds(false), ProvisionSource::Factory, 0);
+        let adv = m.advert();
+        j.hear(10, 1, &adv);
+        let req = j.poll(SEARCH_US).expect("the search ends in a request");
+        assert_eq!(j.m.phase(), Phase::Joining);
+        assert_eq!(JoinRequest::decode(&req).unwrap().proof, None);
+        let (o, note) = m.hear(SEARCH_US + 2, j.m.me, &req);
+        assert_eq!(o, None, "not admitted yet");
+        assert!(matches!(note, Note::Pending(p) if p.node == j.m.me), "listed on this member too");
+        let fwd = m.poll(SEARCH_US + 3).expect("pending forwarded to the gateways");
+        let pj = PendingJoin::decode(&fwd).unwrap();
+        assert_eq!((pj.node, pj.heard_by), (j.m.me, 1));
+        assert_eq!(m.poll(SEARCH_US + 4), None, "once per 10 s");
+        // The gateway lists it; the admin admits; the joiner's next request is accepted.
+        assert_eq!(m.m.on_pending(&pj), Note::Pending(pj));
+        assert_eq!(m.m.on_command(SEARCH_US + 5, &Command::Admit { node: pj.node, key_hash: pj.key_hash }), Note::None, "nothing to store");
+        assert!(m.m.gateway_pending.iter().all(|p| p.is_none()));
+        let adv = m.advert();
+        j.hear(SEARCH_US + 6, 1, &adv);
+        assert_eq!(j.poll(SEARCH_US + 7), None, "retries every 2 s");
+        let t = SEARCH_US + 1 + JOIN_RETRY_US;
+        let req = j.poll(t).expect("asks again, with the newest nonce");
+        let acc = m.hear(t + 1, j.m.me, &req).0.expect("admitted");
+        assert_eq!(j.hear(t + 2, 1, &acc).1, Note::KeysChanged);
+        assert_eq!(j.m.state.unwrap().mesh_key, m.m.state.unwrap().mesh_key);
     }
 
     /// The gateway repeats an invite until its lamp joins: one admission, however often it is
@@ -1554,7 +2182,7 @@ mod tests {
         assert_eq!(a.m.phase(), Phase::Member, "one advert at a newer epoch: not yet (#1793)");
         let adv = b.advert();
         a.hear(SEARCH_US + 1, 2, &adv);
-        assert_eq!(a.m.phase(), Phase::Joining);
+        assert_eq!(a.m.phase(), Phase::Member, "a member until it has the new key");
         let req = a.poll(SEARCH_US + 2).expect("asks at once (no request yet)");
         let acc = b.hear(SEARCH_US + 3, 1, &req).0.unwrap();
         a.hear(SEARCH_US + 4, 2, &acc);

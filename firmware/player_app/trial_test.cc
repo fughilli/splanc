@@ -61,8 +61,8 @@ struct Store {
   }
   bool remove(const char *k) { return u.erase(k) != 0; }
   void installed(uint8_t by, uint32_t v) { sha = by, u["app_ver"] = v; }  // the loader's part
-  void putUChar(const char *k, uint8_t v) { u[k] = v; }
-  void putString(const char *k, const char *v) { assert(!strcmp(k, "last")), last = v; }
+  size_t putUChar(const char *k, uint8_t v) { return u[k] = v, 1; }
+  size_t putString(const char *k, const char *v) { return assert(!strcmp(k, "last")), last = v, strlen(v); }
 };
 
 struct Lamp {
@@ -486,7 +486,8 @@ void bad_updates() {
     l = bad([](Lamp &x) { x.radio_dead = true; }, Wifi::kReach);
     assert(l.loader_visits > 0 && l.old_open && rest_untouched(l));
   }
-  {  // an image that passed its trial start and crashes later: the loader, version kept
+  {  // an image that passed its trial start and crashes later: the loader, and in every visit
+     // the release before it is taken there; the version is back for a start that works
     Lamp l = run(true, Wifi::kReach, {});
     assert(l.last == "ok" && l.loader_visits == 0 && l.store.u["app_ver"] == 1020000);
     l.bad_setup = true;
@@ -494,8 +495,9 @@ void bad_updates() {
     std::vector<Ev> none;
     l.power_on(none);
     assert(l.loader_visits > 1 && l.last == "ok");  // also after coming back from the loader
-    assert(l.store.u["app_ver"] == 1020000 && !takes(l, 1019005) && takes(l, 1020000));
-    assert(rest_untouched(l));
+    assert(l.old_open && rest_untouched(l));
+    restore_version(l.store);
+    assert(l.store.u["app_ver"] == 1020000);
   }
   {  // only with the user's settings: a safe start, which stays up; never called "ok"
     Lamp l = bad([](Lamp &x) { x.bad_with_settings = true; }, Wifi::kReach);
@@ -560,6 +562,7 @@ void older_offers() {
     for (bool on_trial : {false, true}) {
       const bool open = on_trial || !strcmp(last, "unconfirmed");
       assert(version_is_floor(on_trial, last) == !open);
+      assert(!version_is_floor(on_trial, last, /*failing=*/true));
       if (!open) continue;
       Store s;
       s.last = last;

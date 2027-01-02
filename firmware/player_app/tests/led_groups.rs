@@ -134,6 +134,21 @@ fn map_frame_at(map_id: &str, leds: u32, y: f64) -> Vec<u8> {
     encode(CMsg::SubmitMap(submit))
 }
 
+/// `frame` (one arm) with the last `n` bytes of its body gone and its length to match.
+fn with_cut_body(frame: &[u8], n: usize) -> Vec<u8> {
+    let key = frame.iter().position(|b| b & 0x80 == 0).unwrap() + 1;
+    let body = key + frame[key..].iter().position(|b| b & 0x80 == 0).unwrap() + 1;
+    let body = &frame[body..frame.len() - n];
+    let (mut out, mut len) = (frame[..key].to_vec(), body.len());
+    while len >= 0x80 {
+        out.push(len as u8 | 0x80);
+        len >>= 7;
+    }
+    out.push(len as u8);
+    out.extend_from_slice(body);
+    out
+}
+
 /// The stored-map dump in `window`-byte chunks: (bundle bytes, first chunk's
 /// has_groups, first chunk's groups_hash).
 fn pull(window: i32) -> (Vec<u8>, bool, u32) {
@@ -417,12 +432,20 @@ fn led_groups_store_and_echo() {
         assert_eq!(bundle_groups(&bundle), None, "{what}");
         assert!(!pull_head().0, "{what}: the topology goes");
     }
-    // A map that fails to decode keeps nothing either (the old positions are gone).
+    // A cut frame isn't a message: refused before the stored map is touched, and all of it stays.
     let SMsg::ResultReady(_) = handle(&mframe) else { panic!("map") };
     let SMsg::ResultReady(_) = handle(&gframe) else { panic!("groups") };
     let mut bad = mframe.clone();
     bad.truncate(bad.len() - 3);
-    let _ = handle_raw(&bad);
+    let SMsg::Error(_) = handle(&bad) else { panic!("a cut frame is refused") };
+    assert!(unsafe { lm_groups_stored() });
+    let (bundle, has, h) = pull(1024);
+    assert!(has);
+    assert_eq!(h, rhash);
+    assert_eq!(bundle_groups(&bundle).as_deref(), Some(&rbody[..]));
+    // A whole message whose map fails to decode keeps nothing (the old positions are gone).
+    let bad = with_cut_body(&mframe, 3);
+    let SMsg::Error(_) = handle(&bad) else { panic!("a broken map is refused") };
     assert!(!unsafe { lm_map_kept_fixture() });
     assert!(!unsafe { lm_groups_stored() });
 
