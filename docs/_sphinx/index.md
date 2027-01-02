@@ -238,6 +238,7 @@ docs/runbook
 The constitution <docs/CONSTITUTION>
 Feature-preview clips <docs/release-clips>
 Firmware releases <docs/firmware-release>
+Agent and bridge releases <docs/agent-bridge-release>
 Roadmap <next_steps>
 ```
 

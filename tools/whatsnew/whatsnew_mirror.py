@@ -82,6 +82,9 @@ class Product:
     name: str  # the card's product dropdown
     label: str  # release headings: "<label> 1.2.3"
     prefix: str  # tag prefix, up to the version number
+    # False: a prerelease of this product is still being tested and offered to nobody
+    # (docs/agent-bridge-release.md), so it is not news yet.
+    prereleases: bool = True
 
     @property
     def pattern(self) -> re.Pattern:
@@ -93,7 +96,7 @@ class Product:
 PRODUCTS = (
     Product("app", "Splanc app", "Splanc", "app-v"),
     Product("firmware", "Firmware", "Firmware", "firmware-v"),
-    Product("bridge", "Bridge", "Bridge", "pi-bridge-v"),
+    Product("bridge", "Bridge", "Bridge", "pi-bridge-v", prereleases=False),
 )
 APP = PRODUCTS[0]
 APP_TAG = APP.pattern
@@ -536,7 +539,8 @@ def select_all(
     cutoff = (app[0].get("published_at") or "") if up_to and app else ""
     out: list[tuple[Product, list[dict]]] = [(APP, app)] if app else []
     for product in PRODUCTS[1:]:
-        rows = select_releases(releases, product.pattern, limit)
+        offered = [r for r in releases if product.prereleases or not r.get("prerelease")]
+        rows = select_releases(offered, product.pattern, limit)
         if cutoff:
             rows = [r for r in rows if (r.get("published_at") or "") <= cutoff]
         if rows:

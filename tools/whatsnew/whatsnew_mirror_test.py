@@ -229,6 +229,17 @@ class SelectionTest(unittest.TestCase):
         rel = [r for r in load_fixture() if not r["tag_name"].startswith("pi-bridge-v")]
         self.assertEqual([p.id for p, _ in wm.select_all(rel)], ["app", "firmware"])
 
+    def test_a_bridge_prerelease_is_not_news(self):
+        rel = load_fixture()
+        tags = [r["tag_name"] for r in dict(self.by_id(rel))["bridge"]]
+        newest = next(r for r in rel if r["tag_name"] == tags[0])
+        newest["prerelease"] = True
+        left = [r["tag_name"] for r in dict(self.by_id(rel)).get("bridge", [])]
+        self.assertEqual(left, tags[1:])
+
+    def by_id(self, rel):
+        return [(p.id, rows) for p, rows in wm.select_all(rel)]
+
     def test_digest_tracks_edits(self):
         rel = load_fixture()
         before = wm.digest(wm.select_all(rel))
