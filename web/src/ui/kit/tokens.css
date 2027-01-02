@@ -842,6 +842,7 @@ html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-i
   margin: 0 0 var(--sp-4);
   color: var(--text-dim);
   line-height: 1.5;
+  white-space: pre-line;
 }
 .k-confirm-actions {
   display: flex;
