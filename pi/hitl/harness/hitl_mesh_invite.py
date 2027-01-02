@@ -403,6 +403,8 @@ def run(args: argparse.Namespace) -> int:
                 if ma.get("phase") == mb.get("phase") == "member":
                     break
                 await asyncio.sleep(1.0)
+            for d in (a, b):
+                d.paths_on()
             st["ids"] = {d.label: node_of(d) for d in duts}
             gw = Gw(await _hello(a.url))
             st["gw"] = gw
@@ -653,6 +655,8 @@ def run(args: argparse.Namespace) -> int:
 
         async def control(p: dict) -> None:
             gw: Gw = st["gw"]
+            if not args.ble:
+                c.need_paths()  # it joined with the air or the IP path off in some flows
             await asyncio.sleep(args.settle)
             sent, ok = 0, 0
             cid = st["ids"]["c"]
