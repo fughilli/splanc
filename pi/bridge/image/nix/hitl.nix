@@ -38,6 +38,8 @@ let
   # bridge builds for itself: fetch the closure (Cachix), copy it into a file:// cache,
   # sign it with the TEST key, flatten it with sysrelease, serve it on 127.0.0.1 and
   # run `splanc-system-update apply --channel`. Everything runs on the DUT.
+  # With SPLANC_HITL_OTA_RATE (bytes/s) the updater has to download the system as a bridge
+  # in the field does, at that speed: whatever no installed system uses is taken out of the store first.
   ota = pkgs.writeShellScriptBin "splanc-hitl-ota" ''
     set -euo pipefail
     export PATH=${lib.makeBinPath [ config.nix.package pkgs.coreutils bp.pyEnv ]}:/run/current-system/sw/bin
@@ -61,12 +63,34 @@ let
       --version "$ver" --nar-base-url "$base/rel" --require-key splanc-bridge-hitl-test-1 --out "$work/site/rel"
     python3 -m splanc_image.sysrelease pointer --manifest "$work/site/rel/bridge-system-$board-$ver.json" \
       --manifest-url "$base/rel/bridge-system-$board-$ver.json" --out "$work/site/hitl.json" --allow-http
-    python3 -m http.server -b 127.0.0.1 -d "$work/site" "$port" >/dev/null 2>&1 &
+    if [ -n "''${SPLANC_HITL_OTA_RATE:-}" ]; then
+      nix-store --gc >/dev/null
+      python3 ${slowServer} "$work/site" "$port" "$SPLANC_HITL_OTA_RATE" >/dev/null 2>&1 &
+    else
+      python3 -m http.server -b 127.0.0.1 -d "$work/site" "$port" >/dev/null 2>&1 &
+    fi
     srv=$!
     trap 'kill $srv 2>/dev/null || true' EXIT
     sleep 1
     # apply = install even if an app is connected; it reboots into the trial on success.
     splanc-system-update apply --channel "$base/hitl.json"
+  '';
+
+  # http.server at a fixed speed: <directory> <port> <bytes/s>.
+  slowServer = pkgs.writeText "slow-server.py" ''
+    import functools, http.server, sys, time
+
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def copyfile(self, source, out):
+            while chunk := source.read(1 << 16):
+                out.write(chunk)
+                time.sleep(len(chunk) / rate)
+
+
+    rate = int(sys.argv[3])
+    handler = functools.partial(Handler, directory=sys.argv[1])
+    http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), handler).serve_forever()
   '';
 
   reach = pkgs.writeShellScript "splanc-hitl-reach" ''
