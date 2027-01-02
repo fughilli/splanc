@@ -417,6 +417,29 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
   };
 }
 
+/** The lamps of mesh `rec` that don't answer right now: not heard lately, or only in this app's
+ * list. They miss a key change. `except` is the lamp the change is meant to shut out. */
+export function lampsNotAnswering(s: MeshStateInfo | null, rec: MeshRecord, except = 0): string[] {
+  const peers = meshPeers(s);
+  const heard = new Set([s?.node ?? 0, ...peers.filter((m) => quietText(m) === null).map((m) => m.node)]);
+  const label = (node: number): string => rec.members.find((m) => m.node === node)?.label || nodeLabel(node);
+  const nodes = new Set([...rec.members.map((m) => m.node), ...peers.map((m) => m.node)]);
+  return [...nodes].filter((n) => n !== except && !heard.has(n)).map(label);
+}
+
+/** What a key change means for them, for the dialog before it; "" when every lamp answers. */
+export function keyChangeWarning(names: string[]): string {
+  if (!names.length) return "";
+  const one = names.length === 1;
+  // At most four names, so that the dialog fits a phone.
+  const shown = names.length > 4 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+  const list = one ? names[0]! : `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)!}`;
+  return (
+    `${list} ${one ? "doesn't" : "don't"} answer right now. Switch ${one ? "it" : "them"} on first and wait a minute: ` +
+    `a lamp that misses the new keys has to be removed from the mesh and added again.`
+  );
+}
+
 /** One member's outcome in a whole-mesh change. */
 export interface MeshResultRow {
   node: number;
