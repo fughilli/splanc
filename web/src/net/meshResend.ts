@@ -13,6 +13,11 @@
  * a loop, and the repeat is dropped. Not seen are changes the connected lamp doesn't get: one
  * made for some other lamps only, or one it missed itself.
  *
+ * A change the gateway refused as busy (MESH_SEND_BUSY: its queue was full for a moment) and
+ * nobody waits for went nowhere: it goes again sooner ({@link BUSY_RETRY_MS}), to all it was
+ * for, with what no newer change has set since. Still refused after {@link BUSY_GIVE_UP_MS},
+ * the lamp's Events say so.
+ *
  * The gateway's report is held back until the last try is answered, so the app only says a lamp
  * missed something when it still has.
  */
@@ -41,13 +46,22 @@ const ASK_AGAIN_MS = 300;
 /** No report on a repeat this long after its deadline: there won't be one. */
 const NO_REPORT_MS = 3000;
 
+/** The waits before a change refused as busy goes again (the last one repeats). */
+export const BUSY_RETRY_MS = [200, 400, 800, 1000];
+/** Refused for this long, it is given up. */
+export const BUSY_GIVE_UP_MS = 5000;
+/** Unawaited changes remembered for that (a refusal comes at once). */
+const UNAWAITED_KEEP = 32;
+/** In {@link MeshResend.newest}: a change for the connected lamp alone. No node has this id. */
+const HERE = -1;
+
 /** The changes that may be sent twice: each sets something to a given value. */
 const RESENDABLE: ReadonlySet<string> = new Set(["set_uniforms", "set_effect", "load_stored_effect", "set_brightness", "set_crossfade"]);
 
 /** Whom a change went to: every member, or these nodes (none: the connected lamp alone). */
 export type MeshTo = "all" | readonly number[];
 
-type Fields = { type: string; deck?: number; hold?: boolean; values?: UniformValueFlat[]; effectId?: string; brightness?: number; position?: number; durationMs?: number };
+type Fields = { type: string; deck?: number; hold?: boolean; values?: UniformValueFlat[]; effectId?: string; brightness?: number; position?: number; durationMs?: number; applyAtMs?: number };
 const fields = (m: ClientMessage): Fields => m as unknown as Fields;
 const slotKey = (deck: number | undefined, slot: number | undefined): string => `u:${deck ?? 0}:${slot ?? 0}`;
 
@@ -101,6 +115,16 @@ interface Op {
   repeat?: { report: Report; nodes: number[] };
 }
 
+/** A change nobody waits for, until its refusal can't come any more. */
+interface Unawaited {
+  msg: ClientMessage;
+  to: MeshTo;
+  n: number;
+  /** When it was first sent, and how often it went again. */
+  first: number;
+  tries: number;
+}
+
 export interface MeshResendHost {
   now(): number;
   schedule(fn: () => void, ms: number): void;
@@ -110,6 +134,10 @@ export interface MeshResendHost {
   /** Send `msg` to these lamps only, for now (not at its old time), asking for their answers.
    * Its op id, or null when it couldn't be sent. */
   repeat(msg: ClientMessage, nodes: number[]): number | null;
+  /** Send `msg` as a new change to those it was for. Its op id, or null when it couldn't be. */
+  again(msg: ClientMessage, to: MeshTo): number | null;
+  /** A change didn't get through, and this won't try again. */
+  lost(why: string): void;
   /** Hand a report to whoever shows it. */
   report(r: MeshResultInfo): void;
 }
@@ -130,6 +158,7 @@ export class MeshResend {
   /** When the last request with this reply type went out. */
   private readonly asked = new Map<string, number | null>();
   private readonly ops = new Map<number, Op>();
+  private readonly alone = new Map<number, Unawaited>();
   /** Every change the gateway collects answers for, and until when at most. */
   private readonly collecting = new Map<number, number>();
   /** Counts the connections. */
@@ -169,6 +198,52 @@ export class MeshResend {
     if (RESENDABLE.has(fields(msg).type)) this.ops.set(opId, { msg, n: this.n, first: now, at: now, tries: 0 });
   }
 
+  /** The change just noted with {@link sent} went out as `opId`, and nobody waits for it. */
+  unawaited(opId: number, msg: ClientMessage, to: MeshTo): void {
+    if (!RESENDABLE.has(fields(msg).type)) return;
+    this.alone.set(opId, { msg, to, n: this.n, first: this.host.now(), tries: 0 });
+    if (this.alone.size > UNAWAITED_KEEP) this.alone.delete(this.alone.keys().next().value!);
+  }
+
+  /** The gateway refused `opId` as busy. True: it is dealt with here. */
+  busy(opId: number, why: string): boolean {
+    const c = this.alone.get(opId);
+    if (!c) return false;
+    this.alone.delete(opId);
+    // A scheduled change's moment has passed.
+    if (fields(c.msg).applyAtMs !== undefined || this.host.now() - c.first >= BUSY_GIVE_UP_MS) {
+      this.host.lost(why);
+      return true;
+    }
+    const life = this.life;
+    this.host.schedule(() => {
+      if (this.life !== life) return; // a new connection starts from what the lamp has
+      const { msg, undoes } = this.unset(c);
+      if (undoes) this.host.lost(why);
+      const id = msg && this.host.again(msg, c.to);
+      const next = id ? this.alone.get(id) : undefined;
+      if (next) Object.assign(next, { first: c.first, tries: c.tries + 1 });
+    }, BUSY_RETRY_MS[Math.min(c.tries, BUSY_RETRY_MS.length - 1)]!);
+    return true;
+  }
+
+  /** What of a refused change nothing newer has set since. `undoes`: some of it was set again
+   * for other lamps only, and sending the old value would undo that on the connected one. */
+  private unset(c: Unawaited): { msg: ClientMessage | null; undoes: boolean } {
+    let undoes = false;
+    const free = (keys: string[]): boolean => {
+      const since = keys.flatMap((k) => [...(this.newest.get(k) ?? [])].filter(([, n]) => n > c.n).map(([node]) => node));
+      if (since.length === 0) return true;
+      const { to } = c;
+      if (!since.includes("all") && (to === "all" || !to.every((node) => since.includes(node)))) undoes = true;
+      return false;
+    };
+    const m = fields(c.msg);
+    if (m.type !== "set_uniforms") return { msg: free([...settings(c.msg), "*"]) ? c.msg : null, undoes };
+    const values = (m.values ?? []).filter((v) => free([...chunkUniformValues([v]).map((x) => slotKey(m.deck, x.slot)), `u:${m.deck ?? 0}`, "*"]));
+    return { msg: values.length > 0 ? ({ ...m, values } as unknown as ClientMessage) : null, undoes };
+  }
+
   /** The gateway collects answers for `opId`, at most this long. */
   collect(opId: number, timeoutMs: number): void {
     const now = this.host.now();
@@ -188,6 +263,7 @@ export class MeshResend {
     for (const k of this.expected.keys()) if (!k.startsWith("e:")) this.expected.delete(k);
     this.asked.clear();
     this.ops.clear();
+    this.alone.clear();
     this.collecting.clear();
     this.scene = null;
     this.newerLook = null;
@@ -262,7 +338,7 @@ export class MeshResend {
   private mark(key: string, to: MeshTo): void {
     let by = this.newest.get(key);
     if (!by) this.newest.set(key, (by = new Map()));
-    for (const node of to === "all" ? (["all"] as const) : to) by.set(node, this.n);
+    for (const node of to === "all" ? (["all"] as const) : to.length > 0 ? to : [HERE]) by.set(node, this.n);
   }
 
   /** The connected lamp's value for `key` (a deck's sliders, "*") isn't known any more. */

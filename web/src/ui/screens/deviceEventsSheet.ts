@@ -95,6 +95,8 @@ export function eventTitle(e: DeviceEvent): string {
       return e.line.split(" · ")[0]!;
     case "scene":
       return sceneEventTitle(e);
+    case "change":
+      return "A change didn't reach the other lamps";
     case "missed":
       return missedEventTitle(e);
   }
@@ -151,6 +153,7 @@ export function eventMeta(e: DeviceEvent, nowMs: number): string {
     const i = e.incident;
     parts.push(`Boot ${i.bootCount}, up ${uptimeLabel(i.uptimeMs)}${e.atFrom === "seen" ? " (time unknown: read now)" : ""}`);
   }
+  if (e.kind === "change") parts.push(`The mesh kept refusing it: ${e.line}`, "Move the control again to send it");
   if (e.kind === "missed") parts.push(missedEventHelp(e));
   if (e.kind === "scene") {
     parts.push(e.line);
