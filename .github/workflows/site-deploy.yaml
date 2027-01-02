@@ -1,0 +1,48 @@
+# splanc.io serves the newest agent bundle, and bridges and `npx` read it from there. The
+# site changes only when its own repository's workflow runs, and that one's schedule can be
+# hours late (#2724). So opening a firmware or agent release to everyone starts it, and
+# this run turns red if the site doesn't serve the release within 15 minutes.
+#
+# - Firmware: the owner publishes the draft by hand, which is a `release` event.
+# - Agent: the workflow "Open a release" opens it. GitHub starts no `release` workflow for
+#   what a job does with GITHUB_TOKEN, so this one follows that workflow's end.
+# - App: release.yaml starts the deploy itself (job `splanc_io`).
+#
+# By hand: starts the deploy for the newest open release. Safe at any time.
+name: Site deploy
+on:
+  release:
+    types: [released]
+  workflow_run:
+    workflows: [Open a release]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.workflow_run.conclusion == 'success'
+      || startsWith(github.event.release.tag_name, 'firmware-v')
+      || startsWith(github.event.release.tag_name, 'agent-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start the splanc.io deploy and wait for the release
+        env:
+          TOKEN: ${{ secrets.SPLANC_IO_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ github.event.release.tag_name }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            release) python3 tools/site_deploy.py "$RELEASE" ;;
+            workflow_run) python3 tools/site_deploy.py --newest --if-needed ;;
+            *) python3 tools/site_deploy.py --newest ;;
+          esac

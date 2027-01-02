@@ -19,10 +19,10 @@ Firmware works differently: a draft that the owner publishes by hand
 
 ## Who gets what, and when
 
-| Opened         | Who is offered it                                                                                                                                                                                                                                     |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agent-v*`     | Everyone who installs or updates from splanc.io, within about half an hour. A bridge flashed from our card image shows the update and waits for a click. A bridge set up with `install.sh` on Raspberry Pi OS **installs it by itself** within a day. |
-| `pi-bridge-v*` | The flasher writes the new image. Bridges flashed from a card image show the system update and wait for a click.                                                                                                                                      |
+| Opened         | Who is offered it                                                                                                                                                                                                                                |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agent-v*`     | Everyone who installs or updates from splanc.io, within a few minutes. A bridge flashed from our card image shows the update and waits for a click. A bridge set up with `install.sh` on Raspberry Pi OS **installs it by itself** within a day. |
+| `pi-bridge-v*` | The flasher writes the new image. Bridges flashed from a card image show the system update and wait for a click.                                                                                                                                 |
 
 So an open agent release can't be tried on a few bridges first. Test the prerelease.
 
@@ -44,6 +44,9 @@ fingerprint, so a file that changed after the tests stops it.
 On GitHub: **Actions → Open a release → Run workflow**, branch `main`, with the tag and the
 fingerprint. **Only check, change nothing** is ticked at first: that run says what it would do and changes
 nothing. Run it again without the tick.
+
+For an agent release, the workflow **Site deploy** follows by itself and waits until
+splanc.io serves it. If that run is red, run it again by hand.
 
 It clears the prerelease mark and, for a bridge, points the update channel of every board
 at this version. It builds nothing and changes no file of a release. If it breaks off, run

@@ -9,8 +9,8 @@ can download it, so it can be installed on a test bridge, but nothing offers it:
 and the flasher skip prereleases, and bridges read only the channel (`pi-bridge-ota`).
 After the tests and the owner's yes, `open` makes the same files the current release:
 
-  agent-v*      clears the prerelease mark. splanc.io then offers the bundle within about
-                half an hour.
+  agent-v*      clears the prerelease mark. splanc.io then offers the bundle within a few
+                minutes (site-deploy.yaml).
   pi-bridge-v*  clears the prerelease mark (the flasher offers the image), then points the
                 update channel of every board at this version's signed system.
 

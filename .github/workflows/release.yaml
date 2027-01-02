@@ -175,7 +175,7 @@ jobs:
               echo "Its effect compiler and simulator are the same as firmware ${MATCH}'s."
             fi
             echo
-            echo "A prerelease is for testing and isn't offered to anyone. Once the release is open, splanc.io offers it within about half an hour. Install anywhere: \`npx -y https://splanc.io/agent/splanc-agent.tgz\`."
+            echo "A prerelease is for testing and isn't offered to anyone. Once the release is open, splanc.io offers it within a few minutes. Install anywhere: \`npx -y https://splanc.io/agent/splanc-agent.tgz\`."
           } > _notes.md
 
       # A second run must not change files that were tested, or close an open release.
@@ -894,51 +894,23 @@ jobs:
         run: bazel run //web:deploy_cloudflare --disk_cache="$HOME/.cache/bazel-disk"
 
   # --- app-v* : tell splanc.io to deploy now -----------------------------------
-  # splanc.io/app follows the newest app-v* release, but only when Studio-Fug/
-  # splanc.io's "Deploy GitHub Pages" workflow (.github/workflows/pages.yml) runs.
-  # Its cron is best effort and in practice fires only every few hours, so the
-  # release dispatches it once the webapp tarball is published. A dispatched run
-  # always rebuilds (its check job skips only scheduled runs with nothing new).
-  #
-  # SPLANC_IO_DISPATCH_TOKEN: a fine-grained token on Studio-Fug/splanc.io with
-  # Actions: read and write. Without it this job warns and passes, and
-  # splanc.io picks the release up on its next scheduled run.
+  # splanc.io/app follows the newest app-v* release, but only when the site's own workflow
+  # runs, and its schedule can be hours late. So the release starts it once the webapp
+  # tarball is published, and waits until the site serves it (tools/site_deploy.py, which
+  # also describes the token). site-deploy.yaml does the same for firmware and agent
+  # releases, which are opened by hand.
   splanc_io:
     if: startsWith(github.ref, 'refs/tags/app-v')
     needs: webapp # the webapp tarball splanc.io stages is published there
     runs-on: ubuntu-latest
-    permissions: {}
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - name: Dispatch the splanc.io deploy
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start the splanc.io deploy and wait for the release
         env:
           TOKEN: ${{ secrets.SPLANC_IO_DISPATCH_TOKEN }}
-          REPO: Studio-Fug/splanc.io
-          WORKFLOW: pages.yml
-        run: |
-          set -euo pipefail
-          if [ -z "${TOKEN}" ]; then
-            echo "::warning::SPLANC_IO_DISPATCH_TOKEN is not set; splanc.io/app will pick up ${GITHUB_REF_NAME} on its next scheduled deploy."
-            exit 0
-          fi
-          api="https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}"
-          hdr=(-H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
-          since="$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)"
-          code="$(curl -sS -o dispatch.out -w '%{http_code}' -X POST "${hdr[@]}" "${api}/dispatches" -d '{"ref":"main"}')"
-          if [ "${code}" != 204 ]; then
-            echo "::error::dispatching ${REPO} ${WORKFLOW} failed (HTTP ${code}); check SPLANC_IO_DISPATCH_TOKEN (Actions: read and write on ${REPO})."
-            cat dispatch.out || true
-            exit 1
-          fi
-          echo "Dispatched ${REPO} ${WORKFLOW} for ${GITHUB_REF_NAME}."
-          # Best effort: report the run it started. Not finding it isn't a failure.
-          for _ in $(seq 1 12); do
-            sleep 10
-            run="$(curl -fsS "${hdr[@]}" "${api}/runs?event=workflow_dispatch&branch=main&created=%3E%3D${since}&per_page=1" \
-              | jq -r '.workflow_runs[0].html_url // empty' || true)"
-            if [ -n "${run}" ]; then
-              echo "splanc.io deploy run: ${run}"
-              echo "splanc.io deploy dispatched: ${run}" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          done
-          echo "::warning::dispatched ${WORKFLOW}, but no run showed up within 2 minutes; check ${REPO}'s Actions."
+        run: python3 tools/site_deploy.py "$GITHUB_REF_NAME" --wait 1500
