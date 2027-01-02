@@ -92,6 +92,29 @@ class TrimTest(unittest.TestCase):
         # main() uses the real /proc; only check argument handling here.
         self.assertEqual(T.main([os.path.join(self._td.name, "nope"), "--max-gib", "5"]), 0)
 
+    def test_an_output_is_as_recent_as_the_action_that_names_it(self):
+        # Bazel touches only the ac/ entry of a hit; its outputs (cas/) keep their old mtime.
+        blk = 64 * 1024
+        out_digest = "a" * 64
+        tree_digest = "b" * 64
+        leaf_digest = "c" * 64
+        _file(self.root, "cas/aa/" + out_digest, blk, 100)  # output of a fresh hit
+        _file(self.root, "cas/cc/" + leaf_digest, blk, 100)  # a file inside a Tree output
+        tree = _file(self.root, "cas/bb/" + tree_digest, 0, 100)
+        with open(tree, "wb") as f:
+            f.write(b"\x0a\x44" + leaf_digest.encode())
+        os.utime(tree, (100, 100))
+        ac = _file(self.root, "ac/dd/" + "d" * 64, 0, 5000)
+        with open(ac, "wb") as f:
+            f.write(b"\x12\x44" + out_digest.encode() + b"\x1a\x44" + tree_digest.encode())
+        os.utime(ac, (5000, 5000))
+        _file(self.root, "cas/ee/" + "e" * 64, blk, 2000)  # stale, though newer by its own mtime
+        total = sum(s for _, s, _ in T.entries(self.root))
+        T.trim(self.root, total - blk, proc=self.proc, out=io.StringIO())
+        self.assertNotIn("cas/ee/" + "e" * 64, self.sizes())
+        for d in ("cas/aa/" + out_digest, "cas/cc/" + leaf_digest, "cas/bb/" + tree_digest):
+            self.assertIn(d, self.sizes())
+
 
 if __name__ == "__main__":
     unittest.main()
