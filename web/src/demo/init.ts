@@ -65,6 +65,8 @@
  *   trackeroff — (with `device`) a P4 lamp without memory for its tracker (feature "tracker_off").
  *   chipdue    — (with `device`) a P4 lamp about to update its Wi-Fi chip by itself; `chipstale`:
  *                it couldn't; `chipusb`: only USB can. With `meshall,meshp4`, the mesh hint too.
+ *   curves     — (with `device`) after a restart the lamp reports the default color correction;
+ *                the page (#/settings/color-correction) says they may not be its own.
  *   meshlow    — (with `device`) a mesh-variant lamp of 1024 LEDs that was in a mesh before an
  *                update: it rejoined, short of memory (MeshState.listen state 7), so the Mesh
  *                section and Device information say so and what to do.
@@ -180,6 +182,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("chipdue")) setupOldWifiChip("fe_update");
   if (scenarios.has("chipstale")) setupOldWifiChip("fe_stale");
   if (scenarios.has("chipusb")) setupOldWifiChip("fe_stale", "fe_usb");
+  if (scenarios.has("curves")) setupCurvesAfterRestart();
   if (scenarios.has("meshlow")) setupMeshMemberLowMemory();
   if (scenarios.has("discovered")) void setupDiscovered();
   if (scenarios.has("stale")) void setupStale();
@@ -424,6 +427,15 @@ function setupBootWait(): void {
     safeStart: { reason: "CRASH_LOOP", failedStarts: 6, waitingForUpdate: true },
   });
   Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
+}
+
+/** `curves`: a lamp after a restart reports the default color correction (#2706). */
+function setupCurvesAfterRestart(): void {
+  const client = appState.client;
+  if (!client) return;
+  const c = client as unknown as Record<string, unknown>;
+  c["getColorCorrection"] = async () => ({ gammaR: 2.8, gammaG: 2.8, gammaB: 2.8, lumR: 625, lumG: 1250, lumB: 300 });
+  c["setColorCorrection"] = async () => ({});
 }
 
 /** `trackeroff`: a P4 lamp that left its tracker off (net/trackerOff.ts). */

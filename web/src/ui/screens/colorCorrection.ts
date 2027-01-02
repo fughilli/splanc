@@ -13,7 +13,7 @@
  * hammering the device's flash.
  */
 
-import { Card, Slider, Button, Switch, choiceDialog, toast } from "../kit";
+import { Card, Slider, Button, Switch, choiceDialog, confirmDialog, toast } from "../kit";
 import type { Router, Screen } from "../app/router";
 import { appState } from "../app/state";
 import { deviceStore } from "../../store/deviceStore";
@@ -30,7 +30,7 @@ import {
   GAMMA_MAX,
   type GammaProfile,
 } from "../../color/correction";
-import { loadProfile, saveProfile } from "../../color/activeProfile";
+import { curvesToShow, loadProfile, saveProfile } from "../../color/activeProfile";
 import { installColorCorrectionStyles } from "./colorCorrection.css";
 import { loadBrightness, saveBrightness } from "../../store/brightnessSetpoint";
 import { compileScript } from "../../fx/preview";
@@ -75,7 +75,17 @@ export function ColorCorrectionScreen(_router: Router): Screen {
   sub.textContent = dev
     ? `Gamma & white balance for ${dev.label}. Saved on this device.`
     : "Gamma & white balance for the LED strip. Connect a device to push live.";
-  el.append(head, sub);
+  // Why the curves may not be the lamp's own (curvesToShow), until they are saved to it.
+  let unsure: string | null = null;
+  const unsureNote = document.createElement("p");
+  unsureNote.className = "cc-unsure";
+  const setUnsure = (text: string | null): void => {
+    unsure = text;
+    unsureNote.textContent = text ?? "";
+    unsureNote.hidden = !text;
+  };
+  setUnsure(null);
+  el.append(head, sub, unsureNote);
 
   // -- persistent canvases (built once; redrawn on change) -----------------
   const plot = document.createElement("canvas");
@@ -148,8 +158,24 @@ export function ColorCorrectionScreen(_router: Router): Screen {
   function markSaved(): void {
     dirty = false;
     savedOk = true;
+    setUnsure(null);
     snapshot = cloneProfile(profile);
     saveBtnEl?.classList.add("cc-save--ok");
+  }
+
+  /** The Save button: asks first when the lamp may have curves the user hasn't seen. */
+  async function askAndSave(): Promise<void> {
+    if (
+      unsure &&
+      appState.client?.isConnected &&
+      !(await confirmDialog({
+        title: "Replace the lamp's curves?",
+        message: "The lamp may have its own saved curves, and they may differ from the ones shown here. Saving replaces them.",
+        confirmLabel: "Save",
+      }))
+    )
+      return;
+    await saveToDevice();
   }
 
   /** Commit the current curves to device flash. Awaited so the button can flip
@@ -196,7 +222,9 @@ export function ColorCorrectionScreen(_router: Router): Screen {
     if (!dirty || !(appState.client?.isConnected ?? false)) return true;
     const choice = await choiceDialog({
       title: "Unsaved changes",
-      message: "Save your color-correction changes to the device before leaving?",
+      message:
+        "Save your color-correction changes to the device before leaving?" +
+        (unsure ? " This replaces the lamp's own curves, which may differ from the ones shown here." : ""),
       choices: [
         { id: "save", label: "Save", variant: "primary" },
         { id: "discard", label: "Discard", variant: "danger" },
@@ -416,7 +444,7 @@ export function ColorCorrectionScreen(_router: Router): Screen {
       icon: "save",
       block: true,
       disabled: !connected,
-      onClick: () => void saveToDevice(),
+      onClick: () => void askAndSave(),
     });
     saveBtn.classList.add("cc-save");
     if (savedOk && !dirty) saveBtn.classList.add("cc-save--ok");
@@ -455,10 +483,12 @@ export function ColorCorrectionScreen(_router: Router): Screen {
     if (!c?.isConnected) return;
     try {
       const st = await c.getColorCorrection();
-      profile = {
-        gamma: [st.gammaR, st.gammaG, st.gammaB],
-        luminance: [st.lumR, st.lumG, st.lumB],
-      };
+      const shown = curvesToShow(
+        { gamma: [st.gammaR, st.gammaG, st.gammaB], luminance: [st.lumR, st.lumG, st.lumB] },
+        loadProfile(deviceId),
+      );
+      profile = shown.profile;
+      setUnsure(shown.unsure);
       snapshot = cloneProfile(profile);
       saveProfile(deviceId, profile);
       dirty = false;
