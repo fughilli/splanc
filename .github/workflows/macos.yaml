@@ -84,27 +84,30 @@ jobs:
       - name: Install Nix
         uses: ./.github/actions/install-nix
 
+      # No macOS cache is saved (2027-01-02): the repo's 10 GB cache budget can't hold them
+      # next to the Linux gate caches, and they never paid off. Evicted before the next run,
+      # test-macos restored its disk cache on 0 of the runs checked and ios-build on 0 of 3;
+      # an ios-build with the nix and repository caches took 13.3 min, without 11.3-12.2.
+      # Each save (3.5 GB test, 3.4 GB iOS, also PR-scoped) evicted main's Linux caches.
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
         with:
           primary-key: nix-${{ runner.os }}-test-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-test-
           gc-max-store-size-macos: 5G
-          purge: true
-          purge-prefixes: nix-${{ runner.os }}-test-
-          purge-created: 0
-          purge-primary-key: never
+          purge: false
+          save: false
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
         with:
-          bazelisk-cache: true
-          repository-cache: true
+          bazelisk-cache: false
+          repository-cache: false
 
       # Explicit disk cache (compiled action outputs), keyed per-OS so macOS gets
       # its own namespace and never shares Linux-built artifacts.
       - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
           key: bazel-disk-macos-test-${{ hashFiles('MODULE.bazel.lock') }}
@@ -149,25 +152,28 @@ jobs:
       - name: Install Nix
         uses: ./.github/actions/install-nix
 
+      # No macOS cache is saved (2027-01-02): the repo's 10 GB cache budget can't hold them
+      # next to the Linux gate caches, and they never paid off. Evicted before the next run,
+      # test-macos restored its disk cache on 0 of the runs checked and ios-build on 0 of 3;
+      # an ios-build with the nix and repository caches took 13.3 min, without 11.3-12.2.
+      # Each save (3.5 GB test, 3.4 GB iOS, also PR-scoped) evicted main's Linux caches.
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
         with:
           primary-key: nix-${{ runner.os }}-ios-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-ios-
           gc-max-store-size-macos: 5G
-          purge: true
-          purge-prefixes: nix-${{ runner.os }}-ios-
-          purge-created: 0
-          purge-primary-key: never
+          purge: false
+          save: false
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
         with:
-          bazelisk-cache: true
-          repository-cache: true
+          bazelisk-cache: false
+          repository-cache: false
 
       - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
           key: bazel-disk-macos-ios-${{ hashFiles('MODULE.bazel.lock') }}
@@ -362,6 +368,11 @@ jobs:
       - name: Install Nix
         uses: ./.github/actions/install-nix
 
+      # No macOS cache is saved (2027-01-02): the repo's 10 GB cache budget can't hold them
+      # next to the Linux gate caches, and they never paid off. Evicted before the next run,
+      # test-macos restored its disk cache on 0 of the runs checked and ios-build on 0 of 3;
+      # an ios-build with the nix and repository caches took 13.3 min, without 11.3-12.2.
+      # Each save (3.5 GB test, 3.4 GB iOS, also PR-scoped) evicted main's Linux caches.
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
         with:
@@ -369,15 +380,16 @@ jobs:
           restore-prefixes-first-match: nix-${{ runner.os }}-ios-
           gc-max-store-size-macos: 5G
           purge: false
+          save: false
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
         with:
-          bazelisk-cache: true
-          repository-cache: true
+          bazelisk-cache: false
+          repository-cache: false
 
       - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
           key: bazel-disk-macos-ios-${{ hashFiles('MODULE.bazel.lock') }}

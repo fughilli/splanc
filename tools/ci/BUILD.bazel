@@ -85,3 +85,18 @@ py_test(
     srcs = ["macos_nix_volume_test.py"],
     data = ["//:.github/actions/install-nix/macos_nix_volume.sh"],
 )
+
+# test.yaml: trims the restored Bazel disk cache to a size limit, least recently used first,
+# instead of wiping it (a wipe made the next main push cold). Stdlib only.
+py_library(
+    name = "disk_cache_trim",
+    srcs = ["disk_cache_trim.py"],
+    imports = ["."],
+)
+
+py_test(
+    name = "disk_cache_trim_test",
+    size = "small",
+    srcs = ["disk_cache_trim_test.py"],
+    deps = [":disk_cache_trim"],
+)
