@@ -123,6 +123,7 @@ def run(args: argparse.Namespace) -> int:
             d.mesh("ok", m, 10.0)
             if lasting:
                 d.cmd("MESH BLE lasting", "ok", 5.0)
+            d.paths_on()
             if d is b:
                 d.cmd("MESH AIR off", "ok", 5.0)
                 d.cmd("MESH IP off", "ok", 5.0)
