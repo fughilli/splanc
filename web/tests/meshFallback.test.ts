@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ServerMessage } from "@ledmapper/protocol";
+import type { ClientMessage, ServerMessage } from "@ledmapper/protocol";
 import { LedMapperClient, MESH_DIRECT_BACKOFF_MS, MeshSendRefused, type SocketLike } from "../src/net/client";
 import { decodeClient, encodeServer } from "../src/net/proto";
 import { MESH_DIRECT_FALLBACK, meshFallbackNotice } from "../src/net/mesh";
@@ -160,4 +160,14 @@ test("a mesh result while the mesh state is being read: the state is still the l
   s.receive({ type: "mesh", state: { on: true, member: true, node: 1, meshId: 5, members: [{ node: 2 }] } });
   assert.equal((await read).node, 1);
   assert.equal(client.meshState?.members?.length, 1, "else the next change goes to this lamp alone");
+});
+
+test("a whole-mesh save that is refused tells its caller only, not as a stray error too", async () => {
+  const { client, s } = await meshClient();
+  const errors: string[] = [];
+  client.events = { onServerError: (code, m) => errors.push(`${code}: ${m}`) };
+  const p = client.meshSend({ type: "set_effect", effectId: "rain" } as unknown as ClientMessage);
+  refuse(s, "MESH_SEND_LOCKED");
+  assert.equal((await p).error, "MESH_SEND_LOCKED");
+  assert.deepEqual(errors, []);
 });

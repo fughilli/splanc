@@ -46,7 +46,8 @@ import {
   validateRule,
   type ScheduleRule,
 } from "../src/net/schedule";
-import { GroupOutcome, MEMBER_STORE_FULL, memberText, writeTarget } from "../src/net/groupWrite";
+import type { MeshResultInfo } from "../src/net/mesh";
+import { GroupOutcome, MEMBER_STORE_FULL, memberText, readyForGroup, sendToGroup, setGroupUnlock, writeTarget, type GroupClient, type GroupReady } from "../src/net/groupWrite";
 import { durationIndex, DURATIONS, storePlan } from "../src/ui/screens/loopBuilder";
 import { flowSteps } from "../src/ui/screens/scheduleModel";
 
@@ -258,4 +259,72 @@ test("group writes: the mesh only with whole-mesh control on; the worst answer p
   refused.add({ error: "MESH_SEND_LOCKED" });
   assert.match(refused.line(), /didn't take it/);
   assert.equal(refused.allOk, false);
+});
+
+/** A connection whose gateway answers each mesh_send with the next of `answers`. */
+function gateway(answers: MeshResultInfo[]): { c: GroupClient; sent: ClientMessage[] } {
+  const sent: ClientMessage[] = [];
+  const c: GroupClient = {
+    welcome: { features: ["mesh"] },
+    meshAll: true,
+    meshState: { on: true, member: true, node: 1, members: [{ node: 1 }, { node: 2 }] },
+    meshSend: async (inner) => {
+      sent.push(inner);
+      return answers[sent.length - 1]!;
+    },
+  };
+  return { c, sent };
+}
+const SET_LOOP = { type: "set_loop", id: 1 } as unknown as ClientMessage;
+const TOOK_IT: MeshResultInfo = { members: [{ node: 2, status: "MESH_MEMBER_OK" }] };
+
+test("a whole-mesh save refused because the session is gone unlocks the mesh and goes again", async () => {
+  const asked: boolean[] = [];
+  let answer: GroupReady = "ready";
+  setGroupUnlock(async (_c, { fresh }) => {
+    asked.push(fresh);
+    return answer;
+  });
+  try {
+    const gone = gateway([{ error: "MESH_SEND_LOCKED" }, TOOK_IT]);
+    const o = new GroupOutcome();
+    await sendToGroup(gone.c, SET_LOOP, o);
+    assert.deepEqual(asked, [true], "a new grant, whatever session the lamp reports");
+    assert.deepEqual(gone.sent, [SET_LOOP, SET_LOOP]);
+    assert.equal(o.line(), "Saved on all 2 fixtures");
+
+    // Still locked after that: one retry only, and the reason is shown.
+    const still = gateway([{ error: "MESH_SEND_LOCKED" }, { error: "MESH_SEND_LOCKED" }]);
+    await assert.rejects(sendToGroup(still.c, SET_LOOP, new GroupOutcome()), /cannot control the mesh/);
+    assert.equal(still.sent.length, 2);
+
+    // A phone without the mesh's key: nothing to send again.
+    answer = "locked";
+    const foreign = gateway([{ error: "MESH_SEND_LOCKED" }]);
+    await assert.rejects(sendToGroup(foreign.c, SET_LOOP, new GroupOutcome()), /cannot control the mesh/);
+    assert.equal(foreign.sent.length, 1);
+
+    // Open again, but no other fixture confirmed it: a send would never be answered.
+    answer = "alone";
+    const alone = gateway([{ error: "MESH_SEND_LOCKED" }]);
+    await assert.rejects(sendToGroup(alone.c, SET_LOOP, new GroupOutcome()), /didn't answer/);
+    assert.equal(alone.sent.length, 1);
+
+    // Any other refusal is not about the session.
+    asked.length = 0;
+    await assert.rejects(sendToGroup(gateway([{ error: "MESH_SEND_BUSY" }]).c, SET_LOOP, new GroupOutcome()), /busy/);
+    assert.deepEqual(asked, []);
+
+    // Before a run of writes: only a check, and a phone that can't open the mesh hears why from the write.
+    answer = "locked";
+    await readyForGroup(foreign.c);
+    assert.deepEqual(asked, [false]);
+    setGroupUnlock(async () => Promise.reject(new Error("timed out")));
+    await readyForGroup(foreign.c);
+    // Nobody else confirmed the session: stop before anything is written.
+    setGroupUnlock(async () => "alone");
+    await assert.rejects(readyForGroup(foreign.c), /didn't answer/);
+  } finally {
+    setGroupUnlock(null);
+  }
 });
