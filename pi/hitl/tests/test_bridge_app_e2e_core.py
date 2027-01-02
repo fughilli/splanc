@@ -115,6 +115,21 @@ def test_mcp_reply_parsing() -> None:
     assert core.mcp_result(err) == {"error": "no gateway"}
 
 
+def test_sent_to() -> None:
+    a, b = "wss://a:1", "wss://b:1"
+    frames = [
+        (5.0, a + "/ws", "tx", 3, "1200"),  # before
+        (11.0, a + "/ws", "tx", 4, "12020801"),  # time_sync_ping
+        (12.0, a + "/ws", "rx", 4, "12020801"),
+        (13.0, b + "/ws", "tx", 3, "1200"),
+        (14.0, a + "/ws", "tx", 3, "aa0600"),  # field 101
+    ]
+    assert core.sent_to(frames, a, 10.0, 20.0) == [
+        {"ago_s": 9.0, "message": 2},
+        {"ago_s": 6.0, "message": 101},
+    ]
+
+
 def test_early_answer() -> None:
     def msg(ms: int, **kw: object) -> dict:
         return {

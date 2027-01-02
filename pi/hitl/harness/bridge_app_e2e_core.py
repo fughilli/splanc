@@ -165,6 +165,23 @@ def lost_and_back(lines: list[tuple[float | None, str]]) -> dict | None:
     return None
 
 
+def sent_to(frames: list[tuple], url: str, since: float, now: float) -> list[dict]:
+    """What the app sent a lamp after `since` (App.frames): how long ago, and the message's
+    number in ClientMessage. Anything but a time_sync_ping (2) keeps a newcomer out of the
+    lamp for 15 s (firmware/player_app/session_takeover.h)."""
+    out = []
+    for t, to, kind, _n, head in frames:
+        if kind != "tx" or t < since or not to.startswith(url):
+            continue
+        key = 0
+        for i, b in enumerate(bytes.fromhex(head)[:5]):
+            key |= (b & 0x7F) << (7 * i)
+            if not b & 0x80:
+                break
+        out.append({"ago_s": round(now - t, 1), "message": key >> 3})
+    return out
+
+
 KEPT_MS = 300  # a command kept for late members goes out after 400 ms (RESEND_US)
 
 

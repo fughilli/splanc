@@ -73,6 +73,7 @@ from bridge_app_e2e_core import (
     mesh_id_int,
     route_mesh_id,
     send_ok,
+    sent_to,
     sse_json,
     verdict,
 )
@@ -645,11 +646,13 @@ def run(args: argparse.Namespace) -> int:
                 # a tap. Round 2 is the bridge's own (every 5 minutes), the others the same
                 # search on request. Losses are over a minute apart: the app doesn't fight
                 # for a lamp taken again sooner (web/src/ui/app/comeBack.ts).
+                quiet = time.monotonic()
                 app.go(QUIET)
                 s["rounds"] = rounds = []
                 for n in range(args.search_rounds):
                     page.wait_for_timeout((IDLE_S if n == 0 else 63) * 1000)
                     m = duts[0].mark()
+                    asked = time.monotonic()
                     if n != 1:
                         page.evaluate(SEARCH_JS, [relay.url, st["token"]])
                     end = time.monotonic() + (SEARCH_WAIT_S if n == 1 else 15)
@@ -658,6 +661,10 @@ def run(args: argparse.Namespace) -> int:
                     page.wait_for_timeout(12_000)
                     r = lost_and_back(duts[0].since_timed(m)) or {}
                     if not r:
+                        # Who kept the lamp: the app's own messages since it went quiet.
+                        now = time.monotonic()
+                        s["app_sent"] = sent_to(app.frames, app_url(duts[0]), quiet, now)
+                        s["searched_ago_s"] = round(now - asked, 1)
                         raise RuntimeError(f"round {n + 1}: not lost and served again")
                     r["own"] = n == 1
                     r["connected"] = page.evaluate(PILL_JS).startswith("connected")
