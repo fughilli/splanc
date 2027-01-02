@@ -36,6 +36,12 @@ const CSS = `
 .cc-row-name { font-weight: 600; }
 .cc-row-hint { color: var(--text-dim); font-size: var(--f-caption); }
 .cc-row-ctl { flex: 0 0 auto; display: flex; align-items: center; gap: var(--sp-2); }
+.cc-unsure {
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-2, 8px);
+}
 .cc-hint { color: var(--text-dim); font-size: var(--f-caption); margin: var(--sp-1) 0 var(--sp-2); }
 
 .cc-select {

@@ -38,6 +38,28 @@ export function saveProfile(deviceId: string | null, p: GammaProfile): void {
   }
 }
 
+/** The curves to show for a lamp that reports `reported`, and what to tell the user when they
+ * may not be its own: after a restart a lamp reports the default curves, whatever it uses for its
+ * light (#2706). Then the ones last set here (`local`) are the better guess. */
+export function curvesToShow(reported: GammaProfile, local: GammaProfile): { profile: GammaProfile; unsure: string | null } {
+  if (!sameCurves(reported, DEFAULT_PROFILE)) return { profile: reported, unsure: null };
+  if (sameCurves(local, DEFAULT_PROFILE)) {
+    return {
+      profile: reported,
+      unsure: "These may not be the lamp's own curves. After a restart it reports the standard ones, even if it uses others. Saving here replaces what it has.",
+    };
+  }
+  return {
+    profile: local,
+    unsure: "These are the curves last set in this app. The lamp may use others: after a restart it can't say which. Saving here replaces what it has.",
+  };
+}
+
+function sameCurves(a: GammaProfile, b: GammaProfile): boolean {
+  const near = (x: number[], y: number[]): boolean => x.every((v, i) => Math.abs(v - y[i]!) < 0.005);
+  return near(a.gamma, b.gamma) && near(a.luminance, b.luminance);
+}
+
 /** The LED view for the active device's profile (the default with none). */
 export function activeLedDisplay(): ChannelDisplay {
   let id: string | null = null;
