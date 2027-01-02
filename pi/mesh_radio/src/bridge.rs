@@ -849,7 +849,11 @@ mod tests {
         macs: Vec<[u8; 6]>,
         q: Vec<VecDeque<Vec<u8>>>,
         results: Vec<Vec<([u8; 6], bool)>>,
+        /// Senders right next to the receiver: heard at [`LOUD`] instead of its `rssi`.
+        loud: Vec<[u8; 6]>,
     }
+
+    const LOUD: i8 = -20;
 
     struct FakeRadio {
         air: Rc<RefCell<Air>>,
@@ -888,9 +892,11 @@ mod tests {
             Ok(())
         }
         fn recv(&mut self, buf: &mut [u8]) -> io::Result<Option<RawRx>> {
-            let Some(f) = self.air.borrow_mut().q[self.i].pop_front() else { return Ok(None) };
+            let mut a = self.air.borrow_mut();
+            let Some(f) = a.q[self.i].pop_front() else { return Ok(None) };
             buf[..f.len()].copy_from_slice(&f);
-            Ok(Some(RawRx { len: f.len(), rssi_dbm: Some(self.rssi), rx_us: 0 }))
+            let loud = crate::frame::parse(&f).is_some_and(|p| a.loud.contains(&p.sa));
+            Ok(Some(RawRx { len: f.len(), rssi_dbm: Some(if loud { LOUD } else { self.rssi }), rx_us: 0 }))
         }
         fn take_tx_results(&mut self, out: &mut Vec<([u8; 6], bool)>) {
             out.append(&mut self.air.borrow_mut().results[self.i]);
@@ -909,6 +915,7 @@ mod tests {
     }
 
     struct Bench {
+        air: Rc<RefCell<Air>>,
         t: i64,
         gw: Gw,
         br: Bridge<WifiBackhaul<FakeRadio>>,
@@ -925,7 +932,7 @@ mod tests {
         let admin = AdminSigner::from_secret(&[3; 16], MESH);
         gw.provision(0, &Credentials { mesh_id: MESH, channel: 6, site_secret: Some(SECRET), admin_key: Some(admin.public()), ..Credentials::default() }, ProvisionSource::App);
         let br = Bridge::new(BR_MAC, b, HostKey::from_seed(2), dir, 0).unwrap();
-        Bench { t: 0, gw, br, admin, pending: Vec::new(), replies: Vec::new() }
+        Bench { air, t: 0, gw, br, admin, pending: Vec::new(), replies: Vec::new() }
     }
 
     impl Bench {
@@ -1081,6 +1088,67 @@ mod tests {
         let r502 = b.gw.fanout.take_done_op(502).expect("op 502 done");
         assert_eq!(&r502.status[..r502.n as usize], &[Status::Refused], "off the allow-list: refused");
         assert_eq!((b.br.stats.controls, b.br.stats.refused), (2, 1));
+    }
+
+    /// #2671: eight lamps of other meshes, all louder than the bridge's own gateway, filled
+    /// its list of eight, and the gateway was not in it.
+    #[test]
+    fn louder_lamps_of_other_meshes_never_push_out_its_own() {
+        const FOREIGN: u8 = 8;
+        let mac = |i: u8| [0x02, 0, 0, 0, 0x30, i];
+        // A sealed frame of another mesh: this node has no key for it.
+        let chatter = |b: &Bench, seq: u16| {
+            for i in 0..FOREIGN {
+                let mut e = b"SM\x01\0".to_vec();
+                e.extend_from_slice(&(MESH + 1 + i as u32).to_be_bytes());
+                e.extend_from_slice(&node_id(&mac(i)).to_be_bytes());
+                e.extend_from_slice(&(seq as u32).to_be_bytes());
+                e.extend_from_slice(&[0xaa; 40]);
+                let mut f = vec![0u8; 400];
+                let n = crate::frame::encode(cfg().cat, crate::frame::BROADCAST, mac(i), seq, &e, &mut f).unwrap();
+                f.truncate(n);
+                b.air.borrow_mut().q.iter_mut().for_each(|q| q.push_back(f.clone()));
+            }
+        };
+        let mut b = bench(None);
+        b.air.borrow_mut().loud = (0..FOREIGN).map(mac).collect();
+        let mut seq = 0;
+        let mut until = |b: &mut Bench, max_ms: i64, f: &dyn Fn(&Bench) -> bool| {
+            for _ in 0..max_ms / 100 {
+                if f(b) {
+                    return true;
+                }
+                seq += 1;
+                chatter(b, seq);
+                b.run_ms(100);
+            }
+            f(b)
+        };
+        assert!(until(&mut b, 30_000, &|b| b.gw.membership.is_member()));
+        let tok = b.br.provision(b.t, MESH, Some(b.admin.public()), 0, None).unwrap();
+        assert!(until(&mut b, 30_000, &|b| !b.pending.is_empty()));
+        // All eight are heard, and none is a neighbour.
+        for i in 0..FOREIGN {
+            assert_eq!(b.br.stack.node.backhaul.peer_mac(node_id(&mac(i))), Some(mac(i)));
+        }
+        b.unlock();
+        let (t, p) = (b.t, b.pending[0]);
+        b.gw.admit(t, 0, &p).unwrap();
+        assert!(until(&mut b, 15_000, &|b| b.br.stack.membership.is_member()));
+        until(&mut b, 5_000, &|_| false);
+        // The status and the topology the app draws: the gateway, and only it.
+        let js = b.br.status_json(b.t);
+        assert!(js.contains(&format!("\"neighbours\":[{{\"node\":{},\"rssi\":-55", b.gw.me())), "{js}");
+        assert_eq!(js.matches("\"rssi\":").count(), 1, "{js}");
+        let topo = |b: &Bench| b.gw.fanout.member(b.t, node_id(&BR_MAC)).map(|m| m.topo.links().iter().map(|l| l.node).collect::<Vec<_>>());
+        assert!(until(&mut b, 25_000, &|b| topo(b).is_some_and(|l| !l.is_empty())), "its topology reaches the gateway");
+        assert_eq!(topo(&b), Some(vec![b.gw.me()]));
+        // Joining another mesh: the old one's lamps no longer count, though still heard.
+        b.br.provision(b.t, MESH + 100, None, 0, Some(&tok)).unwrap();
+        until(&mut b, 1_000, &|_| false);
+        assert!(b.br.stack.node.backhaul.peer_mac(b.gw.me()).is_some());
+        let js = b.br.status_json(b.t);
+        assert!(js.contains("\"neighbours\":[],"), "{js}");
     }
 
     #[test]
