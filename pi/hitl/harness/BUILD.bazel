@@ -4482,7 +4482,8 @@ py_test(
 
 # A bridge system update through the real updater (D-840): splanc-hitl-ota installs the
 # given toplevel (TEST-signed, tryboot trial, health check); --expect commit | rollback
-# (the toplevel-pi3-hitl-bad-* twins). Pure logic: bridge_update_core.
+# (the toplevel-pi3-hitl-bad-* twins); --cut-power-at download | trial cuts the bridge's power
+# at its PoE port in the middle. Pure logic: bridge_update_core.
 #   bazel run //pi/hitl/harness:bridge_update -- --server http://hitl-rig-1:8087 \
 #       --install /nix/store/...-nixos-system-... --expect rollback
 py_binary(
