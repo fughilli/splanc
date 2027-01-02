@@ -59,11 +59,16 @@ export function setupSceneDemo(): void {
   };
   const send = c["meshSend"] as ((inner: { type?: string; sceneId?: string }) => Promise<unknown>) | undefined;
   c["meshSend"] = async (inner: { type?: string; sceneId?: string }) => {
-    if (inner.type === "cue_scene" && inner.sceneId) current = inner.sceneId;
-    return send ? send(inner) : { opId: 1, complete: true, members: [] };
+    if (inner.type === "cue_scene" && inner.sceneId) {
+      await new Promise((r) => setTimeout(r, 900));
+      current = inner.sceneId;
+    }
+    await send?.(inner);
+    return { opId: 1, complete: true, members: LAMPS.filter(([n]) => n !== SELF).map(([node]) => ({ node, status: "MESH_MEMBER_OK" })) };
   };
   c["getMesh"] = async () => c["meshState_"];
-  c["meshAdmin"] = async () => ({});
+  // No key to unlock with here: the mesh takes a cue as it is (showMode.ts).
+  c["meshAdmin"] = undefined;
 
   void (async () => {
     const lib = await libraryIds();

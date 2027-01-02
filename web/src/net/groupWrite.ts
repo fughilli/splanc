@@ -115,6 +115,29 @@ export class GroupOutcome {
     return this.error === null && this.rows().every((r) => r.ok);
   }
 
+  /** The mesh's other lamps that the answers don't mention: not heard lately. */
+  missRest(s: MeshStateInfo | null | undefined): void {
+    for (const m of meshPeers(s ?? null)) if (!this.has(m.node)) this.miss(m.node);
+  }
+
+  /** For something that isn't saved: "Playing on 3 lamps" /
+   * "Playing on 2 of 3 lamps · Kitchen didn't answer". */
+  actionLine(verb: string, lampName: (node: number) => string): string {
+    if (this.error) return `The mesh didn't take it: ${this.error}`;
+    const rows = this.rows();
+    const bad = rows.filter((r) => !r.ok);
+    if (rows.length === 0) return "No lamp answered";
+    if (bad.length === 0) return `${verb} on ${rows.length} lamps`;
+    const names = (l: MemberOutcome[]): string => (l.length > 2 ? `${l.length} lamps` : l.map((r) => r.name ?? lampName(r.node)).join(" and "));
+    const silent = bad.filter((r) => r.missed);
+    const not = bad.filter((r) => !r.missed);
+    return [
+      `${verb} on ${rows.length - bad.length} of ${rows.length} lamps`,
+      ...(silent.length ? [`${names(silent)} didn't answer`] : []),
+      ...(not.length ? [`${names(not)} couldn't do it`] : []),
+    ].join(" · ");
+  }
+
   /** "Saved on all 3 fixtures" / "Saved on 2 of 3 fixtures". */
   line(): string {
     if (this.error) return `The mesh didn't take it: ${this.error}`;
