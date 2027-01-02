@@ -208,10 +208,21 @@ def _ship(res, include_flash: bool, sess: Session = LINUX) -> None:
 
 
 def _flash(res, monitor_seconds: float, attempts: int = 3, sess: Session = LINUX) -> str:
-    """hitl-flash the unit's C6 with the shipped netstack bundle, retrying the C6's GPIO9
-    USB_BOOT strap flake (mirrors reservation_backend._flash_dut). Returns the boot log."""
+    """Flash the unit's C6 with the shipped netstack bundle and check that it stays out of
+    open meshes. Returns the boot log."""
+    import phone_pool
+
     if sess.darwin:
-        return _flash_mac(res, monitor_seconds, sess)
+        boot_log = _flash_mac(res, monitor_seconds, sess)
+    else:
+        boot_log = _flash_linux(res, monitor_seconds, attempts)
+    phone_pool.require_kept_out(res, _log)
+    return boot_log
+
+
+def _flash_linux(res, monitor_seconds: float, attempts: int) -> str:
+    """hitl-flash, retrying the C6's GPIO9 USB_BOOT strap flake (mirrors
+    reservation_backend._flash_dut)."""
     from provision import ensure_booted
 
     remote = f"{REMOTE_ROOT}/fw/bundle.tar"
