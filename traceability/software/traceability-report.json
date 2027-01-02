@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6924,
+    "test_cases": 6925,
     "test_cases_owned": 1134,
-    "test_cases_unowned": 5790,
+    "test_cases_unowned": 5791,
     "test_cases_quarantined": 0,
     "gaps": 193
   },
@@ -4818,7 +4818,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 2020,
+        "cases": 2021,
         "owned": 239,
         "quarantined": 0,
         "owners": [
@@ -26101,6 +26101,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_restore_is_gated",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_restore_is_gated",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_sent_to",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_sent_to",
       "owner": null,
       "via": null,
       "status": "passed",
