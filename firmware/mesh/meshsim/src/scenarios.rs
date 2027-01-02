@@ -3139,6 +3139,125 @@ fn a_lamp_removed_a_moment_ago_can_be_invited_again() {
     w.run_until(10_000, |w| is_member(w, 2)).expect("joined again");
 }
 
+/// Lamp 2, a member, leaves by itself or is taken out by its own page: nobody tells the gateway.
+/// Returns its next signed invite once it is listed again.
+fn left_by_itself(w: &mut World) -> splanc_mesh::invite::InviteCmd {
+    w.nodes[2].stack.leave();
+    w.reboot(2);
+    w.nodes[2].stack.disco.hello = true;
+    relisted(w)
+}
+
+fn relisted(w: &mut World) -> splanc_mesh::invite::InviteCmd {
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(60_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.invitable_key(w.local(GW)))).expect("listed again");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    sign_invite(w, &w.admin, id(2), l.e.key_hash, l.e.nonce)
+}
+
+/// A mesh of three with lamp 2 invited a moment ago, in the gateway's session; only lamp 1
+/// reaches it.
+fn invited_member(seed: u64) -> World {
+    let (mut w, cmd) = listed_fresh_lamp(seed, true);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(40_000, |w| w.nodes[2].synced(SESSION) && invite_state(w, 2) == Some(splanc_mesh::invite::InviteState::Joined)).expect("joined");
+    w.run_until(20_000, |w| w.nodes[GW].stack.gateway.as_ref().is_some_and(|g| g.entry(id(2)).is_some())).expect("in the session");
+    w
+}
+
+/// #2715: the gateway still held a lamp that had left by itself, said "joined" at once and
+/// never sent the invite again. With that one copy lost, the lamp stayed out.
+#[test]
+fn a_lamp_that_left_by_itself_is_asked_until_it_joins() {
+    use splanc_mesh::invite::InviteState;
+    for seed in 0..20 {
+        let mut w = invited_member(700 + seed);
+        let cmd = left_by_itself(&mut w);
+        w.air.link_loss(GW, 1, 1.0);
+        let t = w.local(GW);
+        w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+        w.run_ms(300);
+        w.air.link_loss(GW, 1, 0.0);
+        assert_eq!(invite_state(&w, 2), Some(InviteState::Asking), "seed {seed}: not joined yet");
+        w.run_until(30_000, |w| {
+            assert!(is_member(w, 2) || invite_state(w, 2) != Some(InviteState::Joined), "seed {seed}: joined before it had");
+            is_member(w, 2)
+        })
+        .expect("joined");
+        w.run_until(20_000, |w| invite_state(w, 2) == Some(InviteState::Joined) && w.nodes[2].synced(SESSION)).expect("the gateway knows");
+    }
+}
+
+/// #2715: removed a moment after it joined, the lamp's late answer puts it back in the session.
+#[test]
+fn a_lamp_removed_right_after_it_joined_is_asked_until_it_joins() {
+    use splanc_mesh::invite::InviteState;
+    for seed in 0..20u64 {
+        let (mut w, cmd) = listed_fresh_lamp(730 + seed, true);
+        let t = w.local(GW);
+        w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+        w.run_until(40_000, |w| is_member(w, 2)).expect("joined");
+        w.run_ms((seed * 100) as _);
+        let kh = w.nodes[2].stack.key_hash();
+        let t = w.local(GW);
+        w.nodes[GW].stack.eject(t, CONN, id(2), kh).expect("eject");
+        if w.run_until(5_000, |w| w.nodes[2].stack.membership.state.is_none()).is_none() {
+            w.nodes[2].stack.leave(); // the command came before its session did
+        }
+        w.reboot(2);
+        w.nodes[2].stack.disco.hello = true;
+        let cmd = relisted(&mut w);
+        let t = w.local(GW);
+        w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+        w.run_until(30_000, |w| {
+            assert!(is_member(w, 2) || invite_state(w, 2) != Some(InviteState::Joined), "seed {seed}: joined before it had");
+            is_member(w, 2)
+        })
+        .expect("joined");
+    }
+}
+
+/// #2715: the next invite with the same nonce, as the first one's time in the member that
+/// carries it runs out: it gets its own full time.
+#[test]
+fn an_invite_sent_again_just_before_the_first_ends_still_arrives() {
+    for after_ms in [80_000, 86_000, 88_000, 89_500, 92_000, 95_000] {
+        let (mut w, cmd) = listed_fresh_lamp(760, true);
+        w.air.link_loss(1, 2, 1.0);
+        let t = w.local(GW);
+        w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+        w.run_ms(after_ms);
+        let t = w.local(GW);
+        w.nodes[GW].stack.invite(t, CONN, cmd).expect("the nonce is still good");
+        w.run_ms(1_500);
+        w.air.link_loss(1, 2, 0.0);
+        assert!(w.run_until(30_000, |w| is_member(w, 2)).is_some(), "invited again after {after_ms} ms");
+    }
+}
+
+/// A member listed by mistake (an old report) and invited: it goes on taking commands, and its
+/// next status says that it is in.
+#[test]
+fn inviting_a_member_by_mistake_does_not_cut_it_off() {
+    use splanc_mesh::invite::InviteState;
+    let mut w = invited_member(780);
+    let kh = w.nodes[2].stack.key_hash();
+    let mut e = splanc_mesh::nearby::NearbyEntry::default();
+    (e.node, e.has_key, e.key_hash, e.nonce) = (id(2), true, kh, 5);
+    let t = w.local(GW);
+    w.nodes[GW].stack.gw_nearby.merge(t, id(1), e);
+    let cmd = sign_invite(&w, &w.admin, id(2), kh, 5);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    control(&mut w, 41, Targets::All);
+    w.run_until(5_000, |w| w.nodes[2].controls().iter().any(|c| c.2 == 41)).expect("takes commands");
+    assert_eq!(invite_state(&w, 2), Some(InviteState::Asking));
+    report_status(&mut w, 2);
+    w.run_until(20_000, |w| invite_state(w, 2) == Some(InviteState::Joined)).expect("the gateway knows");
+    assert!(is_member(&w, 2));
+}
+
 /// Nine lamps of another mesh, one frame each, heard by lamp 2 (its list holds eight).
 fn crowd(w: &mut World, seq: &mut u16) {
     use splanc_mesh::envelope::{seal, Header, MicLen};

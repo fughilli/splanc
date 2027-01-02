@@ -1233,8 +1233,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             return Err(SendError::StaleNonce);
         }
         let nonce_s = known.map_or(0, |l| l.nonce_age_s(now_us));
+        let in_no_mesh = known.is_some_and(|l| l.e.role == LampRole::None);
         let r = self.command(now_us, conn, &MemberCommand::Invite(c))?;
-        let i = Inviting::new(c.target, conn, nonce_s, now_us, self.rng.u32());
+        let mut i = Inviting::new(c.target, conn, nonce_s, now_us, self.rng.u32());
+        // It left, perhaps without telling: a member's own frames take it off that list.
+        i.old_entry = in_no_mesh;
         let slot = (self.inviting.iter())
             .position(|x| x.is_some_and(|x| x.target == c.target))
             .or_else(|| self.inviting.iter().position(|x| x.is_none_or(|x| x.state != InviteState::Asking)))
@@ -1257,7 +1260,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             // A member: it answered this session's grant (removing a lamp drops its entry), or
             // a status it sealed came after the invite went out.
             let age = i.age_ms(now_us);
-            let joined = self.gateway.as_ref().is_some_and(|g| g.entry(i.target).is_some()) || self.fanout.member(now_us, i.target).is_some_and(|m| now_us - m.seen_us < age as i64 * 1000);
+            let joined = (!i.old_entry && self.gateway.as_ref().is_some_and(|g| g.entry(i.target).is_some())) || self.fanout.member(now_us, i.target).is_some_and(|m| now_us - m.seen_us < age as i64 * 1000);
             let cmd = self.deliveries.iter().flatten().find(|d| d.cmd.target == i.target).map(|d| d.cmd);
             if joined {
                 i.state = InviteState::Joined;
@@ -2991,6 +2994,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if let Some(gs) = self.gateway.as_mut() {
                 if let Some((to, conf)) = gs.on_ack(&m, &self.dev, mesh_id, me, counter) {
                     self.send_session(to, &conf, false);
+                    for i in self.inviting.iter_mut().flatten().filter(|i| i.target == to) {
+                        i.old_entry = false;
+                    }
                     // A member synced after the look changed (it joined, or rebooted): it
                     // gets the current scene (M6).
                     let (n, g, at) = self.catchup_last;
