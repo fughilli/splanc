@@ -1,5 +1,5 @@
 {
-  "version": "1.19.5",
-  "url": "https://github.com/fughilli/splanc/releases/download/firmware-v1.19.5/splanc-agent-1.19.5.tgz",
-  "sha256": "01a74eb06d83a8e1a50d7b2315d6f29cd0b7297a02acf0120599bba5f9c78d68"
+  "version": "1.20.1",
+  "url": "https://github.com/fughilli/splanc/releases/download/agent-v1.20.1/splanc-agent-1.20.1.tgz",
+  "sha256": "aa89a5d8a7b5e93971f4c84b6c33299c24853034d449c002bf3ca893a6f60ab4"
 }
