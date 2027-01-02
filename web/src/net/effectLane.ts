@@ -6,6 +6,8 @@
  * (MESH_SEND_BUSY), and a small change passed on meanwhile (a stored look, a loop) is overtaken by
  * the effect still on its way. So while one change is on its way, the newest choice for each deck
  * waits here; what is replaced before it was sent never goes out. What plays stays on until then.
+ * A lamp that is out of reach holds the others up for {@link FETCH_MS} only, and a newer effect
+ * doesn't wait for the report that it is missing.
  *
  * A choice doesn't wait for long ({@link WAIT_MS}), and not past the connection: then it is dropped
  * and its caller is told. Nothing starts playing minutes after the tap.
@@ -13,9 +15,15 @@
 
 import type { MeshResultInfo } from "./mesh";
 
-/** The longest an effect share takes: the lamps may take 12 s to fetch it, and 3 s to say they
- * took it (the firmware's own limits). Its result is waited for a little longer than that. */
-export const SHARE_MS = 16_000;
+/** How long the lamps that answer wait for one that doesn't, before they switch without it. One
+ * that is only slow keeps fetching and switches when it has it. Measured on three lamps: an
+ * effect is fetched by all within 0.6 s (3 KB, docs/design/mesh-m6.md). */
+export const FETCH_MS = 1500;
+/** The same where the app doesn't say (the firmware's own limit). */
+export const FETCH_LONGEST_MS = 12_000;
+/** After the fetch the lamps have 3 s to say they took it (the firmware's limit). The report is
+ * waited for a little longer than that. */
+export const REPORT_MS = 4000;
 /** How long a choice waits for its turn: one whole share, and a few more tries. */
 export const WAIT_MS = 20_000;
 /** The lamps switch this long after they all said they have it (0.25 s, and a frame). */
@@ -95,6 +103,9 @@ export interface LaneJob<T> {
   /** `shared(op)`: it goes to the mesh as `op`, whose report says who took it (0: after all only
    * to this lamp; null: to the mesh, but no report will come). */
   send(shared: (op: number | null) => void): Promise<T>;
+  /** How long the lamps were given to fetch it ({@link FETCH_MS}); absent: {@link FETCH_LONGEST_MS}.
+   * After it the gateway takes the next effect, which needn't wait for the report on this one. */
+  fetchMs?: number;
   /** One packet, not a program the lamps fetch: the next needn't wait for its report, and its
    * reply resolves {@link EffectLane.run}. */
   small?: boolean;
@@ -115,6 +126,8 @@ interface Entry {
   over: boolean;
   /** Refused as busy: not again before this. */
   notBefore: number;
+  /** On its way: the lamps that answer have switched by then, whoever is missing. */
+  switchedBy: number;
   op: number | null;
   report: MeshResultInfo | null;
   reported: ((r: Report) => void) | null;
@@ -168,7 +181,7 @@ export class EffectLane {
     if (!choice.current) return Promise.reject(new EffectReplaced());
     return new Promise<T>((resolve, reject) => {
       const e: Entry = {
-        job: job as LaneJob<unknown>, choice, at: this.host.now(), sent: false, over: false, notBefore: -Infinity, op: 0, report: null, reported: null,
+        job: job as LaneJob<unknown>, choice, at: this.host.now(), sent: false, over: false, notBefore: -Infinity, switchedBy: Infinity, op: 0, report: null, reported: null,
         resolve: resolve as (v: unknown) => void, reject,
       };
       this.waiting.push(e);
@@ -232,8 +245,25 @@ export class EffectLane {
     return this.host.now() - e.at >= WAIT_MS;
   }
 
+  /** The newer choice that takes `e`'s place on its deck, if `e` needn't be waited for any more.
+   * Only an effect: a lamp still fetching `e` drops it for that, but not for a small change. */
+  private overtaker(e: Entry): Entry | undefined {
+    if (e.choice.current || this.host.now() < e.switchedBy) return undefined;
+    return this.waiting.find((x) => x.job.show && !x.job.small && e.job.decks.every((d) => x.job.decks.includes(d)));
+  }
+
   private pump(): void {
-    if (this.current) return;
+    if (this.current) {
+      const e = this.current;
+      const newer = this.overtaker(e);
+      if (!newer) return;
+      // Nobody asks any more who took `e`.
+      this.current = null;
+      this.out.delete(e);
+      this.drop(e, new EffectReplaced(), "replaced");
+      e.reported?.(null);
+      this.waiting = [newer, ...this.waiting.filter((x) => x !== newer)];
+    }
     const now = this.host.now();
     const { life } = this;
     for (const e of [...this.waiting]) {
@@ -277,6 +307,11 @@ export class EffectLane {
       if (life !== this.life || e.over) return;
       if (job.small || job.early) e.resolve(reply);
       if (job.small) this.next(e);
+      if (e.op && job.fetchMs !== undefined) {
+        const ms = job.fetchMs + SWITCH_MS;
+        e.switchedBy = this.host.now() + ms;
+        this.host.schedule(() => life === this.life && this.current === e && this.pump(), ms);
+      }
       const r = e.op === null ? null : e.op ? await this.answer(e, life) : "alone";
       if (life !== this.life || e.over) return;
       const more: Partial<EffectProgress> = {};
@@ -346,7 +381,7 @@ export class EffectLane {
       this.host.schedule(() => {
         if (waits()) void this.host.alone().then((alone) => alone && waits() && resolve("alone"), () => undefined);
       }, ALONE_MS);
-      this.host.schedule(() => waits() && resolve(null), SHARE_MS);
+      this.host.schedule(() => waits() && resolve(null), (e.job.fetchMs ?? FETCH_LONGEST_MS) + REPORT_MS);
     });
   }
 }

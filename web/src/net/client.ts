@@ -79,7 +79,7 @@ import {
   type FxDebugMessage,
   type GetFxSnapshotMessage,
 } from "./proto";
-import { EffectLane, type EffectChoice, type EffectProgress, type Gate } from "./effectLane";
+import { EffectLane, FETCH_MS, type EffectChoice, type EffectProgress, type Gate } from "./effectLane";
 import { MESH_REPLY_MS, MeshResend } from "./meshResend";
 import type { SavedLooksMessage } from "./savedLooks";
 import type { ColorBlock } from "@ledmapper/protocol";
@@ -1580,6 +1580,7 @@ export class LedMapperClient {
       decks: [deck === 1 ? 1 : 0],
       ...play,
       show: { effectId, nodes: () => this.playNodes() },
+      fetchMs: FETCH_MS,
       send: (shared) => this.loadEffect(effectId, fxb, true, deck ?? 0, false, shared),
     });
     if (deck !== undefined) return load();
@@ -1660,7 +1661,7 @@ export class LedMapperClient {
       try {
         const opId = shared ? this.nextMeshOp() : 0;
         shared?.(opId);
-        return await this.shareEffect(effectId, fxb, { activate, deck, nodes: [...this.meshTargetNodes], opId });
+        return await this.shareEffect(effectId, fxb, { activate, deck, nodes: [...this.meshTargetNodes], opId, ...(shared ? { timeoutMs: FETCH_MS } : {}) });
       } catch (e) {
         shared?.(0);
         // A fixture that can't be the gateway (an ESP32-P4 lamp on firmware before
