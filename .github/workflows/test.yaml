@@ -188,14 +188,17 @@ jobs:
             bazel-disk-fw-${{ runner.os }}-
             bazel-disk-${{ runner.os }}-
 
-      # main only: a disk cache that has grown past 2 GB (each main push adds its new
-      # outputs) starts over, so this run rebuilds cold and saves a lean one.
+      # main only: a disk cache that has grown past 7 GB (each main push adds its new
+      # outputs) starts over, so this run rebuilds cold and saves a lean one. With the
+      # HITL lanes' targets in it a fresh cache is about 5.6 GB (1.5 GB as stored); the
+      # old 2 GB limit sat below the size it restored at (2.3 GB), so every other main
+      # push started cold.
       - name: Reset an oversized disk cache (main)
         if: github.event_name == 'push'
         run: |
           kb=$(du -sk ~/.cache/bazel-disk 2>/dev/null | cut -f1 || echo 0)
           echo "disk cache: $(( ${kb:-0} / 1024 )) MB"
-          if [ "${kb:-0}" -gt $(( 2 * 1024 * 1024 )) ]; then rm -rf ~/.cache/bazel-disk; echo "reset"; fi
+          if [ "${kb:-0}" -gt $(( 7 * 1024 * 1024 )) ]; then rm -rf ~/.cache/bazel-disk; echo "reset"; fi
 
       - name: Wait for the disk cleanup
         uses: ./.github/actions/free-disk
@@ -402,6 +405,25 @@ jobs:
           path: ${{ runner.temp }}/ram
           retention-days: 14
           if-no-files-found: ignore
+
+      # main only: everything the HITL job builds before its first board test (the pool's
+      # `hitl` tests plus the phone and web lanes), so the disk cache saved below holds it
+      # and trains restore it. Without this the train's pre-build missed about 3,100 of its
+      # 3,300 cacheable actions even on an unchanged tree (probe 2027-01-01: firmware
+      # targets 996 hits / 76 run, HITL targets 218 / 3,087) and took 15-18 min of the
+      # train's critical path. Not on any gate's path: it runs after the main push.
+      - name: Build the HITL lanes' targets into the disk cache (main)
+        # Only fills the cache: a failure or a timeout warns in the run summary and never
+        # turns main's firmware job red. Whatever it built before that is still saved.
+        if: github.event_name == 'push' && !cancelled()
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          targets=$(bazel query 'attr(tags, "\bhitl\b", tests(//...)) + attr(tags, "hitl_android", tests(//...)) + attr(tags, "hitl_ios", tests(//...)) + attr(tags, "hitl_web", tests(//...))')
+          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+            --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
+            $targets \
+            || { echo "::warning title=HITL cache fill failed::the HITL lanes' targets did not all build; the cache is saved with what did"; exit 1; }
 
       # One generation per main push; PRs and trains only restore (see the restore step).
       - name: Save Bazel disk cache (main)
