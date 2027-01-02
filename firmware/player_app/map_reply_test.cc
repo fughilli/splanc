@@ -76,6 +76,26 @@ int main() {
     map_reply::Release prev;
     assert(map_reply::hold(s, q2, 1, 2, ok_reply, sizeof ok_reply, &prev) && prev.out == Out::kNone);
   }
+  {  // the old map's LED groups: gone once the new map is stored, kept when its save fails
+    map_reply::Leftovers l;
+    assert(!l.done(true, true));  // the stored map again: nothing to drop
+    l.replaced();
+    assert(!l.done(false, true));
+    assert(!l.done(true, true));  // (a later save of the kept map's fixture doesn't drop them)
+    l.replaced();
+    assert(l.done(true, true));
+    assert(!l.done(true, true));  // once
+    // two uploads: the older one's save fails, the newer one is stored
+    l.replaced();
+    l.replaced();
+    assert(!l.done(false, false));
+    assert(l.done(true, true));
+    // ...the older one is stored, the newer one fails: the stored map is the older upload
+    l.replaced();
+    l.replaced();
+    assert(l.done(true, false));
+    assert(!l.done(false, true));
+  }
   {  // too big to hold, or empty: answered at once by the caller (nothing held)
     map_reply::Slot s;
     uint8_t big[map_reply::kCap + 1] = {};

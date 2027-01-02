@@ -76,6 +76,19 @@ inline bool hold(Slot &s, uint32_t seq, uint8_t src, uint16_t conn, const uint8_
   return true;
 }
 
+// The old map's LED groups, to be removed once the map that replaced it is stored. They stay
+// when the save fails: the old map is kept, and its groups with it.
+struct Leftovers {
+  bool due = false;
+  void replaced() { due = true; }
+  // A map commit finished (`latest`: no newer save of a map waits). true: remove them now.
+  bool done(bool ok, bool latest) {
+    const bool drop = due && ok;
+    if (ok || latest) due = false;
+    return drop;
+  }
+};
+
 // The commit numbered `seq` finished: `ok` the save is on the flash. Only the held upload's own
 // commit releases it: an older one that was already being written when a newer upload came
 // releases nothing (the newer reply waits for its own commit).

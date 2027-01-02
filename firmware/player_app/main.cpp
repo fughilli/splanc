@@ -2473,6 +2473,24 @@ static void groups_files_drop() {
   group_modules_drop();
 }
 
+// A new map is live: what belongs to the old one goes, once the new one is stored. A save that
+// fails keeps the old map, so its topology and groups stay too. The topology's removal is
+// queued behind the commit (kIfCommitted); the groups go on loopTask when the commit's result
+// is in (fs_map_reply_push, before the upload's answer: a groups upload that follows it is
+// never removed by this drop).
+static map_reply::Leftovers g_map_leftovers;
+static bool g_topo_drop = false;  // the topology's removal found no room in the queue: with the groups
+static void map_replaced_files(bool queued, bool saved) {
+  if (lm_map_kept_fixture() || (!queued && !saved)) return;
+  if (queued) {
+    g_topo_drop = !fs_wq_put(kTopoPath, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted);
+    g_map_leftovers.replaced();
+    return;
+  }
+  if (!fs_wq_put(kTopoPath, nullptr, 0, nullptr, 0, true)) fs_remove(kTopoPath);
+  groups_files_drop();
+}
+
 // Persist state after a SUCCESSFUL upload/selection so it survives a reboot:
 // the map+topology (fixture) and the effect + its selection (auto-resume the show).
 // A new map invalidates any stored topology.
@@ -2516,17 +2534,15 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     // usage walk after it held loopTask 60-90 ms per map upload). A read sees the queued map.
     // The reply waits for the commit (fs_map_answer): "saved" only once it is on the flash.
     const bool queued = g_can_hold_reply && fs_map_save(0, nullptr, req, req_len);
-    g_persist_answer = fs_map_answer(0, queued, queued || fs_write_file(kMapPath, req, req_len), (int32_t)reply_len);
-    if (!lm_map_kept_fixture()) {
-      // The previous topology no longer matches this map; kept if the flash didn't take it.
-      if (!fs_wq_put(kTopoPath, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted)) fs_remove(kTopoPath);
-      groups_files_drop();  // ...nor do its LED groups (D-704); on loopTask: a groups upload next
-                            // must not be removed by a queued drop (free when there are none)
-    }  // the stored map again keeps them (#1453)
+    const bool saved = queued || fs_write_file(kMapPath, req, req_len);
+    if (!saved) g_commit_full = false;  // (fs_write_file doesn't say why)
+    g_persist_answer = fs_map_answer(0, queued, saved, (int32_t)reply_len);
+    map_replaced_files(queued, saved);  // (its topology and groups, D-704; the stored map again keeps them, #1453)
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitGroups) {
     // New groups (or a clear): the stored frame IS what get_stored_map reads the
     // groups back from, so a failed write forgets them. Every group module was
     // built for the old groups.
+    g_map_leftovers.due = false;  // (the old map's groups are replaced here)
     if (!lm_groups_stored()) {
       remove(kGroupsPath);
     } else if (!fs_write_file(kGroupsPath, req, req_len)) {
@@ -2540,7 +2556,9 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     gm_persist(req, req_len);
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitTopology) {
     const bool queued = g_can_hold_reply && fs_map_save(1, nullptr, req, req_len);
-    g_persist_answer = fs_map_answer(1, queued, queued || fs_write_file(kTopoPath, req, req_len), (int32_t)reply_len);
+    const bool saved = queued || fs_write_file(kTopoPath, req, req_len);
+    if (!saved) g_commit_full = false;
+    g_persist_answer = fs_map_answer(1, queued, saved, (int32_t)reply_len);
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitEffect &&
              lm_fx_last_deck() == 0 && !lm_fxs_last_was_store()) {
     // A validated deck-A effect upload: persist the raw .fxb frame (the effect
@@ -3429,11 +3447,7 @@ static int32_t upload_fixture_last(FILE *f) {
     fs_changed(dest);
   }
   n = fs_map_answer(upload_kind, queued, saved, n);
-  if (upload_kind == 0 && !lm_map_kept_fixture()) {
-    // The previous topology no longer matches this map; kept if the flash didn't take it.
-    if (!fs_wq_put(kTopoPath, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted)) fs_remove(kTopoPath);
-    groups_files_drop();  // ...nor do its LED groups (D-704); the stored map again keeps them (#1453)
-  }
+  if (upload_kind == 0) map_replaced_files(queued, saved);
 #if defined(LM_SENSORS)
   if (upload_kind == 0) lm_map_replaced();
 #endif
@@ -10193,6 +10207,7 @@ static bool fs_msg_touches_flash(const uint8_t *msg, size_t len, uint8_t *after)
     m.kind = (int)ch.kind;
     m.last = ch.last != 0;
     if (ch.seq == 0 && m.kind <= 1) *after = m.kind == 1 ? 2 : 1;  // a new upload's first window
+    if (m.kind == 3 && m.last) *after = 1;  // groups: the map they are for is stored first
     if (m.kind == 2 && m.last) {  // the effect this window completes (the upload's own buffer)
       m.effect = true;
       const bool ours = !g_up.staged || lm_upload_touch((uint32_t)millis()) != 0;  // (it sends now)
@@ -10205,10 +10220,11 @@ static bool fs_msg_touches_flash(const uint8_t *msg, size_t len, uint8_t *after)
   } else {
     const int32_t arm = lm_envelope_arm(msg, len);
     if (arm == kArmGetStoredMap) *after = 3;
+    if (arm == kArmSubmitGroups) *after = 1;
     if (arm == kArmSubmitEffect) {
       fs_gate_effect(&m, msg, len);
     } else {
-      m.other_flash = arm == kArmGetStoredMap || (arm >= 40 && arm <= 44)  // a stored map, keypoints
+      m.other_flash = arm == kArmGetStoredMap || arm == kArmSubmitGroups || (arm >= 40 && arm <= 44)  // a stored map, keypoints
                       || arm == lm_looks::kArmGet || arm == lm_looks::kArmRemove
                       || (arm >= 140 && arm <= 142) || (arm >= 92 && arm <= 94) || arm == 154;  // the store
     }
@@ -10856,6 +10872,11 @@ static void fs_map_reply_push() {
     fs_wq_unlock();
     if (!d.due) continue;
     if (!d.ok) g_map_restore[k] = {true, d.seq};  // the lamp plays it from RAM: go back
+    if (k == 0) {  // the old map's files (map_replaced_files)
+      if (d.ok && g_topo_drop) fs_remove(kTopoPath);
+      if (d.ok) g_topo_drop = false;
+      if (g_map_leftovers.done(d.ok, d.seq == g_map_seq[0])) groups_files_drop();
+    }
     Log().printf("[fs] %s commit %s: reply %s\n", k == 1 ? "topology" : "map", d.ok ? "stored" : "FAILED",
                  r.out == map_reply::Out::kReply ? "sent" : r.out == map_reply::Out::kError ? "error" : "none held");
     if (r.out == map_reply::Out::kReply) {
@@ -10914,8 +10935,7 @@ static void fs_map_restore(int k) {
   rx_len = 0;
   if (k == 0 && back && !lm_map_kept_fixture()) {
     // The map it went back to has its own topology, as at boot (a failed save keeps topo.pb:
-    // its removal is kIfCommitted). Its groups.pb went with the upload (groups_files_drop, on
-    // loopTask), so it has none, as after a restart; replayed should one be there.
+    // its removal is kIfCommitted) and its groups (map_replaced_files).
     fs_replay(kTopoPath);
     fs_replay(kGroupsPath);
     gm_seed();
