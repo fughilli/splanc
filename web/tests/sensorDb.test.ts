@@ -77,3 +77,7 @@ test("the three RTC chips are native, and 0x68 lists the DS3231 next to the IMUs
   assert.match(scanLabel(0x68), /DS3231 .*\(native\) \/ .*MPU6050/);
   assert.equal(scanLabel(0x08), "unknown");
 });
+
+test("0x18 names the P4 dev kit's audio codec next to the accelerometer (#983)", () => {
+  assert.match(scanLabel(0x18), /^ES8311 Audio codec .*ESP32-P4 dev kit.* \/ LIS3DH 3-axis accelerometer$/);
+});
