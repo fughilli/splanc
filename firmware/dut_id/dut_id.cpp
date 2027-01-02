@@ -3,7 +3,12 @@
 // Purpose: make a *reserved* DUT physically identifiable on the bench (which
 // c6-<serial> is which board, and therefore which analyzer channel taps it).
 // It breathes the board's ONBOARD WS2812 — a single RGB LED on GPIO8 of the
-// ESP32-C6 SuperMini (and DevKitC-1) — in a distinctive slow cyan pulse.
+// ESP32-C6 SuperMini (and DevKitC-1) — in a distinctive slow BLUE pulse.
+//
+// Blue because it is the one colour the LED's byte order cannot change: some
+// SuperMini C6 boards carry an RGB-order LED where FastLED's GRB is right for the
+// DevKitC-1 (on amd-rig's c6-a, CRGB red lit GREEN, so the old cyan would show magenta).
+// Blue is the third byte in both orders, so every board shows the same colour.
 //
 // A tiny serial interface toggles the blink so you can walk a rig's DUTs one at
 // a time: flash this, spot the breathing board, then turn it off before moving
@@ -58,13 +63,13 @@ void loop() {
     return;
   }
 
-  // Slow cyan "breathing" pulse — unmistakable as an identify signal and distinct
+  // Slow blue "breathing" pulse — unmistakable as an identify signal and distinct
   // from any app pattern. Triangle-wave the value 0..240..0 at ~1 Hz.
   static uint8_t v = 0;
   static int8_t dir = 4;
   v = (uint8_t)(v + dir);
   if (v >= 240 || v == 0) dir = (int8_t)-dir;
-  leds[0] = CHSV(/*cyan*/ 128, 255, v);
+  leds[0] = CRGB(0, 0, v);  // blue only: identical in RGB and GRB order
   FastLED.show();
   delay(8);
 }
