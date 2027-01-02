@@ -13,6 +13,7 @@ import { test } from "node:test";
 import type { ClientMessage, ServerMessage } from "@ledmapper/protocol";
 import { LedMapperClient, MESH_DIRECT_BACKOFF_MS, MeshSendRefused, type SocketLike } from "../src/net/client";
 import { decodeClient, encodeServer } from "../src/net/proto";
+import { FETCH_MS } from "../src/net/effectLane";
 import { MESH_DIRECT_FALLBACK, meshFallbackNotice } from "../src/net/mesh";
 
 type Sent = { type: string } & Record<string, unknown>;
@@ -118,6 +119,7 @@ test("a refused whole-mesh effect program loads on the connected fixture", async
   await new Promise((r) => setImmediate(r));
   const share = s.last();
   assert.equal(share.type, "mesh_send");
+  assert.equal(share["timeoutMs"], FETCH_MS, "the lamps that answer don't wait 12 s for one that doesn't");
   // A share's op id is the gateway's: the refusal answers it in order.
   s.receive({ type: "mesh", result: { opId: 0x4000_0001, error: "MESH_SEND_NO_MESH" } });
   await new Promise((r) => setImmediate(r));

@@ -39,6 +39,7 @@
  *                this app created, and Stair Rail asking to join (Admit, remove, block).
  *   meshall    — `meshadmin` without the joiner and with "Control the whole mesh" on: an
  *                effect change reports each member's answer (mesh M6 effect sharing).
+ *   meshmiss   — (with `meshall`) Kitchen doesn't answer an effect change.
  *   meshnearby — `meshadmin` without the joiner: Stair Rail and two unnamed fixtures are in
  *                no mesh nearby, so the Mesh section lists them with a Join button each
  *                (docs/design/mesh-discovery-invite.md; one can't join until power-cycled).
@@ -149,7 +150,7 @@ export function initDemoMode(scenarios: Set<string>): void {
     // ...and the demo controller takes the upload (no socket behind it).
     const c = appState.client as unknown as Record<string, unknown> | null;
     if (c) {
-      c["submitEffect"] = async (effectId: string) => ({ type: "result_ready", id: effectId });
+      c["loadEffect"] = async (effectId: string) => ({ type: "result_ready", id: effectId });
       c["setUniforms"] = () => true;
     }
   }
@@ -205,7 +206,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || away || joinBridge) {
     const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!away || !!joinBridge;
     const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), away, bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), recheck: scenarios.has("meshrecheck"), lowMemory: scenarios.has("meshjoinlow") }));
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), away, bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), recheck: scenarios.has("meshrecheck"), lowMemory: scenarios.has("meshjoinlow"), miss: scenarios.has("meshmiss") }));
   }
 }
 

@@ -269,8 +269,8 @@ function simClient(f: SimFixture): MeshFlowClient {
  * report every member's answer. Both answer the mesh map's topology read. `away`: the
  * connected fixture was off while the mesh changed its key ("oldkey": alone on the old one;
  * "joining": still asking to be let in again; "cantjoin": it doesn't get in, and nobody has to
- * let it in). */
-export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; recheck?: boolean; lowMemory?: boolean; away?: "oldkey" | "joining" | "cantjoin" | null }): Promise<void> {
+ * let it in). `miss`: Kitchen doesn't answer an effect change. */
+export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; recheck?: boolean; lowMemory?: boolean; away?: "oldkey" | "joining" | "cantjoin" | null; miss?: boolean }): Promise<void> {
   const client = appState.client;
   if (!client) return;
   for (const [name, , node, rssi, at] of FIXTURES) sims.push(await makeSim(name, node, rssi, at));
@@ -318,7 +318,7 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
   });
 
   // Whole-mesh effect changes (mesh M6): every member answers after its fetch + switch.
-  const submit = c["submitEffect"] as ((...a: unknown[]) => Promise<unknown>) | undefined;
+  const load = c["loadEffect"] as ((...a: unknown[]) => Promise<unknown>) | undefined;
   // What each deck holds, for a screen that reads it back (Show Mode).
   const decks = ["", ""];
   c["getEffectUniforms"] = async (_id?: string, deck = 0) => {
@@ -330,15 +330,23 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
     if (!effectId) decks[deck] = "";
     return { type: "playback_state" };
   };
-  c["submitEffect"] = async (effectId: string, ...rest: unknown[]) => {
-    decks[rest[2] === 1 ? 1 : 0] = effectId;
-    if (!client.meshAll) return submit ? submit.call(client, effectId, ...rest) : { type: "result_ready", id: effectId };
+  // (Under the client's own queue, net/effectLane.ts: what it says about the lamps is the app's.)
+  let op = 0;
+  c["loadEffect"] = async (effectId: string, fxb: unknown, activate: boolean, deck: number, hold: boolean, shared?: (op: number) => void) => {
+    decks[deck === 1 ? 1 : 0] = effectId;
+    if (!client.meshAll) return load ? load.call(client, effectId, fxb, activate, deck, hold, shared) : { type: "result_ready", id: effectId };
+    const opId = ++op;
+    shared?.(opId);
     await sleep(250);
     const peers = sims.filter((o) => o !== gw && o.on && o.phase === 3 && o.meshId === gw.meshId);
     setTimeout(() => {
-      const r: MeshResultInfo = { opId: 1, complete: true, gatewayStatus: 0, members: peers.map((o, i) => ({ node: o.node, status: "MESH_MEMBER_OK", latencyMs: 160 + 45 * i })) };
+      const r: MeshResultInfo = {
+        opId, complete: true, gatewayStatus: 0,
+        members: peers.map((o, i) => ({ node: o.node, status: opts.miss && i === 0 ? "MESH_MEMBER_MISSING" : "MESH_MEMBER_OK", latencyMs: 160 + 45 * i })),
+      };
+      (c["lane"] as { onResult(r: MeshResultInfo): void }).onResult(r);
       for (const fn of c["meshSubs"] as Set<(r: MeshResultInfo) => void>) fn(r);
-    }, 450);
+    }, opts.miss ? 3000 : 900);
     return { type: "result_ready", id: effectId };
   };
   unlockMeshOnConnect(client, () => appState.client === client);
