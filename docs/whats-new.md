@@ -5,6 +5,63 @@ it in depth. The full history is in the git log and [`WORKLOG.md`](../WORKLOG.md
 
 ## January 2027
 
+### App 1.26.0
+
+Splanc follows quick changes now: the last effect you tap is the one that plays, and the app
+says how many lamps have it. Lamps need no update for this.
+
+#### New
+
+- **The button you tapped shows how the lamps are getting on:** "Starting on 3 lamps…", then
+  "Playing on 3 lamps", or "Playing on 2 of 3 lamps so far · Kitchen hasn't answered yet". In
+  the effect sheet, the editor and Show mode. Loops, scenes and stored looks say how many lamps
+  took them, too. (#2686, #2687)
+- **"Localize room…" also offers fixtures that aren't on your bridge.** You can pick any saved
+  fixture that the app can reach. (#2697)
+- **What a firmware version changes, before you update.** The update sheet links to the
+  version's notes and says if a lamp can't go back to its old version without a USB cable.
+  (#2683)
+- **Before the mesh changes its keys, the app names the lamps that don't answer.** This is
+  about "Revoke" and "Block it for good…": a lamp that is off at that moment has to be removed
+  from the mesh and added again. The question updates itself when a lamp is back. (#2690)
+
+#### Fixed
+
+- **Tapping several effects quickly on a mesh:** the last one plays. Before, it could be
+  refused with "the mesh is busy". (#2686)
+- **One lamp out of reach no longer holds up the others for long.** They switch after about 1.5
+  seconds instead of up to 12. (#2686)
+- **An app that is open but not used no longer blocks a lamp.** A second phone or the Splanc
+  bridge gets the lamp within seconds. Before, the Effects page kept its lamp busy all the
+  time, and every other page did so if the lamp was in a mesh. (#2767)
+- **Loops and scenes half made are safe.** The lamp stays with you for 5 minutes after your
+  last touch. If another phone has it when you come back, your changes are still there: tap
+  Save, and the app connects to the lamp again or says that the lamp is in use. (#2773)
+- **After an interrupted update,** "How to bring it back" is on the lamp's page at once.
+  Before, you had to cancel the connection first. (#2703)
+- **The power switch in a mesh says that it's for one lamp only.** (#2687)
+- **Switching a lamp on or off in the app:** its page no longer stays at "Turning on…" or
+  "Turning off…" once the lamp is done. (#2748)
+- **Installing firmware that is too old for the lamp:** the app explains it in a sentence
+  instead of a code. (#2683)
+- **Color correction after a lamp restart:** the page says when the curves shown may not be the
+  lamp's own, and asks before it replaces them. Before, it showed the standard curves without a
+  word. (#2706)
+- **Effect editor:** comments and strings are colored the way the compiler reads them. (#646)
+
+#### Known issues
+
+- Show mode, the mesh map and the Mesh section on a lamp's page still keep their lamp for as
+  long as they are open and the screen is on. Close them when someone else needs the lamp.
+  (#2774)
+- If a lamp plays an effect later than the others, the app can still say that it "hasn't
+  answered yet". (#2679)
+- After a restart, a lamp can't say which color curves it uses. Its light is right. The fix
+  comes with a later firmware version. (#2706)
+- If a second app or an AI assistant uses the same lamp while you save to the whole mesh,
+  saving can fail, or the app can report an error although it was saved. Close the other one,
+  check whether it was saved, and save again if not. (#2674)
+
 ### Firmware 1.20.0
 
 Scenes for a whole mesh, meshes that hold together better, and lamps that stay reachable when
