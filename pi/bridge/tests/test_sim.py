@@ -10,7 +10,7 @@ import urllib.request
 
 import pytest
 from PIL import Image
-from splanc_display import sim
+from splanc_display import sim, ui
 from splanc_display.boot import BootFrames
 
 
@@ -82,6 +82,10 @@ class HeldTime:
                 self._lost += time.monotonic() - self._held_at
                 self._held_at = None
 
+    def advance(self, seconds: float) -> None:
+        with self._lock:
+            self._lost -= seconds
+
 
 @pytest.fixture
 def held_simulator(bridge):
@@ -135,17 +139,25 @@ def test_boot_then_keys_walk_the_menu(held_simulator):
     assert s.frames.hdmi_seq > 0 and s.frames.hdmi.size == (640, 360)
 
 
-def test_key3_hold_is_timed_and_revokes(simulator, bridge):
-    s = simulator
+def test_key3_hold_is_timed_and_revokes(held_simulator, bridge):
+    s = held_simulator
     bridge.act("paired", True)
+    s.held.release()
     assert wait(lambda: page(s) != "boot")
-    s.clock.speed = 4.0  # the 5 s hold in 1.25 s of real time
+    # Held again: each overlay stays until the test has seen it. (A loaded machine used to
+    # miss the "hold" overlay, which was up for 1.25 s only.)
+    s.held.hold()
     s.press("key3")
     assert wait(lambda: s.app.ui.view().overlay == "hold")
-    assert wait(lambda: s.app.ui.view().overlay == "confirm", timeout=4)
+    s.held.advance(ui.HOLD_SECONDS - 0.5)
+    time.sleep(0.2)
+    assert s.app.ui.view().overlay == "hold"  # not before the whole time is up
+    s.held.advance(1.0)
+    assert wait(lambda: s.app.ui.view().overlay == "confirm")
     s.release("key3")
     s.tap("key3")
     assert wait(lambda: "revoke_all" in bridge.commands)
+    s.held.release()
     assert wait(lambda: s.app.watcher.status.state == "unpaired")
 
 
